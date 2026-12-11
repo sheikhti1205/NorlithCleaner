@@ -13,8 +13,11 @@ namespace NorlithCleaner.Services;
 /// One instance is created at launch and handed to each page by the frame, which keeps the
 /// pages free of static state and makes what each one depends on visible in its signature.
 /// </remarks>
-public sealed class ShellState
+public sealed class ShellState : IDisposable
 {
+    private string? _loadWarning;
+    private bool _disposed;
+
     public ShellState(
         IMemorySnapshotProvider snapshots,
         CleanupCoordinator coordinator,
@@ -36,7 +39,13 @@ public sealed class ShellState
         SettingsFilePath = settingsFilePath;
         AutoStart = autoStart;
         LegacySettings = legacySettings;
+        SettingsSession = new SettingsSession(settingsStore);
+
+        SettingsSession.Changed += OnSettingsSessionChanged;
     }
+
+    private void OnSettingsSessionChanged(object? sender, EventArgs e) =>
+        SettingsChanged?.Invoke(this, EventArgs.Empty);
 
     public IMemorySnapshotProvider Snapshots { get; }
 
@@ -52,11 +61,14 @@ public sealed class ShellState
     /// <summary>The settings of the program this one replaces, if it is installed.</summary>
     public ILegacySettingsSource LegacySettings { get; }
 
+    /// <summary>The settings in force, and the one place that writes them.</summary>
+    public SettingsSession SettingsSession { get; }
+
     /// <summary>The settings in force.</summary>
-    public CleanerSettings Settings { get; private set; } = CleanerSettings.Default;
+    public CleanerSettings Settings => SettingsSession.Current;
 
     /// <summary>What was wrong with the stored settings, shown once at startup.</summary>
-    public string? LoadWarning { get; private set; }
+    public string? LoadWarning => _loadWarning ?? SettingsSession.LoadWarning;
 
     /// <summary>Records a problem with the stored settings that was found before loading.</summary>
     /// <param name="warning">A sentence describing the problem.</param>
@@ -64,7 +76,7 @@ public sealed class ShellState
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(warning);
 
-        LoadWarning = warning;
+        _loadWarning = warning;
     }
 
     /// <summary>Raised after the settings have been saved and replaced.</summary>
@@ -101,30 +113,38 @@ public sealed class ShellState
     }
 
     /// <summary>Reads the stored settings. Never throws for a bad file.</summary>
-    public async Task LoadAsync()
-    {
-        var loaded = await SettingsStore.LoadAsync();
-
-        Settings = loaded.Settings;
-        LoadWarning = loaded.Warning;
-    }
+    public Task LoadAsync() => SettingsSession.LoadAsync();
 
     /// <summary>
-    /// Saves the settings and then makes them current.
+    /// Applies a change to the settings, writes it, and then makes it current.
     /// </summary>
     /// <remarks>
-    /// The save happens first. A change the user made and that could not be written must be
-    /// reported, not applied in memory and silently forgotten when the window closes.
+    /// The change is a function rather than a finished object on purpose. Two pages can
+    /// change two different settings at the same time, and the second one must be applied to
+    /// the result of the first instead of to a copy taken before it.
     /// </remarks>
+    /// <param name="change">The change, applied to the settings in force.</param>
     /// <exception cref="IOException">The settings could not be written.</exception>
     /// <exception cref="UnauthorizedAccessException">The settings could not be written.</exception>
-    public async Task UpdateAsync(CleanerSettings settings)
+    public Task UpdateAsync(Func<CleanerSettings, CleanerSettings> change) =>
+        SettingsSession.ChangeAsync(change);
+
+    /// <summary>Releases the settings session.</summary>
+    /// <remarks>
+    /// The coordinator is disposed by the window, which owns it; this type owns only the
+    /// settings.
+    /// </remarks>
+    public void Dispose()
     {
-        ArgumentNullException.ThrowIfNull(settings);
+        if (_disposed)
+        {
+            return;
+        }
 
-        await SettingsStore.SaveAsync(settings);
-
-        Settings = settings;
-        SettingsChanged?.Invoke(this, EventArgs.Empty);
+        _disposed = true;
+        SettingsSession.Changed -= OnSettingsSessionChanged;
+        SettingsChanged = null;
+        SettingsSession.Dispose();
+        GC.SuppressFinalize(this);
     }
 }

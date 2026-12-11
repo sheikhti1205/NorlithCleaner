@@ -170,7 +170,7 @@ public sealed partial class SettingsPage : Page
         {
             await _state.AutoStart.SetEnabledAsync(wanted);
 
-            await _state.UpdateAsync(_state.Settings with { RunAtLogon = wanted });
+            await _state.UpdateAsync(settings => settings with { RunAtLogon = wanted });
 
             StatusText.Text = wanted
                 ? "Norlith Cleaner will start when you sign in."
@@ -282,7 +282,7 @@ public sealed partial class SettingsPage : Page
                 await _state.AutoStart.SetEnabledAsync(preview.RunAtLogon);
             }
 
-            await _state.UpdateAsync(_state.Settings with
+            await _state.UpdateAsync(settings => settings with
             {
                 Operations = preview.Operations,
                 RunAtLogon = preview.RunAtLogon,
@@ -311,7 +311,7 @@ public sealed partial class SettingsPage : Page
 
         try
         {
-            await _state.UpdateAsync(_state.Settings with
+            await _state.UpdateAsync(settings => settings with
             {
                 CloseToTray = CloseToTraySwitch.IsOn,
             });
@@ -343,7 +343,7 @@ public sealed partial class SettingsPage : Page
 
         try
         {
-            await _state.UpdateAsync(_state.Settings with { Theme = theme });
+            await _state.UpdateAsync(settings => settings with { Theme = theme });
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

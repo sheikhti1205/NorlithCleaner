@@ -115,6 +115,21 @@ Closing the window keeps the program running only when the setting is on **and**
 is actually present. Hiding the window with no icon would leave a program that cannot be
 reached.
 
+## Settings
+
+The file is JSON with the operations stored by name, written to a temporary file and moved
+into place, so a crash during a save leaves the old file or the new one and never half of
+either. A name the program does not recognise is dropped with a warning rather than
+discarding every other setting.
+
+Every change goes through one gate in `SettingsSession`, and a change is expressed as a
+function applied to the settings that are current when it runs, not as a finished copy taken
+earlier. Two pages can therefore change two settings at once without the second overwriting
+the first: the screens are separate, but there is one file.
+
+A change is written before it is applied. A change that cannot be saved is reported and not
+applied, so the window never shows a setting that the next launch will not have.
+
 ## Known upstream failure modes
 
 The upstream project has reports of the window freezing, of Optimize getting stuck, and of

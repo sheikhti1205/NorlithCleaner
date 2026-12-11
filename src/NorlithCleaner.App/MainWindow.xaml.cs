@@ -52,6 +52,7 @@ public sealed partial class MainWindow : Window, IDisposable
         _disposed = true;
         _state.SettingsChanged -= OnSettingsChanged;
         _state.Coordinator.Dispose();
+        _state.Dispose();
         GC.SuppressFinalize(this);
     }
 

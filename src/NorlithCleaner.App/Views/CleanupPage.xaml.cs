@@ -179,7 +179,7 @@ public sealed partial class CleanupPage : Page
 
         try
         {
-            await _state.UpdateAsync(_state.Settings with
+            await _state.UpdateAsync(settings => settings with
             {
                 Operations = MemoryOperationCatalog.InExecutionOrder(selected),
             });
