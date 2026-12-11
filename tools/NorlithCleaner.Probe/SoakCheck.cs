@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
 using NorlithCleaner.Core.Diagnostics;
-using NorlithCleaner.Core.Memory;
 using NorlithCleaner.Core.Operations;
 using NorlithCleaner.Core.Settings;
 using NorlithCleaner.Platform.Memory;
@@ -106,7 +105,7 @@ internal static class SoakCheck
 
     private static async Task IterateAsync(
         CleanupCoordinator coordinator,
-        IMemorySnapshotProvider provider,
+        WindowsMemorySnapshotProvider provider,
         JsonSettingsStore store,
         int count)
     {

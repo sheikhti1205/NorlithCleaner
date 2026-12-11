@@ -165,7 +165,7 @@ public sealed partial class CleanupPage : Page
 
         var selected = Selected();
 
-        if (selected.Count == 0)
+        if (selected.Length == 0)
         {
             // Nothing is not a selection. The stored one stays until something is chosen
             // again, so the Clean button never has an empty list to run.
@@ -192,7 +192,7 @@ public sealed partial class CleanupPage : Page
 
     private void UpdateStatus()
     {
-        var selected = Selected().Count;
+        var selected = Selected().Length;
         var total = MemoryOperationCatalog.All.Count;
 
         StatusText.Text = selected.ToString(CultureInfo.CurrentCulture)
