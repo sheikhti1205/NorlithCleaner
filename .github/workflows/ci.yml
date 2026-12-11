@@ -74,6 +74,14 @@ jobs:
           dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
           --configuration Release --no-build -- auto-start
 
+      # The soak check runs the program's own plumbing in a loop and compares threads,
+      # handles and private bytes before and after. Sixty seconds is enough to catch growth
+      # that never settles, and short enough to keep the job quick.
+      - name: Check that the plumbing settles under load
+        run: >
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
+          --configuration Release --no-build -- soak 60
+
       - name: Publish the single-file build
         run: >
           dotnet publish src/NorlithCleaner.App/NorlithCleaner.App.csproj

@@ -15,17 +15,32 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
-        if (args.Length != 1)
+        if (args.Length == 0)
         {
-            Console.Error.WriteLine("usage: NorlithCleaner.Probe <auto-start>");
+            Console.Error.WriteLine("usage: NorlithCleaner.Probe <auto-start|soak> [seconds]");
             return 2;
         }
 
         return args[0] switch
         {
             "auto-start" => await CheckAutoStartAsync().ConfigureAwait(false),
+            "soak" => await SoakCheck.RunAsync(Seconds(args)).ConfigureAwait(false),
             _ => Unknown(args[0]),
         };
+    }
+
+    private static int Seconds(string[] args)
+    {
+        if (args.Length < 2)
+        {
+            return 30;
+        }
+
+        return int.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds)
+            && seconds > 0
+            && seconds <= 3600
+                ? seconds
+                : 30;
     }
 
     private static int Unknown(string check)
