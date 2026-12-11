@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using NorlithCleaner.Core.Memory;
 using NorlithCleaner.Platform.Tray;
@@ -9,17 +10,18 @@ namespace NorlithCleaner;
 /// Keeps the notification-area icon in step with the window.
 /// </summary>
 /// <remarks>
-/// The icon is created after the window, because a tray icon is an addition to a program
-/// that works without one: if Windows refuses it, the program runs with its window and says
-/// nothing, rather than failing to start over a convenience.
+/// The icon is created inside <see cref="Start"/>, not in the constructor, because a tray
+/// icon is an addition to a program that works without one. A machine where the icon cannot
+/// be created is a machine where the window still opens, and the window saying nothing about
+/// a convenience is better than the program failing to start over it.
 /// </remarks>
 internal sealed class TrayPresenter : IDisposable
 {
     private readonly ShellState _state;
-    private readonly TrayIcon _icon;
     private readonly Action _showWindow;
     private readonly Action _cleanNow;
     private readonly Action _exit;
+    private TrayIcon? _icon;
     private bool _disposed;
 
     public TrayPresenter(
@@ -37,27 +39,42 @@ internal sealed class TrayPresenter : IDisposable
         _showWindow = showWindow;
         _cleanNow = cleanNow;
         _exit = exit;
-
-        _icon = new TrayIcon("Norlith Cleaner");
-
-        _icon.Activated += OnActivated;
-        _icon.MenuRequested += OnMenuRequested;
-        _state.MemoryUpdated += OnMemoryUpdated;
     }
 
     /// <summary>Puts the icon in the notification area, or reports why it could not.</summary>
     /// <returns>Whether the icon is showing.</returns>
     public bool Start()
     {
-        try
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (_icon is not null)
         {
-            _icon.Show();
             return true;
         }
-        catch (System.ComponentModel.Win32Exception)
+
+        TrayIcon? created = null;
+
+        try
         {
+            created = new TrayIcon("Norlith Cleaner");
+            created.Show();
+        }
+        catch (Win32Exception)
+        {
+            // No icon, no notification area, no close-to-tray. The window is still there.
+            created?.Dispose();
             return false;
         }
+
+        var icon = created;
+
+        icon.Activated += OnActivated;
+        icon.MenuRequested += OnMenuRequested;
+
+        _state.MemoryUpdated += OnMemoryUpdated;
+        _icon = icon;
+
+        return true;
     }
 
     /// <inheritdoc />
@@ -71,15 +88,27 @@ internal sealed class TrayPresenter : IDisposable
         _disposed = true;
 
         _state.MemoryUpdated -= OnMemoryUpdated;
+
+        if (_icon is null)
+        {
+            return;
+        }
+
         _icon.Activated -= OnActivated;
         _icon.MenuRequested -= OnMenuRequested;
         _icon.Dispose();
+        _icon = null;
     }
 
     private void OnActivated(object? sender, EventArgs e) => _showWindow();
 
     private void OnMenuRequested(object? sender, TrayMenuRequest request)
     {
+        if (_icon is null)
+        {
+            return;
+        }
+
         switch (_icon.ShowMenu(request.X, request.Y))
         {
             case TrayIcon.Command.Open:
@@ -102,6 +131,11 @@ internal sealed class TrayPresenter : IDisposable
 
     private void OnMemoryUpdated(object? sender, MemorySnapshot snapshot)
     {
+        if (_icon is null)
+        {
+            return;
+        }
+
         var culture = CultureInfo.CurrentCulture;
 
         _icon.UpdateToolTip(
