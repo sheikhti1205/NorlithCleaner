@@ -69,10 +69,14 @@ public partial class App : Application
         var tray = new TrayPresenter(
             state,
             window.BringToFront,
+            window.ShowIfHidden,
             window.CleanNow,
             window.ExitFromTray);
 
-        window.TrayAvailable = tray.Start();
+        // The icon is created now, but whether it is there is asked again each time it
+        // matters: an Explorer restart the program could not recover from leaves it gone.
+        _ = tray.Start();
+        window.TrayAvailable = () => tray.IsShowing;
         _tray = tray;
 
         // The self-check is the only caller that asks for this: proving the icon comes back

@@ -19,6 +19,7 @@ internal sealed class TrayPresenter : IDisposable
 {
     private readonly ShellState _state;
     private readonly Action _showWindow;
+    private readonly Action _ensureVisible;
     private readonly Action _cleanNow;
     private readonly Action _exit;
     private TrayIcon? _icon;
@@ -27,16 +28,19 @@ internal sealed class TrayPresenter : IDisposable
     public TrayPresenter(
         ShellState state,
         Action showWindow,
+        Action ensureVisible,
         Action cleanNow,
         Action exit)
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(showWindow);
+        ArgumentNullException.ThrowIfNull(ensureVisible);
         ArgumentNullException.ThrowIfNull(cleanNow);
         ArgumentNullException.ThrowIfNull(exit);
 
         _state = state;
         _showWindow = showWindow;
+        _ensureVisible = ensureVisible;
         _cleanNow = cleanNow;
         _exit = exit;
     }
@@ -70,6 +74,7 @@ internal sealed class TrayPresenter : IDisposable
 
         icon.Activated += OnActivated;
         icon.MenuRequested += OnMenuRequested;
+        icon.RecoveryFailed += OnRecoveryFailed;
 
         _state.MemoryUpdated += OnMemoryUpdated;
         _icon = icon;
@@ -84,6 +89,9 @@ internal sealed class TrayPresenter : IDisposable
     /// Whether the icon is showing again; null when there is no icon to check.
     /// </returns>
     public bool? RestoreAfterShellRestart() => _icon?.RestoreAfterShellRestart();
+
+    /// <summary>Whether the icon is in the notification area right now.</summary>
+    public bool IsShowing => _icon?.IsShowing == true;
 
     /// <inheritdoc />
     public void Dispose()
@@ -104,11 +112,22 @@ internal sealed class TrayPresenter : IDisposable
 
         _icon.Activated -= OnActivated;
         _icon.MenuRequested -= OnMenuRequested;
+        _icon.RecoveryFailed -= OnRecoveryFailed;
         _icon.Dispose();
         _icon = null;
     }
 
     private void OnActivated(object? sender, EventArgs e) => _showWindow();
+
+    /// <summary>
+    /// Shows the window when the icon could not be put back, so nothing is left unreachable.
+    /// </summary>
+    /// <remarks>
+    /// A window that is already on screen is left alone: this is not a request to come
+    /// forward, only a guarantee that the program is not left running with neither an icon
+    /// nor a window.
+    /// </remarks>
+    private void OnRecoveryFailed(object? sender, EventArgs e) => _ensureVisible();
 
     private void OnMenuRequested(object? sender, TrayMenuRequest request)
     {

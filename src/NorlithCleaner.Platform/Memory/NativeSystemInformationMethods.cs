@@ -77,12 +77,13 @@ internal struct MemoryCombineInformationEx
 /// Buffer for <see cref="SystemInformationClass.SystemFileCacheInformation"/>.
 /// </summary>
 /// <remarks>
-/// The structure the kernel documents ends with a 4-byte page fault count, then two more
-/// 4-byte fields. It is declared here at those widths, which makes it 64 bytes: the exact
-/// length the buffer should be. The source this is ported from declares the page fault count
-/// as 8 bytes, which puts the later fields at the same offsets but makes the buffer 8 bytes
-/// longer. A buffer at least as long as the structure is accepted, so both work; this one
-/// passes the length the class actually has.
+/// The structure the kernel documents ends with a 4-byte page fault count and two more 4-byte
+/// fields. It is declared here at those widths, which makes it 64 bytes: the exact length the
+/// buffer should be. The source this is ported from declares all nine fields as 8 bytes, and
+/// the page fault count's extra 4 bytes land in the padding this structure already has, so the
+/// two later fields are 4 bytes wider each and the buffer ends 8 bytes longer than the class.
+/// A buffer at least as long as the structure is accepted, so both work; this one passes the
+/// length the class actually has.
 /// </remarks>
 [StructLayout(LayoutKind.Sequential)]
 internal struct SystemFileCacheInformation64

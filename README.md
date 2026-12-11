@@ -11,11 +11,13 @@ Mundstein. It is not affiliated with or endorsed by the original author.
 
 No release yet. The program builds, all eight memory operations are run on every build with
 what each one returned, the tests pass in GitHub Actions, and every build starts the
-published executable on the runner, proves its window appears and answers, closes it, and
-captures each page as a picture that is attached to the run. What that does not cover is
-Windows 11 itself: the runner is Windows Server, so the first person to use the tray icon,
-sign out and back in, or see it on a real desktop will be the one who installs the first
-release candidate. Treat the repository as pre-release until a release exists here.
+published executable on the runner: it proves the window appears and answers, puts the
+notification-area icon in the runner's tray and checks that it comes back when Explorer
+restarts, closes the window, and saves a picture of each page. What that does not cover is
+Windows 11 itself: the runner is Windows Server, so a real desktop, signing out and back in,
+sleep and resume, and hours of use are still unproven until a release candidate goes through
+[`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md). Treat the repository as pre-release
+until a release exists here.
 
 ## What it does
 
@@ -49,17 +51,53 @@ release candidate. Treat the repository as pre-release until a release exists he
 
 ## Installing
 
-There is no installer. A release is a ZIP containing one executable and the two licence
-texts. Extract it anywhere that is not inside another program's folder, run
-`NorlithCleaner.exe`, and accept the elevation prompt.
+There is no installer. A release is a ZIP containing `NorlithCleaner.exe`, `LICENSE` and
+`NOTICE`. Extract it to a folder you own that is not inside another program's folder, and
+run `NorlithCleaner.exe`.
 
-Windows will show a SmartScreen warning because the executable is not signed. No free
-signing route is in place for this project, so the warning is expected; the build ships a
-SHA-256 checksum you can compare. If that is not acceptable to you, do not run it, and
-please do not ask others to.
+Windows shows a SmartScreen warning because the executable is not signed. No free signing
+route exists for this project, so the warning is expected: choose **More info**, check the
+publisher line reads **Unknown publisher**, and choose **Run anyway**. The download carries
+a mark that Windows puts on files from the internet; if Windows refuses to start the
+executable at all, right-click the ZIP, open **Properties**, tick **Unblock**, and extract
+it again.
+
+Windows then asks for elevation once, showing the same unknown publisher. The operations
+change system-wide memory state, which needs administrator rights. That is the only prompt
+the program raises.
+
+The first start unpacks the bundled .NET runtime and Windows App SDK into a temporary
+folder, so it takes a few seconds longer than later starts and uses about 180 MB there
+while the program runs. Nothing is written to Program Files or to the registry apart from
+the sign-in task, and only if you turn that on.
+
+The release page also has `SHA256SUMS.txt`. It contains the SHA-256 of the ZIP, not of the
+executable inside it, so compare it before extracting:
+
+```powershell
+Get-FileHash .\NorlithCleaner-<version>-win-x64.zip -Algorithm SHA256
+```
+
+If the hash does not match the line in `SHA256SUMS.txt`, delete the download and do not run
+it.
 
 Turning on **Start with Windows** in Settings registers a sign-in task that runs elevated,
 so signing in on an administrator account does not raise a second prompt.
+
+## Removing it
+
+1. Turn off **Start with Windows** in Settings. That deletes the sign-in task.
+2. Choose **Exit** from the notification-area menu.
+3. Delete the folder you extracted, and `%LOCALAPPDATA%\Norlith Cleaner`, which holds
+   `settings.json`.
+
+Deleting the program's folder while **Start with Windows** is still on leaves the sign-in
+task pointing at a file that no longer exists, and Task Scheduler reports a failed task at
+each sign-in. Either extract a fresh copy, run it and turn the setting off, or delete the
+task named `Norlith Cleaner` in Task Scheduler.
+
+The program itself is not installed anywhere else: there is no service, no driver, and no
+uninstaller to run.
 
 ## Built with
 
@@ -88,9 +126,10 @@ refuses a commit whose CI run has not passed, so the first thing a release does 
 that the commit it is about to publish is one that already built.
 
 The workflow also starts the published executable on the runner, proves its window appears
-and answers, closes it, and saves a picture of each page. What it cannot cover is Windows 11
-itself: the tray icon over a real Explorer restart, signing in, sleep and resume, a long run
-with the window open. So a release candidate also goes through
+and answers, adds the notification-area icon and checks that it returns after the
+Explorer-restart message, closes the window, and saves a picture of each page. What it
+cannot cover is Windows 11 itself: a real Explorer restart, signing in, sleep and resume, a
+long run with the window open. So a release candidate also goes through
 [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md) on a real Windows 11 machine
 before the tag is pushed.
 

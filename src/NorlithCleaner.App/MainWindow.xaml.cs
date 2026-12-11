@@ -37,13 +37,18 @@ public sealed partial class MainWindow : Window, IDisposable
     }
 
     /// <summary>
-    /// Whether the program has a notification-area icon to come back from.
+    /// Whether the program has a notification-area icon to come back from, asked at the moment
+    /// it matters.
     /// </summary>
     /// <remarks>
-    /// Closing to the notification area is only allowed when there is one. Hiding the
-    /// window without an icon would leave a program running that the user cannot reach.
+    /// Closing to the notification area is only allowed when the icon is there. Hiding the
+    /// window without one would leave a program running that the user cannot reach. The answer
+    /// is a function rather than a value captured at launch, because the icon can be lost
+    /// afterwards: an Explorer restart that the program could not recover from leaves no icon,
+    /// and a window hidden at that moment could not be brought back except by launching the
+    /// program again.
     /// </remarks>
-    public bool TrayAvailable { get; set; }
+    public Func<bool>? TrayAvailable { get; set; }
 
     /// <summary>
     /// Whether the notification-area icon came back after a simulated Explorer restart, or
@@ -90,6 +95,25 @@ public sealed partial class MainWindow : Window, IDisposable
         Activate();
     }
 
+    /// <summary>
+    /// Brings the window back if it is hidden, and leaves it alone if it is not.
+    /// </summary>
+    /// <remarks>
+    /// Used when the notification-area icon is gone: a hidden window with no icon has nothing
+    /// on screen to bring it back, but a window the user is already looking at must not be
+    /// pulled forward or given the keyboard by something it did not ask for.
+    /// </remarks>
+    public void ShowIfHidden()
+    {
+        if (AppWindow.IsVisible)
+        {
+            return;
+        }
+
+        AppWindow.Show();
+        Activate();
+    }
+
     /// <summary>Runs the selected operations from the notification-area menu.</summary>
     public void CleanNow()
     {
@@ -113,7 +137,7 @@ public sealed partial class MainWindow : Window, IDisposable
 
     private void OnAppWindowClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
     {
-        if (_exitRequested || !TrayAvailable || !_state.Settings.CloseToTray)
+        if (_exitRequested || TrayAvailable?.Invoke() != true || !_state.Settings.CloseToTray)
         {
             return;
         }
@@ -161,7 +185,7 @@ public sealed partial class MainWindow : Window, IDisposable
                 Nav,
                 this,
                 _selfCheckFolder,
-                TrayAvailable,
+                TrayAvailable?.Invoke() == true,
                 TrayRestartProven);
             Close();
         }

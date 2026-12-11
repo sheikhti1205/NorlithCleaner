@@ -1,3 +1,4 @@
+using System.Globalization;
 using NorlithCleaner.Core.Memory;
 
 namespace NorlithCleaner.Core.Operations;
@@ -16,12 +17,22 @@ namespace NorlithCleaner.Core.Operations;
 /// because the later ones work on memory the earlier ones release. The native calls run
 /// on the thread pool, which keeps a slow operation from freezing the window.
 /// </para>
+/// <para>
+/// Each operation is given a bounded time to return. A native call that never comes back
+/// would otherwise hold the run's gate for the life of the process and refuse every later
+/// run, which is the "Optimize gets stuck" failure mode reported against the upstream
+/// program. The run stops waiting, records that operation as failed, and carries on.
+/// </para>
 /// </remarks>
 public sealed class CleanupCoordinator : IDisposable
 {
+    /// <summary>How long one operation is given to return before the run gives up on it.</summary>
+    public static readonly TimeSpan DefaultOperationTimeout = TimeSpan.FromSeconds(60);
+
     private readonly IMemorySnapshotProvider _snapshots;
     private readonly IMemoryOperationExecutor _executor;
     private readonly TimeProvider _time;
+    private readonly TimeSpan _operationTimeout;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private bool _disposed;
 
@@ -29,10 +40,15 @@ public sealed class CleanupCoordinator : IDisposable
     /// <param name="snapshots">Reads memory before and after the run.</param>
     /// <param name="executor">Performs the individual operations.</param>
     /// <param name="time">Supplies timestamps and elapsed time.</param>
+    /// <param name="operationTimeout">
+    /// How long one operation is given to return. Null uses
+    /// <see cref="DefaultOperationTimeout"/>.
+    /// </param>
     public CleanupCoordinator(
         IMemorySnapshotProvider snapshots,
         IMemoryOperationExecutor executor,
-        TimeProvider time)
+        TimeProvider time,
+        TimeSpan? operationTimeout = null)
     {
         ArgumentNullException.ThrowIfNull(snapshots);
         ArgumentNullException.ThrowIfNull(executor);
@@ -41,6 +57,9 @@ public sealed class CleanupCoordinator : IDisposable
         _snapshots = snapshots;
         _executor = executor;
         _time = time;
+        _operationTimeout = operationTimeout ?? DefaultOperationTimeout;
+
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(_operationTimeout, TimeSpan.Zero);
     }
 
     /// <summary>Whether a run is in progress right now.</summary>
@@ -159,10 +178,7 @@ public sealed class CleanupCoordinator : IDisposable
 
             var startedTimestamp = _time.GetTimestamp();
 
-            var outcome = await Task.Run(
-                    () => ExecuteGuarded(operation),
-                    CancellationToken.None)
-                .ConfigureAwait(false);
+            var outcome = await RunOneAsync(operation, cancellationToken).ConfigureAwait(false);
 
             outcomes.Add(outcome with
             {
@@ -187,6 +203,50 @@ public sealed class CleanupCoordinator : IDisposable
             Outcomes = outcomes.AsReadOnly(),
             StartedAt = startedAt,
             FinishedAt = _time.GetUtcNow(),
+        };
+    }
+
+    /// <summary>
+    /// Runs one operation on the thread pool, waiting no longer than the operation's time.
+    /// </summary>
+    /// <remarks>
+    /// An operation that does not return is reported as a failure and left behind. The next
+    /// operation starts while it may still be running inside the process: the operations are
+    /// independent native calls with no shared mutable state, so overlapping one abandoned
+    /// call with the next cannot corrupt the run, and refusing every later run until the
+    /// program is restarted would be the worse answer.
+    /// </remarks>
+    private async Task<OperationOutcome> RunOneAsync(
+        MemoryOperation operation,
+        CancellationToken cancellationToken)
+    {
+        var execution = Task.Run(() => ExecuteGuarded(operation), CancellationToken.None);
+        var deadline = Task.Delay(_operationTimeout, _time, CancellationToken.None);
+
+        if (ReferenceEquals(await Task.WhenAny(execution, deadline).ConfigureAwait(false), execution))
+        {
+            return await execution.ConfigureAwait(false);
+        }
+
+        // A cancelled run stops here rather than being mistaken for a timed-out operation.
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // The abandoned task holds its exception until someone looks at it, which would
+        // surface days later as an unobserved task exception. Looking at it costs one line.
+        _ = execution.ContinueWith(
+            static task => _ = task.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously | TaskContinuationOptions.OnlyOnFaulted,
+            TaskScheduler.Default);
+
+        return new OperationOutcome
+        {
+            Operation = operation,
+            Succeeded = false,
+            Duration = _operationTimeout,
+            FailureMessage = string.Create(
+                CultureInfo.InvariantCulture,
+                $"The operation did not return within {_operationTimeout.TotalSeconds:0} seconds and the run stopped waiting for it."),
         };
     }
 

@@ -52,8 +52,12 @@ jobs:
           # Paginated: a commit with more than thirty check runs would otherwise look like
           # one with none. A re-run of a job leaves the earlier attempt behind, so the answer
           # is the newest check run for the name, not the presence of any failed one.
-          $pages = @(gh api --paginate "repos/${{ github.repository }}/commits/$sha/check-runs" | ConvertFrom-Json)
+          # --slurp wraps the pages in one array. Without it gh concatenates the pages, which
+          # is not JSON and cannot be parsed as one document.
+          $pages = @(gh api --paginate --slurp "repos/${{ github.repository }}/commits/$sha/check-runs" | ConvertFrom-Json)
           $runs = @($pages | ForEach-Object { $_.check_runs })
+
+          "check runs on ${sha}: $($runs.Count)"
           $ci = @($runs | Where-Object { $_.name -eq "Build, test and publish" })
 
           if ($ci.Count -eq 0) {

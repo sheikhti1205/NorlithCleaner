@@ -207,7 +207,10 @@ public sealed unsafe class TrayIcon : IDisposable
     /// exercise. Sending the same registered message to the same window is what Explorer
     /// does; the difference is that this call happens on purpose and can be checked.
     /// </remarks>
-    /// <returns>Whether the icon is showing again, with no failure recorded.</returns>
+    /// <returns>
+    /// Whether the icon is showing again after the message. False when the icon could not be
+    /// taken away in the first place, because then nothing about the recovery was tested.
+    /// </returns>
     public bool RestoreAfterShellRestart()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -215,8 +218,15 @@ public sealed unsafe class TrayIcon : IDisposable
         // Explorer's restart takes every icon with it, so the state the handler is written for
         // is "the icon is gone". Removing it first reproduces that. Adding a second icon under
         // an identifier the shell already holds would fail for a reason that has nothing to do
-        // with the recovery being tested.
-        Remove();
+        // with the recovery being tested, and would pass this check without the handler ever
+        // having to add anything back.
+        if (!Remove())
+        {
+            return false;
+        }
+
+        // A failure trapped by an earlier click belongs to that click, not to this.
+        LastFailure = null;
 
         _ = NativeTrayMethods.SendMessage(_window, _taskbarCreated, 0, 0);
 
@@ -224,16 +234,27 @@ public sealed unsafe class TrayIcon : IDisposable
     }
 
     /// <summary>Takes the icon out of the notification area, if it is there.</summary>
-    private void Remove()
+    /// <returns>Whether the icon is gone, including when it was already gone.</returns>
+    private bool Remove()
     {
         if (!_added)
         {
-            return;
+            return true;
         }
 
         var data = CreateIconData(NativeTrayMethods.NotifyFlagIcon);
-        _ = NativeTrayMethods.ShellNotifyIcon(NativeTrayMethods.NotifyDelete, ref data);
+
+        // The shell's answer decides whether the icon is gone. Clearing the flag regardless
+        // would record a removal that did not happen: the tool tip would stop updating and
+        // Dispose would not try again, while the icon stayed on screen.
+        if (!NativeTrayMethods.ShellNotifyIcon(NativeTrayMethods.NotifyDelete, ref data))
+        {
+            return false;
+        }
+
         _added = false;
+
+        return true;
     }
 
     /// <summary>Changes the text shown when the pointer rests on the icon.</summary>
@@ -272,7 +293,9 @@ public sealed unsafe class TrayIcon : IDisposable
 
         _disposed = true;
 
-        Remove();
+        // Best effort: this is the end of the icon either way, and the shell removes an icon
+        // whose window has gone when the process ends.
+        _ = Remove();
 
         if (_icon != 0)
         {
@@ -301,12 +324,23 @@ public sealed unsafe class TrayIcon : IDisposable
             {
                 Show();
             }
-            catch (Win32Exception)
+            catch (Win32Exception exception)
             {
                 // The shell was not ready to take the icon back. An exception thrown out of
-                // a window procedure cannot be handled by anyone and ends the process, so a
-                // missing icon is the only acceptable outcome here; the program is still
-                // reachable from the taskbar and the next launch.
+                // a window procedure cannot be handled by anyone and ends the process, so the
+                // failure is recorded and announced instead. The announcement is what lets the
+                // window come back if it was hidden: with no icon and no window there would be
+                // nothing left to reach.
+                LastFailure = exception;
+
+                try
+                {
+                    RecoveryFailed?.Invoke(this, EventArgs.Empty);
+                }
+                catch (Exception handlerFailure) when (handlerFailure is not OutOfMemoryException)
+                {
+                    LastFailure = handlerFailure;
+                }
             }
 
             return 0;
@@ -348,6 +382,13 @@ public sealed unsafe class TrayIcon : IDisposable
             return 0;
         }
     }
+
+    /// <summary>Raised when the icon could not be put back after an Explorer restart.</summary>
+    /// <remarks>
+    /// The window has to know: an icon that is gone while the window is hidden leaves the
+    /// program with nothing on screen and no way back to it.
+    /// </remarks>
+    public event EventHandler? RecoveryFailed;
 
     /// <summary>The last failure a window message produced, or null.</summary>
     /// <remarks>

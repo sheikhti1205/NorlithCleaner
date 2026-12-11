@@ -96,6 +96,37 @@ public sealed class CleanupCoordinatorTests
     }
 
     [Fact]
+    public async Task An_operation_that_does_not_return_is_reported_and_the_run_ends()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var executor = new BlockingExecutor(entered, release);
+
+        using var coordinator = new CleanupCoordinator(
+            new FixedSnapshotProvider(),
+            executor,
+            TimeProvider.System,
+            TimeSpan.FromMilliseconds(200));
+
+        try
+        {
+            var report = await coordinator.RunAsync([MemoryOperation.StandbyList]);
+
+            Assert.Single(report.Outcomes);
+            var outcome = report.Outcomes[0];
+
+            Assert.False(outcome.Succeeded);
+            Assert.NotNull(outcome.FailureMessage);
+            Assert.True(outcome.FailureMessage.Contains("did not return", StringComparison.Ordinal));
+            Assert.False(coordinator.IsRunning);
+        }
+        finally
+        {
+            release.SetResult();
+        }
+    }
+
+    [Fact]
     public async Task A_run_that_finishes_leaves_the_coordinator_usable()
     {
         using var coordinator = new CleanupCoordinator(
