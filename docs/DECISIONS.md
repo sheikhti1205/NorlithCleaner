@@ -83,7 +83,9 @@ Can be proven in CI:
   top-level window carrying the product's title, proves it answers a message, closes it with
   the message a close button sends, and requires exit code 0. It then runs the program with
   `--self-check`, which puts each page on screen and copies the window's pixels to a PNG.
-  The images are attached to the run. First proven on run 48829149346.
+  The images are attached to the run. The window check first passed on run 48829149346; the
+  screen capture replaced an element render on run 48835180137, which is the first run whose
+  attached images show the window's own frame, title bar and navigation.
 - Packaging into the release ZIP.
 
 Cannot be proven in CI:

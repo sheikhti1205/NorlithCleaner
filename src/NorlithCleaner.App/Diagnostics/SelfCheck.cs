@@ -58,6 +58,9 @@ internal static partial class SelfCheck
     /// <summary>Reads bits in the device's colour order rather than a palette.</summary>
     private const uint DibRgbColours = 0;
 
+    /// <summary>The visible frame, without the invisible border a window is resized by.</summary>
+    private const uint DwmExtendedFrameBounds = 9;
+
     /// <summary>Reads the folder from a command line, or null when the switch is absent.</summary>
     /// <param name="arguments">The process's arguments, as the runtime reports them.</param>
     public static string? FolderFrom(string[] arguments)
@@ -186,12 +189,7 @@ internal static partial class SelfCheck
             throw new InvalidOperationException("The window has no handle to capture.");
         }
 
-        if (!GetWindowRect(handle, out var bounds))
-        {
-            throw new InvalidOperationException(
-                "The window's position could not be read: " + Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture));
-        }
-
+        var bounds = VisibleBounds(handle);
         var width = bounds.Right - bounds.Left;
         var height = bounds.Bottom - bounds.Top;
 
@@ -206,6 +204,38 @@ internal static partial class SelfCheck
         await File.WriteAllBytesAsync(path, bytes);
 
         return new Rendered(width, height, CountColours(pixels), bytes.LongLength);
+    }
+
+    /// <summary>
+    /// The rectangle the window is actually drawn in, in screen coordinates.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="GetWindowRect"/> includes the invisible border a resizable window carries
+    /// for hit-testing, so a picture taken from it has a strip of whatever is behind the
+    /// window along its right and bottom edges. The window manager reports the visible frame
+    /// separately, and that is the rectangle worth copying. The fallback is for a window the
+    /// window manager does not know about, which should not happen and must not stop the
+    /// capture.
+    /// </remarks>
+    private static NativeRect VisibleBounds(nint handle)
+    {
+        if (DwmGetWindowAttribute(
+                handle,
+                DwmExtendedFrameBounds,
+                out var bounds,
+                (uint)Marshal.SizeOf<NativeRect>()) == 0)
+        {
+            return bounds;
+        }
+
+        if (GetWindowRect(handle, out var rect))
+        {
+            return rect;
+        }
+
+        throw new InvalidOperationException(
+            "The window's position could not be read: "
+            + Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture));
     }
 
     /// <summary>Copies a rectangle of the screen into a top-down BGRA buffer.</summary>
@@ -397,6 +427,9 @@ internal static partial class SelfCheck
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool GetWindowRect(nint window, out NativeRect bounds);
+
+    [LibraryImport("dwmapi.dll", SetLastError = true)]
+    private static partial int DwmGetWindowAttribute(nint window, uint attribute, out NativeRect value, uint size);
 
     [LibraryImport("user32.dll", SetLastError = true)]
     private static partial nint GetDC(nint window);

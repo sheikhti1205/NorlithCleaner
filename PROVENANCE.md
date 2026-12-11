@@ -57,19 +57,19 @@ a set of undocumented `NtSetSystemInformation` calls whose exact arguments are t
 The port is in `src/NorlithCleaner.Platform/Memory/WindowsMemoryOperationExecutor.cs` and
 the interop it uses, first committed in `4ef0aa9`.
 
-Three defects in the upstream code were corrected rather than copied:
+Two defects in the upstream code were corrected rather than copied:
 
 | Local commit | Source file at pinned commit | What was corrected |
 |---|---|---|
 | `4ef0aa9` | `src/Service/ComputerService.cs` | `NtSetSystemInformation` returns an `NTSTATUS`. Upstream read the thread's last Win32 error after the call, so a failure reported whatever unrelated call had failed before it. The returned status is used and surfaced as a code |
-| `4ef0aa9` | `src/Service/ComputerService.cs` | The upstream `SYSTEM_FILECACHE_INFORMATION` declares its page fault count as 8 bytes, which makes the buffer 8 bytes longer than the class's own length of 64. It is declared here at its real field widths, so the length passed is the exact one |
 | `4ef0aa9` | `src/Service/ComputerService.cs` | When a privilege is not held, `AdjustTokenPrivileges` succeeds for the call and reports `ERROR_NOT_ALL_ASSIGNED` in the last error. That case is treated as a failure of the privilege, so it is not reported later as a permission error from the memory call that followed |
 
-Three differences from upstream are deliberate. The first two are not corrections — both
-versions work — and the third removes two calls that do nothing:
+Four differences from upstream are deliberate. Three are declarations that work either way
+and are written the way this port reads them; the fourth removes two calls that do nothing:
 
 | Local commit | Source file at pinned commit | What differs, and why |
 |---|---|---|
+| `4ef0aa9` | `src/Service/ComputerService.cs` | The upstream `SYSTEM_FILECACHE_INFORMATION` declares its page fault count as 8 bytes, which makes the buffer 8 bytes longer than the class's own length of 64. Both lengths are accepted; this one is declared at its real field widths so the length passed is the exact one |
 | `4ef0aa9` | `src/Service/ComputerService.cs` | The volume handle is opened without `FILE_FLAG_NO_BUFFERING`. The only call made on it is `FlushFileBuffers`, which takes a handle and no buffer, so a buffering mode changes nothing about it |
 | `4ef0aa9` | `src/Service/ComputerService.cs` | `MEMORY_COMBINE_INFORMATION_EX.Flags` is declared as a 32-bit field rather than 64-bit. The structure is 24 bytes on x64 as the kernel takes it, the field is never set, and declaring it at the kernel's width keeps the structure's size exact |
 | `258d21f` | `src/Service/ComputerService.cs` | Upstream sends two control codes to the volume handle before flushing it, and ignores both results. Its constants are decimal `589828` and `589832`, which are `0x00090004` and `0x00090008`: the first is `FSCTL_REQUEST_OPLOCK_LEVEL_2`, an opportunistic-lock request, and the second is the next code in that group. Upstream's own comments name them `FSCTL_DISCARD_VOLUME_CACHE` and `FSCTL_RESET_WRITE_ORDER`, which are not operations the headers define. A level-2 oplock request fails on a handle opened for synchronous I/O, which is how both programs open the volume, so the call cannot be doing anything. The port makes the documented call, `FlushFileBuffers`, and checks its result instead |
