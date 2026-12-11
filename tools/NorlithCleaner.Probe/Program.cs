@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using NorlithCleaner.Core.Operations;
 using NorlithCleaner.Core.Startup;
@@ -194,6 +195,7 @@ internal static class Program
             if (afterCreate != AutoStartState.Registered)
             {
                 Console.Error.WriteLine(label + "expected Registered after creating the task, got " + afterCreate);
+                await DumpTaskAsync(registration.TaskName).ConfigureAwait(false);
                 return 1;
             }
 
@@ -224,6 +226,45 @@ internal static class Program
             {
                 Console.Error.WriteLine(label + "cleanup failed: " + exception.Message);
             }
+        }
+    }
+
+    /// <summary>
+    /// Prints the definition Task Scheduler returned, so a mismatch can be read rather than
+    /// guessed at.
+    /// </summary>
+    private static async Task DumpTaskAsync(string taskName)
+    {
+        var startInfo = new ProcessStartInfo("schtasks.exe")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+
+        startInfo.ArgumentList.Add("/Query");
+        startInfo.ArgumentList.Add("/TN");
+        startInfo.ArgumentList.Add(taskName);
+        startInfo.ArgumentList.Add("/XML");
+
+        using var process = Process.Start(startInfo);
+
+        if (process is null)
+        {
+            return;
+        }
+
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+
+        await process.WaitForExitAsync().ConfigureAwait(false);
+
+        Console.Error.WriteLine("the definition Task Scheduler returned:");
+
+        foreach (var line in (await output.ConfigureAwait(false) + await error.ConfigureAwait(false)).Split('\n'))
+        {
+            Console.Error.WriteLine("  " + line.TrimEnd());
         }
     }
 }
