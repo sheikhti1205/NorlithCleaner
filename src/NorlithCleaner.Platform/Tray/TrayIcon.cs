@@ -212,9 +212,28 @@ public sealed unsafe class TrayIcon : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
+        // Explorer's restart takes every icon with it, so the state the handler is written for
+        // is "the icon is gone". Removing it first reproduces that. Adding a second icon under
+        // an identifier the shell already holds would fail for a reason that has nothing to do
+        // with the recovery being tested.
+        Remove();
+
         _ = NativeTrayMethods.SendMessage(_window, _taskbarCreated, 0, 0);
 
         return IsShowing && LastFailure is null;
+    }
+
+    /// <summary>Takes the icon out of the notification area, if it is there.</summary>
+    private void Remove()
+    {
+        if (!_added)
+        {
+            return;
+        }
+
+        var data = CreateIconData(NativeTrayMethods.NotifyFlagIcon);
+        _ = NativeTrayMethods.ShellNotifyIcon(NativeTrayMethods.NotifyDelete, ref data);
+        _added = false;
     }
 
     /// <summary>Changes the text shown when the pointer rests on the icon.</summary>
@@ -253,12 +272,7 @@ public sealed unsafe class TrayIcon : IDisposable
 
         _disposed = true;
 
-        if (_added)
-        {
-            var data = CreateIconData(NativeTrayMethods.NotifyFlagIcon);
-            _ = NativeTrayMethods.ShellNotifyIcon(NativeTrayMethods.NotifyDelete, ref data);
-            _added = false;
-        }
+        Remove();
 
         if (_icon != 0)
         {

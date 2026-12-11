@@ -88,9 +88,10 @@ Can be proven in CI:
   is the first run whose attached images show the window's own frame, title bar and
   navigation.
 - The notification-area icon: the self-check puts the icon in the runner's real notification
-  area and sends the message Explorer broadcasts when it restarts, then reports whether the
-  icon came back. A build fails when the icon was created and did not return. What is still
-  manual is the icon's menu, its clicks, and a restart of Explorer itself.
+  area, takes it away as an Explorer restart does, sends the message Explorer sends, and
+  reports whether the icon came back. A build fails when the icon was not created, or was
+  created and did not return. What is still manual is the icon's menu and clicks, and a
+  restart of the Explorer process itself.
 - Packaging into the release ZIP.
 
 Cannot be proven in CI:

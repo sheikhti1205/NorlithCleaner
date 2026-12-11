@@ -97,8 +97,9 @@ not a result.
 - [ ] With the setting off, closing the window ends the process.
 - [ ] **Restart Explorer** (Task Manager, Windows Explorer, Restart). The icon disappears and
       comes back on its own within a few seconds. Without this, the program becomes
-      unreachable the first time Explorer crashes. CI proves the message handler puts the
-      icon back when the message is sent; only this proves Explorer really sends it.
+      unreachable the first time Explorer crashes. CI proves the handler puts the icon back
+      when the icon is gone and the message arrives; only this proves Explorer really sends
+      that message to this window.
 - [ ] With the setting on but the icon unavailable, closing the window still closes the
       program rather than hiding it. Hard to force; check the code path, not the screen.
 
