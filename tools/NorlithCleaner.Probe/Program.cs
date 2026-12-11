@@ -88,7 +88,7 @@ internal static class Program
             if (!outcome.Succeeded
                 && (outcome.NativeErrorCode is not 0
                     ? IsCallDefect(outcome.NativeErrorCode)
-                    : outcome.FailureMessage.StartsWith(
+                    : (outcome.FailureMessage ?? string.Empty).StartsWith(
                         "Windows would not enable",
                         StringComparison.Ordinal)))
             {
