@@ -82,4 +82,29 @@ public sealed class SingleInstanceGuardTests
 
         Assert.Throws<InvalidOperationException>(second.Listen);
     }
+
+    [Fact]
+    public void Disposing_right_after_listening_does_not_crash_the_listener()
+    {
+        // The listener used to read the cancel token inside its own thread. A dispose that
+        // landed between the thread starting and that read threw on the listener thread,
+        // where nothing can catch it, and the process ended.
+        for (var i = 0; i < 100; i++)
+        {
+            var guard = new SingleInstanceGuard(NewName());
+
+            guard.Listen();
+            guard.Dispose();
+        }
+    }
+
+    [Fact]
+    public void A_disposed_guard_cannot_start_listening()
+    {
+        var guard = new SingleInstanceGuard(NewName());
+
+        guard.Dispose();
+
+        _ = Assert.Throws<ObjectDisposedException>(guard.Listen);
+    }
 }

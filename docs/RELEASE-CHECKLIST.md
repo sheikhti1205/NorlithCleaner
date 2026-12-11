@@ -24,10 +24,16 @@ not a result.
       import section if it is not there.
 - [ ] The ZIP downloaded from the release page, extracted to a folder that is not inside
       another program's folder.
+- [ ] Smart App Control is off, or its state is recorded. Where it is on, Windows blocks an
+      unsigned program with no reputation and offers no per-program exception, so the rest of
+      this list cannot run on that machine. Note the state; do not turn the feature off for
+      this check unless the machine is disposable.
 
 ## First launch
 
-- [ ] The SmartScreen warning appears. It is expected: the executable is unsigned.
+- [ ] The SmartScreen warning appears. It is expected: the executable is unsigned. With Smart
+      App Control on, the program is blocked instead, with no **Run anyway**; that is recorded
+      under Before you start rather than worked around here.
 - [ ] One elevation prompt. Not two, not one per operation.
 - [ ] On the standard account, the prompt appears and asks for an administrator. Cancelling it
       starts nothing at all: no window, no process left behind.

@@ -55,12 +55,17 @@ There is no installer. A release is a ZIP containing `NorlithCleaner.exe`, `LICE
 `NOTICE`. Extract it to a folder you own that is not inside another program's folder, and
 run `NorlithCleaner.exe`.
 
-Windows shows a SmartScreen warning because the executable is not signed. No free signing
-route exists for this project, so the warning is expected: choose **More info**, check the
-publisher line reads **Unknown publisher**, and choose **Run anyway**. The download carries
-a mark that Windows puts on files from the internet; if Windows refuses to start the
-executable at all, right-click the ZIP, open **Properties**, tick **Unblock**, and extract
-it again.
+Windows does not know who published the executable, because it is not code-signed, so it
+shows a SmartScreen warning: choose **More info**, check that the publisher line reads
+**Unknown publisher**, and choose **Run anyway**. The download carries a mark that Windows
+puts on files from the internet; if Windows refuses to start the executable at all,
+right-click the ZIP, open **Properties**, tick **Unblock**, and extract it again.
+
+Windows 11 has a second gate, Smart App Control, and where it is on it blocks an unsigned
+program it has no reputation for before the program starts. It offers no way to allow a
+single program through. If you see that block, the choice is to turn Smart App Control off
+in **Windows Security → App & browser control**, which Windows cannot turn back on without
+resetting the PC, or to wait for a signed build. This release is not signed.
 
 Windows then asks for elevation once, showing the same unknown publisher. The operations
 change system-wide memory state, which needs administrator rights. That is the only prompt
@@ -68,10 +73,10 @@ the program raises.
 
 The first start unpacks the bundled .NET runtime and Windows App SDK into a folder under
 `%TEMP%\.net` before the window appears, so it takes a few seconds longer than later starts
-and uses about 180 MB there. The folder is not removed when the program exits, and each
-build extracts into a folder of its own; the removal steps below say which one to delete.
-Nothing is written to Program Files or to the registry apart from the sign-in task, and only
-if you turn that on.
+and leaves roughly 180 MB there, about the size of the build's folder layout (178.6 MB).
+The folder is not removed when the program exits, and each build extracts into a folder of
+its own; the removal steps below say which one to delete. Nothing is written to Program
+Files or to the registry apart from the sign-in task, and only if you turn that on.
 
 The release page also has `SHA256SUMS.txt`. It contains the SHA-256 of the ZIP, not of the
 executable inside it, so compare it before extracting:
@@ -94,7 +99,7 @@ so signing in on an administrator account does not raise a second prompt.
    `settings.json`.
 4. Delete `%TEMP%\.net\NorlithCleaner`, the folder the program unpacks itself into. Its
    subfolders are named with a hash, one per build; the program does not remove them on
-   exit, so a build you have replaced leaves one behind. Together they are about 180 MB each.
+   exit, so a build you have replaced leaves one behind. Each is roughly 180 MB.
 
 Deleting the program's folder while **Start with Windows** is still on leaves the sign-in
 task pointing at a file that no longer exists, and Task Scheduler reports a failed task at

@@ -130,11 +130,20 @@ the managed bytes still live after a full collection.
 | Archive | `NorlithCleaner-<version>-win-x64.zip`, containing `NorlithCleaner.exe`, `LICENSE` and `NOTICE` |
 | Checksum | `SHA256SUMS.txt` is attached to the same release, because an unsigned executable that is run as administrator should be checkable |
 | Trigger | Pushing the tag, on a commit whose CI run passed. The workflow checks the commit's check run and refuses the rest |
-| Signing | None. No free route is in place; SmartScreen will warn and the README says so |
+| Signing | None. No certificate is held and no signing service has been arranged. SmartScreen warns; Smart App Control blocks the program outright where it is on. The README says both |
 
 `LICENSE` and `NOTICE` travel in the archive because GPL-3.0 requires the licence and the
 attribution to accompany the binary. They are the only files besides the executable: no
 installer, no configuration, no folder of runtime files.
+
+Signing was checked, not dismissed. SignPath Foundation signs open-source projects for free,
+including one with a GPL-3.0 licence and a public repository, but it requires an existing
+release, a published signing policy, multi-factor authentication on every account involved,
+and manual approval of each release. That is an account and a decision for the project
+owner, not something a build can adopt by itself. Until it is arranged, Windows treats the
+program as an unknown publisher: SmartScreen offers **Run anyway**, and Smart App Control,
+where it is on, blocks it with no per-program exception. The README tells a reader both,
+including that turning Smart App Control off cannot be undone without resetting the PC.
 
 First launch costs something. `IncludeAllContentForSelfExtract` is set, which extracts the
 bundled Windows App SDK components and the managed assemblies to a folder under `%TEMP%\.net`

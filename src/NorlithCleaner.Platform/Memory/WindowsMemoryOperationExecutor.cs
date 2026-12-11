@@ -176,6 +176,9 @@ public sealed class WindowsMemoryOperationExecutor : IMemoryOperationExecutor
             // Name is "C:\". The volume path is "\\.\C:".
             var letter = drive.TrimEnd('\\');
 
+            // GetDrives returns lettered volumes only. The length check keeps a name that is
+            // not one from becoming an invalid device path, which would be reported as a
+            // failure to flush a volume that exists.
             if (letter.Length != 2)
             {
                 continue;

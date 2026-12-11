@@ -21,6 +21,7 @@ public sealed class SingleInstanceGuard : IDisposable
     private readonly Mutex _mutex;
     private readonly EventWaitHandle _activation;
     private readonly CancellationTokenSource _stop = new();
+    private readonly WaitHandle[] _handles;
     private Thread? _listener;
     private volatile bool _disposed;
 
@@ -37,6 +38,11 @@ public sealed class SingleInstanceGuard : IDisposable
             initialState: false,
             EventResetMode.AutoReset,
             "Local\\" + name + ".activate");
+
+        // Built here, before any thread exists. The listener runs this array through a field
+        // rather than reading the token's handle, because a token read after disposal throws
+        // and an exception on that thread would end the process.
+        _handles = new WaitHandle[] { _activation, _stop.Token.WaitHandle };
 
         IsFirstInstance = createdNew;
     }
@@ -59,9 +65,19 @@ public sealed class SingleInstanceGuard : IDisposable
     /// </summary>
     public void SignalOwner()
     {
-        if (!_disposed)
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
         {
             _activation.Set();
+        }
+        catch (ObjectDisposedException)
+        {
+            // The owner closed between the check and the signal. There is nobody left to
+            // bring forward, which is what this call was for.
         }
     }
 
@@ -71,6 +87,8 @@ public sealed class SingleInstanceGuard : IDisposable
     /// </exception>
     public void Listen()
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
         if (!IsFirstInstance)
         {
             throw new InvalidOperationException("Only the copy that owns the name can listen.");
@@ -103,24 +121,31 @@ public sealed class SingleInstanceGuard : IDisposable
         _stop.Cancel();
         _activation.Set();
 
-        // The listener wakes on its own cancel signal and returns. Disposing the handles here
-        // races a thread that may still be inside WaitAny, so the loop treats
-        // ObjectDisposedException as the end: either the wake or the disposal stops it,
-        // whichever comes first, and the process is on its way out either way.
+        // The listener must be out of WaitAny before the handles are closed. Signalling the
+        // activation handle wakes it even if the cancel signal has not been seen yet, and the
+        // loop then sees the disposed flag and returns. Joining is what makes closing the
+        // handles safe rather than a race the loop has to survive.
+        if (_listener is not null && _listener != Thread.CurrentThread)
+        {
+            _ = _listener.Join(ListenerShutdownTimeout);
+        }
+
         _stop.Dispose();
+        _activation.Dispose();
         _mutex.Dispose();
     }
 
     /// <summary>The name this program uses.</summary>
     public const string DefaultName = "NorlithCleaner.instance";
 
+    /// <summary>How long the listener is given to leave its wait when the guard is disposed.</summary>
+    private static readonly TimeSpan ListenerShutdownTimeout = TimeSpan.FromSeconds(2);
+
     /// <summary>The position of the activation handle in the array the listener waits on.</summary>
     private const int ActivationHandle = 0;
 
     private void ListenLoop()
     {
-        var handles = new WaitHandle[] { _activation, _stop.Token.WaitHandle };
-
         while (true)
         {
             int signalled;
@@ -130,7 +155,7 @@ public sealed class SingleInstanceGuard : IDisposable
                 // The timeout is not a request. It exists so the loop notices disposal that
                 // did not come with a signal, and treating it as one would bring the window
                 // forward once a second.
-                signalled = WaitHandle.WaitAny(handles, TimeSpan.FromSeconds(1));
+                signalled = WaitHandle.WaitAny(_handles, TimeSpan.FromSeconds(1));
             }
             catch (ObjectDisposedException)
             {
