@@ -1,0 +1,114 @@
+# Release checklist
+
+Run this against a release candidate on a real Windows 11 machine, before the first public
+release and after any change to the window, the notification area or the sign-in task.
+
+CI covers compilation, the analyzers, the unit tests, the kernel memory operations, the
+settings file and the sign-in task. It cannot cover anything that needs a desktop, because
+hosted runners have none. Those items are here, and a release candidate that has not been
+through this list is not a release candidate.
+
+Record the commit being tested and the build it came from. "It worked" without either is
+not a result.
+
+## Before you start
+
+- [ ] Windows 11, build 22000 or later, x64.
+- [ ] A non-administrator account you can sign in with, for the elevation and sign-in checks.
+- [ ] A copy of Windows Memory Cleaner installed, for the import check. Optional; skip the
+      import section if it is not there.
+- [ ] The ZIP downloaded from the release page, extracted to a folder that is not inside
+      another program's folder.
+
+## First launch
+
+- [ ] The SmartScreen warning appears. It is expected: the executable is unsigned.
+- [ ] One elevation prompt. Not two, not one per operation.
+- [ ] The window appears at a usable size with three sections: Overview, Cleanup, Settings.
+- [ ] The same elevation prompt does not appear again when Clean runs.
+- [ ] The title bar and taskbar show the program's own icon, not a blank page.
+
+## Overview
+
+- [ ] Installed, in use and available memory are shown, and add up: in use + available =
+      installed, within rounding.
+- [ ] The figures match Task Manager's Performance tab within a few tens of megabytes.
+      They are read at a different moment, so they will not be identical.
+- [ ] The refresh button updates the time shown under the figures.
+- [ ] Clean with only the low-priority standby list selected completes, and reports the
+      change in available memory.
+
+## Cleanup
+
+- [ ] Each operation shows its risk and what it costs to running programs.
+- [ ] The preset box says Conservative for the default selection, Advanced when all eight
+      are chosen, and Custom for anything in between.
+- [ ] Deselecting everything leaves the previous selection in place and says so.
+- [ ] Restore puts the selection back to the stored one.
+- [ ] Running one risky operation (working sets) is noticed by other programs in the way the
+      text says it will be. This is the point of the risk labels; check one of them.
+
+## Settings
+
+- [ ] The theme choice changes the window immediately and survives a restart.
+- [ ] The settings file path shown is where the file actually is, and opening it shows the
+      selection by name rather than by number.
+- [ ] Start with Windows, turned on, creates a sign-in entry that points at this executable.
+- [ ] Sign out and back in: the program starts elevated with no prompt. This is the whole
+      reason for the scheduled task instead of a Run entry.
+- [ ] Turning Start with Windows off removes the entry.
+- [ ] The state line says "Registered for this account", and says the entry points elsewhere
+      when it does not.
+
+## Notification area
+
+- [ ] With **Keep running when the window is closed** on, closing the window leaves the icon
+      in the notification area and the program running in Task Manager.
+- [ ] Left-clicking the icon brings the window back.
+- [ ] Right-clicking shows Open, Clean now and Exit, at the pointer.
+- [ ] Clean now brings the window forward and starts a run.
+- [ ] Exit ends the process.
+- [ ] With the setting off, closing the window ends the process.
+- [ ] **Restart Explorer** (Task Manager, Windows Explorer, Restart). The icon disappears and
+      comes back on its own within a few seconds. Without this, the program becomes
+      unreachable the first time Explorer crashes.
+- [ ] With the setting on but the icon unavailable, closing the window still closes the
+      program rather than hiding it. Hard to force; check the code path, not the screen.
+
+## Import from Windows Memory Cleaner
+
+- [ ] With Windows Memory Cleaner installed and configured, **Review what would be imported**
+      lists its selection, what happens to start-with-Windows, and what is not carried over.
+- [ ] Cancel changes nothing.
+- [ ] Import replaces the selection and the sign-in choice, and the Overview and Cleanup
+      pages reflect it.
+- [ ] Windows Memory Cleaner still has its own settings afterwards.
+
+## Diagnostics
+
+- [ ] **Copy diagnostics** puts a readable block on the clipboard.
+- [ ] It contains no user name, no computer name, no path and no list of running programs.
+      Paste it somewhere and read it before attaching it to anything public.
+- [ ] After a run with a failing operation, the report names the operation and its status.
+
+## Single instance
+
+- [ ] Launching the executable a second time brings the existing window forward instead of
+      opening a second one.
+- [ ] With the window hidden in the notification area, launching the executable again brings
+      it back.
+
+## Long session
+
+- [ ] Leave the window open with the notification area icon for 24 hours. Memory use of the
+      program itself should be flat, not climbing.
+- [ ] Sleep and resume the machine. The window redraws, the icon is still there, and a clean
+      still works.
+- [ ] Change the display scale (125% to 150%) and back. Nothing overlaps or clips.
+
+## Clean uninstall
+
+- [ ] Turning Start with Windows off, closing the program, and deleting the extracted folder
+      leaves nothing running and no scheduled task behind.
+- [ ] Delete the settings file by hand: the program starts with its default selection and no
+      warning that is not already explained.

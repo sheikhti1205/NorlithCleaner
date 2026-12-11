@@ -81,6 +81,10 @@ The workflow builds, tests, publishes the single-file executable, writes
 `NorlithCleaner-<version>-win-x64.zip` and `SHA256SUMS.txt`, and attaches both to a
 GitHub release. A tag with a suffix such as `v1.0.0-beta.1` produces a pre-release.
 
+Nothing in CI renders a window, so a release candidate also goes through
+[`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md) on a real Windows 11 machine
+before the tag is pushed.
+
 ## Licence
 
 GNU General Public License v3.0. See [LICENSE](LICENSE). Because this is derived from a
