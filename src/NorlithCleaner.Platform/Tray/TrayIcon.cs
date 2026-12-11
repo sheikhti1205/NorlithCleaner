@@ -31,6 +31,7 @@ public sealed unsafe class TrayIcon : IDisposable
     private readonly nint _icon;
     private readonly uint _taskbarCreated;
     private readonly uint _identifier;
+    private readonly bool _ownsWindowClass;
     private bool _added;
     private bool _disposed;
 
@@ -55,8 +56,6 @@ public sealed unsafe class TrayIcon : IDisposable
             ClassName = WindowClassName,
         };
 
-        var classRegisteredHere = false;
-
         if (NativeTrayMethods.RegisterClassEx(ref windowClass) == 0)
         {
             var error = Marshal.GetLastWin32Error();
@@ -68,16 +67,18 @@ public sealed unsafe class TrayIcon : IDisposable
             {
                 throw new Win32Exception(error, "The notification-area window class could not be registered.");
             }
+
+            _ownsWindowClass = false;
         }
         else
         {
-            classRegisteredHere = true;
+            _ownsWindowClass = true;
         }
 
         _window = NativeTrayMethods.CreateWindowEx(
             0,
             WindowClassName,
-            "Norlith Cleaner",
+            "Norlith Cleaner notification area",
             NativeTrayMethods.WindowStylePopup,
             0,
             0,
@@ -95,7 +96,7 @@ public sealed unsafe class TrayIcon : IDisposable
             // process ends, and a later attempt to build an icon in the same process finds it
             // already there.
             var error = Marshal.GetLastWin32Error();
-            ReleaseWindowClass(classRegisteredHere);
+            ReleaseWindowClass(_ownsWindowClass);
 
             throw new Win32Exception(
                 error,
@@ -110,7 +111,7 @@ public sealed unsafe class TrayIcon : IDisposable
 
             _ = NativeTrayMethods.DestroyWindow(_window);
             _window = 0;
-            ReleaseWindowClass(classRegisteredHere);
+            ReleaseWindowClass(_ownsWindowClass);
 
             throw new Win32Exception(
                 error,
@@ -339,9 +340,7 @@ public sealed unsafe class TrayIcon : IDisposable
             _ = NativeTrayMethods.DestroyWindow(_window);
         }
 
-        _ = NativeTrayMethods.UnregisterClass(
-            WindowClassName,
-            NativeTrayMethods.GetModuleHandle(null));
+        ReleaseWindowClass(_ownsWindowClass);
     }
 
     private nint OnWindowMessage(nint window, uint message, nint wParam, nint lParam)

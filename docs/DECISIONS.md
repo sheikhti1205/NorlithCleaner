@@ -137,11 +137,13 @@ attribution to accompany the binary. They are the only files besides the executa
 installer, no configuration, no folder of runtime files.
 
 First launch costs something. `IncludeAllContentForSelfExtract` is set, which extracts the
-bundled Windows App SDK components and the managed assemblies to a temporary folder before
-the window appears, and the SDK warns that this is a compatibility mode. It stays because the
-WinUI framework expects its native components and resource files on disk, and nothing here has
-been run on a desktop to prove the alternative works. A release candidate that starts cleanly
-without it is the evidence that would remove the line, and the warning with it.
+bundled Windows App SDK components and the managed assemblies to a folder under `%TEMP%\.net`
+before the window appears, and the SDK warns that this is a compatibility mode. The runtime
+does not remove that folder when the program exits, and each build gets a folder of its own,
+so the README's removal steps delete it. It stays because the WinUI framework expects its
+native components and resource files on disk, and nothing here has been run on a desktop to
+prove the alternative works. A release candidate that starts cleanly without it is the
+evidence that would remove the line, and the warning with it.
 
 ## Notification area
 
@@ -224,7 +226,7 @@ the failure modes this design is shaped against, and each one has a specific ans
 |---|---|
 | Window stops responding during a run | The native calls run on the thread pool, and progress is reported to the window between operations rather than from inside one |
 | Optimize gets stuck and nothing runs again | Each operation is given 60 seconds to return. A call that does not come back is recorded as a failure, the run moves on and the gate is released, so the program stays usable instead of refusing every later run until it is restarted. Two tests drive an operation that never returns: one checks the report and the released gate, the other that the operation after it still runs |
-| A second run overlaps the first and the program wedges | The coordinator's gate refuses a second run instead of queueing it, and five regression tests check that a refused, cancelled, thrown or disposed-under run leaves it usable |
+| A second run overlaps the first and the program wedges | The coordinator's gate refuses a second run instead of queueing it, and five regression tests check that a refused run, a cancelled run, a run that threw, a run disposed under, and a memory reading that failed all leave it usable |
 | The tray icon's menu deadlocks the window | The tray window and the menu belong to the same thread as the window, and nothing waits for another thread while they are running |
 | Polling that spins a core | There is no polling timer. The tool tip figure is published when the window takes a reading and stamped with the time it was read, and the icon is re-added when Explorer broadcasts rather than on a schedule |
 

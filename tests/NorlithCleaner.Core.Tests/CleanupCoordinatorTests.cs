@@ -362,7 +362,8 @@ public sealed class CleanupCoordinatorTests
         }
     }
 
-    private sealed class BlockingExecutor : IMemoryOperationExecutor    {
+    private sealed class BlockingExecutor : IMemoryOperationExecutor
+    {
         private readonly TaskCompletionSource _entered;
         private readonly TaskCompletionSource _release;
 

@@ -103,10 +103,10 @@ public sealed class SingleInstanceGuard : IDisposable
         _stop.Cancel();
         _activation.Set();
 
-        // The listener wakes on its own cancel signal and returns; it never touches these
-        // handles again after that, because a disposed handle would end the process. The
-        // handles are therefore left to the finalizers rather than closed under a thread
-        // that may still be inside WaitAny.
+        // The listener wakes on its own cancel signal and returns. Disposing the handles here
+        // races a thread that may still be inside WaitAny, so the loop treats
+        // ObjectDisposedException as the end: either the wake or the disposal stops it,
+        // whichever comes first, and the process is on its way out either way.
         _stop.Dispose();
         _mutex.Dispose();
     }
