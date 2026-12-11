@@ -51,6 +51,16 @@ public sealed partial class MainWindow : Window, IDisposable
     public Func<bool>? TrayAvailable { get; set; }
 
     /// <summary>
+    /// Whether the notification-area icon was created at launch.
+    /// </summary>
+    /// <remarks>
+    /// Read once, before the restart check takes the icon away and puts it back. The check's
+    /// report distinguishes "the icon was never created" from "the icon did not come back",
+    /// and asking the live state after the check would report a failed re-add as the former.
+    /// </remarks>
+    public bool TrayCreated { get; set; }
+
+    /// <summary>
     /// Whether the notification-area icon came back after a simulated Explorer restart, or
     /// null when there is no icon to ask about.
     /// </summary>
@@ -185,7 +195,7 @@ public sealed partial class MainWindow : Window, IDisposable
                 Nav,
                 this,
                 _selfCheckFolder,
-                TrayAvailable?.Invoke() == true,
+                TrayCreated,
                 TrayRestartProven);
             Close();
         }

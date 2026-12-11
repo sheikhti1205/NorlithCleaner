@@ -55,6 +55,8 @@ public sealed unsafe class TrayIcon : IDisposable
             ClassName = WindowClassName,
         };
 
+        var classRegisteredHere = false;
+
         if (NativeTrayMethods.RegisterClassEx(ref windowClass) == 0)
         {
             var error = Marshal.GetLastWin32Error();
@@ -66,6 +68,10 @@ public sealed unsafe class TrayIcon : IDisposable
             {
                 throw new Win32Exception(error, "The notification-area window class could not be registered.");
             }
+        }
+        else
+        {
+            classRegisteredHere = true;
         }
 
         _window = NativeTrayMethods.CreateWindowEx(
@@ -84,8 +90,15 @@ public sealed unsafe class TrayIcon : IDisposable
 
         if (_window == 0)
         {
+            // A constructor that throws leaves nothing to dispose, so a half-made icon has to
+            // put back what it registered before it fails. Otherwise the class stays until the
+            // process ends, and a later attempt to build an icon in the same process finds it
+            // already there.
+            var error = Marshal.GetLastWin32Error();
+            ReleaseWindowClass(classRegisteredHere);
+
             throw new Win32Exception(
-                Marshal.GetLastWin32Error(),
+                error,
                 "The notification-area window could not be created.");
         }
 
@@ -93,12 +106,31 @@ public sealed unsafe class TrayIcon : IDisposable
 
         if (_taskbarCreated == 0)
         {
+            var error = Marshal.GetLastWin32Error();
+
+            _ = NativeTrayMethods.DestroyWindow(_window);
+            _window = 0;
+            ReleaseWindowClass(classRegisteredHere);
+
             throw new Win32Exception(
-                Marshal.GetLastWin32Error(),
+                error,
                 "The Explorer-restart message could not be registered.");
         }
 
         _icon = LoadIcon();
+    }
+
+    /// <summary>Unregisters the window class when this object registered it.</summary>
+    private static void ReleaseWindowClass(bool registeredHere)
+    {
+        if (!registeredHere)
+        {
+            return;
+        }
+
+        _ = NativeTrayMethods.UnregisterClass(
+            WindowClassName,
+            NativeTrayMethods.GetModuleHandle(null));
     }
 
     /// <summary>Whether the icon is currently in the notification area.</summary>

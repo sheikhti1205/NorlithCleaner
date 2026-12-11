@@ -223,7 +223,7 @@ the failure modes this design is shaped against, and each one has a specific ans
 | Failure mode | What stops it here |
 |---|---|
 | Window stops responding during a run | The native calls run on the thread pool, and progress is reported to the window between operations rather than from inside one |
-| Optimize gets stuck and nothing runs again | Each operation is given 60 seconds to return. A call that does not come back is recorded as a failure, the run moves on and the gate is released, so the program stays usable instead of refusing every later run until it is restarted. One test drives an operation that never returns and checks the report and the released gate |
+| Optimize gets stuck and nothing runs again | Each operation is given 60 seconds to return. A call that does not come back is recorded as a failure, the run moves on and the gate is released, so the program stays usable instead of refusing every later run until it is restarted. Two tests drive an operation that never returns: one checks the report and the released gate, the other that the operation after it still runs |
 | A second run overlaps the first and the program wedges | The coordinator's gate refuses a second run instead of queueing it, and five regression tests check that a refused, cancelled, thrown or disposed-under run leaves it usable |
 | The tray icon's menu deadlocks the window | The tray window and the menu belong to the same thread as the window, and nothing waits for another thread while they are running |
 | Polling that spins a core | There is no polling timer. The tool tip figure is published when the window takes a reading and stamped with the time it was read, and the icon is re-added when Explorer broadcasts rather than on a schedule |

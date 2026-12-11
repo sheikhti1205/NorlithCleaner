@@ -76,6 +76,7 @@ public partial class App : Application
         // The icon is created now, but whether it is there is asked again each time it
         // matters: an Explorer restart the program could not recover from leaves it gone.
         _ = tray.Start();
+        window.TrayCreated = tray.IsShowing;
         window.TrayAvailable = () => tray.IsShowing;
         _tray = tray;
 

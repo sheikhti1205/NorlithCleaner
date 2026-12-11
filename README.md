@@ -93,8 +93,11 @@ so signing in on an administrator account does not raise a second prompt.
 
 Deleting the program's folder while **Start with Windows** is still on leaves the sign-in
 task pointing at a file that no longer exists, and Task Scheduler reports a failed task at
-each sign-in. Either extract a fresh copy, run it and turn the setting off, or delete the
-task named `Norlith Cleaner` in Task Scheduler.
+each sign-in. The task is named `Norlith Cleaner (<account>)`, using the account's short
+name, such as `Norlith Cleaner (SheikhTi)`; delete it in Task Scheduler's library. Extracting
+a new copy somewhere else does not remove it: the Settings page reports the setting as off,
+because the task still points at the old file, and turning the toggle on replaces the task
+with one for the new folder instead of deleting anything.
 
 The program itself is not installed anywhere else: there is no service, no driver, and no
 uninstaller to run.

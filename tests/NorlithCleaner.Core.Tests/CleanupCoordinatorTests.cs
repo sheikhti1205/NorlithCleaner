@@ -96,6 +96,43 @@ public sealed class CleanupCoordinatorTests
     }
 
     [Fact]
+    public async Task An_operation_that_does_not_return_does_not_stop_the_ones_after_it()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var executor = new BlockingFirstExecutor(release);
+
+        using var coordinator = new CleanupCoordinator(
+            new FixedSnapshotProvider(),
+            executor,
+            TimeProvider.System,
+            TimeSpan.FromMilliseconds(200));
+
+        try
+        {
+            var report = await coordinator.RunAsync(
+                [MemoryOperation.StandbyList, MemoryOperation.WorkingSets]);
+
+            var order = MemoryOperationCatalog.InExecutionOrder(
+                [MemoryOperation.StandbyList, MemoryOperation.WorkingSets]);
+
+            Assert.Equal(2, report.Outcomes.Count);
+
+            var stalled = report.Outcomes[0];
+
+            Assert.False(stalled.Succeeded);
+            Assert.NotNull(stalled.FailureMessage);
+            Assert.True(stalled.FailureMessage.Contains("did not return", StringComparison.Ordinal));
+            Assert.Equal(order[1], report.Outcomes[1].Operation);
+            Assert.True(report.Outcomes[1].Succeeded);
+            Assert.False(coordinator.IsRunning);
+        }
+        finally
+        {
+            release.SetResult();
+        }
+    }
+
+    [Fact]
     public async Task An_operation_that_does_not_return_is_reported_and_the_run_ends()
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -298,8 +335,34 @@ public sealed class CleanupCoordinatorTests
         }
     }
 
-    private sealed class BlockingExecutor : IMemoryOperationExecutor
+    /// <summary>Blocks the first call until released, then succeeds, so a run can carry on.</summary>
+    private sealed class BlockingFirstExecutor : IMemoryOperationExecutor
     {
+        private readonly TaskCompletionSource _release;
+        private int _calls;
+
+        public BlockingFirstExecutor(TaskCompletionSource release)
+        {
+            _release = release;
+        }
+
+        public OperationOutcome Execute(MemoryOperation operation)
+        {
+            if (Interlocked.Increment(ref _calls) == 1)
+            {
+                _release.Task.GetAwaiter().GetResult();
+            }
+
+            return new OperationOutcome
+            {
+                Operation = operation,
+                Succeeded = true,
+                Duration = TimeSpan.Zero,
+            };
+        }
+    }
+
+    private sealed class BlockingExecutor : IMemoryOperationExecutor    {
         private readonly TaskCompletionSource _entered;
         private readonly TaskCompletionSource _release;
 

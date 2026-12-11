@@ -64,9 +64,10 @@ Two defects in the upstream code were corrected rather than copied:
 | `4ef0aa9` | `src/Service/ComputerService.cs` | `NtSetSystemInformation` returns an `NTSTATUS`. Upstream read the thread's last Win32 error after the call, so a failure reported whatever unrelated call had failed before it. The returned status is used and surfaced as a code |
 | `4ef0aa9` | `src/Service/ComputerService.cs` | When a privilege is not held, `AdjustTokenPrivileges` succeeds for the call and reports `ERROR_NOT_ALL_ASSIGNED` in the last error. That case is treated as a failure of the privilege, so it is not reported later as a permission error from the memory call that followed |
 
-Seven differences from upstream are deliberate. Three are declarations written the way this
-port reads them, two are behaviour it checks or reports where upstream did not, one leaves out
-two calls that do nothing, and one is the order the operations run in:
+Seven differences from upstream are deliberate. Two are declarations written the way this
+port reads them, one opens the volume with a different flag, one leaves out two calls that do
+nothing, two are behaviour it checks or reports differently, and one is the order the
+operations run in:
 
 | Local commit | Source file at pinned commit | What differs, and why |
 |---|---|---|
