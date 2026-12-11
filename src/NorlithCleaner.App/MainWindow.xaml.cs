@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.UI.Xaml;
 using NorlithCleaner.Core.Memory;
 
@@ -50,25 +51,26 @@ public sealed partial class MainWindow : Window
     private async Task RefreshAsync()
     {
         var snapshot = await _provider.GetSnapshotAsync();
+        var culture = CultureInfo.CurrentCulture;
 
-        UsedText.Text = MemoryDisplay.FormatBytes(snapshot.UsedPhysicalBytes)
+        UsedText.Text = MemoryDisplay.FormatBytes(snapshot.UsedPhysicalBytes, culture)
             + " of "
-            + MemoryDisplay.FormatBytes(snapshot.TotalPhysicalBytes);
+            + MemoryDisplay.FormatBytes(snapshot.TotalPhysicalBytes, culture);
 
         UsedBar.Value = MemoryDisplay.PercentOf(
             snapshot.UsedPhysicalBytes,
             snapshot.TotalPhysicalBytes);
 
         TotalText.Text = "Available: "
-            + MemoryDisplay.FormatBytes(snapshot.AvailablePhysicalBytes);
+            + MemoryDisplay.FormatBytes(snapshot.AvailablePhysicalBytes, culture);
 
         CommitText.Text = "Committed: "
-            + MemoryDisplay.FormatBytes(snapshot.CommitChargeBytes)
+            + MemoryDisplay.FormatBytes(snapshot.CommitChargeBytes, culture)
             + " of "
-            + MemoryDisplay.FormatBytes(snapshot.CommitLimitBytes);
+            + MemoryDisplay.FormatBytes(snapshot.CommitLimitBytes, culture);
 
         UpdatedText.Text = "Updated "
-            + snapshot.CapturedAt.ToLocalTime().ToString("HH:mm:ss");
+            + snapshot.CapturedAt.ToLocalTime().ToString("HH:mm:ss", culture);
 
         MessageText.Text =
             "Windows uses spare memory for cache and takes it back when it is needed. "

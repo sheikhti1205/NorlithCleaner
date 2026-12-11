@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace NorlithCleaner.Core.Memory;
 
 /// <summary>
@@ -20,29 +18,30 @@ public static class MemoryDisplay
     /// <summary>Formats a byte count as a short human-readable label.</summary>
     /// <param name="bytes">The count to format.</param>
     /// <param name="provider">
-    /// Culture used for the decimal separator. Defaults to the current culture; tests
-    /// pass an invariant culture so they do not depend on the machine.
+    /// Culture used for the decimal separator. There is no default: each caller states
+    /// which culture it means, so a screen showing the user's own memory uses the
+    /// user's culture and a test uses an invariant one.
     /// </param>
-    public static string FormatBytes(ulong bytes, IFormatProvider? provider = null)
+    public static string FormatBytes(ulong bytes, IFormatProvider provider)
     {
-        var culture = provider ?? CultureInfo.CurrentCulture;
+        ArgumentNullException.ThrowIfNull(provider);
 
         if (bytes < Kilobyte)
         {
-            return bytes.ToString("0", culture) + " B";
+            return bytes.ToString("0", provider) + " B";
         }
 
         if (bytes < Megabyte)
         {
-            return ((double)bytes / Kilobyte).ToString("0.#", culture) + " KB";
+            return ((double)bytes / Kilobyte).ToString("0.#", provider) + " KB";
         }
 
         if (bytes < Gigabyte)
         {
-            return ((double)bytes / Megabyte).ToString("0.#", culture) + " MB";
+            return ((double)bytes / Megabyte).ToString("0.#", provider) + " MB";
         }
 
-        return ((double)bytes / Gigabyte).ToString("0.#", culture) + " GB";
+        return ((double)bytes / Gigabyte).ToString("0.#", provider) + " GB";
     }
 
     /// <summary>
