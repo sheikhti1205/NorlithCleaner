@@ -21,10 +21,14 @@ public sealed record CleanerSettings
     /// </summary>
     public required bool RunAtLogon { get; init; }
 
+    /// <summary>Which colour scheme the window uses.</summary>
+    public required AppTheme Theme { get; init; }
+
     /// <summary>The selection offered on first launch.</summary>
     public static CleanerSettings Default { get; } = new()
     {
         Operations = MemoryOperationCatalog.DefaultSelection,
         RunAtLogon = false,
+        Theme = AppTheme.System,
     };
 }

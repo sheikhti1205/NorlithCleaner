@@ -1,0 +1,217 @@
+using System.Globalization;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Navigation;
+using NorlithCleaner.Core.Memory;
+using NorlithCleaner.Core.Operations;
+using NorlithCleaner.Services;
+
+namespace NorlithCleaner.Views;
+
+public sealed partial class OverviewPage : Page
+{
+    private ShellState? _state;
+
+    public OverviewPage()
+    {
+        InitializeComponent();
+    }
+
+    /// <summary>The states this page can be in, named rather than inferred.</summary>
+    private enum PageState
+    {
+        Idle,
+        Running,
+        Completed,
+        PartiallyCompleted,
+        Failed,
+    }
+
+    protected override void OnNavigatedTo(NavigationEventArgs e)
+    {
+        base.OnNavigatedTo(e);
+
+        _state = e.Parameter as ShellState;
+
+        if (_state is not null)
+        {
+            _state.SettingsChanged += OnSettingsChanged;
+            ShowSelection();
+        }
+
+        SetState(PageState.Idle);
+        _ = RefreshAsync();
+    }
+
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        base.OnNavigatedFrom(e);
+
+        if (_state is not null)
+        {
+            _state.SettingsChanged -= OnSettingsChanged;
+        }
+    }
+
+    private void OnSettingsChanged(object? sender, EventArgs e) => ShowSelection();
+
+    private async void OnRefreshClick(object sender, RoutedEventArgs e)
+    {
+        SetState(PageState.Idle);
+        await RefreshAsync();
+    }
+
+    private async void OnCleanClick(object sender, RoutedEventArgs e)
+    {
+        if (_state is null)
+        {
+            return;
+        }
+
+        SetState(PageState.Running);
+        StatusText.Text = "Preparing…";
+
+        var progress = new Progress<CleanupProgress>(ShowProgress);
+
+        try
+        {
+            var report = await _state.Coordinator.RunAsync(
+                _state.Settings.Operations,
+                CancellationToken.None,
+                progress);
+
+            Show(report.After);
+            SetState(report.AllSucceeded ? PageState.Completed : PageState.PartiallyCompleted);
+            StatusText.Text = DescribeReport(report);
+        }
+        catch (CleanupAlreadyRunningException)
+        {
+            SetState(PageState.Idle);
+            StatusText.Text = "A cleanup is already running.";
+        }
+        catch (MemorySnapshotUnavailableException exception)
+        {
+            SetState(PageState.Failed);
+            StatusText.Text = exception.Message;
+        }
+    }
+
+    private void ShowProgress(CleanupProgress progress)
+    {
+        StatusText.Text = progress.Stage switch
+        {
+            CleanupStage.Preparing => "Reading memory before the cleanup…",
+            CleanupStage.Running when progress.Operation is { } operation =>
+                "Working on "
+                + MemoryOperationCatalog.GetInfo(operation).DisplayName
+                + " ("
+                + (progress.Position + 1).ToString(CultureInfo.CurrentCulture)
+                + " of "
+                + progress.Total.ToString(CultureInfo.CurrentCulture)
+                + ")",
+            CleanupStage.Finishing => "Reading memory again…",
+            _ => StatusText.Text,
+        };
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (_state is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var snapshot = await _state.Snapshots.GetSnapshotAsync();
+
+            Show(snapshot);
+            SetState(PageState.Idle);
+
+            StatusText.Text =
+                "Windows uses spare memory for cache and takes it back when it is needed. "
+                + "Releasing memory changes a figure; it is not by itself a speed increase.";
+
+            if (_state.LoadWarning is { Length: > 0 } warning)
+            {
+                StatusText.Text = warning + " " + StatusText.Text;
+            }
+        }
+        catch (MemorySnapshotUnavailableException exception)
+        {
+            UsedText.Text = "Reading unavailable";
+            UsedBar.Value = 0;
+            SetState(PageState.Failed);
+            StatusText.Text = exception.Message;
+        }
+    }
+
+    private void ShowSelection()
+    {
+        if (_state is null)
+        {
+            return;
+        }
+
+        var names = _state.Settings.Operations
+            .Select(operation => MemoryOperationCatalog.GetInfo(operation).DisplayName);
+
+        SelectionText.Text = "The Clean button runs: " + string.Join(", ", names) + ".";
+    }
+
+    private void Show(MemorySnapshot snapshot)
+    {
+        var culture = CultureInfo.CurrentCulture;
+
+        UsedText.Text = MemoryDisplay.FormatBytes(snapshot.UsedPhysicalBytes, culture)
+            + " of "
+            + MemoryDisplay.FormatBytes(snapshot.TotalPhysicalBytes, culture);
+
+        UsedBar.Value = MemoryDisplay.PercentOf(
+            snapshot.UsedPhysicalBytes,
+            snapshot.TotalPhysicalBytes);
+
+        AvailableText.Text = "Available: "
+            + MemoryDisplay.FormatBytes(snapshot.AvailablePhysicalBytes, culture);
+
+        CommitText.Text = "Committed: "
+            + MemoryDisplay.FormatBytes(snapshot.CommitChargeBytes, culture)
+            + " of "
+            + MemoryDisplay.FormatBytes(snapshot.CommitLimitBytes, culture);
+
+        UpdatedText.Text = "Updated "
+            + snapshot.CapturedAt.ToLocalTime().ToString("HH:mm:ss", culture);
+    }
+
+    private void SetState(PageState state)
+    {
+        var running = state == PageState.Running;
+
+        CleanButton.IsEnabled = !running;
+        RefreshButton.IsEnabled = !running;
+        RunProgress.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static string DescribeReport(CleanupReport report)
+    {
+        var culture = CultureInfo.CurrentCulture;
+
+        var change = "Available memory changed from "
+            + MemoryDisplay.FormatBytes(report.Before.AvailablePhysicalBytes, culture)
+            + " to "
+            + MemoryDisplay.FormatBytes(report.After.AvailablePhysicalBytes, culture)
+            + ".";
+
+        var failures = report.Outcomes
+            .Where(outcome => !outcome.Succeeded)
+            .Select(outcome => MemoryOperationCatalog.GetInfo(outcome.Operation).DisplayName)
+            .ToArray();
+
+        if (failures.Length == 0)
+        {
+            return change + " Every operation completed.";
+        }
+
+        return change + " These operations did not complete: " + string.Join(", ", failures) + ".";
+    }
+}

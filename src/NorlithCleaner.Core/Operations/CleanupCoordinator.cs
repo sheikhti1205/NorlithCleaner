@@ -54,6 +54,10 @@ public sealed class CleanupCoordinator : IDisposable
     /// Checked before the run and before each operation. Cancelling part-way stops the run
     /// and no report is produced.
     /// </param>
+    /// <param name="progress">
+    /// Reported before the first operation, before each operation, and before the final
+    /// memory reading. Null when nobody is listening.
+    /// </param>
     /// <exception cref="ArgumentNullException"><paramref name="operations"/> is null.</exception>
     /// <exception cref="ArgumentException">The selection is empty.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -66,7 +70,8 @@ public sealed class CleanupCoordinator : IDisposable
     /// <exception cref="OperationCanceledException">The run was cancelled.</exception>
     public async Task<CleanupReport> RunAsync(
         IReadOnlyList<MemoryOperation> operations,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IProgress<CleanupProgress>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(operations);
 
@@ -84,7 +89,7 @@ public sealed class CleanupCoordinator : IDisposable
 
         try
         {
-            return await RunCoreAsync(ordered, cancellationToken).ConfigureAwait(false);
+            return await RunCoreAsync(ordered, cancellationToken, progress).ConfigureAwait(false);
         }
         finally
         {
@@ -106,16 +111,35 @@ public sealed class CleanupCoordinator : IDisposable
 
     private async Task<CleanupReport> RunCoreAsync(
         IReadOnlyList<MemoryOperation> ordered,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IProgress<CleanupProgress>? progress)
     {
         var startedAt = _time.GetUtcNow();
+
+        progress?.Report(new CleanupProgress
+        {
+            Stage = CleanupStage.Preparing,
+            Position = 0,
+            Total = ordered.Count,
+        });
+
         var before = await _snapshots.GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
 
         var outcomes = new List<OperationOutcome>(ordered.Count);
 
-        foreach (var operation in ordered)
+        for (var index = 0; index < ordered.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+
+            var operation = ordered[index];
+
+            progress?.Report(new CleanupProgress
+            {
+                Stage = CleanupStage.Running,
+                Position = index,
+                Total = ordered.Count,
+                Operation = operation,
+            });
 
             var startedTimestamp = _time.GetTimestamp();
 
@@ -130,6 +154,13 @@ public sealed class CleanupCoordinator : IDisposable
                 Duration = _time.GetElapsedTime(startedTimestamp),
             });
         }
+
+        progress?.Report(new CleanupProgress
+        {
+            Stage = CleanupStage.Finishing,
+            Position = ordered.Count,
+            Total = ordered.Count,
+        });
 
         var after = await _snapshots.GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
 

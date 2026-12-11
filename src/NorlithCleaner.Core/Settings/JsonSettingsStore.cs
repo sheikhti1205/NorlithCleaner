@@ -144,6 +144,7 @@ public sealed class JsonSettingsStore : ISettingsStore
             {
                 Operations = selected,
                 RunAtLogon = document.RunAtLogon,
+                Theme = ParseTheme(document.Theme),
             },
             Warning = warnings.Count == 0 ? null : string.Join(" ", warnings),
         };
@@ -159,6 +160,7 @@ public sealed class JsonSettingsStore : ISettingsStore
             Version = CurrentVersion,
             Operations = [.. settings.Operations.Select(operation => Enum.GetName(operation) ?? string.Empty)],
             RunAtLogon = settings.RunAtLogon,
+            Theme = Enum.GetName(settings.Theme) ?? nameof(AppTheme.System),
         };
 
         var json = JsonSerializer.Serialize(document, Options);
@@ -185,6 +187,11 @@ public sealed class JsonSettingsStore : ISettingsStore
         Warning = warning,
     };
 
+    private static AppTheme ParseTheme(string? value) =>
+        Enum.TryParse<AppTheme>(value, ignoreCase: true, out var theme) && Enum.IsDefined(theme)
+            ? theme
+            : AppTheme.System;
+
     /// <summary>The shape of the file on disk.</summary>
     private sealed record SettingsDocument
     {
@@ -193,5 +200,7 @@ public sealed class JsonSettingsStore : ISettingsStore
         public IReadOnlyList<string>? Operations { get; init; }
 
         public bool RunAtLogon { get; init; }
+
+        public string? Theme { get; init; }
     }
 }

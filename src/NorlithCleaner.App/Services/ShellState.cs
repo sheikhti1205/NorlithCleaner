@@ -1,0 +1,93 @@
+using NorlithCleaner.Core.Memory;
+using NorlithCleaner.Core.Operations;
+using NorlithCleaner.Core.Settings;
+using NorlithCleaner.Core.Startup;
+
+namespace NorlithCleaner.Services;
+
+/// <summary>
+/// The services and the current settings that every page works through.
+/// </summary>
+/// <remarks>
+/// One instance is created at launch and handed to each page by the frame, which keeps the
+/// pages free of static state and makes what each one depends on visible in its signature.
+/// </remarks>
+internal sealed class ShellState
+{
+    public ShellState(
+        IMemorySnapshotProvider snapshots,
+        CleanupCoordinator coordinator,
+        ISettingsStore settingsStore,
+        string settingsFilePath,
+        IAutoStartRegistration autoStart)
+    {
+        ArgumentNullException.ThrowIfNull(snapshots);
+        ArgumentNullException.ThrowIfNull(coordinator);
+        ArgumentNullException.ThrowIfNull(settingsStore);
+        ArgumentException.ThrowIfNullOrWhiteSpace(settingsFilePath);
+        ArgumentNullException.ThrowIfNull(autoStart);
+
+        Snapshots = snapshots;
+        Coordinator = coordinator;
+        SettingsStore = settingsStore;
+        SettingsFilePath = settingsFilePath;
+        AutoStart = autoStart;
+    }
+
+    public IMemorySnapshotProvider Snapshots { get; }
+
+    public CleanupCoordinator Coordinator { get; }
+
+    public ISettingsStore SettingsStore { get; }
+
+    /// <summary>Where the settings are kept, shown in the window so it can be found.</summary>
+    public string SettingsFilePath { get; }
+
+    public IAutoStartRegistration AutoStart { get; }
+
+    /// <summary>The settings in force.</summary>
+    public CleanerSettings Settings { get; private set; } = CleanerSettings.Default;
+
+    /// <summary>What was wrong with the stored settings, shown once at startup.</summary>
+    public string? LoadWarning { get; private set; }
+
+    /// <summary>Records a problem with the stored settings that was found before loading.</summary>
+    /// <param name="warning">A sentence describing the problem.</param>
+    public void SetLoadWarning(string warning)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(warning);
+
+        LoadWarning = warning;
+    }
+
+    /// <summary>Raised after the settings have been saved and replaced.</summary>
+    public event EventHandler? SettingsChanged;
+
+    /// <summary>Reads the stored settings. Never throws for a bad file.</summary>
+    public async Task LoadAsync()
+    {
+        var loaded = await SettingsStore.LoadAsync();
+
+        Settings = loaded.Settings;
+        LoadWarning = loaded.Warning;
+    }
+
+    /// <summary>
+    /// Saves the settings and then makes them current.
+    /// </summary>
+    /// <remarks>
+    /// The save happens first. A change the user made and that could not be written must be
+    /// reported, not applied in memory and silently forgotten when the window closes.
+    /// </remarks>
+    /// <exception cref="IOException">The settings could not be written.</exception>
+    /// <exception cref="UnauthorizedAccessException">The settings could not be written.</exception>
+    public async Task UpdateAsync(CleanerSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        await SettingsStore.SaveAsync(settings);
+
+        Settings = settings;
+        SettingsChanged?.Invoke(this, EventArgs.Empty);
+    }
+}

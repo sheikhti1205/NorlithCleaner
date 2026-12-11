@@ -1,37 +1,33 @@
-using System.Globalization;
 using Microsoft.UI.Xaml;
-using NorlithCleaner.Core.Memory;
-using NorlithCleaner.Core.Operations;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Animation;
 using NorlithCleaner.Core.Settings;
+using NorlithCleaner.Services;
+using NorlithCleaner.Views;
 
 namespace NorlithCleaner;
 
 public sealed partial class MainWindow : Window, IDisposable
 {
-    private readonly IMemorySnapshotProvider _snapshots;
-    private readonly CleanupCoordinator _coordinator;
-    private readonly ISettingsStore _settingsStore;
-    private CleanerSettings _settings = CleanerSettings.Default;
+    private readonly ShellState _state;
     private bool _disposed;
+    private bool _navigated;
 
-    public MainWindow(
-        IMemorySnapshotProvider snapshots,
-        CleanupCoordinator coordinator,
-        ISettingsStore settingsStore)
+    public MainWindow(ShellState state)
     {
-        ArgumentNullException.ThrowIfNull(snapshots);
-        ArgumentNullException.ThrowIfNull(coordinator);
-        ArgumentNullException.ThrowIfNull(settingsStore);
+        ArgumentNullException.ThrowIfNull(state);
 
-        _snapshots = snapshots;
-        _coordinator = coordinator;
-        _settingsStore = settingsStore;
+        _state = state;
 
         InitializeComponent();
 
         Title = "Norlith Cleaner";
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(520, 460));
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(760, 620));
+
+        _state.SettingsChanged += OnSettingsChanged;
+
         Closed += OnClosed;
+        RootGrid.Loaded += OnRootGridLoaded;
     }
 
     /// <summary>Releases the coordinator this window owns.</summary>
@@ -43,140 +39,76 @@ public sealed partial class MainWindow : Window, IDisposable
         }
 
         _disposed = true;
-        _coordinator.Dispose();
+        _state.SettingsChanged -= OnSettingsChanged;
+        _state.Coordinator.Dispose();
         GC.SuppressFinalize(this);
     }
 
     private void OnClosed(object sender, WindowEventArgs args) => Dispose();
 
+    /// <summary>
+    /// Reads the stored settings and only then shows a page, so the first thing the window
+    /// displays already reflects what was saved rather than the defaults.
+    /// </summary>
     private async void OnRootGridLoaded(object sender, RoutedEventArgs e)
     {
-        try
+        if (_navigated)
         {
-            var loaded = await _settingsStore.LoadAsync();
-            _settings = loaded.Settings;
-
-            await RefreshAsync();
-
-            if (loaded.Warning is { Length: > 0 } warning)
-            {
-                MessageText.Text = warning;
-            }
+            return;
         }
-        catch (Exception exception)
-        {
-            ShowFailure(exception);
-        }
-    }
 
-    private async void OnRefreshClick(object sender, RoutedEventArgs e)
-    {
-        await RunExclusiveAsync(RefreshAsync);
-    }
-
-    private async void OnCleanClick(object sender, RoutedEventArgs e)
-    {
-        await RunExclusiveAsync(async () =>
-        {
-            var report = await _coordinator.RunAsync(_settings.Operations);
-            Show(report.After);
-            MessageText.Text = DescribeReport(report);
-        });
-    }
-
-    /// <summary>
-    /// Runs one piece of work with both buttons disabled, so a click cannot start a second
-    /// run while the first is still going.
-    /// </summary>
-    private async Task RunExclusiveAsync(Func<Task> work)
-    {
-        CleanButton.IsEnabled = false;
-        RefreshButton.IsEnabled = false;
+        _navigated = true;
 
         try
         {
-            await work();
+            await _state.LoadAsync();
         }
-        catch (CleanupAlreadyRunningException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            MessageText.Text = "A cleanup is already running.";
+            // LoadAsync already turns a bad file into defaults and a warning; this is the
+            // case where even the fallback could not be produced, and the window opens with
+            // the defaults rather than not opening.
+            _state.SetLoadWarning("The settings could not be read: " + exception.Message);
         }
-        catch (Exception exception)
-        {
-            ShowFailure(exception);
-        }
-        finally
-        {
-            CleanButton.IsEnabled = true;
-            RefreshButton.IsEnabled = true;
-        }
+
+        ApplyTheme(_state.Settings.Theme);
+
+        // Selecting the first item is what navigates: there is one path into the frame, so a
+        // page cannot be shown without the navigation view agreeing with it.
+        Nav.SelectedItem = OverviewItem;
     }
 
-    private async Task RefreshAsync()
+    private void OnSettingsChanged(object? sender, EventArgs e) => ApplyTheme(_state.Settings.Theme);
+
+    private void ApplyTheme(AppTheme theme)
     {
-        var snapshot = await _snapshots.GetSnapshotAsync();
-
-        Show(snapshot);
-
-        MessageText.Text =
-            "Windows uses spare memory for cache and takes it back when it is needed. "
-            + "A lower figure here is not proof of a faster PC.";
-    }
-
-    private void Show(MemorySnapshot snapshot)
-    {
-        var culture = CultureInfo.CurrentCulture;
-
-        UsedText.Text = MemoryDisplay.FormatBytes(snapshot.UsedPhysicalBytes, culture)
-            + " of "
-            + MemoryDisplay.FormatBytes(snapshot.TotalPhysicalBytes, culture);
-
-        UsedBar.Value = MemoryDisplay.PercentOf(
-            snapshot.UsedPhysicalBytes,
-            snapshot.TotalPhysicalBytes);
-
-        TotalText.Text = "Available: "
-            + MemoryDisplay.FormatBytes(snapshot.AvailablePhysicalBytes, culture);
-
-        CommitText.Text = "Committed: "
-            + MemoryDisplay.FormatBytes(snapshot.CommitChargeBytes, culture)
-            + " of "
-            + MemoryDisplay.FormatBytes(snapshot.CommitLimitBytes, culture);
-
-        UpdatedText.Text = "Updated "
-            + snapshot.CapturedAt.ToLocalTime().ToString("HH:mm:ss", culture);
-    }
-
-    private static string DescribeReport(CleanupReport report)
-    {
-        var culture = CultureInfo.CurrentCulture;
-
-        var change = "Available memory changed from "
-            + MemoryDisplay.FormatBytes(report.Before.AvailablePhysicalBytes, culture)
-            + " to "
-            + MemoryDisplay.FormatBytes(report.After.AvailablePhysicalBytes, culture)
-            + ".";
-
-        var failures = report.Outcomes
-            .Where(outcome => !outcome.Succeeded)
-            .Select(outcome => MemoryOperationCatalog.GetInfo(outcome.Operation).DisplayName)
-            .ToArray();
-
-        if (failures.Length == 0)
+        RootGrid.RequestedTheme = theme switch
         {
-            return change + " Every operation completed.";
+            AppTheme.Light => ElementTheme.Light,
+            AppTheme.Dark => ElementTheme.Dark,
+            _ => ElementTheme.Default,
+        };
+    }
+
+    private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    {
+        if (args.SelectedItem is not NavigationViewItem item)
+        {
+            return;
         }
 
-        return change
-            + " These operations did not complete: "
-            + string.Join(", ", failures)
-            + ".";
-    }
+        var page = item.Tag as string switch
+        {
+            "cleanup" => typeof(CleanupPage),
+            "settings" => typeof(SettingsPage),
+            _ => typeof(OverviewPage),
+        };
 
-    private void ShowFailure(Exception exception)
-    {
-        UsedText.Text = "Reading unavailable";
-        UsedBar.Value = 0;
-        MessageText.Text = exception.Message;
+        if (ContentFrame.CurrentSourcePageType == page)
+        {
+            return;
+        }
+
+        ContentFrame.Navigate(page, _state, new EntranceNavigationTransitionInfo());
     }
 }

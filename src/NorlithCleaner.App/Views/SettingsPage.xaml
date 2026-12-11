@@ -1,0 +1,78 @@
+<Page
+    x:Class="NorlithCleaner.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer Padding="24">
+        <StackPanel Spacing="20" MaxWidth="640" HorizontalAlignment="Left">
+
+            <StackPanel Spacing="2">
+                <TextBlock Text="Settings" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <TextBlock
+                    Text="These settings belong to this PC and this account."
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="Appearance" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <ComboBox
+                    x:Name="ThemeBox"
+                    Header="Theme"
+                    MinWidth="220"
+                    SelectionChanged="OnThemeChanged">
+                    <ComboBoxItem Content="Follow Windows" />
+                    <ComboBoxItem Content="Light" />
+                    <ComboBoxItem Content="Dark" />
+                </ComboBox>
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="Starting with Windows" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <ToggleSwitch
+                    x:Name="AutoStartSwitch"
+                    Header="Start when I sign in"
+                    OnContent="On"
+                    OffContent="Off"
+                    Toggled="OnAutoStartToggled" />
+                <TextBlock
+                    Text="Starts with the permissions it already asks for, so signing in raises no prompt. It is registered for this account only and can be turned off here."
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock
+                    x:Name="AutoStartStateText"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            </StackPanel>
+
+            <StackPanel Spacing="4">
+                <TextBlock Text="About" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <TextBlock
+                    x:Name="VersionText"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock
+                    Text="A successor to WinMemoryCleaner, which is licensed under the GNU General Public License version 3. This program is too, and the original's notices are kept with it."
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock
+                    x:Name="SettingsPathText"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    IsTextSelectionEnabled="True"
+                    Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            </StackPanel>
+
+            <TextBlock
+                x:Name="StatusText"
+                TextWrapping="Wrap"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+        </StackPanel>
+    </ScrollViewer>
+
+</Page>

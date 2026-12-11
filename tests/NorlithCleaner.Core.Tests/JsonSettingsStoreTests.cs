@@ -48,6 +48,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
                 MemoryOperation.LowPriorityStandbyList,
             ],
             RunAtLogon = true,
+            Theme = AppTheme.Dark,
         });
 
         var result = await store.LoadAsync();
@@ -56,6 +57,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
             [MemoryOperation.LowPriorityStandbyList, MemoryOperation.WorkingSets],
             result.Settings.Operations);
         Assert.True(result.Settings.RunAtLogon);
+        Assert.Equal(AppTheme.Dark, result.Settings.Theme);
         Assert.Null(result.Warning);
     }
 
@@ -68,6 +70,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
         {
             Operations = [MemoryOperation.LowPriorityStandbyList],
             RunAtLogon = false,
+            Theme = AppTheme.System,
         });
 
         var json = await File.ReadAllTextAsync(_file);
@@ -140,6 +143,22 @@ public sealed class JsonSettingsStoreTests : IDisposable
         Assert.Equal(CleanerSettings.Default.Operations, result.Settings.Operations);
         Assert.True(result.Settings.RunAtLogon);
         Assert.NotNull(result.Warning);
+    }
+
+    [Fact]
+    public async Task An_unknown_theme_falls_back_to_following_the_system()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(
+            _file,
+            """
+            { "operations": ["StandbyList"], "theme": "Midnight" }
+            """);
+
+        var store = new JsonSettingsStore(_file);
+        var result = await store.LoadAsync();
+
+        Assert.Equal(AppTheme.System, result.Settings.Theme);
     }
 
     [Fact]
