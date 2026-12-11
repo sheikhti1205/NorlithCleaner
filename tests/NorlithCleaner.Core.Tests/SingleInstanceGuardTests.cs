@@ -84,17 +84,20 @@ public sealed class SingleInstanceGuardTests
     }
 
     [Fact]
-    public void Disposing_right_after_listening_does_not_crash_the_listener()
+    public void Disposing_right_after_listening_is_safe()
     {
-        // The listener used to read the cancel token inside its own thread. A dispose that
-        // landed between the thread starting and that read threw on the listener thread,
-        // where nothing can catch it, and the process ended.
+        // A stress check, not a deterministic regression test: the defect it guards against
+        // was a race on the listener thread, and a race cannot be made to happen on demand.
+        // The deterministic half is A_disposed_guard_cannot_start_listening. This one gives
+        // the dispose-during-start ordering a hundred chances to misbehave, and checks the
+        // documented contract afterwards: signalling a closed guard does nothing.
         for (var i = 0; i < 100; i++)
         {
             var guard = new SingleInstanceGuard(NewName());
 
             guard.Listen();
             guard.Dispose();
+            guard.SignalOwner();
         }
     }
 

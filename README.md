@@ -63,9 +63,10 @@ right-click the ZIP, open **Properties**, tick **Unblock**, and extract it again
 
 Windows 11 has a second gate, Smart App Control, and where it is on it blocks an unsigned
 program it has no reputation for before the program starts. It offers no way to allow a
-single program through. If you see that block, the choice is to turn Smart App Control off
-in **Windows Security → App & browser control**, which Windows cannot turn back on without
-resetting the PC, or to wait for a signed build. This release is not signed.
+single program through. If you see that block, you can turn Smart App Control off in
+**Windows Security → App & browser control**, and turn it back on in the same place when you
+are done; recent Windows versions no longer need a reinstall for that. The other choice is
+to wait for a signed build. This release is not signed.
 
 Windows then asks for elevation once, showing the same unknown publisher. The operations
 change system-wide memory state, which needs administrator rights. That is the only prompt

@@ -121,10 +121,11 @@ public sealed class SingleInstanceGuard : IDisposable
         _stop.Cancel();
         _activation.Set();
 
-        // The listener must be out of WaitAny before the handles are closed. Signalling the
+        // The listener is asked to leave before the handles are closed. Signalling the
         // activation handle wakes it even if the cancel signal has not been seen yet, and the
-        // loop then sees the disposed flag and returns. Joining is what makes closing the
-        // handles safe rather than a race the loop has to survive.
+        // loop then sees the disposed flag and returns. The join is bounded because a stuck
+        // listener must not hold up exit; if it does time out, the ObjectDisposedException
+        // catch inside the loop is what keeps the closing handles from ending the process.
         if (_listener is not null && _listener != Thread.CurrentThread)
         {
             _ = _listener.Join(ListenerShutdownTimeout);

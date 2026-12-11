@@ -116,6 +116,9 @@ not a result.
 - [ ] Cancel changes nothing.
 - [ ] Import replaces the selection and the sign-in choice, and the Overview and Cleanup
       pages reflect it.
+- [ ] Delete or disable the sign-in entry in Task Scheduler, then import settings that had
+      start-with-Windows on: the import recreates the entry. It reconciles the machine with
+      what was imported, not the saved value with what was imported.
 - [ ] With the settings file made read-only, Import reports that nothing was imported, the
       selection is unchanged, and no sign-in entry was created.
 - [ ] Windows Memory Cleaner still has its own settings afterwards.

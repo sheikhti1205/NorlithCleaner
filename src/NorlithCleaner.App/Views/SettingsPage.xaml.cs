@@ -293,8 +293,6 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
-        var previous = _state.Settings.RunAtLogon;
-
         try
         {
             // The same order as the toggle above: the file is written first, so what is
@@ -313,7 +311,14 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
-        if (preview.RunAtLogon != previous)
+        var machine = await _state.AutoStart.GetStateAsync();
+
+        // The machine is reconciled with the imported value rather than compared with the
+        // saved one. They can disagree without the saved value changing: the task can be
+        // deleted in Task Scheduler or left pointing at an older copy, or a settings file
+        // can be restored from a backup. The preview says what will happen at sign-in, so
+        // the machine has to match it afterwards, not just the file.
+        if (AutoStartReconciliation.NeedsChange(machine, preview.RunAtLogon))
         {
             try
             {
@@ -326,7 +331,7 @@ public sealed partial class SettingsPage : Page
                 StatusText.Text =
                     "The operations were imported, but the sign-in entry could not be changed: "
                     + exception.Message;
-                await RestoreAutoStartSettingAsync(_state, previous);
+                await RestoreAutoStartSettingAsync(_state, machine == AutoStartState.Registered);
                 await RefreshAutoStartAsync();
                 return;
             }

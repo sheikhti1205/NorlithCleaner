@@ -143,7 +143,8 @@ and manual approval of each release. That is an account and a decision for the p
 owner, not something a build can adopt by itself. Until it is arranged, Windows treats the
 program as an unknown publisher: SmartScreen offers **Run anyway**, and Smart App Control,
 where it is on, blocks it with no per-program exception. The README tells a reader both,
-including that turning Smart App Control off cannot be undone without resetting the PC.
+including that Smart App Control can be turned off for the installation and turned back on
+afterwards.
 
 First launch costs something. `IncludeAllContentForSelfExtract` is set, which extracts the
 bundled Windows App SDK components and the managed assemblies to a folder under `%TEMP%\.net`
@@ -199,9 +200,13 @@ working task comes back with no `Enabled` element and only a disabled one carrie
 
 Turning the setting on writes the setting first and changes the machine after. If the machine
 refuses, the write is undone, so the file never claims a sign-in entry that does not exist.
-The import path obeys the same rule: it writes the imported selection and sign-in choice
-first, then the machine, and puts the sign-in choice back if the machine refuses. The
-selection it did import stays, because that part was saved and is what the file says.
+The import path obeys the same rule, and it compares the imported choice with what the
+machine reports rather than with the value already saved: the two can disagree because the
+task was deleted in Task Scheduler, disabled, or left pointing at an older copy, or because
+the settings file was restored from a backup. A sign-in choice that already matches changes
+nothing; one that does not is applied, or put back to the machine's actual state if the
+machine refuses. The selection it did import stays, because that part was saved and is what
+the file says.
 
 ## Settings
 
@@ -245,4 +250,6 @@ checklist is for, not CI.
 
 ## Still open
 
-- Whether the executable will be signed if a free route becomes available.
+- Arranging code signing through SignPath Foundation. The route is free and the project is
+  eligible once it has a release, but it needs the owner's account, a published signing
+  policy and approval of each release. The reasoning is under Release shape.
