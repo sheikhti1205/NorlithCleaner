@@ -94,7 +94,7 @@ says nothing about a window that has been open for three days.
 | Version | The git tag is the version: `v1.2.3` is a release, `v1.2.3-beta.1` is a pre-release. Nothing is guessed from a commit count |
 | Archive | `NorlithCleaner-<version>-win-x64.zip`, containing `NorlithCleaner.exe`, `LICENSE` and `NOTICE` |
 | Checksum | `SHA256SUMS.txt` is attached to the same release, because an unsigned executable that is run as administrator should be checkable |
-| Trigger | Pushing the tag. The commit that ships is the commit CI already passed on the branch |
+| Trigger | Pushing the tag, on a commit whose CI run passed. The workflow checks the commit's check run and refuses the rest |
 | Signing | None. No free route is in place; SmartScreen will warn and the README says so |
 
 `LICENSE` and `NOTICE` travel in the archive because GPL-3.0 requires the licence and the

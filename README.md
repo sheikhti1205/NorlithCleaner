@@ -79,7 +79,9 @@ git push origin v1.0.0
 
 The workflow builds, tests, publishes the single-file executable, writes
 `NorlithCleaner-<version>-win-x64.zip` and `SHA256SUMS.txt`, and attaches both to a
-GitHub release. A tag with a suffix such as `v1.0.0-beta.1` produces a pre-release.
+GitHub release. A tag with a suffix such as `v1.0.0-beta.1` produces a pre-release. It
+refuses a commit whose CI run has not passed, so the first thing a release does is check
+that the commit it is about to publish is one that already built.
 
 Nothing in CI renders a window, so a release candidate also goes through
 [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md) on a real Windows 11 machine
