@@ -151,7 +151,7 @@ public sealed partial class MainWindow : Window, IDisposable
 
         if (_selfCheckFolder is not null)
         {
-            Environment.ExitCode = await SelfCheck.RunAsync(Nav, _selfCheckFolder);
+            Environment.ExitCode = await SelfCheck.RunAsync(Nav, this, _selfCheckFolder);
             Close();
         }
     }

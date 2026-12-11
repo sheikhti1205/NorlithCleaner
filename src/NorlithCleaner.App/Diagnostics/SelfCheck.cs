@@ -1,23 +1,32 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 
 namespace NorlithCleaner.Diagnostics;
 
 /// <summary>
-/// Shows every page of the window and writes an image of it.
+/// Shows every page of the window and writes an image of it as it appears on screen.
 /// </summary>
 /// <remarks>
 /// <para>
 /// This exists because a build machine can compile a window it has never shown. The XAML can
 /// parse, every resource key can resolve, and the first person to see the result is the one
 /// who installs it. Running the published program with <c>--self-check &lt;folder&gt;</c>
-/// puts each page on screen, renders it, and leaves three pictures behind that can be looked
-/// at without trusting a log line.
+/// puts each page on screen, captures the window, and leaves three pictures behind that can
+/// be looked at without trusting a log line.
+/// </para>
+/// <para>
+/// The picture is taken from the screen rather than from the visual tree. A render of the
+/// element tree leaves out everything the window manager draws behind it — the backdrop, the
+/// frame, the title bar — so a transparent surface comes out black and the navigation bar of
+/// this program would be missing from its own picture. Copying the pixels the window occupies
+/// on screen shows what a person looking at the machine would see, and proves the window was
+/// really there.
 /// </para>
 /// <para>
 /// The image is taken after the navigation has settled, because the pages arrive with an
@@ -26,7 +35,7 @@ namespace NorlithCleaner.Diagnostics;
 /// network.
 /// </para>
 /// </remarks>
-internal static class SelfCheck
+internal static partial class SelfCheck
 {
     /// <summary>The switch that asks for this run.</summary>
     public const string Argument = "--self-check";
@@ -39,6 +48,15 @@ internal static class SelfCheck
 
     /// <summary>Stops the sampler after this many distinct colours have been seen.</summary>
     private const int ColourCap = 512;
+
+    /// <summary>Copies the pixels, not just the window's shape.</summary>
+    private const uint BitBltSourceCopy = 0x00CC0020;
+
+    /// <summary>Includes whatever is layered over the window's area.</summary>
+    private const uint BitBltCaptureBlt = 0x40000000;
+
+    /// <summary>Reads bits in the device's colour order rather than a palette.</summary>
+    private const uint DibRgbColours = 0;
 
     /// <summary>Reads the folder from a command line, or null when the switch is absent.</summary>
     /// <param name="arguments">The process's arguments, as the runtime reports them.</param>
@@ -59,14 +77,16 @@ internal static class SelfCheck
     }
 
     /// <summary>
-    /// Walks the window's navigation, renders each page, and writes the images and a summary.
+    /// Walks the window's navigation, captures each page, and writes the images and a summary.
     /// </summary>
     /// <param name="navigation">The window's navigation view, which holds the pages.</param>
+    /// <param name="window">The window the navigation is in, which is what gets captured.</param>
     /// <param name="folder">Where the images and the summary are written.</param>
     /// <returns>Zero when every page rendered and looked like a page.</returns>
-    public static async Task<int> RunAsync(NavigationView navigation, string folder)
+    public static async Task<int> RunAsync(NavigationView navigation, Window window, string folder)
     {
         ArgumentNullException.ThrowIfNull(navigation);
+        ArgumentNullException.ThrowIfNull(window);
         ArgumentException.ThrowIfNullOrWhiteSpace(folder);
 
         Directory.CreateDirectory(folder);
@@ -88,7 +108,7 @@ internal static class SelfCheck
                 await WaitForPageAsync(navigation, MainWindow.PageFor(item.Tag as string));
 
                 var path = Path.Combine(folder, name + ".png");
-                var rendered = await RenderAsync(navigation, path);
+                var rendered = await CaptureAsync(window, path);
 
                 summary.AppendLine(
                     "page=" + name
@@ -127,9 +147,9 @@ internal static class SelfCheck
     /// Waits until the named page is the one in the frame, loaded and given a size.
     /// </summary>
     /// <remarks>
-    /// Rendering a page that has not been measured produces a zero-sized image, and rendering
-    /// one that is still arriving produces the animation. Both are caught here rather than
-    /// turned into an image that has to be interpreted.
+    /// Capturing a page that has not been measured produces an image of the window with
+    /// nothing in it, and capturing one that is still arriving produces the animation. Both
+    /// are caught here rather than turned into an image that has to be interpreted.
     /// </remarks>
     private static async Task WaitForPageAsync(NavigationView navigation, Type pageType)
     {
@@ -156,29 +176,131 @@ internal static class SelfCheck
         throw new TimeoutException(pageType.Name + " did not appear in the window.");
     }
 
-    /// <summary>Renders an element to a PNG file and reports what the image contains.</summary>
-    private static async Task<Rendered> RenderAsync(FrameworkElement element, string path)
+    /// <summary>Copies the window's area of the screen to a PNG and reports what it contains.</summary>
+    private static async Task<Rendered> CaptureAsync(Window window, string path)
     {
-        var bitmap = new RenderTargetBitmap();
-        await bitmap.RenderAsync(element);
+        var handle = Win32Interop.GetWindowFromWindowId(window.AppWindow.Id);
 
-        if (bitmap.PixelWidth == 0 || bitmap.PixelHeight == 0)
+        if (handle == 0)
         {
-            throw new InvalidOperationException("The render produced no pixels.");
+            throw new InvalidOperationException("The window has no handle to capture.");
         }
 
-        var buffer = await bitmap.GetPixelsAsync();
-        var pixels = new byte[checked((int)buffer.Length)];
-
-        using (var reader = DataReader.FromBuffer(buffer))
+        if (!GetWindowRect(handle, out var bounds))
         {
-            reader.ReadBytes(pixels);
+            throw new InvalidOperationException(
+                "The window's position could not be read: " + Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture));
         }
 
-        var bytes = await EncodePngAsync(bitmap.PixelWidth, bitmap.PixelHeight, pixels);
+        var width = bounds.Right - bounds.Left;
+        var height = bounds.Bottom - bounds.Top;
+
+        if (width <= 0 || height <= 0)
+        {
+            throw new InvalidOperationException("The window has no area on screen.");
+        }
+
+        var pixels = ReadScreen(bounds.Left, bounds.Top, width, height);
+        var bytes = await EncodePngAsync(width, height, pixels);
+
         await File.WriteAllBytesAsync(path, bytes);
 
-        return new Rendered(bitmap.PixelWidth, bitmap.PixelHeight, CountColours(pixels), bytes.LongLength);
+        return new Rendered(width, height, CountColours(pixels), bytes.LongLength);
+    }
+
+    /// <summary>Copies a rectangle of the screen into a top-down BGRA buffer.</summary>
+    private static byte[] ReadScreen(int left, int top, int width, int height)
+    {
+        var screen = GetDC(0);
+
+        if (screen == 0)
+        {
+            throw new InvalidOperationException("The screen could not be read.");
+        }
+
+        var memory = CreateCompatibleDC(screen);
+        var bitmap = memory == 0 ? 0 : CreateCompatibleBitmap(screen, width, height);
+        var previous = bitmap == 0 ? 0 : SelectObject(memory, bitmap);
+        var size = checked(width * height * 4);
+        var buffer = Marshal.AllocHGlobal(size);
+
+        try
+        {
+            if (memory == 0 || bitmap == 0 || previous == 0)
+            {
+                throw new InvalidOperationException("A copy of the screen could not be prepared.");
+            }
+
+            if (!BitBlt(
+                    memory,
+                    0,
+                    0,
+                    width,
+                    height,
+                    screen,
+                    left,
+                    top,
+                    BitBltSourceCopy | BitBltCaptureBlt))
+            {
+                throw new InvalidOperationException(
+                    "The window could not be copied from the screen: "
+                    + Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture));
+            }
+
+            var info = new BitmapInfo
+            {
+                Header = new BitmapInfoHeader
+                {
+                    Size = (uint)Marshal.SizeOf<BitmapInfoHeader>(),
+                    Width = width,
+                    // A negative height asks for the rows top down, which is the order the
+                    // PNG encoder expects.
+                    Height = -height,
+                    Planes = 1,
+                    BitCount = 32,
+                    Compression = 0,
+                },
+            };
+
+            if (GetDIBits(memory, bitmap, 0, (uint)height, buffer, ref info, DibRgbColours) == 0)
+            {
+                throw new InvalidOperationException("The copied pixels could not be read.");
+            }
+
+            var pixels = new byte[size];
+            Marshal.Copy(buffer, pixels, 0, size);
+
+            // A screen copy carries no transparency, and the colour channel of every pixel is
+            // already opaque. Writing the alpha channel keeps the image from encoding as one
+            // that a viewer shows as blank.
+            for (var offset = 3; offset < pixels.Length; offset += 4)
+            {
+                pixels[offset] = byte.MaxValue;
+            }
+
+            return pixels;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+
+            if (previous != 0)
+            {
+                _ = SelectObject(memory, previous);
+            }
+
+            if (bitmap != 0)
+            {
+                _ = DeleteObject(bitmap);
+            }
+
+            if (memory != 0)
+            {
+                _ = DeleteDC(memory);
+            }
+
+            _ = ReleaseDC(0, screen);
+        }
     }
 
     /// <summary>Encodes raw BGRA pixels as a PNG and returns the file's bytes.</summary>
@@ -236,6 +358,89 @@ internal static class SelfCheck
         return seen.Count;
     }
 
-    /// <summary>What one rendered page measured.</summary>
+    /// <summary>What one captured page measured.</summary>
     private readonly record struct Rendered(int Width, int Height, int Colours, long Bytes);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BitmapInfoHeader
+    {
+        public uint Size;
+        public int Width;
+        public int Height;
+        public ushort Planes;
+        public ushort BitCount;
+        public uint Compression;
+        public uint SizeImage;
+        public int XPelsPerMeter;
+        public int YPelsPerMeter;
+        public uint ColoursUsed;
+        public uint ColoursImportant;
+    }
+
+    /// <summary>The header plus one palette entry, which is the shape the call expects.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BitmapInfo
+    {
+        public BitmapInfoHeader Header;
+        public uint Colours;
+    }
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetWindowRect(nint window, out NativeRect bounds);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    private static partial nint GetDC(nint window);
+
+    [LibraryImport("user32.dll")]
+    private static partial int ReleaseDC(nint window, nint deviceContext);
+
+    [LibraryImport("gdi32.dll", SetLastError = true)]
+    private static partial nint CreateCompatibleDC(nint deviceContext);
+
+    [LibraryImport("gdi32.dll", SetLastError = true)]
+    private static partial nint CreateCompatibleBitmap(nint deviceContext, int width, int height);
+
+    [LibraryImport("gdi32.dll")]
+    private static partial nint SelectObject(nint deviceContext, nint objectHandle);
+
+    [LibraryImport("gdi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool BitBlt(
+        nint destination,
+        int x,
+        int y,
+        int width,
+        int height,
+        nint source,
+        int sourceX,
+        int sourceY,
+        uint operation);
+
+    [LibraryImport("gdi32.dll", SetLastError = true)]
+    private static partial int GetDIBits(
+        nint deviceContext,
+        nint bitmap,
+        uint startLine,
+        uint lineCount,
+        nint bits,
+        ref BitmapInfo info,
+        uint usage);
+
+    [LibraryImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DeleteObject(nint objectHandle);
+
+    [LibraryImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DeleteDC(nint deviceContext);
 }
