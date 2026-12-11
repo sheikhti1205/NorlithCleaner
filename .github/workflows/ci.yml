@@ -62,9 +62,8 @@ jobs:
 
       - name: Test
         run: >
-          dotnet test tests/NorlithCleaner.Core.Tests/NorlithCleaner.Core.Tests.csproj
+          dotnet test --project tests/NorlithCleaner.Core.Tests/NorlithCleaner.Core.Tests.csproj
           --configuration Release --no-build
-          --logger "trx;LogFileName=results.trx"
 
       - name: Publish the single-file build
         run: >
@@ -99,14 +98,6 @@ jobs:
           "folder build: {0} files, {1:N1} MB" -f $files.Count, ($total / 1MB)
           $files | Sort-Object Length -Descending | Select-Object -First 8 |
             ForEach-Object { "  {0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }
-
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
-        with:
-          name: test-results
-          path: "**/TestResults/*.trx"
-          if-no-files-found: ignore
 
       - name: Upload the preview build
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
