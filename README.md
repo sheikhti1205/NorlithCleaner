@@ -9,16 +9,23 @@ Mundstein. It is not affiliated with or endorsed by the original author.
 
 ## Status
 
-Early. The repository is at Phase 0–1 of the implementation plan: provenance,
-licensing and the build pipeline. There is no release, no installer and no binary
-yet. Do not expect anything to run.
+No release yet. The program builds, its operations run, and its tests and checks pass in
+GitHub Actions. The window itself has not been run by anyone: hosted runners have no
+desktop, so the first person to see it will be the one who installs the first release
+candidate. Treat the repository as pre-release until a release exists here.
 
 ## What it does
 
 - Shows installed, in-use and available physical memory, plus virtual-memory commit.
 - Runs a selectable set of Windows memory-maintenance operations, one run at a time.
-- Reports what each operation actually did, including native error codes.
+- Reports what each operation actually did, including the native status code when one
+  fails.
 - Sits in the notification area if you want it to, and can start with Windows.
+- Copies a diagnostics description that contains no user name, computer name, path or
+  list of running programs.
+- Can copy the operation selection and the start-with-Windows choice from Windows Memory
+  Cleaner, after showing you what would be taken. The other program is only read, never
+  changed.
 
 ## What it does not do
 
@@ -32,8 +39,23 @@ yet. Do not expect anything to run.
 
 ## Requirements
 
-- Windows 11 25H2 (build 26200) or later, x64.
-- Nothing else. The distributed build carries its own runtime.
+- Windows 11, build 22000 or later, x64.
+- Administrator rights. The program asks for them once when it starts.
+- Nothing else: the download carries its own .NET runtime and Windows App SDK.
+
+## Installing
+
+There is no installer. A release is a ZIP containing one executable and the two licence
+texts. Extract it anywhere that is not inside another program's folder, run
+`NorlithCleaner.exe`, and accept the elevation prompt.
+
+Windows will show a SmartScreen warning because the executable is not signed. No free
+signing route is in place for this project, so the warning is expected; the build ships a
+SHA-256 checksum you can compare. If that is not acceptable to you, do not run it, and
+please do not ask others to.
+
+Turning on **Start with Windows** in Settings registers a sign-in task that runs elevated,
+so signing in does not raise a second prompt.
 
 ## Built with
 
@@ -43,9 +65,21 @@ yet. Do not expect anything to run.
 
 ## Building
 
-Builds and tests run in GitHub Actions. See
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml). The project does not expect a
-local toolchain, and no release artifact is produced from a developer machine.
+Builds, tests and packaging run in GitHub Actions. See
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) and
+[`.github/workflows/release.yml`](.github/workflows/release.yml). The project expects no
+local toolchain, and no release artifact comes from a developer machine.
+
+A release is made by pushing a tag:
+
+```text
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+The workflow builds, tests, publishes the single-file executable, writes
+`NorlithCleaner-<version>-win-x64.zip` and `SHA256SUMS.txt`, and attaches both to a
+GitHub release. A tag with a suffix such as `v1.0.0-beta.1` produces a pre-release.
 
 ## Licence
 

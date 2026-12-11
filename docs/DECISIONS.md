@@ -75,7 +75,40 @@ Cannot be proven in CI:
 Those four are a manual checklist run once against a release candidate, before the
 first public release. No automated substitute is claimed.
 
+The soak check in `tools/NorlithCleaner.Probe` is not that soak test. It runs the plumbing
+that a long session keeps using — a memory reading, a full coordinator run with an
+executor that does nothing, a report, a settings save and load — for 60 seconds and
+compares threads, handles and private bytes. It catches growth in this program's code; it
+says nothing about a window that has been open for three days.
+
+## Release shape
+
+| Topic | Decision |
+|---|---|
+| Version | The git tag is the version: `v1.2.3` is a release, `v1.2.3-beta.1` is a pre-release. Nothing is guessed from a commit count |
+| Archive | `NorlithCleaner-<version>-win-x64.zip`, containing `NorlithCleaner.exe`, `LICENSE` and `NOTICE` |
+| Checksum | `SHA256SUMS.txt` is attached to the same release, because an unsigned executable that is run as administrator should be checkable |
+| Trigger | Pushing the tag. The commit that ships is the commit CI already passed on the branch |
+| Signing | None. No free route is in place; SmartScreen will warn and the README says so |
+
+`LICENSE` and `NOTICE` travel in the archive because GPL-3.0 requires the licence and the
+attribution to accompany the binary. They are the only files besides the executable: no
+installer, no configuration, no folder of runtime files.
+
+## Notification area
+
+The tray icon ships in the first release. It is a hidden window of the program's own with
+a Windows popup menu, not a XAML flyout: a popup menu takes screen coordinates directly and
+the system handles the dismissal behaviour that a flyout would have to reproduce.
+
+The hidden window is an ordinary hidden window rather than a message-only one, because
+message-only windows do not receive broadcast messages, and the broadcast that matters is
+Explorer announcing it has restarted. The icon is added again when that arrives.
+
+Closing the window keeps the program running only when the setting is on **and** the icon
+is actually present. Hiding the window with no icon would leave a program that cannot be
+reached.
+
 ## Still open
 
-- The release ZIP name and version scheme.
-- Whether the tray icon ships in the first release.
+- Whether the executable will be signed if a free route becomes available.
