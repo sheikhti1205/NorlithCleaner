@@ -77,8 +77,8 @@ public sealed partial class OverviewPage : Page
         {
             var report = await _state.Coordinator.RunAsync(
                 _state.Settings.Operations,
-                CancellationToken.None,
-                progress);
+                progress,
+                CancellationToken.None);
 
             Show(report.After);
             SetState(report.AllSucceeded ? PageState.Completed : PageState.PartiallyCompleted);

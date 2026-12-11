@@ -47,6 +47,21 @@ public sealed partial class MainWindow : Window, IDisposable
     private void OnClosed(object sender, WindowEventArgs args) => Dispose();
 
     /// <summary>
+    /// Brings the window back after a second launch asked for it.
+    /// </summary>
+    /// <remarks>
+    /// Restoring first matters because a minimized or hidden window that is merely
+    /// activated stays where it is. Windows may still refuse to move focus to a program
+    /// that did not itself receive the user's last input, which is a platform rule rather
+    /// than something this code can decide.
+    /// </remarks>
+    public void BringToFront()
+    {
+        AppWindow.Show();
+        Activate();
+    }
+
+    /// <summary>
     /// Reads the stored settings and only then shows a page, so the first thing the window
     /// displays already reflects what was saved rather than the defaults.
     /// </summary>

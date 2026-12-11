@@ -70,8 +70,8 @@ public sealed class CleanupCoordinator : IDisposable
     /// <exception cref="OperationCanceledException">The run was cancelled.</exception>
     public async Task<CleanupReport> RunAsync(
         IReadOnlyList<MemoryOperation> operations,
-        CancellationToken cancellationToken = default,
-        IProgress<CleanupProgress>? progress = null)
+        IProgress<CleanupProgress>? progress = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(operations);
 
@@ -89,7 +89,7 @@ public sealed class CleanupCoordinator : IDisposable
 
         try
         {
-            return await RunCoreAsync(ordered, cancellationToken, progress).ConfigureAwait(false);
+            return await RunCoreAsync(ordered, progress, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -111,8 +111,8 @@ public sealed class CleanupCoordinator : IDisposable
 
     private async Task<CleanupReport> RunCoreAsync(
         IReadOnlyList<MemoryOperation> ordered,
-        CancellationToken cancellationToken,
-        IProgress<CleanupProgress>? progress)
+        IProgress<CleanupProgress>? progress,
+        CancellationToken cancellationToken)
     {
         var startedAt = _time.GetUtcNow();
 

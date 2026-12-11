@@ -45,14 +45,31 @@ source patch and the local commit land in the table below before the port is mer
 
 ## Ported patches
 
-_None yet._
+_None yet._ No patch from upstream or from the repositories above has been applied.
 
 | Local commit | Source | What was taken |
 |---|---|---|
 
+## Ported code, with the corrections made to it
+
+The memory operations are ported from upstream rather than reimplemented, because they are
+a set of undocumented `NtSetSystemInformation` calls whose exact arguments are the product.
+The port is in `src/NorlithCleaner.Platform/Memory/WindowsMemoryOperationExecutor.cs` and
+the interop it uses, first committed in `4ef0aa9`.
+
+Three defects in the upstream code were corrected rather than copied:
+
+| Local commit | Source file at pinned commit | What was corrected |
+|---|---|---|
+| `4ef0aa9` | `src/Service/ComputerService.cs` | `NtSetSystemInformation` returns an `NTSTATUS`. Upstream read the thread's last Win32 error after the call, so a failure reported whatever unrelated call had failed before it. The returned status is used and surfaced as a code |
+| `4ef0aa9` | `src/Service/ComputerService.cs` | The upstream `SYSTEM_FILECACHE_INFORMATION` declares its page fault count as 8 bytes, which makes the buffer 8 bytes longer than the information class expects. It is declared with its real field sizes here, 64 bytes in total |
+| `4ef0aa9` | `src/Service/ComputerService.cs` | When a privilege is not held, `AdjustTokenPrivileges` succeeds for the call and reports `ERROR_NOT_ALL_ASSIGNED` in the last error. That case is treated as a failure of the privilege, so it is not reported later as a permission error from the memory call that followed |
+
 ## Imported files
 
-_None yet._
+_None yet._ No source file from upstream is copied verbatim; the operation code is a port
+with the corrections above.
 
 | Local file | Source file at pinned commit | Notes |
 |---|---|---|
+

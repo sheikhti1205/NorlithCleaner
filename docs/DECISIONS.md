@@ -21,6 +21,30 @@ readable.
 | Branching | PR pipeline with branch protection | **Branch and pull request** | The release gates assume a reviewed commit |
 | Local builds | Implied by normal development | **CI only** | Every build, test and package runs in GitHub Actions |
 | Runtime testing | Windows 11 25H2 and 26H2 test machines | CI for everything provable; manual checklist before release | Hosted runners have no interactive desktop. See below |
+| Windows App SDK package | The metapackage | **`Microsoft.WindowsAppSDK.WinUI`** | The metapackage carries the AI, search and widget components and their native payloads. Measured below |
+| Default selection | Upstream selects several operations | **One operation, the low-priority standby list** | The others change how other programs behave. A cleaning tool should not do that until it is asked |
+
+## Measured package size
+
+Two publishes of the same commit, both self-contained for `win-x64`, measured in CI on
+`windows-2025-vs2026`.
+
+| Commit | Layout | Files | Size |
+|---|---|---|---|
+| `9806d18` | Single file, `Microsoft.WindowsAppSDK` metapackage | 1 | 234.0 MB |
+| `4385e25` | Single file, `Microsoft.WindowsAppSDK.WinUI` | 1 | **171.0 MB** |
+| `4385e25` | Folder, `Microsoft.WindowsAppSDK.WinUI` | 460 | 178.2 MB |
+
+The 63 MB difference is not this program. It is `onnxruntime.dll` (22.5 MB),
+`DirectML.dll` (17.8 MB) and the rest of the machine-learning, search and widget payloads
+that the metapackage references and nothing here uses. The Windows App SDK maintainers
+confirm the split is supported for exactly this reason.
+
+Compression is on for the single-file build (`EnableCompressionInSingleFile`), so the
+shipped file is smaller than the figure above; CI reports the published size, not the
+compressed download. The first launch still extracts the native Windows App SDK
+components to a temporary folder, so "single file" describes the download and the folder
+it arrives in, not a process that never writes to disk.
 
 ## What CI can and cannot prove
 
@@ -34,6 +58,11 @@ Can be proven in CI:
 - Native memory operations, because the NT memory APIs are kernel-level and do not
   need a desktop session. These are the highest-risk part of the product and they are
   covered.
+- The settings file: writing one, reading it back, and every way a bad file can be
+  handled.
+- The sign-in task: `tools/NorlithCleaner.Probe` creates a task with a unique name, reads
+  it back, deletes it and confirms it is gone. Task Scheduler accepting the definition is
+  the one thing a compiler cannot check.
 - Packaging into the release ZIP.
 
 Cannot be proven in CI:

@@ -11,6 +11,7 @@ namespace NorlithCleaner;
 public partial class App : Application
 {
     private Window? _window;
+    private SingleInstanceGuard? _instance;
 
     public App()
     {
@@ -19,6 +20,21 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        var instance = new SingleInstanceGuard(SingleInstanceGuard.DefaultName);
+
+        if (!instance.IsFirstInstance)
+        {
+            // Another copy is already open. It is asked to come forward and this one leaves
+            // without creating a window: two copies would run the same operations against
+            // the same memory and disagree about the result.
+            instance.SignalOwner();
+            instance.Dispose();
+            Exit();
+            return;
+        }
+
+        _instance = instance;
+
         var snapshots = new WindowsMemorySnapshotProvider();
 
         var coordinator = new CleanupCoordinator(
@@ -36,8 +52,22 @@ public partial class App : Application
             settingsPath,
             CreateAutoStart());
 
-        _window = new MainWindow(state);
-        _window.Activate();
+        var window = new MainWindow(state);
+        _window = window;
+        window.Closed += OnWindowClosed;
+
+        instance.ActivationRequested += (_, _) =>
+            window.DispatcherQueue.TryEnqueue(window.BringToFront);
+        instance.Listen();
+
+        window.Activate();
+    }
+
+    private void OnWindowClosed(object sender, WindowEventArgs args)
+    {
+        _instance?.Dispose();
+        _instance = null;
+        _window = null;
     }
 
     /// <summary>

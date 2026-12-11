@@ -127,7 +127,9 @@ public sealed class CleanupCoordinatorTests
         await cancellation.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => coordinator.RunAsync([MemoryOperation.StandbyList], cancellation.Token));
+            () => coordinator.RunAsync(
+                [MemoryOperation.StandbyList],
+                cancellationToken: cancellation.Token));
 
         Assert.Empty(executor.Ran);
         Assert.False(coordinator.IsRunning);
@@ -158,6 +160,49 @@ public sealed class CleanupCoordinatorTests
         var report = await coordinator.RunAsync([MemoryOperation.StandbyList]);
 
         Assert.Equal(-500L, report.AvailableBytesChange);
+    }
+
+    [Fact]
+    public async Task Progress_names_each_operation_before_it_runs_and_finishes_after_the_last()
+    {
+        var executor = new RecordingExecutor();
+        var progress = new RecordingProgress();
+
+        using var coordinator = new CleanupCoordinator(
+            new FixedSnapshotProvider(), executor, TimeProvider.System);
+
+        await coordinator.RunAsync(
+            [MemoryOperation.WorkingSets, MemoryOperation.LowPriorityStandbyList],
+            progress);
+
+        Assert.Equal(CleanupStage.Preparing, progress.Reports[0].Stage);
+        Assert.Equal(CleanupStage.Finishing, progress.Reports[^1].Stage);
+
+        var running = progress.Reports.Where(report => report.Stage == CleanupStage.Running).ToArray();
+
+        Assert.Equal(2, running.Length);
+        Assert.Equal(MemoryOperation.LowPriorityStandbyList, running[0].Operation);
+        Assert.Equal(MemoryOperation.WorkingSets, running[1].Operation);
+        Assert.Equal([0, 1], running.Select(report => report.Position));
+        Assert.All(running, report => Assert.Equal(2, report.Total));
+    }
+
+    [Fact]
+    public async Task A_run_with_nobody_listening_still_works()
+    {
+        using var coordinator = new CleanupCoordinator(
+            new FixedSnapshotProvider(), new RecordingExecutor(), TimeProvider.System);
+
+        var report = await coordinator.RunAsync([MemoryOperation.StandbyList]);
+
+        Assert.Single(report.Outcomes);
+    }
+
+    private sealed class RecordingProgress : IProgress<CleanupProgress>
+    {
+        public List<CleanupProgress> Reports { get; } = [];
+
+        public void Report(CleanupProgress value) => Reports.Add(value);
     }
 
     private sealed class FixedSnapshotProvider : IMemorySnapshotProvider
