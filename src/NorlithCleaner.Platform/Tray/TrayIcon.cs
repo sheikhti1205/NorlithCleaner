@@ -260,7 +260,19 @@ public sealed unsafe class TrayIcon : IDisposable
             // Explorer restarted and took every icon with it. Adding the icon again is what
             // keeps this program reachable.
             _added = false;
-            Show();
+
+            try
+            {
+                Show();
+            }
+            catch (Win32Exception)
+            {
+                // The shell was not ready to take the icon back. An exception thrown out of
+                // a window procedure cannot be handled by anyone and ends the process, so a
+                // missing icon is the only acceptable outcome here; the program is still
+                // reachable from the taskbar and the next launch.
+            }
+
             return 0;
         }
 
