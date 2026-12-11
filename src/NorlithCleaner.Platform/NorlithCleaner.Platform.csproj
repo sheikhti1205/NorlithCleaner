@@ -3,8 +3,8 @@
   <PropertyGroup>
     <TargetFramework>net11.0-windows10.0.26100.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.22000.0</TargetPlatformMinVersion>
-    <RootNamespace>NorlithCleaner.Windows</RootNamespace>
-    <AssemblyName>NorlithCleaner.Windows</AssemblyName>
+    <RootNamespace>NorlithCleaner.Platform</RootNamespace>
+    <AssemblyName>NorlithCleaner.Platform</AssemblyName>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 

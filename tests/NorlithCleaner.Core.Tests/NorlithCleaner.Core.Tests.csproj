@@ -8,6 +8,9 @@
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- Test names read as sentences with underscores: FormatBytes_rounds_to_one_decimal.
+         That is the convention every xunit suite uses, and CA1707 objects to it. -->
+    <NoWarn>$(NoWarn);CA1707</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

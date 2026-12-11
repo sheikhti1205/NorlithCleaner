@@ -1,5 +1,5 @@
 using Microsoft.UI.Xaml;
-using NorlithCleaner.Windows.Memory;
+using NorlithCleaner.Platform.Memory;
 
 namespace NorlithCleaner;
 

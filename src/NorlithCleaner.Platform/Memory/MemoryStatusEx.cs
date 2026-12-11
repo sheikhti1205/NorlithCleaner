@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace NorlithCleaner.Windows.Memory;
+namespace NorlithCleaner.Platform.Memory;
 
 /// <summary>
 /// The <c>MEMORYSTATUSEX</c> structure filled by <c>GlobalMemoryStatusEx</c>.

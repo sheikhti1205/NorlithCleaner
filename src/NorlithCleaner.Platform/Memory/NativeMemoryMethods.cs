@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace NorlithCleaner.Windows.Memory;
+namespace NorlithCleaner.Platform.Memory;
 
 /// <summary>
 /// Native entry points used by the memory snapshot provider.

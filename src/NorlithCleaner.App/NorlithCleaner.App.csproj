@@ -28,7 +28,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\NorlithCleaner.Core\NorlithCleaner.Core.csproj" />
-    <ProjectReference Include="..\NorlithCleaner.Windows\NorlithCleaner.Windows.csproj" />
+    <ProjectReference Include="..\NorlithCleaner.Platform\NorlithCleaner.Platform.csproj" />
   </ItemGroup>
 
 </Project>

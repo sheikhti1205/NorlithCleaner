@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using NorlithCleaner.Core.Memory;
 
-namespace NorlithCleaner.Windows.Memory;
+namespace NorlithCleaner.Platform.Memory;
 
 /// <summary>
 /// Reads memory figures through <c>GlobalMemoryStatusEx</c>.
