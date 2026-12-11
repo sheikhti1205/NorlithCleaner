@@ -199,6 +199,45 @@ internal static class Program
                 return 1;
             }
 
+            // Disabling a task leaves it present but stops it running, which is the state a
+            // user reaches by turning the entry off in Task Scheduler rather than in this
+            // program. The reading has to see the difference, otherwise the Settings page
+            // offers to turn on an auto-start that never happens.
+            var disabled = await ChangeAsync(registration.TaskName, "/DISABLE").ConfigureAwait(false);
+            var afterDisable = await registration.GetStateAsync().ConfigureAwait(false);
+            Console.WriteLine(label + "after disable: " + afterDisable);
+
+            if (disabled != 0)
+            {
+                Console.Error.WriteLine(label + "the task could not be disabled, so the check is incomplete");
+                return 1;
+            }
+
+            if (afterDisable != AutoStartState.RegisteredElsewhere)
+            {
+                Console.Error.WriteLine(
+                    label + "expected RegisteredElsewhere for a disabled task, got " + afterDisable);
+                return 1;
+            }
+
+            var reEnabled = await ChangeAsync(registration.TaskName, "/ENABLE").ConfigureAwait(false);
+            var afterEnable = await registration.GetStateAsync().ConfigureAwait(false);
+            Console.WriteLine(label + "after enable:  " + afterEnable);
+
+            if (reEnabled != 0)
+            {
+                Console.Error.WriteLine(label + "the task could not be enabled again, so the check is incomplete");
+                return 1;
+            }
+
+            if (afterEnable != AutoStartState.Registered)
+            {
+                Console.Error.WriteLine(
+                    label + "expected Registered after enabling the task again, got " + afterEnable);
+                await DumpTaskAsync(registration.TaskName).ConfigureAwait(false);
+                return 1;
+            }
+
             await registration.SetEnabledAsync(false).ConfigureAwait(false);
 
             var afterDelete = await registration.GetStateAsync().ConfigureAwait(false);
@@ -229,11 +268,38 @@ internal static class Program
         }
     }
 
+    /// <summary>Disables or enables an existing task and returns the exit code.</summary>
+    private static async Task<int> ChangeAsync(string taskName, string action)
+    {
+        var (exitCode, _, error) = await RunSchtasksAsync(action, "/TN", taskName).ConfigureAwait(false);
+
+        if (exitCode != 0)
+        {
+            Console.Error.WriteLine("schtasks " + action + " exited with " + exitCode.ToString(CultureInfo.InvariantCulture));
+            Console.Error.WriteLine(error);
+        }
+
+        return exitCode;
+    }
+
     /// <summary>
     /// Prints the definition Task Scheduler returned, so a mismatch can be read rather than
     /// guessed at.
     /// </summary>
     private static async Task DumpTaskAsync(string taskName)
+    {
+        var (_, output, error) = await RunSchtasksAsync("/Query", "/TN", taskName, "/XML").ConfigureAwait(false);
+
+        Console.Error.WriteLine("the definition Task Scheduler returned:");
+
+        foreach (var line in (output + error).Split('\n'))
+        {
+            Console.Error.WriteLine("  " + line.TrimEnd());
+        }
+    }
+
+    /// <summary>Runs <c>schtasks.exe</c> and returns what it said.</summary>
+    private static async Task<(int ExitCode, string Output, string Error)> RunSchtasksAsync(params string[] arguments)
     {
         var startInfo = new ProcessStartInfo("schtasks.exe")
         {
@@ -243,28 +309,19 @@ internal static class Program
             CreateNoWindow = true,
         };
 
-        startInfo.ArgumentList.Add("/Query");
-        startInfo.ArgumentList.Add("/TN");
-        startInfo.ArgumentList.Add(taskName);
-        startInfo.ArgumentList.Add("/XML");
-
-        using var process = Process.Start(startInfo);
-
-        if (process is null)
+        foreach (var argument in arguments)
         {
-            return;
+            startInfo.ArgumentList.Add(argument);
         }
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("schtasks.exe could not be started.");
 
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
 
         await process.WaitForExitAsync().ConfigureAwait(false);
 
-        Console.Error.WriteLine("the definition Task Scheduler returned:");
-
-        foreach (var line in (await output.ConfigureAwait(false) + await error.ConfigureAwait(false)).Split('\n'))
-        {
-            Console.Error.WriteLine("  " + line.TrimEnd());
-        }
+        return (process.ExitCode, await output.ConfigureAwait(false), await error.ConfigureAwait(false));
     }
 }

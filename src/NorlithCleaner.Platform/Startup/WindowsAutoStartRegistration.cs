@@ -35,6 +35,8 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
     private readonly string _taskName;
     private readonly string _executablePath;
     private readonly string _userId;
+    private string? _accountSid;
+    private bool _sidRead;
 
     /// <summary>The name the task is registered under.</summary>
     public string TaskName => _taskName;
@@ -173,10 +175,10 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
     /// <remarks>
     /// Comparing only the command would call a task registered for another account, without
     /// elevation, or disabled a match, and the Settings page would report an auto-start that
-    /// never happens. Each value is read from the section that says what it means: a task
-    /// definition carries <c>UserId</c> under both the trigger and the principal, and Task
-    /// Scheduler rewrites the trigger's copy as a security identifier, so the first one in
-    /// the document is not the account the task runs as.
+    /// never happens. Every comparison is against what the task would actually do rather than
+    /// against the bytes this program wrote, because Task Scheduler normalises a definition
+    /// on the way in: it stores one account as a security identifier and drops settings that
+    /// equal their default, so a byte comparison would fail on a task that is exactly right.
     /// </remarks>
     private bool PointsAtThisProgram(string taskXml)
     {
@@ -186,8 +188,9 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
 
             return Matches(Value(document, "Exec", "Command"), _executablePath, trimQuotes: true)
                 && Matches(Value(document, "Principal", "RunLevel"), "HighestAvailable", trimQuotes: false)
-                && Matches(Value(document, "Principal", "UserId"), _userId, trimQuotes: false)
-                && Matches(Value(document, "Settings", "Enabled"), "true", trimQuotes: false);
+                && NamesThisAccount(Value(document, "Principal", "UserId"))
+                && NamesThisAccount(Value(document, "LogonTrigger", "UserId"))
+                && Enabled(Value(document, "Settings", "Enabled"));
         }
         catch (System.Xml.XmlException)
         {
@@ -196,6 +199,80 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
             return false;
         }
     }
+
+    /// <summary>Whether a task element names the account the setting is for.</summary>
+    /// <remarks>
+    /// Task Scheduler does not give back the definition it was handed. The principal's account
+    /// is stored as a security identifier and the logon trigger's as the account name, so the
+    /// same account arrives in two forms in one document, and a comparison against either form
+    /// alone calls a correct task wrong. A name without its domain is also accepted, because
+    /// that is how the account is written when the domain is the local machine.
+    /// </remarks>
+    private bool NamesThisAccount(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        var text = value.Trim();
+
+        if (text.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase))
+        {
+            return string.Equals(text, AccountSid(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (string.Equals(text, _userId, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var separator = _userId.LastIndexOf('\\');
+
+        return separator >= 0
+            && string.Equals(text, _userId[(separator + 1)..], StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The account's security identifier, or null when it cannot be resolved.</summary>
+    /// <remarks>
+    /// Resolving can fail when the account belongs to a domain that cannot be reached. The
+    /// answer is cached either way: the process's account does not change while it runs, and a
+    /// lookup that failed once would fail the same way on every later read.
+    /// </remarks>
+    private string? AccountSid()
+    {
+        if (_sidRead)
+        {
+            return _accountSid;
+        }
+
+        _sidRead = true;
+
+        try
+        {
+            _accountSid = new NTAccount(_userId).Translate(typeof(SecurityIdentifier)) is SecurityIdentifier sid
+                ? sid.Value
+                : null;
+        }
+        catch (SystemException)
+        {
+            // IdentityNotMappedException, which derives from it, is the ordinary failure here.
+            _accountSid = null;
+        }
+
+        return _accountSid;
+    }
+
+    /// <summary>Whether the task is enabled, treating an absent element as enabled.</summary>
+    /// <remarks>
+    /// Task Scheduler drops every setting that equals its default, and <c>Enabled</c> defaults
+    /// to true. A working task therefore comes back with no <c>Enabled</c> element at all, and
+    /// only a disabled one carries <c>false</c>. Reading absence as "not enabled" would report
+    /// every correct registration as a broken one.
+    /// </remarks>
+    private static bool Enabled(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+        || string.Equals(value.Trim(), "true", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Reads one element inside a named section of a task definition.</summary>
     private static string? Value(XDocument document, string section, string element) =>
