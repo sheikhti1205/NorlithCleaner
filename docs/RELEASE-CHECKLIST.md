@@ -67,6 +67,8 @@ not a result.
 - [ ] With **Keep running when the window is closed** on, closing the window leaves the icon
       in the notification area and the program running in Task Manager.
 - [ ] Left-clicking the icon brings the window back.
+- [ ] Resting the pointer on the icon shows how much memory is in use of how much is
+      installed, with the time that figure was read next to it.
 - [ ] Right-clicking shows Open Norlith Cleaner, Clean now and Exit, at the pointer.
 - [ ] Clean now brings the window forward and starts a run.
 - [ ] Exit ends the process.
@@ -99,6 +101,10 @@ not a result.
       opening a second one.
 - [ ] With the window hidden in the notification area, launching the executable again brings
       it back.
+- [ ] Nothing brings the window forward on its own: leave the program running in the
+      notification area while you work in another program, and the window stays hidden, the
+      other program keeps the keyboard, and the icon is still there. This is the check for a
+      listener that mistakes its own timeout for a request; it was wrong once.
 
 ## Long session
 
