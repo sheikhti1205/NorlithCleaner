@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using NorlithCleaner.Core.Operations;
+using NorlithCleaner.Core.Settings;
 using NorlithCleaner.Core.Startup;
 using NorlithCleaner.Platform.Import;
 using NorlithCleaner.Platform.Memory;
