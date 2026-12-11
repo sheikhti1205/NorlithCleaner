@@ -103,6 +103,15 @@ public sealed class ShellState : IDisposable
     /// <summary>The most recent cleanup run, or null if none has finished.</summary>
     public CleanupReport? LastRun { get; private set; }
 
+    /// <summary>Raised on the interface thread when a cleanup run's report is recorded.</summary>
+    /// <remarks>
+    /// A run can be started from the window or from the notification area, and the page that
+    /// started it may be gone by the time it finishes. Announcing the result lets whichever
+    /// page is on screen show it, instead of staying in a running state that has already
+    /// ended.
+    /// </remarks>
+    public event EventHandler<CleanupReport>? RunRecorded;
+
     /// <summary>Remembers the run that just finished, for the diagnostics report.</summary>
     /// <param name="report">The run's report.</param>
     public void RecordRun(CleanupReport report)
@@ -110,6 +119,8 @@ public sealed class ShellState : IDisposable
         ArgumentNullException.ThrowIfNull(report);
 
         LastRun = report;
+
+        RunRecorded?.Invoke(this, report);
     }
 
     /// <summary>Reads the stored settings. Never throws for a bad file.</summary>

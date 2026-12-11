@@ -4,9 +4,11 @@ Run this against a release candidate on a real Windows 11 machine, before the fi
 release and after any change to the window, the notification area or the sign-in task.
 
 CI covers compilation, the analyzers, the unit tests, one run of every memory operation with
-what each returned, the settings file and the sign-in task. It cannot cover anything that
-needs a desktop, because hosted runners have none. Those items are here, and a release
-candidate that has not been through this list is not a release candidate.
+what each returned, the settings file, the sign-in task with its disable and re-enable round
+trip, and the window: it starts the published executable on the runner, proves the window
+appears and answers, closes it, and captures each page. What is left here is everything that
+needs Windows 11, a themed desktop, a real sign-in, the notification area, or hours of use.
+A release candidate that has not been through this list is not a release candidate.
 
 Record the commit being tested and the build it came from. "It worked" without either is
 not a result.
@@ -36,6 +38,8 @@ not a result.
       They are read at a different moment, so they will not be identical.
 - [ ] The refresh button updates the time shown under the figures.
 - [ ] Ctrl+R refreshes and Ctrl+Enter cleans, and both are disabled while a run is going.
+- [ ] Start a run, open another page, and come back before it finishes: the page says a run is
+      going, Clean and Refresh stay disabled, and the result appears when it ends.
 - [ ] Clean with only the low-priority standby list selected completes, and reports the
       change in available memory.
 
@@ -45,6 +49,9 @@ not a result.
 - [ ] The preset box says Conservative for the default selection, Advanced when all eight
       are chosen, and Custom for anything in between.
 - [ ] Deselecting everything leaves the previous selection in place and says so.
+- [ ] With the settings file made read-only, changing the selection puts the checkboxes back
+      to the selection still in use and says it could not be saved. Hard to force; check the
+      screen and the file.
 - [ ] Restore recommended puts back the default selection, which is the Conservative one, and
       saves it.
 - [ ] Running one risky operation (working sets) is noticed by other programs in the way the
@@ -61,12 +68,18 @@ not a result.
 - [ ] Turning Start with Windows off removes the entry.
 - [ ] The state line says "Registered for this account", and says the entry points elsewhere
       when it does not.
+- [ ] Disable the sign-in entry in Task Scheduler, reopen Settings: the switch is off and the
+      line says the entry does not start this copy. Turning it on replaces the entry.
+- [ ] With the settings file made read-only, turning Start with Windows on reports that
+      nothing was changed, and no sign-in entry is left behind.
 
 ## Notification area
 
 - [ ] With **Keep running when the window is closed** on, closing the window leaves the icon
       in the notification area and the program running in Task Manager.
 - [ ] Left-clicking the icon brings the window back.
+- [ ] Minimise the window first, then left-click the icon: the window comes back restored, not
+      left minimised with the taskbar button flashing.
 - [ ] Resting the pointer on the icon shows how much memory is in use of how much is
       installed, with the time that figure was read next to it.
 - [ ] Right-clicking shows Open Norlith Cleaner, Clean now and Exit, at the pointer.
@@ -101,6 +114,8 @@ not a result.
       opening a second one.
 - [ ] With the window hidden in the notification area, launching the executable again brings
       it back.
+- [ ] With the window minimised, launching the executable again restores it rather than
+      leaving it minimised.
 - [ ] Nothing brings the window forward on its own: leave the program running in the
       notification area while you work in another program, and the window stays hidden, the
       other program keeps the keyboard, and the icon is still there. This is the check for a

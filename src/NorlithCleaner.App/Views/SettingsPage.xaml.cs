@@ -163,21 +163,31 @@ public sealed partial class SettingsPage : Page
 
         try
         {
-            await _state.AutoStart.SetEnabledAsync(wanted);
-
+            // The setting is written first, so the file and the window agree on what was
+            // asked for before the machine is touched. If the machine then refuses, the
+            // write is undone: a file that says "start at sign-in" over a task that does
+            // not exist is the same disagreement in the other direction, and the copied
+            // diagnostics read the file.
             await _state.UpdateAsync(settings => settings with { RunAtLogon = wanted });
+
+            try
+            {
+                await _state.AutoStart.SetEnabledAsync(wanted);
+            }
+            catch (AutoStartRegistrationException exception)
+            {
+                StatusText.Text = exception.Message;
+                await UndoAutoStartSettingAsync(_state, wanted);
+                return;
+            }
 
             StatusText.Text = wanted
                 ? "Norlith Cleaner will start when you sign in."
                 : "Norlith Cleaner will not start when you sign in.";
         }
-        catch (AutoStartRegistrationException exception)
-        {
-            StatusText.Text = exception.Message;
-        }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            StatusText.Text = "The change was made but could not be saved: " + exception.Message;
+            StatusText.Text = "The change could not be saved, so nothing was changed: " + exception.Message;
         }
         finally
         {
@@ -186,6 +196,19 @@ public sealed partial class SettingsPage : Page
             // Whatever happened, the switch shows what the machine now says rather than
             // what was asked for.
             await RefreshAutoStartAsync();
+        }
+    }
+
+    /// <summary>Puts the saved setting back after the machine refused the change.</summary>
+    private async Task UndoAutoStartSettingAsync(ShellState state, bool wanted)
+    {
+        try
+        {
+            await state.UpdateAsync(settings => settings with { RunAtLogon = !wanted });
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            StatusText.Text += " The saved setting could not be put back either: " + exception.Message;
         }
     }
 

@@ -205,8 +205,7 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
     /// Task Scheduler does not give back the definition it was handed. The principal's account
     /// is stored as a security identifier and the logon trigger's as the account name, so the
     /// same account arrives in two forms in one document, and a comparison against either form
-    /// alone calls a correct task wrong. A name without its domain is also accepted, because
-    /// that is how the account is written when the domain is the local machine.
+    /// alone calls a correct task wrong.
     /// </remarks>
     private bool NamesThisAccount(string? value)
     {
@@ -222,15 +221,10 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
             return string.Equals(text, AccountSid(), StringComparison.OrdinalIgnoreCase);
         }
 
-        if (string.Equals(text, _userId, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        var separator = _userId.LastIndexOf('\\');
-
-        return separator >= 0
-            && string.Equals(text, _userId[(separator + 1)..], StringComparison.OrdinalIgnoreCase);
+        // The account name alone is not accepted: a task registered for another machine's or
+        // domain's account of the same short name would match, and this program would report
+        // an auto-start that never runs at this account's sign-in.
+        return string.Equals(text, _userId, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>The account's security identifier, or null when it cannot be resolved.</summary>

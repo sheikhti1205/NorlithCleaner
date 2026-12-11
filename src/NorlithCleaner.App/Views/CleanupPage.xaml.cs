@@ -186,7 +186,15 @@ public sealed partial class CleanupPage : Page
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            StatusText.Text = "The selection could not be saved: " + exception.Message;
+            // The page must not keep showing a selection that will not run. What runs is what
+            // the file says, so the controls go back to it and the status line explains why
+            // the change did not take. Without this the checkboxes and the Overview page's
+            // "The Clean button runs:" line disagree with each other after a failed save.
+            Apply(_state.Settings.Operations);
+            ShowPreset(CleanupPresetCatalog.NameFor(_state.Settings.Operations));
+
+            StatusText.Text = "The selection could not be saved, so the previous one is still in use: "
+                + exception.Message;
             return;
         }
 

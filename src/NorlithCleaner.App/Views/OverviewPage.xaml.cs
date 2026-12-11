@@ -74,10 +74,14 @@ public sealed partial class OverviewPage : Page
         if (_state is not null)
         {
             _state.SettingsChanged += OnSettingsChanged;
+            _state.RunRecorded += OnRunRecorded;
             ShowSelection();
         }
 
-        SetState(PageState.Idle);
+        // A run started from the notification area, or started here before the page was left,
+        // is still going. The page shows that rather than an idle one with both buttons
+        // enabled, which would look like nothing is happening and would fail on the click.
+        SetState(_state?.Coordinator.IsRunning == true ? PageState.Running : PageState.Idle);
         _ = RefreshAsync();
     }
 
@@ -88,10 +92,18 @@ public sealed partial class OverviewPage : Page
         if (_state is not null)
         {
             _state.SettingsChanged -= OnSettingsChanged;
+            _state.RunRecorded -= OnRunRecorded;
         }
     }
 
     private void OnSettingsChanged(object? sender, EventArgs e) => ShowSelection();
+
+    private void OnRunRecorded(object? sender, CleanupReport report)
+    {
+        Show(report.After);
+        SetState(report.AllSucceeded ? PageState.Completed : PageState.PartiallyCompleted);
+        StatusText.Text = DescribeReport(report);
+    }
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
@@ -176,16 +188,26 @@ public sealed partial class OverviewPage : Page
             var snapshot = await _state.Snapshots.GetSnapshotAsync();
 
             Show(snapshot);
-            SetState(PageState.Idle);
 
-            StatusText.Text =
+            var message =
                 "Windows uses spare memory for cache and takes it back when it is needed. "
                 + "Releasing memory changes a figure; it is not by itself a speed increase.";
 
             if (_state.LoadWarning is { Length: > 0 } warning)
             {
-                StatusText.Text = warning + " " + StatusText.Text;
+                message = warning + " " + message;
             }
+
+            if (_state.Coordinator.IsRunning)
+            {
+                // The reading is shown, but the page stays in the running state: enabling the
+                // buttons would only lead to a refusal. The report arrives when the run ends.
+                StatusText.Text = "A cleanup is running. The figures update when it finishes.";
+                return;
+            }
+
+            SetState(PageState.Idle);
+            StatusText.Text = message;
         }
         catch (MemorySnapshotUnavailableException exception)
         {

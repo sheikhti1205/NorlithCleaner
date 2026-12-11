@@ -54,8 +54,9 @@ transport compresses that to.
 
 ## What CI can and cannot prove
 
-GitHub-hosted Windows runners are Windows Server, not Windows 11, and have no
-interactive desktop.
+GitHub-hosted Windows runners are Windows Server, not Windows 11, but they do have an
+interactive desktop: the agent runs in a signed-in session, and a desktop program started
+there gets a real window.
 
 Can be proven in CI:
 
@@ -73,20 +74,30 @@ Can be proven in CI:
   the machine explains — a volume that will not flush — is printed and left alone.
 - The settings file: writing one, reading it back, and every way a bad file can be
   handled.
-- The sign-in task: `tools/NorlithCleaner.Probe` creates a task with a unique name, reads
-  it back, deletes it and confirms it is gone. Task Scheduler accepting the definition is
-  the one thing a compiler cannot check.
+- The sign-in task: `tools/NorlithCleaner.Probe` creates a task with a unique name and with
+  the program's own per-account name, reads each back, disables and re-enables one, deletes
+  it and confirms it is gone. Task Scheduler accepting the definition, and the program
+  reading the definition back the way Task Scheduler stored it, are the two things a
+  compiler cannot check.
+- The window: `NorlithCleaner.Probe ui` starts the published single file, waits for a visible
+  top-level window carrying the product's title, proves it answers a message, closes it with
+  the message a close button sends, and requires exit code 0. It then runs the program with
+  `--self-check`, which puts each page on screen and copies the window's pixels to a PNG.
+  The images are attached to the run. First proven on run 48829149346.
 - Packaging into the release ZIP.
 
 Cannot be proven in CI:
 
-- The window rendering.
-- The tray icon and Explorer restart recovery.
+- The tray icon, its menu, and Explorer restart recovery.
+- The sign-in task actually starting the program at sign-in, elevated and without a prompt.
 - Sleep/resume behaviour.
 - A 72-hour soak with a live UI.
+- Anything specific to Windows 11 rather than Windows Server 2025, including the appearance
+  of the backdrop on a themed desktop.
 
-Those four are a manual checklist run once against a release candidate, before the
-first public release. No automated substitute is claimed.
+Those are a manual checklist run once against a release candidate, before the first public
+release. The window check above proves the program starts, shows a window and draws its
+pages; it does not prove the tray or the sign-in run.
 
 The soak check in `tools/NorlithCleaner.Probe` is not that soak test. It runs the plumbing
 that a long session keeps using — a memory reading, a full coordinator run with an
@@ -158,7 +169,16 @@ guessing would leave the toggle saying off while the program still started at si
 
 The reading the Settings page uses compares the command, the account, the run level and the
 enabled flag. A task that points at the right file but would not start it elevated is
-reported as not this program, rather than as a working auto-start.
+reported as not this program, rather than as a working auto-start. The account is compared as
+a security identifier, because Task Scheduler stores the principal's account that way and the
+logon trigger's as a name; the two are the same account written differently in one document.
+
+The reading is against what the task would do rather than the bytes that were written, since
+Task Scheduler normalises a definition: it drops every setting that equals its default, so a
+working task comes back with no `Enabled` element and only a disabled one carries `false`.
+
+Turning the setting on writes the setting first and changes the machine after. If the machine
+refuses, the write is undone, so the file never claims a sign-in entry that does not exist.
 
 ## Settings
 
@@ -188,8 +208,9 @@ the failure modes this design is shaped against, and each one has a specific ans
 | The tray icon's menu deadlocks the window | The tray window and the menu belong to the same thread as the window, and nothing waits for another thread while they are running |
 | Polling that spins a core | There is no polling timer. The tool tip figure is published when the window takes a reading and stamped with the time it was read, and the icon is re-added when Explorer broadcasts rather than on a schedule |
 
-These are design answers, not measurements. Only a desktop session can show the window
-staying responsive, which is why it is on the release checklist rather than in CI.
+These are design answers, not measurements. The window check proves the window answers a
+message while idle; keeping it responsive during a run, and for hours, is what the manual
+checklist is for, not CI.
 
 ## Still open
 

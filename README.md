@@ -10,10 +10,12 @@ Mundstein. It is not affiliated with or endorsed by the original author.
 ## Status
 
 No release yet. The program builds, all eight memory operations are run on every build with
-what each one returned, and the tests and checks pass in GitHub Actions. The window itself
-has not been run by anyone: hosted runners have no desktop, so the first person to see it
-will be the one who installs the first release candidate. Treat the repository as
-pre-release until a release exists here.
+what each one returned, the tests pass in GitHub Actions, and every build starts the
+published executable on the runner, proves its window appears and answers, closes it, and
+captures each page as a picture that is attached to the run. What that does not cover is
+Windows 11 itself: the runner is Windows Server, so the first person to use the tray icon,
+sign out and back in, or see it on a real desktop will be the one who installs the first
+release candidate. Treat the repository as pre-release until a release exists here.
 
 ## What it does
 
