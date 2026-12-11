@@ -36,7 +36,7 @@
                     OffContent="Off"
                     Toggled="OnAutoStartToggled" />
                 <TextBlock
-                    Text="Starts with the permissions it already asks for, so signing in raises no prompt. It is registered for this account only and can be turned off here."
+                    Text="On an administrator account it starts with the permissions it already asks for, so signing in raises no prompt. It is registered for this account only and can be turned off here."
                     Style="{StaticResource CaptionTextBlockStyle}"
                     TextWrapping="Wrap"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

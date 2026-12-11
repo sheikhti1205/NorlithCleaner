@@ -63,8 +63,8 @@ not a result.
 - [ ] The settings file path shown is where the file actually is, and opening it shows the
       selection by name rather than by number.
 - [ ] Start with Windows, turned on, creates a sign-in entry that points at this executable.
-- [ ] Sign out and back in: the program starts elevated with no prompt. This is the whole
-      reason for the scheduled task instead of a Run entry.
+- [ ] Sign out and back in on an administrator account: the program starts elevated with no
+      prompt. This is the whole reason for the scheduled task instead of a Run entry.
 - [ ] Turning Start with Windows off removes the entry.
 - [ ] The state line says "Registered for this account", and says the entry points elsewhere
       when it does not.
