@@ -71,8 +71,8 @@ public sealed class CleanupCoordinatorTests
     [Fact]
     public async Task A_second_run_is_refused_while_the_first_is_still_running()
     {
-        using var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var executor = new BlockingExecutor(entered, release);
 
@@ -194,7 +194,7 @@ public sealed class CleanupCoordinatorTests
     {
         private readonly List<MemoryOperation> _ran = [];
 
-        public IReadOnlyList<MemoryOperation> Ran => _ran;
+        public List<MemoryOperation> Ran => _ran;
 
         public Func<MemoryOperation, bool>? Fails { get; init; }
 

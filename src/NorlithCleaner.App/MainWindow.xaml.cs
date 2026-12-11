@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.UI.Xaml;
 using NorlithCleaner.Core.Memory;
 using NorlithCleaner.Core.Operations;
+using NorlithCleaner.Core.Settings;
 
 namespace NorlithCleaner;
 
@@ -9,15 +10,22 @@ public sealed partial class MainWindow : Window, IDisposable
 {
     private readonly IMemorySnapshotProvider _snapshots;
     private readonly CleanupCoordinator _coordinator;
+    private readonly ISettingsStore _settingsStore;
+    private CleanerSettings _settings = CleanerSettings.Default;
     private bool _disposed;
 
-    public MainWindow(IMemorySnapshotProvider snapshots, CleanupCoordinator coordinator)
+    public MainWindow(
+        IMemorySnapshotProvider snapshots,
+        CleanupCoordinator coordinator,
+        ISettingsStore settingsStore)
     {
         ArgumentNullException.ThrowIfNull(snapshots);
         ArgumentNullException.ThrowIfNull(coordinator);
+        ArgumentNullException.ThrowIfNull(settingsStore);
 
         _snapshots = snapshots;
         _coordinator = coordinator;
+        _settingsStore = settingsStore;
 
         InitializeComponent();
 
@@ -45,7 +53,15 @@ public sealed partial class MainWindow : Window, IDisposable
     {
         try
         {
+            var loaded = await _settingsStore.LoadAsync();
+            _settings = loaded.Settings;
+
             await RefreshAsync();
+
+            if (loaded.Warning is { Length: > 0 } warning)
+            {
+                MessageText.Text = warning;
+            }
         }
         catch (Exception exception)
         {
@@ -62,7 +78,7 @@ public sealed partial class MainWindow : Window, IDisposable
     {
         await RunExclusiveAsync(async () =>
         {
-            var report = await _coordinator.RunAsync(MemoryOperationCatalog.DefaultSelection);
+            var report = await _coordinator.RunAsync(_settings.Operations);
             Show(report.After);
             MessageText.Text = DescribeReport(report);
         });

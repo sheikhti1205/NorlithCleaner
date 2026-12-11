@@ -1,6 +1,8 @@
 using Microsoft.UI.Xaml;
 using NorlithCleaner.Core.Operations;
+using NorlithCleaner.Core.Settings;
 using NorlithCleaner.Platform.Memory;
+using NorlithCleaner.Platform.Settings;
 
 namespace NorlithCleaner;
 
@@ -21,7 +23,9 @@ public partial class App : Application
             new WindowsMemoryOperationExecutor(),
             TimeProvider.System);
 
-        _window = new MainWindow(provider, coordinator);
+        var settings = new JsonSettingsStore(SettingsFileLocation.DefaultPath);
+
+        _window = new MainWindow(provider, coordinator, settings);
         _window.Activate();
     }
 }
