@@ -1,0 +1,146 @@
+name: Release
+
+# A release is a tag and nothing else. Pushing the tag is the decision to publish, so the
+# same commit that passed CI on the branch is the one that ships.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+
+jobs:
+  release:
+    name: Build and publish the release
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: "11.0.x"
+
+      # The tag is the version. "v1.2.3" is a release, "v1.2.3-beta.1" is a pre-release,
+      # and no other shape is accepted: a version that is guessed from a commit count is
+      # one nobody can predict from the repository.
+      - name: Read the version from the tag
+        id: version
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+
+          if ($tag -notmatch '^v(?<version>\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.\-]*)?)$') {
+            throw "Tag '$tag' is not a version. Expected v1.2.3 or v1.2.3-beta.1."
+          }
+
+          $version = $Matches['version']
+          $prerelease = $version.Contains('-') ? "true" : "false"
+
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$prerelease" >> $env:GITHUB_OUTPUT
+          "archive=NorlithCleaner-$version-win-x64.zip" >> $env:GITHUB_OUTPUT
+          Write-Host "version $version, pre-release: $prerelease"
+
+      - name: Restore
+        run: dotnet restore NorlithCleaner.slnx
+
+      - name: Build
+        run: >-
+          dotnet build NorlithCleaner.slnx --configuration Release --no-restore
+          -p:Version=${{ steps.version.outputs.version }}
+          -p:ContinuousIntegrationBuild=true
+
+      # A release build that has not had the tests run against it is not a release.
+      - name: Test
+        run: >-
+          dotnet test --project tests/NorlithCleaner.Core.Tests/NorlithCleaner.Core.Tests.csproj
+          --configuration Release --no-build
+
+      - name: Check the sign-in task registration
+        run: >-
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
+          --configuration Release --no-build -- auto-start
+
+      - name: Publish
+        run: >-
+          dotnet publish src/NorlithCleaner.App/NorlithCleaner.App.csproj
+          --configuration Release -p:PublishProfile=SingleFile
+          -p:Version=${{ steps.version.outputs.version }}
+
+      # The archive holds the executable and the two texts the licence requires to travel
+      # with it. Nothing else: there is no installer, no configuration and no folder of
+      # runtime files, because the executable carries its own.
+      - name: Assemble the archive
+        shell: pwsh
+        run: |
+          $publish = "src/NorlithCleaner.App/bin/publish/singlefile"
+          $stage = "artifacts/release"
+
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+
+          $exe = Join-Path $publish "NorlithCleaner.exe"
+
+          if (-not (Test-Path $exe)) {
+            $found = (Get-ChildItem -Path $publish -File) -join ", "
+            throw "NorlithCleaner.exe was not published. Found: $found"
+          }
+
+          $published = @(Get-ChildItem -Path $publish -File)
+
+          if ($published.Count -ne 1) {
+            throw "The single-file publish produced $($published.Count) files, not one."
+          }
+
+          Copy-Item $exe -Destination $stage
+          Copy-Item LICENSE -Destination $stage
+          Copy-Item NOTICE -Destination $stage
+
+          $size = (Get-Item $exe).Length / 1MB
+          "{0:N1} MB executable" -f $size
+
+          Compress-Archive -Path "$stage/*" -DestinationPath "artifacts/${{ steps.version.outputs.archive }}"
+
+          $archive = Get-Item "artifacts/${{ steps.version.outputs.archive }}"
+          "archive: {0} ({1:N1} MB)" -f $archive.Name, ($archive.Length / 1MB)
+
+      # An unsigned executable is a file people are asked to run as administrator. A
+      # published hash does not make it trustworthy, but it does let someone check that
+      # what they downloaded is what was built here.
+      - name: Write the checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Path "artifacts/${{ steps.version.outputs.archive }}" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  ${{ steps.version.outputs.archive }}" | Set-Content -Path artifacts/SHA256SUMS.txt -Encoding utf8NoBOM
+          Get-Content artifacts/SHA256SUMS.txt
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $arguments = @(
+            "release", "create", "${{ github.ref_name }}",
+            "artifacts/${{ steps.version.outputs.archive }}",
+            "artifacts/SHA256SUMS.txt",
+            "--title", "Norlith Cleaner ${{ steps.version.outputs.version }}",
+            "--generate-notes"
+          )
+
+          if ("${{ steps.version.outputs.prerelease }}" -eq "true") {
+            $arguments += "--prerelease"
+          }
+
+          gh @arguments
