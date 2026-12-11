@@ -1,0 +1,174 @@
+using NorlithCleaner.Core.Memory;
+
+namespace NorlithCleaner.Core.Operations;
+
+/// <summary>
+/// Runs a selection of memory operations, one at a time, and reports what happened.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Exactly one run can be in progress. A second request is refused with
+/// <see cref="CleanupAlreadyRunningException"/> instead of waiting its turn, so the same
+/// operations can never overlap with themselves.
+/// </para>
+/// <para>
+/// Operations run in the catalog's order regardless of the order they were requested in,
+/// because the later ones work on memory the earlier ones release. The native calls run
+/// on the thread pool, which keeps a slow operation from freezing the window.
+/// </para>
+/// </remarks>
+public sealed class CleanupCoordinator : IDisposable
+{
+    private readonly IMemorySnapshotProvider _snapshots;
+    private readonly IMemoryOperationExecutor _executor;
+    private readonly TimeProvider _time;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private bool _disposed;
+
+    /// <summary>Creates a coordinator.</summary>
+    /// <param name="snapshots">Reads memory before and after the run.</param>
+    /// <param name="executor">Performs the individual operations.</param>
+    /// <param name="time">Supplies timestamps and elapsed time.</param>
+    public CleanupCoordinator(
+        IMemorySnapshotProvider snapshots,
+        IMemoryOperationExecutor executor,
+        TimeProvider time)
+    {
+        ArgumentNullException.ThrowIfNull(snapshots);
+        ArgumentNullException.ThrowIfNull(executor);
+        ArgumentNullException.ThrowIfNull(time);
+
+        _snapshots = snapshots;
+        _executor = executor;
+        _time = time;
+    }
+
+    /// <summary>Whether a run is in progress right now.</summary>
+    public bool IsRunning => _gate.CurrentCount == 0;
+
+    /// <summary>
+    /// Runs the selected operations and returns the report.
+    /// </summary>
+    /// <param name="operations">The operations to run. Duplicates run once.</param>
+    /// <param name="cancellationToken">
+    /// Checked before the run and before each operation. Cancelling part-way stops the run
+    /// and no report is produced.
+    /// </param>
+    /// <exception cref="ArgumentNullException"><paramref name="operations"/> is null.</exception>
+    /// <exception cref="ArgumentException">The selection is empty.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The selection contains a value that is not a declared operation.
+    /// </exception>
+    /// <exception cref="CleanupAlreadyRunningException">A run is already in progress.</exception>
+    /// <exception cref="MemorySnapshotUnavailableException">
+    /// Memory could not be read before or after the run.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">The run was cancelled.</exception>
+    public async Task<CleanupReport> RunAsync(
+        IReadOnlyList<MemoryOperation> operations,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(operations);
+
+        if (operations.Count == 0)
+        {
+            throw new ArgumentException("Select at least one operation to run.", nameof(operations));
+        }
+
+        var ordered = MemoryOperationCatalog.InExecutionOrder(operations);
+
+        if (!await _gate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+        {
+            throw new CleanupAlreadyRunningException();
+        }
+
+        try
+        {
+            return await RunCoreAsync(ordered, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Releases the gate used to keep runs apart.</summary>
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _gate.Dispose();
+    }
+
+    private async Task<CleanupReport> RunCoreAsync(
+        IReadOnlyList<MemoryOperation> ordered,
+        CancellationToken cancellationToken)
+    {
+        var startedAt = _time.GetUtcNow();
+        var before = await _snapshots.GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
+
+        var outcomes = new List<OperationOutcome>(ordered.Count);
+
+        foreach (var operation in ordered)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var startedTimestamp = _time.GetTimestamp();
+
+            var outcome = await Task.Run(
+                    () => ExecuteGuarded(operation),
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+
+            outcomes.Add(outcome with
+            {
+                Operation = operation,
+                Duration = _time.GetElapsedTime(startedTimestamp),
+            });
+        }
+
+        var after = await _snapshots.GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
+
+        return new CleanupReport
+        {
+            Before = before,
+            After = after,
+            Outcomes = outcomes.AsReadOnly(),
+            StartedAt = startedAt,
+            FinishedAt = _time.GetUtcNow(),
+        };
+    }
+
+    /// <summary>
+    /// Runs one operation so that a defect in it cannot abandon the operations after it.
+    /// </summary>
+    /// <remarks>
+    /// The executor contract says failures come back as outcomes, so this catch is a
+    /// backstop for a broken implementation, not the normal path. Its message is kept,
+    /// because a run that was abandoned silently is worse than one that says why.
+    /// </remarks>
+    private OperationOutcome ExecuteGuarded(MemoryOperation operation)
+    {
+        var startedTimestamp = _time.GetTimestamp();
+
+        try
+        {
+            return _executor.Execute(operation);
+        }
+        catch (Exception exception)
+        {
+            // Deliberately broad: one operation must never abort the run.
+            return new OperationOutcome
+            {
+                Operation = operation,
+                Succeeded = false,
+                Duration = _time.GetElapsedTime(startedTimestamp),
+                FailureMessage = exception.Message,
+            };
+        }
+    }
+}
