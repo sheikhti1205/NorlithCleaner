@@ -59,16 +59,18 @@ interactive desktop.
 
 Can be proven in CI:
 
-- Compilation, analyzers and formatting.
+- Compilation and analyzers.
 - Unit tests for core logic.
 - Native memory operations: `NorlithCleaner.Probe operations` runs all eight once and prints
   what each returned. This is what proves the signatures, the structure sizes and the
   privilege names, because a wrong one comes back as a failure with a status rather than an
   answer. On the 2025 runner all eight completed (run 48813340169). The build fails on a
-  thrown exception, a result naming another operation, or one of the statuses that mean the
-  request itself was wrong — `STATUS_INVALID_PARAMETER`, `STATUS_BUFFER_TOO_SMALL` and
-  `STATUS_PRIVILEGE_NOT_HELD` — and not on a refusal that the machine explains, which is
-  printed and left alone.
+  thrown exception, a result naming another operation, or a status that means the request
+  itself was wrong: `STATUS_INVALID_PARAMETER`, `STATUS_BUFFER_TOO_SMALL`,
+  `STATUS_PRIVILEGE_NOT_HELD`, `ERROR_NOT_ALL_ASSIGNED` and `ERROR_NO_SUCH_PRIVILEGE`. The
+  last two matter: a privilege name that does not exist arrives as a Win32 code, not an NT
+  status, so without them a misspelt name would print a failure and pass the build. A refusal
+  the machine explains — a volume that will not flush — is printed and left alone.
 - The settings file: writing one, reading it back, and every way a bad file can be
   handled.
 - The sign-in task: `tools/NorlithCleaner.Probe` creates a task with a unique name, reads
@@ -134,6 +136,29 @@ Explorer announcing it has restarted. The icon is added again when that arrives.
 Closing the window keeps the program running only when the setting is on **and** the icon
 is actually present. Hiding the window with no icon would leave a program that cannot be
 reached.
+
+Bringing the window back restores it first when it is minimized. Showing or activating a
+minimized window leaves it minimized, which would make the icon and a second launch look
+like they did nothing.
+
+Nothing raised from the tray's window procedure is allowed to throw. An exception there
+reaches nobody up the stack and ends the process, so a click that fails is recorded and
+swallowed, and the icon is still there to click again.
+
+## Starting with Windows
+
+The sign-in task is named after the account that turns it on, as in
+`Norlith Cleaner (name)`. Task Scheduler keeps one namespace for the whole machine, so a
+single fixed name would let one account's "turn this off" remove another account's entry,
+and would leave the Settings page of one account reporting on the other.
+
+Turning it off only reports success when `schtasks` removed the task. A refusal is shown
+instead of assumed away, because a missing task and a refused query fail the same way and
+guessing would leave the toggle saying off while the program still started at sign-in.
+
+The reading the Settings page uses compares the command, the account, the run level and the
+enabled flag. A task that points at the right file but would not start it elevated is
+reported as not this program, rather than as a working auto-start.
 
 ## Settings
 

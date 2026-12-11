@@ -1,7 +1,9 @@
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Animation;
 using NorlithCleaner.Core.Settings;
+using NorlithCleaner.Diagnostics;
 using NorlithCleaner.Services;
 using NorlithCleaner.Views;
 
@@ -10,15 +12,17 @@ namespace NorlithCleaner;
 public sealed partial class MainWindow : Window, IDisposable
 {
     private readonly ShellState _state;
+    private readonly string? _selfCheckFolder;
     private bool _disposed;
     private bool _navigated;
     private bool _exitRequested;
 
-    public MainWindow(ShellState state)
+    public MainWindow(ShellState state, string? selfCheckFolder = null)
     {
         ArgumentNullException.ThrowIfNull(state);
 
         _state = state;
+        _selfCheckFolder = selfCheckFolder;
 
         InitializeComponent();
 
@@ -62,13 +66,20 @@ public sealed partial class MainWindow : Window, IDisposable
     /// Brings the window back after a second launch asked for it.
     /// </summary>
     /// <remarks>
-    /// Restoring first matters because a minimized or hidden window that is merely
-    /// activated stays where it is. Windows may still refuse to move focus to a program
-    /// that did not itself receive the user's last input, which is a platform rule rather
-    /// than something this code can decide.
+    /// A minimized window is restored first, because showing or activating one that is
+    /// minimized leaves it minimized: the icon and a second launch would look like they did
+    /// nothing. Windows may still refuse to move focus to a program that did not itself
+    /// receive the user's last input, which is a platform rule rather than something this
+    /// code can decide.
     /// </remarks>
     public void BringToFront()
     {
+        if (AppWindow.Presenter is OverlappedPresenter presenter
+            && presenter.State == OverlappedPresenterState.Minimized)
+        {
+            presenter.Restore();
+        }
+
         AppWindow.Show();
         Activate();
     }
@@ -137,7 +148,22 @@ public sealed partial class MainWindow : Window, IDisposable
         // Selecting the first item is what navigates: there is one path into the frame, so a
         // page cannot be shown without the navigation view agreeing with it.
         Nav.SelectedItem = OverviewItem;
+
+        if (_selfCheckFolder is not null)
+        {
+            Environment.ExitCode = await SelfCheck.RunAsync(Nav, _selfCheckFolder);
+            Close();
+        }
     }
+
+    /// <summary>The page a navigation tag shows.</summary>
+    /// <param name="tag">The tag on a navigation item.</param>
+    internal static Type PageFor(string? tag) => tag switch
+    {
+        "cleanup" => typeof(CleanupPage),
+        "settings" => typeof(SettingsPage),
+        _ => typeof(OverviewPage),
+    };
 
     private void OnSettingsChanged(object? sender, EventArgs e) => ApplyTheme(_state.Settings.Theme);
 
@@ -158,12 +184,7 @@ public sealed partial class MainWindow : Window, IDisposable
             return;
         }
 
-        var page = (item.Tag as string) switch
-        {
-            "cleanup" => typeof(CleanupPage),
-            "settings" => typeof(SettingsPage),
-            _ => typeof(OverviewPage),
-        };
+        var page = MainWindow.PageFor(item.Tag as string);
 
         if (ContentFrame.CurrentSourcePageType == page)
         {

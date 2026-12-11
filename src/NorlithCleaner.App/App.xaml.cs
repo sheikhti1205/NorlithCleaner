@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using NorlithCleaner.Core.Operations;
 using NorlithCleaner.Core.Settings;
 using NorlithCleaner.Core.Startup;
+using NorlithCleaner.Diagnostics;
 using NorlithCleaner.Platform.Import;
 using NorlithCleaner.Platform.Memory;
 using NorlithCleaner.Platform.Settings;
@@ -56,7 +57,7 @@ public partial class App : Application
             CreateAutoStart(),
             new RegistryLegacySettingsSource());
 
-        var window = new MainWindow(state);
+        var window = new MainWindow(state, SelfCheck.FolderFrom(Environment.GetCommandLineArgs()));
         _window = window;
         window.Closed += OnWindowClosed;
 

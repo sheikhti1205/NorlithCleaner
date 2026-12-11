@@ -68,7 +68,7 @@ public sealed partial class SettingsPage : Page
         }
 
         _updating = true;
-        AutoStartSwitch.IsOn = state != AutoStartState.NotRegistered;
+        AutoStartSwitch.IsOn = state == AutoStartState.Registered;
         _updating = false;
 
         AutoStartStateText.Text = DescribeAutoStart(state);
@@ -78,8 +78,8 @@ public sealed partial class SettingsPage : Page
     {
         AutoStartState.Registered => "Registered for this account.",
         AutoStartState.RegisteredElsewhere =>
-            "A sign-in entry exists but points at a different copy of the program. "
-            + "Turn this off and on again to point it at this one.",
+            "A sign-in entry exists but does not start this copy of the program, as this "
+            + "account, with the privileges it needs. Turn this on to replace it.",
         _ => "Not registered.",
     };
 

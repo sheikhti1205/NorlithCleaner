@@ -41,7 +41,8 @@ pre-release until a release exists here.
 ## Requirements
 
 - Windows 11, build 22000 or later, x64.
-- Administrator rights. The program asks for them once when it starts.
+- An administrator account, and permission to approve the elevation prompt once when the
+  program starts.
 - Nothing else: the download carries its own .NET runtime and Windows App SDK.
 
 ## Installing
@@ -56,7 +57,7 @@ SHA-256 checksum you can compare. If that is not acceptable to you, do not run i
 please do not ask others to.
 
 Turning on **Start with Windows** in Settings registers a sign-in task that runs elevated,
-so signing in does not raise a second prompt.
+so signing in on an administrator account does not raise a second prompt.
 
 ## Built with
 

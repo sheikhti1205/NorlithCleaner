@@ -65,6 +65,13 @@ Three defects in the upstream code were corrected rather than copied:
 | `4ef0aa9` | `src/Service/ComputerService.cs` | The upstream `SYSTEM_FILECACHE_INFORMATION` declares its page fault count as 8 bytes, which makes the buffer 8 bytes longer than the information class expects. It is declared with its real field sizes here, 64 bytes in total |
 | `4ef0aa9` | `src/Service/ComputerService.cs` | When a privilege is not held, `AdjustTokenPrivileges` succeeds for the call and reports `ERROR_NOT_ALL_ASSIGNED` in the last error. That case is treated as a failure of the privilege, so it is not reported later as a permission error from the memory call that followed |
 
+Two differences from upstream are deliberate and are not corrections:
+
+| Local commit | Source file at pinned commit | What differs, and why |
+|---|---|---|
+| `4ef0aa9` | `src/Service/ComputerService.cs` | The volume handle is opened without `FILE_FLAG_NO_BUFFERING`. The two cache IOCTLs on that handle carry no data buffers, so a buffering mode cannot change what they do, and the flag would only constrain reads that this program never issues |
+| `4ef0aa9` | `src/Service/ComputerService.cs` | `MEMORY_COMBINE_INFORMATION_EX.Flags` is declared as a 32-bit field rather than 64-bit. The structure is 24 bytes on x64 as the kernel takes it, the field is never set, and declaring it at the kernel's width keeps the structure's size exact |
+
 ## Imported files
 
 _None yet._ No source file from upstream is copied verbatim; the operation code is a port

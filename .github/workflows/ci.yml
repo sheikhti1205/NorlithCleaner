@@ -132,6 +132,25 @@ jobs:
             throw "Unexpected output name: $($files[0].Name)."
           }
 
+      # A hosted runner has a desktop, so the program can be started here. This starts the
+      # published single file, waits for a window with the product's title, proves it answers,
+      # closes it, and then runs the program's own page render. The images are attached below.
+      - name: Start the published program and render its pages
+        shell: pwsh
+        run: >
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
+          --configuration Release --no-build -- ui
+          src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe
+          "${{ runner.temp }}\self-check"
+
+      - name: Attach the page images
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: norlithcleaner-pages
+          path: ${{ runner.temp }}\self-check
+          if-no-files-found: warn
+
       - name: Upload the preview build
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:

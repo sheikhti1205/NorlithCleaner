@@ -26,34 +26,49 @@ jobs:
       contents: write
       checks: read
     steps:
-      # The tag names a commit; this refuses a commit that CI has not passed on. Without
-      # it, "the commit that ships is the one CI passed" is a habit rather than a rule,
-      # and a tag pushed from a branch or from an unfinished run would publish anyway.
-      - name: Check that this commit passed CI
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # The gate below asks whether the tag's commit is part of main, which needs the
+          # history rather than one commit.
+          fetch-depth: 0
+
+      # The tag names a commit; this refuses a commit that CI has not passed on, and a commit
+      # that is not part of main. Without it, "the commit that ships is the one CI passed" is
+      # a habit rather than a rule, and a tag pushed from a branch or from an unfinished run
+      # would publish anyway.
+      - name: Check that this commit passed CI and is on main
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $sha = "${{ github.sha }}"
 
-          $response = gh api "repos/${{ github.repository }}/commits/$sha/check-runs" | ConvertFrom-Json
-          $ci = @($response.check_runs | Where-Object { $_.name -eq "Build, test and publish" })
+          git merge-base --is-ancestor $sha origin/main
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "$sha is not part of main. Merge it, then tag the merge commit."
+          }
+
+          # Paginated: a commit with more than thirty check runs would otherwise look like
+          # one with none. A re-run of a job leaves the earlier attempt behind, so the answer
+          # is the newest check run for the name, not the presence of any failed one.
+          $pages = @(gh api --paginate "repos/${{ github.repository }}/commits/$sha/check-runs" | ConvertFrom-Json)
+          $runs = @($pages | ForEach-Object { $_.check_runs })
+          $ci = @($runs | Where-Object { $_.name -eq "Build, test and publish" })
 
           if ($ci.Count -eq 0) {
             throw "No CI run was found for $sha. Tag a commit from main whose CI run has finished."
           }
 
-          $failed = @($ci | Where-Object { $_.conclusion -ne "success" })
+          $latest = $ci |
+            Sort-Object -Property @{ Expression = { [datetime]$_.started_at } } |
+            Select-Object -Last 1
 
-          if ($failed.Count -gt 0) {
-            throw "CI on $sha finished '$($failed[0].conclusion)'. Nothing is released from a commit that did not pass; wait for the run, then re-run this workflow."
+          if ($latest.conclusion -ne "success") {
+            throw "CI on $sha finished '$($latest.conclusion)'. Nothing is released from a commit that did not pass; wait for the run, then re-run this workflow."
           }
 
-          "CI passed on $sha"
-
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          fetch-depth: 1
+          "CI passed on $sha and it is part of main"
 
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
@@ -112,6 +127,25 @@ jobs:
           dotnet publish src/NorlithCleaner.App/NorlithCleaner.App.csproj
           --configuration Release -p:PublishProfile=SingleFile
           -p:Version=${{ steps.version.outputs.version }}
+
+      # The archive is built from an executable that has been started. A window that never
+      # appears, or a page that never draws, is not something a tag push should find out about
+      # after publishing.
+      - name: Start the published program and render its pages
+        shell: pwsh
+        run: >
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
+          --configuration Release --no-build -- ui
+          src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe
+          "${{ runner.temp }}\self-check"
+
+      - name: Attach the page images
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: norlithcleaner-pages
+          path: ${{ runner.temp }}\self-check
+          if-no-files-found: warn
 
       # The archive holds the executable and the two texts the licence requires to travel
       # with it. Nothing else: there is no installer, no configuration and no folder of

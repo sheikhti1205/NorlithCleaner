@@ -17,37 +17,70 @@ namespace NorlithCleaner.Platform.Startup;
 /// <c>RunLevel=HighestAvailable</c> starts elevated with no prompt at all.
 /// </para>
 /// <para>
-/// The task is per-user and is created, read and removed through <c>schtasks.exe</c>. That
-/// program is present on every supported system and its exit codes and XML output are
-/// documented, which is less machinery than a COM reference for three calls.
+/// Task Scheduler has one namespace for the whole machine, so there is one task per account
+/// and its name carries the account. Two people who share a computer therefore each keep
+/// their own entry, and turning it off for one of them cannot remove the other's.
+/// </para>
+/// <para>
+/// The task is created, read and removed through <c>schtasks.exe</c>. That program is present
+/// on every supported system and its exit codes and XML output are documented, which is less
+/// machinery than a COM reference for three calls.
 /// </para>
 /// </remarks>
 public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
 {
-    /// <summary>The name the task appears under in Task Scheduler.</summary>
+    /// <summary>The name the task is built from in Task Scheduler.</summary>
     public const string DefaultTaskName = "Norlith Cleaner";
 
     private readonly string _taskName;
     private readonly string _executablePath;
     private readonly string _userId;
 
+    /// <summary>The name the task is registered under.</summary>
+    public string TaskName => _taskName;
+
     /// <summary>Creates a registration for the program at <paramref name="executablePath"/>.</summary>
-    public WindowsAutoStartRegistration(string executablePath, string userId, string taskName = DefaultTaskName)
+    /// <param name="executablePath">The program to start.</param>
+    /// <param name="userId">The account to start it as.</param>
+    /// <param name="taskName">The task's name, or null for the name of <paramref name="userId"/>.</param>
+    public WindowsAutoStartRegistration(string executablePath, string userId, string? taskName = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(executablePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(taskName);
 
         _executablePath = executablePath;
         _userId = userId;
-        _taskName = taskName;
+        _taskName = taskName ?? TaskNameFor(userId);
+    }
+
+    /// <summary>Builds the task name for one account.</summary>
+    /// <remarks>
+    /// A backslash in a task name means a folder to <c>schtasks</c>, so the domain is dropped
+    /// and anything that would be read as a path or an argument becomes a dash. The account
+    /// part is what has to be unique on one machine.
+    /// </remarks>
+    /// <param name="userId">The account, in <c>DOMAIN\user</c> form.</param>
+    public static string TaskNameFor(string userId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
+
+        var separator = userId.LastIndexOf('\\');
+        var account = separator >= 0 ? userId[(separator + 1)..] : userId;
+
+        var cleaned = new string(
+            account.Select(character => character is '\\' or '/' or ':' or '"' or '<' or '>' or '|' or '?' or '*'
+                ? '-'
+                : character)
+                .ToArray());
+
+        return DefaultTaskName + " (" + cleaned + ")";
     }
 
     /// <summary>
     /// Creates a registration for the program that is running now, under the account that is
     /// running it.
     /// </summary>
-    public static WindowsAutoStartRegistration ForCurrentProcess(string taskName = DefaultTaskName)
+    public static WindowsAutoStartRegistration ForCurrentProcess(string? taskName = null)
     {
         var processPath = Environment.ProcessPath
             ?? throw new AutoStartRegistrationException(
@@ -73,7 +106,10 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
         if (!result.Succeeded)
         {
             // A missing task is reported as a non-zero exit code, which is the normal state
-            // rather than an error worth surfacing.
+            // rather than an error worth surfacing. A refusal for another reason looks the
+            // same from here; that is acceptable because this program always reads the task
+            // elevated, and because the reading is only used to decide what the toggle says,
+            // never to decide that something was removed.
             return AutoStartState.NotRegistered;
         }
 
@@ -91,13 +127,11 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
 
             if (!deleted.Succeeded)
             {
-                // Deleting something that is not there reaches the state the caller asked
-                // for, so it is not reported as a failure.
-                if ((await GetStateAsync(cancellationToken).ConfigureAwait(false)) == AutoStartState.NotRegistered)
-                {
-                    return;
-                }
-
+                // Not swallowing this: a refusal here means the task may still be there, and
+                // reporting success would leave the toggle saying off while the program went
+                // on starting at sign-in. Reading the state afterwards and trusting it would
+                // not help either, because a missing task and a refused query fail the same
+                // way. The caller is told, and it re-reads the state on its own.
                 throw new AutoStartRegistrationException(
                     "The sign-in task could not be removed. " + Describe(deleted));
             }
@@ -132,26 +166,25 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
         }
     }
 
+    /// <summary>
+    /// Whether the task that exists starts this program, as this account, with the privileges
+    /// the setting promises.
+    /// </summary>
+    /// <remarks>
+    /// Comparing only the command would call a task registered for another account, without
+    /// elevation, or disabled a match, and the Settings page would report an auto-start that
+    /// never happens.
+    /// </remarks>
     private bool PointsAtThisProgram(string taskXml)
     {
         try
         {
             var document = XDocument.Parse(taskXml);
 
-            var command = document
-                .Descendants()
-                .FirstOrDefault(element => element.Name.LocalName == "Command")
-                ?.Value;
-
-            if (string.IsNullOrWhiteSpace(command))
-            {
-                return false;
-            }
-
-            return string.Equals(
-                command.Trim('"').Trim(),
-                _executablePath.Trim('"').Trim(),
-                StringComparison.OrdinalIgnoreCase);
+            return Matches(document, "Command", _executablePath.Trim('"').Trim(), trimQuotes: true)
+                && Matches(document, "RunLevel", "HighestAvailable", trimQuotes: false)
+                && Matches(document, "UserId", _userId, trimQuotes: false)
+                && Matches(document, "Enabled", "true", trimQuotes: false);
         }
         catch (System.Xml.XmlException)
         {
@@ -159,6 +192,25 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
             // confirmed to start this program.
             return false;
         }
+    }
+
+    /// <summary>Compares one element of a task definition with what this program writes.</summary>
+    private static bool Matches(XDocument document, string elementName, string expected, bool trimQuotes)
+    {
+        var value = document
+            .Descendants()
+            .FirstOrDefault(element => element.Name.LocalName == elementName)
+            ?.Value;
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        return string.Equals(
+            trimQuotes ? value.Trim('"').Trim() : value.Trim(),
+            expected,
+            StringComparison.OrdinalIgnoreCase);
     }
 
     private static string Describe(ProcessResult result)

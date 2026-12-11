@@ -281,24 +281,44 @@ public sealed unsafe class TrayIcon : IDisposable
             return NativeTrayMethods.DefWindowProc(window, message, wParam, lParam);
         }
 
-        switch ((int)(lParam & 0xFFFF))
+        try
         {
-            case NativeTrayMethods.WindowLeftButtonUp:
-                Activated?.Invoke(this, EventArgs.Empty);
-                return 0;
+            switch ((int)(lParam & 0xFFFF))
+            {
+                case NativeTrayMethods.WindowLeftButtonUp:
+                    Activated?.Invoke(this, EventArgs.Empty);
+                    return 0;
 
-            case NativeTrayMethods.WindowRightButtonUp:
-                if (NativeTrayMethods.GetCursorPos(out var point))
-                {
-                    MenuRequested?.Invoke(this, new TrayMenuRequest(point.X, point.Y));
-                }
+                case NativeTrayMethods.WindowRightButtonUp:
+                    if (NativeTrayMethods.GetCursorPos(out var point))
+                    {
+                        MenuRequested?.Invoke(this, new TrayMenuRequest(point.X, point.Y));
+                    }
 
-                return 0;
+                    return 0;
 
-            default:
-                return 0;
+                default:
+                    return 0;
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // The same rule as the restart above: an exception let out of a window procedure
+            // reaches nobody and ends the program. A click that did not do what it should is
+            // recoverable by clicking again; the program disappearing while it holds memory
+            // rights is not, so the failure is kept and the message is swallowed.
+            LastFailure = exception;
+
+            return 0;
         }
     }
+
+    /// <summary>The last failure a window message produced, or null.</summary>
+    /// <remarks>
+    /// Nothing in the window procedure is allowed to throw, so a failure is recorded here
+    /// instead of being lost silently.
+    /// </remarks>
+    public Exception? LastFailure { get; private set; }
 
     private NativeTrayMethods.NotifyIconData CreateIconData(uint flags)
     {
