@@ -3,10 +3,10 @@
 Run this against a release candidate on a real Windows 11 machine, before the first public
 release and after any change to the window, the notification area or the sign-in task.
 
-CI covers compilation, the analyzers, the unit tests, the kernel memory operations, the
-settings file and the sign-in task. It cannot cover anything that needs a desktop, because
-hosted runners have none. Those items are here, and a release candidate that has not been
-through this list is not a release candidate.
+CI covers compilation, the analyzers, the unit tests, one run of every memory operation with
+what each returned, the settings file and the sign-in task. It cannot cover anything that
+needs a desktop, because hosted runners have none. Those items are here, and a release
+candidate that has not been through this list is not a release candidate.
 
 Record the commit being tested and the build it came from. "It worked" without either is
 not a result.

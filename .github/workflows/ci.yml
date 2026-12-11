@@ -74,6 +74,15 @@ jobs:
           dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
           --configuration Release --no-build -- auto-start
 
+      # Every native operation is run once. This is the only place the ported calls are made
+      # during a build, and it is what shows that the signatures, the structure sizes and the
+      # privilege names are right: a wrong one comes back as a failure with a status instead
+      # of an answer. It is not evidence that the operations help, which needs a desktop.
+      - name: Run every memory operation once
+        run: >
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
+          --configuration Release --no-build -- operations
+
       # The soak check runs the program's own plumbing in a loop and compares threads,
       # handles and live managed bytes before and after; the process's private bytes are
       # printed but not asserted, because that figure follows the machine's allocation rate
