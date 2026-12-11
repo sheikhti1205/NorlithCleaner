@@ -67,16 +67,18 @@
         </StackPanel>
 
         <StackPanel Grid.Row="6" Orientation="Horizontal" Spacing="12">
+            <!-- The shortcut is in the tooltip because a Button in WinUI cannot show its own
+                 accelerator text the way a menu item can. -->
             <Button
                 x:Name="CleanButton"
                 Content="Clean"
-                KeyboardAcceleratorTextOverride="Ctrl+Enter"
+                ToolTipService.ToolTip="Clean now (Ctrl+Enter)"
                 Style="{StaticResource AccentButtonStyle}"
                 Click="OnCleanClick" />
             <Button
                 x:Name="RefreshButton"
                 Content="Refresh"
-                KeyboardAcceleratorTextOverride="Ctrl+R"
+                ToolTipService.ToolTip="Read the figures again (Ctrl+R)"
                 Click="OnRefreshClick" />
             <TextBlock
                 x:Name="UpdatedText"
