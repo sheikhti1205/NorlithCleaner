@@ -386,7 +386,16 @@ internal static partial class DesktopCheck
         }
     }
 
-    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    // FindWindow, SendMessageTimeout and PostMessage are names from the SDK headers. What
+    // user32.dll actually exports is the wide-character entry point of each, and the generator
+    // below does not add the W: importing the header name fails at the first call with an
+    // entry point that is not in the library.
+
+    [LibraryImport(
+        "user32.dll",
+        EntryPoint = "FindWindowW",
+        StringMarshalling = StringMarshalling.Utf16,
+        SetLastError = true)]
     private static partial nint FindWindow(string? className, string? windowName);
 
     [LibraryImport("user32.dll")]
@@ -396,7 +405,7 @@ internal static partial class DesktopCheck
     [LibraryImport("user32.dll", SetLastError = true)]
     private static partial uint GetWindowThreadProcessId(nint window, out uint processId);
 
-    [LibraryImport("user32.dll", SetLastError = true)]
+    [LibraryImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true)]
     private static partial nint SendMessageTimeout(
         nint window,
         uint message,
@@ -406,7 +415,7 @@ internal static partial class DesktopCheck
         uint timeout,
         out nint result);
 
-    [LibraryImport("user32.dll", SetLastError = true)]
+    [LibraryImport("user32.dll", EntryPoint = "PostMessageW", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool PostMessage(nint window, uint message, nint wParam, nint lParam);
 }
