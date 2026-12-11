@@ -114,6 +114,13 @@ learn to ignore.
 attribution to accompany the binary. They are the only files besides the executable: no
 installer, no configuration, no folder of runtime files.
 
+First launch costs something. `IncludeAllContentForSelfExtract` is set, which extracts the
+bundled Windows App SDK components and the managed assemblies to a temporary folder before
+the window appears, and the SDK warns that this is a compatibility mode. It stays because the
+WinUI framework expects its native components and resource files on disk, and nothing here has
+been run on a desktop to prove the alternative works. A release candidate that starts cleanly
+without it is the evidence that would remove the line, and the warning with it.
+
 ## Notification area
 
 The tray icon ships in the first release. It is a hidden window of the program's own with
