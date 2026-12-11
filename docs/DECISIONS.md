@@ -1,0 +1,52 @@
+# Decisions
+
+The implementation plan lives in [`blueprint/`](blueprint/). It was written before this
+repository existed and before several product decisions were taken. Where the two
+disagree, this file wins. The blueprint is kept unchanged so the reasoning stays
+readable.
+
+## Deviations from the blueprint
+
+| Topic | Blueprint says | What this project does | Why |
+|---|---|---|---|
+| Name | Public name TBD; "Project Lucent" as a codename | **Norlith Cleaner** | Chosen by the project owner |
+| Elevation | App runs unelevated; elevate per operation; optional broker process | **Whole app elevates once at launch** (`requireAdministrator`) | Reading RAM and watching the tray need no rights; every memory operation does. One prompt at launch beats one per operation |
+| Elevated helper | Optional `MemoryCleaner.Broker` with a named pipe | **Dropped** | With one elevated process there is nothing to broker. Removes the pipe, its ACLs and the per-operation privilege matrix |
+| Auto-start | Packaged startup task | **Logon scheduled task with highest privileges** | The only way to start elevated at sign-in without a UAC prompt. A `Run` registry entry cannot do it |
+| Packaging | MSIX primary | **ZIP with one self-contained executable** | An unsigned MSIX cannot be installed, and asking people to trust a self-signed certificate is worse than a SmartScreen warning |
+| Identity | Package publisher string TBD | Unpackaged; no package identity | Consequence of the row above |
+| Distribution | Store, App Installer, WinGet | **GitHub releases only** | No Store, no signing |
+| Licensing | GPL-3.0 if upstream code is reused | **GPL-3.0**, upstream code is reused | Operations are ported, not reimplemented. See `PROVENANCE.md` |
+| Original repository | Provenance anchor | Provenance anchor, **no GitHub fork** | A fork pins the project to the upstream identity and issue tracker. Attribution is explicit instead |
+| Branching | PR pipeline with branch protection | **Branch and pull request** | The release gates assume a reviewed commit |
+| Local builds | Implied by normal development | **CI only** | Every build, test and package runs in GitHub Actions |
+| Runtime testing | Windows 11 25H2 and 26H2 test machines | CI for everything provable; manual checklist before release | Hosted runners have no interactive desktop. See below |
+
+## What CI can and cannot prove
+
+GitHub-hosted Windows runners are Windows Server, not Windows 11, and have no
+interactive desktop.
+
+Can be proven in CI:
+
+- Compilation, analyzers and formatting.
+- Unit tests for core logic.
+- Native memory operations, because the NT memory APIs are kernel-level and do not
+  need a desktop session. These are the highest-risk part of the product and they are
+  covered.
+- Packaging into the release ZIP.
+
+Cannot be proven in CI:
+
+- The window rendering.
+- The tray icon and Explorer restart recovery.
+- Sleep/resume behaviour.
+- A 72-hour soak with a live UI.
+
+Those four are a manual checklist run once against a release candidate, before the
+first public release. No automated substitute is claimed.
+
+## Still open
+
+- The release ZIP name and version scheme.
+- Whether the tray icon ships in the first release.

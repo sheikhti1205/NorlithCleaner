@@ -1,0 +1,14 @@
+Project Lucent — Modernization Blueprint
+Prepared: 2026-12-04
+Files:
+- README.md
+- 01_DECISIONS.md
+- 02_ARCHITECTURE.md
+- 03_MEMORY_ENGINE.md
+- 04_SOURCE_AUDIT.md
+- 05_UI_SPEC.md
+- 06_ROADMAP_BACKLOG.md
+- 07_QUALITY_RELEASE.md
+- 08_AGENT_HANDOFF.md
+- 09_REFERENCES.md
+- ADR-0001.md

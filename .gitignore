@@ -1,0 +1,31 @@
+## Build results
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+*.user
+*.suo
+.vs/
+*.nupkg
+*.snupkg
+artifacts/
+TestResults/
+*.trx
+*.coverage
+coverage.*
+*.binlog
+
+## Tooling
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+## Local-only
+opencode.jsonc
+AGENTS.md
+CLAUDE.md
+.opencode/
+.claude/
+.codex/
+.mcp.json
