@@ -56,6 +56,11 @@
             Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
 
         <StackPanel Grid.Row="5" Orientation="Horizontal" Spacing="12">
+            <Button
+                x:Name="CleanButton"
+                Content="Clean"
+                Style="{StaticResource AccentButtonStyle}"
+                Click="OnCleanClick" />
             <Button x:Name="RefreshButton" Content="Refresh" Click="OnRefreshClick" />
             <TextBlock
                 x:Name="UpdatedText"

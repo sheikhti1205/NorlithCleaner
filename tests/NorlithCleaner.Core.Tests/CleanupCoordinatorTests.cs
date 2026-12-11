@@ -1,5 +1,6 @@
 using NorlithCleaner.Core.Memory;
 using NorlithCleaner.Core.Operations;
+using Xunit;
 
 namespace NorlithCleaner.Core.Tests;
 

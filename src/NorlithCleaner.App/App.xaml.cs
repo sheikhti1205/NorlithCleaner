@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using NorlithCleaner.Core.Operations;
 using NorlithCleaner.Platform.Memory;
 
 namespace NorlithCleaner;
@@ -15,7 +16,12 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         var provider = new WindowsMemorySnapshotProvider();
-        _window = new MainWindow(provider);
+        var coordinator = new CleanupCoordinator(
+            provider,
+            new WindowsMemoryOperationExecutor(),
+            TimeProvider.System);
+
+        _window = new MainWindow(provider, coordinator);
         _window.Activate();
     }
 }
