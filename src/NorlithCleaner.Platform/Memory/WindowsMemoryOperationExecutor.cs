@@ -170,7 +170,6 @@ public sealed class WindowsMemoryOperationExecutor : IMemoryOperationExecutor
         }
 
         var failures = new List<string>();
-        var writeOrderBuffer = (byte)0;
 
         foreach (var drive in drives)
         {
@@ -201,28 +200,10 @@ public sealed class WindowsMemoryOperationExecutor : IMemoryOperationExecutor
 
             try
             {
-                // Both of these are best-effort, as in the source this is ported from: not
-                // every volume supports them, and the flush below is what matters.
-                _ = NativeVolumeMethods.DeviceIoControl(
-                    handle,
-                    NativeVolumeMethods.FsctlResetWriteOrder,
-                    (IntPtr)(&writeOrderBuffer),
-                    1,
-                    IntPtr.Zero,
-                    0,
-                    out _,
-                    IntPtr.Zero);
-
-                _ = NativeVolumeMethods.DeviceIoControl(
-                    handle,
-                    NativeVolumeMethods.FsctlDiscardVolumeCache,
-                    IntPtr.Zero,
-                    0,
-                    IntPtr.Zero,
-                    0,
-                    out _,
-                    IntPtr.Zero);
-
+                // Flushing the volume is the whole of this operation. The source this is
+                // ported from sends two control codes first, but neither is a cache
+                // operation: see PROVENANCE.md for what they are and why the results it
+                // ignored are not worth reproducing.
                 if (!NativeVolumeMethods.FlushFileBuffers(handle))
                 {
                     failures.Add(letter + ": " + DescribeWin32(Marshal.GetLastPInvokeError()));

@@ -13,12 +13,6 @@ internal static partial class NativeVolumeMethods
     internal const uint FileShareWrite = 0x00000002;
     internal const uint OpenExisting = 3;
 
-    /// <summary>Asks the storage stack to forget the order writes were issued in.</summary>
-    internal const uint FsctlResetWriteOrder = 0x000900F8;
-
-    /// <summary>Asks the volume to discard the cache it holds for this file.</summary>
-    internal const uint FsctlDiscardVolumeCache = 0x00090054;
-
     /// <summary>Sets the working set of the system file cache, or flushes it.</summary>
     [LibraryImport("kernel32.dll", SetLastError = true, EntryPoint = "SetSystemFileCacheSize")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -37,19 +31,6 @@ internal static partial class NativeVolumeMethods
         uint creationDisposition,
         uint flagsAndAttributes,
         IntPtr templateFile);
-
-    /// <summary>Sends a control code to a volume handle.</summary>
-    [LibraryImport("kernel32.dll", SetLastError = true, EntryPoint = "DeviceIoControl")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static partial bool DeviceIoControl(
-        IntPtr device,
-        uint ioControlCode,
-        IntPtr inBuffer,
-        uint inBufferSize,
-        IntPtr outBuffer,
-        uint outBufferSize,
-        out uint bytesReturned,
-        IntPtr overlapped);
 
     /// <summary>Writes whatever the volume still holds in memory out to the medium.</summary>
     [LibraryImport("kernel32.dll", SetLastError = true, EntryPoint = "FlushFileBuffers")]
