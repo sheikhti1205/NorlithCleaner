@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
+using System.Xml.Linq;
 using NorlithCleaner.Core.Operations;
 using NorlithCleaner.Core.Startup;
 using NorlithCleaner.Platform.Memory;
@@ -203,7 +205,12 @@ internal static class Program
             // user reaches by turning the entry off in Task Scheduler rather than in this
             // program. The reading has to see the difference, otherwise the Settings page
             // offers to turn on an auto-start that never happens.
-            var disabled = await ChangeAsync(registration.TaskName, "/DISABLE").ConfigureAwait(false);
+            //
+            // The task is re-registered from its own definition with the flag changed, rather
+            // than through `schtasks /Change`: that subcommand refuses this task on the runner
+            // with an exit code and no message, and what this check needs is a disabled task,
+            // not a particular way of producing one.
+            var disabled = await SetTaskEnabledAsync(registration.TaskName, enabled: false).ConfigureAwait(false);
             var afterDisable = await registration.GetStateAsync().ConfigureAwait(false);
             Console.WriteLine(label + "after disable: " + afterDisable);
 
@@ -220,7 +227,7 @@ internal static class Program
                 return 1;
             }
 
-            var reEnabled = await ChangeAsync(registration.TaskName, "/ENABLE").ConfigureAwait(false);
+            var reEnabled = await SetTaskEnabledAsync(registration.TaskName, enabled: true).ConfigureAwait(false);
             var afterEnable = await registration.GetStateAsync().ConfigureAwait(false);
             Console.WriteLine(label + "after enable:  " + afterEnable);
 
@@ -268,18 +275,76 @@ internal static class Program
         }
     }
 
-    /// <summary>Disables or enables an existing task and returns the exit code.</summary>
-    private static async Task<int> ChangeAsync(string taskName, string action)
+    /// <summary>Re-registers an existing task with its enabled flag changed.</summary>
+    /// <remarks>
+    /// The task's own definition is read back, the flag is set in it, and the result is
+    /// registered over the task. Task Scheduler drops settings that equal their default, so a
+    /// working task comes back with no <c>Enabled</c> element; setting the flag means adding
+    /// it to the settings, not editing one that is already there.
+    /// </remarks>
+    /// <returns>The exit code of the registration, or of the read that came before it.</returns>
+    private static async Task<int> SetTaskEnabledAsync(string taskName, bool enabled)
     {
-        var (exitCode, _, error) = await RunSchtasksAsync(action, "/TN", taskName).ConfigureAwait(false);
+        var (queryExit, xml, queryError) = await RunSchtasksAsync("/Query", "/TN", taskName, "/XML").ConfigureAwait(false);
 
-        if (exitCode != 0)
+        if (queryExit != 0)
         {
-            Console.Error.WriteLine("schtasks " + action + " exited with " + exitCode.ToString(CultureInfo.InvariantCulture));
-            Console.Error.WriteLine(error);
+            Console.Error.WriteLine("the task could not be read back: " + queryExit.ToString(CultureInfo.InvariantCulture));
+            Console.Error.WriteLine(queryError);
+            return queryExit;
         }
 
-        return exitCode;
+        var document = XDocument.Parse(xml);
+        var ns = document.Root?.Name.Namespace ?? XNamespace.None;
+        var settings = document.Root?.Element(ns + "Settings");
+
+        if (document.Root is null || settings is null)
+        {
+            Console.Error.WriteLine("the task definition has no settings to change");
+            return 1;
+        }
+
+        var flag = settings.Element(ns + "Enabled");
+
+        if (flag is null)
+        {
+            settings.AddFirst(new XElement(ns + "Enabled", enabled ? "true" : "false"));
+        }
+        else
+        {
+            flag.Value = enabled ? "true" : "false";
+        }
+
+        var path = Path.Combine(
+            Path.GetTempPath(),
+            "norlith-probe-" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture) + ".xml");
+
+        try
+        {
+            // Task Scheduler reads the definition as UTF-16 and rejects a document whose
+            // declaration and bytes disagree.
+            await File.WriteAllTextAsync(path, document.ToString(), new UnicodeEncoding(false, true))
+                .ConfigureAwait(false);
+
+            var (exitCode, output, error) = await RunSchtasksAsync(
+                "/Create", "/TN", taskName, "/XML", path, "/F").ConfigureAwait(false);
+
+            if (exitCode != 0)
+            {
+                Console.Error.WriteLine("the task could not be registered again: " + exitCode.ToString(CultureInfo.InvariantCulture));
+                Console.Error.WriteLine("  out: " + output);
+                Console.Error.WriteLine("  err: " + error);
+            }
+
+            return exitCode;
+        }
+        finally
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
     }
 
     /// <summary>
