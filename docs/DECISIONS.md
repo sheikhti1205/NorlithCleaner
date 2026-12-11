@@ -20,7 +20,7 @@ readable.
 | Original repository | Provenance anchor | Provenance anchor, **no GitHub fork** | A fork pins the project to the upstream identity and issue tracker. Attribution is explicit instead |
 | Branching | PR pipeline with branch protection | **Branch and pull request** | The release gates assume a reviewed commit |
 | Local builds | Implied by normal development | **CI only** | Every build, test and package runs in GitHub Actions |
-| Runtime testing | Windows 11 25H2 and 26H2 test machines | CI for everything provable; manual checklist before release | Hosted runners have no interactive desktop. See below |
+| Runtime testing | Windows 11 25H2 and 26H2 test machines | CI for everything provable; manual checklist before release | Hosted runners have a desktop and a shell, so the window and the window's pages can be proven there; Windows 11 itself cannot. See below |
 | Windows App SDK package | The metapackage | **`Microsoft.WindowsAppSDK.WinUI`** | The metapackage carries the AI, search and widget components and their native payloads. Measured below |
 | Default selection | Upstream selects several operations | **Every Low-risk operation**, which is the Conservative preset | The others change how other programs behave. A cleaning tool should not do that until it is asked. Selecting exactly what the Conservative preset holds means the first launch names its own selection instead of labelling it "Custom" |
 
@@ -83,14 +83,19 @@ Can be proven in CI:
   top-level window carrying the product's title, proves it answers a message, closes it with
   the message a close button sends, and requires exit code 0. It then runs the program with
   `--self-check`, which puts each page on screen and copies the window's pixels to a PNG.
-  The images are attached to the run. The window check first passed on run 48829149346; the
-  screen capture replaced an element render on run 48835180137, which is the first run whose
-  attached images show the window's own frame, title bar and navigation.
+  The images are attached to the run. The window check first passed on run 48829149346. The
+  element render it used then was replaced by a screen capture in `258d21f`; run 48835180137
+  is the first run whose attached images show the window's own frame, title bar and
+  navigation.
+- The notification-area icon: the self-check puts the icon in the runner's real notification
+  area and sends the message Explorer broadcasts when it restarts, then reports whether the
+  icon came back. A build fails when the icon was created and did not return. What is still
+  manual is the icon's menu, its clicks, and a restart of Explorer itself.
 - Packaging into the release ZIP.
 
 Cannot be proven in CI:
 
-- The tray icon, its menu, and Explorer restart recovery.
+- The icon's menu and clicks, and recovery from a real Explorer process restart.
 - The sign-in task actually starting the program at sign-in, elevated and without a prompt.
 - Sleep/resume behaviour.
 - A 72-hour soak with a live UI.
@@ -98,8 +103,8 @@ Cannot be proven in CI:
   of the backdrop on a themed desktop.
 
 Those are a manual checklist run once against a release candidate, before the first public
-release. The window check above proves the program starts, shows a window and draws its
-pages; it does not prove the tray or the sign-in run.
+release. The window check above proves the program starts, shows a window, draws its pages
+and puts its icon back after an Explorer restart; it does not prove the sign-in run.
 
 The soak check in `tools/NorlithCleaner.Probe` is not that soak test. It runs the plumbing
 that a long session keeps using — a memory reading, a full coordinator run with an
@@ -109,11 +114,12 @@ catches growth in this program's code; it says nothing about a window that has b
 for three days.
 
 The private bytes of the process are printed as well but not asserted. On a hosted runner
-that figure follows the allocation rate: 63,876 iterations in one run left 29 MB behind and
-93,543 iterations in the same code left 90 MB, because the runtime commits arenas faster
-than it returns them. That is a property of the machine's throughput, not of the program
-retaining anything, and a check that fails when the runner gets faster is a check people
-learn to ignore.
+that figure is not a measure of what the program kept: 63,537 iterations in run `48800667099`
+left 29 MB behind, 79,764 in run `48837867205` left 89.8 MB, and 124,590 in run `48798754443`
+left 29 MB again. The runtime commits arenas faster than it returns them, so the number
+follows how the machine happened to schedule the allocation, not a leak. A check that fails
+when the runner gets faster is a check people learn to ignore, which is why the assertion is
+the managed bytes still live after a full collection.
 
 ## Release shape
 
@@ -181,6 +187,9 @@ working task comes back with no `Enabled` element and only a disabled one carrie
 
 Turning the setting on writes the setting first and changes the machine after. If the machine
 refuses, the write is undone, so the file never claims a sign-in entry that does not exist.
+The import path obeys the same rule: it writes the imported selection and sign-in choice
+first, then the machine, and puts the sign-in choice back if the machine refuses. The
+selection it did import stays, because that part was saved and is what the file says.
 
 ## Settings
 
@@ -195,7 +204,14 @@ earlier. Two pages can therefore change two settings at once without the second 
 the first: the screens are separate, but there is one file.
 
 A change is written before it is applied. A change that cannot be saved is reported and not
-applied, so the window never shows a setting that the next launch will not have.
+applied, so the window never shows a setting that the next launch will not have. A page that
+keeps a control in a state the file does not have is a bug, and each page puts its controls
+back to the stored value when a save fails.
+
+The last run's report lives in the shared state rather than in the page that started it. A run
+can finish while another page is on screen, or while the window is hidden in the notification
+area, and the Overview page shows that result when it is next opened. Without it, the page
+would look as though nothing had been run since the last time it was shown.
 
 ## Known upstream failure modes
 

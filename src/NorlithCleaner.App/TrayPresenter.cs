@@ -77,6 +77,14 @@ internal sealed class TrayPresenter : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Sends the Explorer-restart message to the icon and says whether it came back.
+    /// </summary>
+    /// <returns>
+    /// Whether the icon is showing again; null when there is no icon to check.
+    /// </returns>
+    public bool? RestoreAfterShellRestart() => _icon?.RestoreAfterShellRestart();
+
     /// <inheritdoc />
     public void Dispose()
     {

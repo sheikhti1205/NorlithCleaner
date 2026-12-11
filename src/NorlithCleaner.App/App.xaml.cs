@@ -57,7 +57,8 @@ public partial class App : Application
             CreateAutoStart(),
             new RegistryLegacySettingsSource());
 
-        var window = new MainWindow(state, SelfCheck.FolderFrom(Environment.GetCommandLineArgs()));
+        var selfCheckFolder = SelfCheck.FolderFrom(Environment.GetCommandLineArgs());
+        var window = new MainWindow(state, selfCheckFolder);
         _window = window;
         window.Closed += OnWindowClosed;
 
@@ -73,6 +74,14 @@ public partial class App : Application
 
         window.TrayAvailable = tray.Start();
         _tray = tray;
+
+        // The self-check is the only caller that asks for this: proving the icon comes back
+        // after an Explorer restart needs the icon to exist, and nothing else can make that
+        // happen on a machine nobody is sitting at.
+        if (selfCheckFolder is not null)
+        {
+            window.TrayRestartProven = tray.RestoreAfterShellRestart();
+        }
 
         window.Activate();
     }

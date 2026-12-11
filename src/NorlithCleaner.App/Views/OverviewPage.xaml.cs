@@ -65,6 +65,12 @@ public sealed partial class OverviewPage : Page
         Failed,
     }
 
+    /// <summary>
+    /// The report this page has already displayed, so a refresh shows the explanation again
+    /// instead of repeating a result the reader has seen.
+    /// </summary>
+    private CleanupReport? _shownReport;
+
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
@@ -100,16 +106,13 @@ public sealed partial class OverviewPage : Page
 
     private void OnRunRecorded(object? sender, CleanupReport report)
     {
+        _shownReport = report;
         Show(report.After);
         SetState(report.AllSucceeded ? PageState.Completed : PageState.PartiallyCompleted);
         StatusText.Text = DescribeReport(report);
     }
 
-    private async void OnRefreshClick(object sender, RoutedEventArgs e)
-    {
-        SetState(PageState.Idle);
-        await RefreshAsync();
-    }
+    private async void OnRefreshClick(object sender, RoutedEventArgs e) => await RefreshAsync();
 
     private async void OnCleanClick(object sender, RoutedEventArgs e) => await StartCleanAsync();
 
@@ -148,7 +151,11 @@ public sealed partial class OverviewPage : Page
         }
         catch (CleanupAlreadyRunningException)
         {
-            SetState(PageState.Idle);
+            // A second request is refused while the first is still going. The page must stay
+            // in the running state it already set: going idle here would enable both buttons
+            // over a run that is still in progress, which is the state the coordinator exists
+            // to prevent. The report for the run that is going ends the state when it arrives.
+            SetState(PageState.Running);
             StatusText.Text = "A cleanup is already running.";
         }
         catch (MemorySnapshotUnavailableException exception)
@@ -203,6 +210,18 @@ public sealed partial class OverviewPage : Page
                 // The reading is shown, but the page stays in the running state: enabling the
                 // buttons would only lead to a refusal. The report arrives when the run ends.
                 StatusText.Text = "A cleanup is running. The figures update when it finishes.";
+                return;
+            }
+
+            // A run that finished while another page was on screen has no page left to tell.
+            // Its outcome is shown here, over the fresh figures, rather than a page that looks
+            // as though nothing has been run since the last time it was opened. Once it has
+            // been shown, refreshing goes back to the explanation of what cleaning does.
+            if (_state.LastRun is { } lastRun && !ReferenceEquals(_shownReport, lastRun))
+            {
+                _shownReport = lastRun;
+                SetState(lastRun.AllSucceeded ? PageState.Completed : PageState.PartiallyCompleted);
+                StatusText.Text = DescribeReport(lastRun);
                 return;
             }
 

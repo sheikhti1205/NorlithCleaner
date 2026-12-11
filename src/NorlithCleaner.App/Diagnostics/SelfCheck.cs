@@ -85,8 +85,18 @@ internal static partial class SelfCheck
     /// <param name="navigation">The window's navigation view, which holds the pages.</param>
     /// <param name="window">The window the navigation is in, which is what gets captured.</param>
     /// <param name="folder">Where the images and the summary are written.</param>
+    /// <param name="trayAvailable">Whether the notification-area icon was created.</param>
+    /// <param name="trayRestarted">
+    /// Whether the icon came back after the Explorer-restart message, or null when there was
+    /// no icon to ask.
+    /// </param>
     /// <returns>Zero when every page rendered and looked like a page.</returns>
-    public static async Task<int> RunAsync(NavigationView navigation, Window window, string folder)
+    public static async Task<int> RunAsync(
+        NavigationView navigation,
+        Window window,
+        string folder,
+        bool trayAvailable = false,
+        bool? trayRestarted = null)
     {
         ArgumentNullException.ThrowIfNull(navigation);
         ArgumentNullException.ThrowIfNull(window);
@@ -100,6 +110,25 @@ internal static partial class SelfCheck
         summary.AppendLine("Norlith Cleaner self-check");
         summary.AppendLine(
             "Generated: " + DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture));
+
+        // The icon is the program's other way in, and its recovery from an Explorer restart
+        // is a message handler that nothing else exercises. A build machine has a real
+        // notification area, so the handler can be run there and the answer written down.
+        var restart = trayRestarted switch
+        {
+            null => "not-run",
+            true => "ok",
+            false => "failed",
+        };
+
+        summary.AppendLine("tray=" + (trayAvailable ? "added" : "unavailable"));
+        summary.AppendLine("tray-restart=" + restart);
+
+        if (trayAvailable && trayRestarted != true)
+        {
+            summary.AppendLine("problem=tray the icon did not come back after an Explorer restart");
+            failures++;
+        }
 
         foreach (var item in navigation.MenuItems.OfType<NavigationViewItem>())
         {

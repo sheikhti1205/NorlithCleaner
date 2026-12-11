@@ -45,6 +45,12 @@ public sealed partial class MainWindow : Window, IDisposable
     /// </remarks>
     public bool TrayAvailable { get; set; }
 
+    /// <summary>
+    /// Whether the notification-area icon came back after a simulated Explorer restart, or
+    /// null when there is no icon to ask about.
+    /// </summary>
+    public bool? TrayRestartProven { get; set; }
+
     /// <summary>Releases the coordinator this window owns.</summary>
     public void Dispose()
     {
@@ -151,7 +157,12 @@ public sealed partial class MainWindow : Window, IDisposable
 
         if (_selfCheckFolder is not null)
         {
-            Environment.ExitCode = await SelfCheck.RunAsync(Nav, this, _selfCheckFolder);
+            Environment.ExitCode = await SelfCheck.RunAsync(
+                Nav,
+                this,
+                _selfCheckFolder,
+                TrayAvailable,
+                TrayRestartProven);
             Close();
         }
     }

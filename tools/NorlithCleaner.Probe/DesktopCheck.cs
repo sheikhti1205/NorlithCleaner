@@ -200,6 +200,14 @@ internal static partial class DesktopCheck
         var problems = 0;
         var rendered = new HashSet<string>(StringComparer.Ordinal);
         var succeeded = false;
+        var trayReported = false;
+        var trayRestartReported = false;
+
+        // The icon is part of the product, and the runner has a shell: a build whose icon was
+        // never created is a build whose notification area was never exercised. Both lines
+        // are required, and an icon that was created must have come back after the restart.
+        var trayAdded = false;
+        var trayRestartOk = false;
 
         foreach (var line in await File.ReadAllLinesAsync(summaryPath).ConfigureAwait(false))
         {
@@ -208,6 +216,20 @@ internal static partial class DesktopCheck
             if (line.StartsWith("result=ok", StringComparison.Ordinal))
             {
                 succeeded = true;
+                continue;
+            }
+
+            if (line.StartsWith("tray=", StringComparison.Ordinal))
+            {
+                trayReported = true;
+                trayAdded = line.EndsWith("added", StringComparison.Ordinal);
+                continue;
+            }
+
+            if (line.StartsWith("tray-restart=", StringComparison.Ordinal))
+            {
+                trayRestartReported = true;
+                trayRestartOk = line.EndsWith("ok", StringComparison.Ordinal);
                 continue;
             }
 
@@ -262,6 +284,30 @@ internal static partial class DesktopCheck
         if (!succeeded)
         {
             Console.Error.WriteLine("pages: the render did not report success");
+            problems++;
+        }
+
+        // The tray lines are part of the report, not an optional extra: a summary without
+        // them is a build whose icon was never checked, which is the state this replaced.
+        if (!trayReported)
+        {
+            Console.Error.WriteLine("pages: the render did not report the notification-area icon");
+            problems++;
+        }
+        else if (!trayAdded)
+        {
+            Console.Error.WriteLine("pages: the notification-area icon was not created on the runner");
+            problems++;
+        }
+
+        if (!trayRestartReported)
+        {
+            Console.Error.WriteLine("pages: the render did not report the icon's restart recovery");
+            problems++;
+        }
+        else if (trayAdded && !trayRestartOk)
+        {
+            Console.Error.WriteLine("pages: the icon did not come back after an Explorer restart");
             problems++;
         }
 

@@ -177,7 +177,7 @@ public sealed partial class SettingsPage : Page
             catch (AutoStartRegistrationException exception)
             {
                 StatusText.Text = exception.Message;
-                await UndoAutoStartSettingAsync(_state, wanted);
+                await RestoreAutoStartSettingAsync(_state, !wanted);
                 return;
             }
 
@@ -199,12 +199,12 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    /// <summary>Puts the saved setting back after the machine refused the change.</summary>
-    private async Task UndoAutoStartSettingAsync(ShellState state, bool wanted)
+    /// <summary>Puts the saved sign-in setting back after the machine refused the change.</summary>
+    private async Task RestoreAutoStartSettingAsync(ShellState state, bool previous)
     {
         try
         {
-            await state.UpdateAsync(settings => settings with { RunAtLogon = !wanted });
+            await state.UpdateAsync(settings => settings with { RunAtLogon = previous });
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -293,29 +293,46 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
+        var previous = _state.Settings.RunAtLogon;
+
         try
         {
-            if (preview.RunAtLogon != _state.Settings.RunAtLogon)
-            {
-                await _state.AutoStart.SetEnabledAsync(preview.RunAtLogon);
-            }
-
+            // The same order as the toggle above: the file is written first, so what is
+            // stored, and what the copied diagnostics read, is the selection being imported.
+            // The machine is changed after, and put back if it refuses.
             await _state.UpdateAsync(settings => settings with
             {
                 Operations = preview.Operations,
                 RunAtLogon = preview.RunAtLogon,
             });
-
-            StatusText.Text = "The selection was imported.";
-        }
-        catch (AutoStartRegistrationException exception)
-        {
-            StatusText.Text = "The selection was not imported: " + exception.Message;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            StatusText.Text = "The selection could not be saved: " + exception.Message;
+            StatusText.Text = "The selection could not be saved, so nothing was imported: " + exception.Message;
+            await RefreshAutoStartAsync();
+            return;
         }
+
+        if (preview.RunAtLogon != previous)
+        {
+            try
+            {
+                await _state.AutoStart.SetEnabledAsync(preview.RunAtLogon);
+            }
+            catch (AutoStartRegistrationException exception)
+            {
+                // The operations are already stored and are worth keeping; only the sign-in
+                // setting goes back, so the file never claims an entry that does not exist.
+                StatusText.Text =
+                    "The operations were imported, but the sign-in entry could not be changed: "
+                    + exception.Message;
+                await RestoreAutoStartSettingAsync(_state, previous);
+                await RefreshAutoStartAsync();
+                return;
+            }
+        }
+
+        StatusText.Text = "The selection was imported.";
 
         await RefreshAutoStartAsync();
     }

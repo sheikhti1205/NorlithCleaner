@@ -101,6 +101,9 @@ public sealed unsafe class TrayIcon : IDisposable
         _icon = LoadIcon();
     }
 
+    /// <summary>Whether the icon is currently in the notification area.</summary>
+    public bool IsShowing => _added;
+
     /// <summary>Raised when the icon is clicked with the left button.</summary>
     public event EventHandler? Activated;
 
@@ -193,6 +196,25 @@ public sealed unsafe class TrayIcon : IDisposable
         }
 
         _added = true;
+    }
+
+    /// <summary>
+    /// Sends the message Explorer broadcasts when it restarts, to prove the icon comes back.
+    /// </summary>
+    /// <remarks>
+    /// Explorer restarted is the one event that removes a working icon without telling the
+    /// program that owns it, and the recovery is a message handler that nothing else can
+    /// exercise. Sending the same registered message to the same window is what Explorer
+    /// does; the difference is that this call happens on purpose and can be checked.
+    /// </remarks>
+    /// <returns>Whether the icon is showing again, with no failure recorded.</returns>
+    public bool RestoreAfterShellRestart()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        _ = NativeTrayMethods.SendMessage(_window, _taskbarCreated, 0, 0);
+
+        return IsShowing && LastFailure is null;
     }
 
     /// <summary>Changes the text shown when the pointer rests on the icon.</summary>

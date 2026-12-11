@@ -6,9 +6,10 @@ release and after any change to the window, the notification area or the sign-in
 CI covers compilation, the analyzers, the unit tests, one run of every memory operation with
 what each returned, the settings file, the sign-in task with its disable and re-enable round
 trip, and the window: it starts the published executable on the runner, proves the window
-appears and answers, closes it, and captures each page. What is left here is everything that
-needs Windows 11, a themed desktop, a real sign-in, the notification area, or hours of use.
-A release candidate that has not been through this list is not a release candidate.
+appears and answers, closes it, captures each page, and proves the notification-area icon
+comes back after an Explorer restart. What is left here is everything that needs Windows 11,
+a themed desktop, a real sign-in, a real Explorer restart, or hours of use. A release
+candidate that has not been through this list is not a release candidate.
 
 Record the commit being tested and the build it came from. "It worked" without either is
 not a result.
@@ -16,7 +17,9 @@ not a result.
 ## Before you start
 
 - [ ] Windows 11, build 22000 or later, x64.
-- [ ] A non-administrator account you can sign in with, for the elevation and sign-in checks.
+- [ ] An account that is a member of Administrators, for the launch and sign-in checks.
+- [ ] A standard (non-administrator) account, for the one check that the elevation prompt
+      actually appears rather than being skipped.
 - [ ] A copy of Windows Memory Cleaner installed, for the import check. Optional; skip the
       import section if it is not there.
 - [ ] The ZIP downloaded from the release page, extracted to a folder that is not inside
@@ -26,6 +29,8 @@ not a result.
 
 - [ ] The SmartScreen warning appears. It is expected: the executable is unsigned.
 - [ ] One elevation prompt. Not two, not one per operation.
+- [ ] On the standard account, the prompt appears and asks for an administrator. Cancelling it
+      starts nothing at all: no window, no process left behind.
 - [ ] The window appears at a usable size with three sections: Overview, Cleanup, Settings.
 - [ ] The same elevation prompt does not appear again when Clean runs.
 - [ ] The title bar and taskbar show the program's own icon, not a blank page.
@@ -40,6 +45,8 @@ not a result.
 - [ ] Ctrl+R refreshes and Ctrl+Enter cleans, and both are disabled while a run is going.
 - [ ] Start a run, open another page, and come back before it finishes: the page says a run is
       going, Clean and Refresh stay disabled, and the result appears when it ends.
+- [ ] Start a run, open another page, and stay there until it finishes: coming back shows the
+      fresh figures and the result of that run, not a page that looks like nothing ran.
 - [ ] Clean with only the low-priority standby list selected completes, and reports the
       change in available memory.
 
@@ -84,11 +91,14 @@ not a result.
       installed, with the time that figure was read next to it.
 - [ ] Right-clicking shows Open Norlith Cleaner, Clean now and Exit, at the pointer.
 - [ ] Clean now brings the window forward and starts a run.
+- [ ] Clean now while a run is already going: the window comes forward, it says a cleanup is
+      already running, and Clean and Refresh stay disabled until that run reports.
 - [ ] Exit ends the process.
 - [ ] With the setting off, closing the window ends the process.
 - [ ] **Restart Explorer** (Task Manager, Windows Explorer, Restart). The icon disappears and
       comes back on its own within a few seconds. Without this, the program becomes
-      unreachable the first time Explorer crashes.
+      unreachable the first time Explorer crashes. CI proves the message handler puts the
+      icon back when the message is sent; only this proves Explorer really sends it.
 - [ ] With the setting on but the icon unavailable, closing the window still closes the
       program rather than hiding it. Hard to force; check the code path, not the screen.
 
@@ -99,6 +109,8 @@ not a result.
 - [ ] Cancel changes nothing.
 - [ ] Import replaces the selection and the sign-in choice, and the Overview and Cleanup
       pages reflect it.
+- [ ] With the settings file made read-only, Import reports that nothing was imported, the
+      selection is unchanged, and no sign-in entry was created.
 - [ ] Windows Memory Cleaner still has its own settings afterwards.
 
 ## Diagnostics

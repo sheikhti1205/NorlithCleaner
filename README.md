@@ -87,7 +87,10 @@ GitHub release. A tag with a suffix such as `v1.0.0-beta.1` produces a pre-relea
 refuses a commit whose CI run has not passed, so the first thing a release does is check
 that the commit it is about to publish is one that already built.
 
-Nothing in CI renders a window, so a release candidate also goes through
+The workflow also starts the published executable on the runner, proves its window appears
+and answers, closes it, and saves a picture of each page. What it cannot cover is Windows 11
+itself: the tray icon over a real Explorer restart, signing in, sleep and resume, a long run
+with the window open. So a release candidate also goes through
 [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md) on a real Windows 11 machine
 before the tag is pushed.
 

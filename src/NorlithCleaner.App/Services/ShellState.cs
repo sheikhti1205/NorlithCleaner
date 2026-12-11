@@ -97,6 +97,11 @@ public sealed class ShellState : IDisposable
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
+        if (_disposed)
+        {
+            return;
+        }
+
         MemoryUpdated?.Invoke(this, snapshot);
     }
 
@@ -117,6 +122,11 @@ public sealed class ShellState : IDisposable
     public void RecordRun(CleanupReport report)
     {
         ArgumentNullException.ThrowIfNull(report);
+
+        if (_disposed)
+        {
+            return;
+        }
 
         LastRun = report;
 
@@ -154,7 +164,13 @@ public sealed class ShellState : IDisposable
 
         _disposed = true;
         SettingsSession.Changed -= OnSettingsSessionChanged;
+
+        // Every subscriber is dropped, not just the settings one. A run that finishes or a
+        // reading that arrives after disposal must not reach a page whose window is gone.
         SettingsChanged = null;
+        RunRecorded = null;
+        MemoryUpdated = null;
+
         SettingsSession.Dispose();
         GC.SuppressFinalize(this);
     }

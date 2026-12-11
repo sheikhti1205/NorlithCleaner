@@ -77,6 +77,9 @@ internal static unsafe partial class NativeTrayMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool PostMessage(nint window, uint message, nint wParam, nint lParam);
 
+    [LibraryImport("user32.dll", EntryPoint = "SendMessageW", SetLastError = true)]
+    internal static partial nint SendMessage(nint window, uint message, nint wParam, nint lParam);
+
     [LibraryImport("shell32.dll", EntryPoint = "Shell_NotifyIconW", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool ShellNotifyIcon(uint message, ref NotifyIconData data);
