@@ -10,7 +10,11 @@
     <IsTestProject>true</IsTestProject>
     <!-- Test names read as sentences with underscores: FormatBytes_rounds_to_one_decimal.
          That is the convention every xunit suite uses, and CA1707 objects to it. -->
-    <NoWarn>$(NoWarn);CA1707</NoWarn>
+    <!-- xUnit1051 asks every awaited call to pass TestContext.Current.CancellationToken.
+         These tests are file-local and finish in milliseconds, so threading a token through
+         each call would only bury what the test asserts. A run that does hang is bounded by
+         the workflow's timeout, which is the thing that actually protects the build. -->
+    <NoWarn>$(NoWarn);CA1707;xUnit1051</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
