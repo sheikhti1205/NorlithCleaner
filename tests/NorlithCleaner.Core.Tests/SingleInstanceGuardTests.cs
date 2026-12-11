@@ -38,6 +38,26 @@ public sealed class SingleInstanceGuardTests
     }
 
     [Fact]
+    public async Task A_wait_that_times_out_is_not_a_request()
+    {
+        // The listener waits with a one-second timeout so it can notice disposal. That
+        // timeout used to be indistinguishable from a signal, which made the window come
+        // forward once a second for as long as the program ran.
+        var name = NewName();
+
+        using var first = new SingleInstanceGuard(name);
+
+        var raised = 0;
+
+        first.ActivationRequested += (_, _) => Interlocked.Increment(ref raised);
+        first.Listen();
+
+        await Task.Delay(TimeSpan.FromSeconds(2.5));
+
+        Assert.Equal(0, Volatile.Read(ref raised));
+    }
+
+    [Fact]
     public void The_name_is_free_again_once_the_copy_that_owned_it_is_disposed()
     {
         var name = NewName();

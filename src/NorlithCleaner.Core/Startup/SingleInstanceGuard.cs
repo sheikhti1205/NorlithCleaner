@@ -114,15 +114,23 @@ public sealed class SingleInstanceGuard : IDisposable
     /// <summary>The name this program uses.</summary>
     public const string DefaultName = "NorlithCleaner.instance";
 
+    /// <summary>The position of the activation handle in the array the listener waits on.</summary>
+    private const int ActivationHandle = 0;
+
     private void ListenLoop()
     {
         var handles = new WaitHandle[] { _activation, _stop.Token.WaitHandle };
 
         while (true)
         {
+            int signalled;
+
             try
             {
-                _ = WaitHandle.WaitAny(handles, TimeSpan.FromSeconds(1));
+                // The timeout is not a request. It exists so the loop notices disposal that
+                // did not come with a signal, and treating it as one would bring the window
+                // forward once a second.
+                signalled = WaitHandle.WaitAny(handles, TimeSpan.FromSeconds(1));
             }
             catch (ObjectDisposedException)
             {
@@ -135,7 +143,10 @@ public sealed class SingleInstanceGuard : IDisposable
                 return;
             }
 
-            ActivationRequested?.Invoke(this, EventArgs.Empty);
+            if (signalled == ActivationHandle)
+            {
+                ActivationRequested?.Invoke(this, EventArgs.Empty);
+            }
         }
     }
 }
