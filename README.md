@@ -9,10 +9,11 @@ Mundstein. It is not affiliated with or endorsed by the original author.
 
 ## Status
 
-No release yet. The program builds, its operations run, and its tests and checks pass in
-GitHub Actions. The window itself has not been run by anyone: hosted runners have no
-desktop, so the first person to see it will be the one who installs the first release
-candidate. Treat the repository as pre-release until a release exists here.
+No release yet. The program builds, all eight memory operations are run on every build with
+what each one returned, and the tests and checks pass in GitHub Actions. The window itself
+has not been run by anyone: hosted runners have no desktop, so the first person to see it
+will be the one who installs the first release candidate. Treat the repository as
+pre-release until a release exists here.
 
 ## What it does
 

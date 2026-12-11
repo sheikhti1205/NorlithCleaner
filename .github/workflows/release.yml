@@ -100,6 +100,13 @@ jobs:
           dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
           --configuration Release --no-build -- auto-start
 
+      # The operations are the product. A release is not built from a commit whose native
+      # calls have only been compiled.
+      - name: Run every memory operation once
+        run: >-
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
+          --configuration Release --no-build -- operations
+
       - name: Publish
         run: >-
           dotnet publish src/NorlithCleaner.App/NorlithCleaner.App.csproj
