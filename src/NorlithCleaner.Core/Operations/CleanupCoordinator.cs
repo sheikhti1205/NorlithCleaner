@@ -221,10 +221,17 @@ public sealed class CleanupCoordinator : IDisposable
         CancellationToken cancellationToken)
     {
         var execution = Task.Run(() => ExecuteGuarded(operation), CancellationToken.None);
-        var deadline = Task.Delay(_operationTimeout, _time, CancellationToken.None);
+
+        // The deadline is cancelled as soon as the operation returns. Left pending, one timer
+        // per operation would be held by the timer queue for the full timeout, so a session
+        // that runs often keeps every timer it ever created for a minute.
+        using var deadlineCancellation = new CancellationTokenSource();
+        var deadline = Task.Delay(_operationTimeout, _time, deadlineCancellation.Token);
 
         if (ReferenceEquals(await Task.WhenAny(execution, deadline).ConfigureAwait(false), execution))
         {
+            await deadlineCancellation.CancelAsync().ConfigureAwait(false);
+
             return await execution.ConfigureAwait(false);
         }
 
