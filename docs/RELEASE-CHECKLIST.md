@@ -45,7 +45,8 @@ not a result.
 - [ ] The preset box says Conservative for the default selection, Advanced when all eight
       are chosen, and Custom for anything in between.
 - [ ] Deselecting everything leaves the previous selection in place and says so.
-- [ ] Restore puts the selection back to the stored one.
+- [ ] Restore recommended puts back the default selection, which is the Conservative one, and
+      saves it.
 - [ ] Running one risky operation (working sets) is noticed by other programs in the way the
       text says it will be. This is the point of the risk labels; check one of them.
 
@@ -66,7 +67,7 @@ not a result.
 - [ ] With **Keep running when the window is closed** on, closing the window leaves the icon
       in the notification area and the program running in Task Manager.
 - [ ] Left-clicking the icon brings the window back.
-- [ ] Right-clicking shows Open, Clean now and Exit, at the pointer.
+- [ ] Right-clicking shows Open Norlith Cleaner, Clean now and Exit, at the pointer.
 - [ ] Clean now brings the window forward and starts a run.
 - [ ] Exit ends the process.
 - [ ] With the setting off, closing the window ends the process.
