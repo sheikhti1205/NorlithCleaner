@@ -173,7 +173,10 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
     /// <remarks>
     /// Comparing only the command would call a task registered for another account, without
     /// elevation, or disabled a match, and the Settings page would report an auto-start that
-    /// never happens.
+    /// never happens. Each value is read from the section that says what it means: a task
+    /// definition carries <c>UserId</c> under both the trigger and the principal, and Task
+    /// Scheduler rewrites the trigger's copy as a security identifier, so the first one in
+    /// the document is not the account the task runs as.
     /// </remarks>
     private bool PointsAtThisProgram(string taskXml)
     {
@@ -181,10 +184,10 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
         {
             var document = XDocument.Parse(taskXml);
 
-            return Matches(document, "Command", _executablePath.Trim('"').Trim(), trimQuotes: true)
-                && Matches(document, "RunLevel", "HighestAvailable", trimQuotes: false)
-                && Matches(document, "UserId", _userId, trimQuotes: false)
-                && Matches(document, "Enabled", "true", trimQuotes: false);
+            return Matches(Value(document, "Exec", "Command"), _executablePath, trimQuotes: true)
+                && Matches(Value(document, "Principal", "RunLevel"), "HighestAvailable", trimQuotes: false)
+                && Matches(Value(document, "Principal", "UserId"), _userId, trimQuotes: false)
+                && Matches(Value(document, "Settings", "Enabled"), "true", trimQuotes: false);
         }
         catch (System.Xml.XmlException)
         {
@@ -194,23 +197,27 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
         }
     }
 
-    /// <summary>Compares one element of a task definition with what this program writes.</summary>
-    private static bool Matches(XDocument document, string elementName, string expected, bool trimQuotes)
-    {
-        var value = document
+    /// <summary>Reads one element inside a named section of a task definition.</summary>
+    private static string? Value(XDocument document, string section, string element) =>
+        document
             .Descendants()
-            .FirstOrDefault(element => element.Name.LocalName == elementName)
+            .Where(candidate => candidate.Name.LocalName == section)
+            .SelectMany(candidate => candidate.Elements())
+            .FirstOrDefault(candidate => candidate.Name.LocalName == element)
             ?.Value;
 
+    /// <summary>Compares one element of a task definition with what this program writes.</summary>
+    private static bool Matches(string? value, string expected, bool trimQuotes)
+    {
         if (string.IsNullOrWhiteSpace(value))
         {
             return false;
         }
 
-        return string.Equals(
-            trimQuotes ? value.Trim('"').Trim() : value.Trim(),
-            expected,
-            StringComparison.OrdinalIgnoreCase);
+        var actual = trimQuotes ? value.Trim('"').Trim() : value.Trim();
+        var wanted = trimQuotes ? expected.Trim('"').Trim() : expected.Trim();
+
+        return string.Equals(actual, wanted, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string Describe(ProcessResult result)
