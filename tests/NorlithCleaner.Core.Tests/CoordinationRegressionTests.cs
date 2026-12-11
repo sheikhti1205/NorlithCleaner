@@ -125,6 +125,35 @@ public sealed class CoordinationRegressionTests
         Assert.True(second.AllSucceeded);
     }
 
+    [Fact]
+    public async Task Disposing_during_a_run_does_not_break_the_run()
+    {
+        // Closing the window while a run is going disposes the coordinator. The run is on
+        // the thread pool and still has to finish and release its gate; a release against a
+        // disposed gate throws, and an exception raised during shutdown is a crash the user
+        // sees on the way out.
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var coordinator = new CleanupCoordinator(
+            new FixedSnapshotProvider(),
+            new BlockingExecutor(entered, release),
+            TimeProvider.System);
+
+        var run = coordinator.RunAsync([MemoryOperation.StandbyList]);
+
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        coordinator.Dispose();
+
+        release.SetResult();
+
+        var report = await run;
+
+        Assert.True(report.AllSucceeded);
+        Assert.Single(report.Outcomes);
+    }
+
     private sealed class FixedSnapshotProvider : IMemorySnapshotProvider
     {
         public ValueTask<MemorySnapshot> GetSnapshotAsync(CancellationToken cancellationToken = default)

@@ -44,7 +44,7 @@ public sealed class CleanupCoordinator : IDisposable
     }
 
     /// <summary>Whether a run is in progress right now.</summary>
-    public bool IsRunning => _gate.CurrentCount == 0;
+    public bool IsRunning => !_disposed && _gate.CurrentCount == 0;
 
     /// <summary>
     /// Runs the selected operations and returns the report.
@@ -98,6 +98,12 @@ public sealed class CleanupCoordinator : IDisposable
     }
 
     /// <summary>Releases the gate used to keep runs apart.</summary>
+    /// <remarks>
+    /// A run in flight is left alone. Pulling the gate out from under it would make the
+    /// release at the end of the run throw, and an exception raised while the window is
+    /// closing is exactly the kind of crash that looks like the program failed on exit.
+    /// The gate is only a semaphore, so leaving it to be collected costs nothing.
+    /// </remarks>
     public void Dispose()
     {
         if (_disposed)
@@ -106,7 +112,14 @@ public sealed class CleanupCoordinator : IDisposable
         }
 
         _disposed = true;
+
+        if (IsRunning)
+        {
+            return;
+        }
+
         _gate.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     private async Task<CleanupReport> RunCoreAsync(
