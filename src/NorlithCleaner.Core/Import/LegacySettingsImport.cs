@@ -41,6 +41,29 @@ public static class LegacySettingsImport
             [128] = MemoryOperation.WorkingSets,
         });
 
+    /// <summary>
+    /// The names the other program uses for its own flags, in case a version wrote the names
+    /// instead of the numbers.
+    /// </summary>
+    /// <remarks>
+    /// The value is written as a number by the version this import was written against. Older
+    /// builds stored the enumeration's name, and a settings file that cannot be read is worse
+    /// than one read by a second path, so both forms are accepted. <c>WorkingSet</c> is the
+    /// other program's spelling of what this one calls the working sets.
+    /// </remarks>
+    private static readonly ReadOnlyDictionary<string, int> FlagNames =
+        new(new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["CombinedPageList"] = 1,
+            ["ModifiedFileCache"] = 2,
+            ["ModifiedPageList"] = 4,
+            ["RegistryCache"] = 8,
+            ["StandbyList"] = 16,
+            ["StandbyListLowPriority"] = 32,
+            ["SystemFileCache"] = 64,
+            ["WorkingSet"] = 128,
+        });
+
     private static readonly ReadOnlyCollection<string> SettingsWithoutEquivalent = Array.AsReadOnly(
     [
         "the optimize hotkey",
@@ -70,7 +93,7 @@ public static class LegacySettingsImport
             return false;
         }
 
-        if (!TryReadInt32(source, MemoryAreasValueName, out var areas))
+        if (!TryReadAreas(source, out var areas))
         {
             return false;
         }
@@ -108,6 +131,40 @@ public static class LegacySettingsImport
         return true;
     }
 
+    /// <summary>Reads the selection, whether it was stored as a number or as flag names.</summary>
+    private static bool TryReadAreas(ILegacySettingsSource source, out int areas)
+    {
+        areas = 0;
+
+        if (!source.TryGetValue(MemoryAreasValueName, out var raw) || raw is null)
+        {
+            return false;
+        }
+
+        if (TryConvertToInt32(raw, out areas))
+        {
+            return true;
+        }
+
+        // "StandbyList, RegistryCache": one name per flag, in any order.
+        var names = Convert.ToString(raw, CultureInfo.InvariantCulture)!
+            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+        foreach (var name in names)
+        {
+            if (!FlagNames.TryGetValue(name, out var flag))
+            {
+                // A name this build does not know is not a reason to refuse the rest of the
+                // selection, which is what the user would notice.
+                continue;
+            }
+
+            areas |= flag;
+        }
+
+        return names.Length > 0;
+    }
+
     private static bool TryReadInt32(ILegacySettingsSource source, string name, out int value)
     {
         value = 0;
@@ -117,18 +174,35 @@ public static class LegacySettingsImport
             return false;
         }
 
+        return TryConvertToInt32(raw, out value);
+    }
+
+    private static bool TryConvertToInt32(object raw, out int value)
+    {
+        value = 0;
+
         switch (raw)
         {
             case int number:
                 value = number;
                 return true;
 
+            // The other program writes its switches as 1 or 0, but a value stored by a
+            // different version can be a truth word.
+            case bool flag:
+                value = flag ? 1 : 0;
+                return true;
+
+            case string text when bool.TryParse(text, out var parsedFlag):
+                value = parsedFlag ? 1 : 0;
+                return true;
+
             case string text when int.TryParse(
                 text,
                 NumberStyles.Integer,
                 CultureInfo.InvariantCulture,
-                out var parsed):
-                value = parsed;
+                out var parsedNumber):
+                value = parsedNumber;
                 return true;
 
             default:

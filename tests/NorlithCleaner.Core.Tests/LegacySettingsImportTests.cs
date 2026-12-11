@@ -113,6 +113,35 @@ public sealed class LegacySettingsImportTests
     }
 
     [Fact]
+    public void A_selection_stored_as_flag_names_is_still_read()
+    {
+        // An older version wrote the enumeration's name rather than its number. A user
+        // upgrading from that build should not find the import empty.
+        var source = new FakeSource(
+            exists: true,
+            (LegacySettingsImport.MemoryAreasValueName, "StandbyList, RegistryCache"));
+
+        Assert.True(LegacySettingsImport.TryRead(source, out var preview));
+        Assert.NotNull(preview);
+        Assert.Equal(
+            [MemoryOperation.StandbyList, MemoryOperation.RegistryCache],
+            preview.Operations);
+    }
+
+    [Fact]
+    public void A_switch_stored_as_a_truth_word_is_still_read()
+    {
+        var source = new FakeSource(
+            exists: true,
+            (LegacySettingsImport.MemoryAreasValueName, 32),
+            (LegacySettingsImport.RunOnStartupValueName, "True"));
+
+        Assert.True(LegacySettingsImport.TryRead(source, out var preview));
+        Assert.NotNull(preview);
+        Assert.True(preview.RunAtLogon);
+    }
+
+    [Fact]
     public void The_settings_that_have_no_equivalent_here_are_named()
     {
         var source = new FakeSource(
