@@ -26,7 +26,7 @@ public sealed partial class OverviewPage : Page
     }
 
     private void AddAccelerator(
-        UIElement target,
+        Control target,
         Windows.System.VirtualKey key,
         Windows.System.VirtualKeyModifiers modifiers,
         RoutedEventHandler handler)
