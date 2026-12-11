@@ -8,6 +8,9 @@
     <RootNamespace>NorlithCleaner</RootNamespace>
     <AssemblyName>NorlithCleaner</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The executable's own icon. It is what Explorer shows, what the taskbar shows, and
+         what the notification-area icon is extracted from at run time. -->
+    <ApplicationIcon>Assets\NorlithCleaner.ico</ApplicationIcon>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>

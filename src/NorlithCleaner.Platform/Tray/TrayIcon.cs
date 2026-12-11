@@ -300,10 +300,9 @@ public sealed unsafe class TrayIcon : IDisposable
             Icon = _icon,
         };
 
-        fixed (char* tip = data.Tip)
-        {
-            SetText(tip, ToolTip);
-        }
+        // The buffer lives in a local structure, so it is already fixed and its address can
+        // be taken directly.
+        SetText(data.Tip, ToolTip);
 
         return data;
     }

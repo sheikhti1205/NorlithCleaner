@@ -5,9 +5,9 @@
 
   <!--
     Elevation happens once, here, for the whole process. Every memory-maintenance
-    operation needs the SeDebugPrivilege and SeProfileSingleProcessPrivilege rights,
-    so a single prompt at launch is what this app offers instead of a prompt per
-    operation, an elevated helper process, or a privilege tier system.
+    operation needs SeProfileSingleProcessPrivilege or SeIncreaseQuotaPrivilege on the
+    process token, so a single prompt at launch is what this app offers instead of a
+    prompt per operation, an elevated helper process, or a privilege tier system.
   -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
