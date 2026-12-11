@@ -26,25 +26,31 @@ readable.
 
 ## Measured package size
 
-Two publishes of the same commit, both self-contained for `win-x64`, measured in CI on
-`windows-2025-vs2026`.
+Every row is a self-contained `win-x64` publish, measured in CI on `windows-2025-vs2026`.
+Each pair is two layouts of one commit, so the first three rows compare packaging choices
+and the last two compare the shipped file with the folder it replaces.
 
 | Commit | Layout | Files | Size |
 |---|---|---|---|
-| `9806d18` | Single file, `Microsoft.WindowsAppSDK` metapackage | 1 | 234.0 MB |
-| `4385e25` | Single file, `Microsoft.WindowsAppSDK.WinUI` | 1 | **171.0 MB** |
+| `9806d18` | Single file, `Microsoft.WindowsAppSDK` metapackage, uncompressed | 1 | 234.0 MB |
+| `4385e25` | Single file, `Microsoft.WindowsAppSDK.WinUI`, uncompressed | 1 | 171.0 MB |
 | `4385e25` | Folder, `Microsoft.WindowsAppSDK.WinUI` | 460 | 178.2 MB |
+| `2d6e218` | Single file, `Microsoft.WindowsAppSDK.WinUI`, compressed | 1 | **70.4 MB** |
+| `2d6e218` | Folder, `Microsoft.WindowsAppSDK.WinUI` | 460 | 178.5 MB |
+
+Compression was turned on in `599eb52`, after the first three rows were measured, so those
+are uncompressed sizes and the last row is not comparable with them. It is comparable with
+the folder row: the same 460 files become a download of 70.4 MB.
 
 The 63 MB difference is not this program. It is `onnxruntime.dll` (22.5 MB),
 `DirectML.dll` (17.8 MB) and the rest of the machine-learning, search and widget payloads
 that the metapackage references and nothing here uses. The Windows App SDK maintainers
 confirm the split is supported for exactly this reason.
 
-Compression is on for the single-file build (`EnableCompressionInSingleFile`), so the
-shipped file is smaller than the figure above; CI reports the published size, not the
-compressed download. The first launch still extracts the native Windows App SDK
-components to a temporary folder, so "single file" describes the download and the folder
-it arrives in, not a process that never writes to disk.
+The first launch still extracts the native Windows App SDK components to a temporary
+folder, so "single file" describes what is downloaded, not a process that never writes to
+disk. The 70.4 MB is the file on disk as CI publishes it; the download is whatever the
+transport compresses that to.
 
 ## What CI can and cannot prove
 
