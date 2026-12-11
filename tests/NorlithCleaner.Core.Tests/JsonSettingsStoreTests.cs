@@ -49,6 +49,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
             ],
             RunAtLogon = true,
             Theme = AppTheme.Dark,
+            CloseToTray = true,
         });
 
         var result = await store.LoadAsync();
@@ -58,6 +59,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
             result.Settings.Operations);
         Assert.True(result.Settings.RunAtLogon);
         Assert.Equal(AppTheme.Dark, result.Settings.Theme);
+        Assert.True(result.Settings.CloseToTray);
         Assert.Null(result.Warning);
     }
 
