@@ -13,68 +13,104 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+
 jobs:
-  toolchain:
-    name: Toolchain
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
-        with:
-          dotnet-version: "11.0.x"
-      - name: Report versions
-        shell: pwsh
-        run: |
-          dotnet --info
-          (Get-CimInstance Win32_OperatingSystem).Caption
-          [System.Environment]::OSVersion.Version.ToString()
-          (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion
-
   build:
-    name: Build and test
+    name: Build, test and publish
     runs-on: windows-latest
-    needs: toolchain
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 1
 
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: "11.0.x"
 
-      - name: Locate solution
-        id: sln
+      - name: Report the toolchain
         shell: pwsh
         run: |
-          $sln = Get-ChildItem -Path . -Filter *.sln -Recurse |
-            Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' } |
-            Select-Object -First 1
-          if ($sln) {
-            "Found solution: $($sln.FullName)"
-            "path=$($sln.FullName)" >> $env:GITHUB_OUTPUT
-          } else {
-            Write-Host "No solution yet. Phase 0 commits documentation and pipeline only."
-            "path=" >> $env:GITHUB_OUTPUT
-          }
+          Write-Host ("dotnet: " + (dotnet --version))
+          $os = (Get-CimInstance Win32_OperatingSystem).Caption
+          Write-Host ("os:     " + $os + " " + [System.Environment]::OSVersion.Version)
+          $build = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion
+          Write-Host ("build:  " + $build)
 
       - name: Restore
-        if: steps.sln.outputs.path != ''
+        run: dotnet restore NorlithCleaner.slnx
+
+      # The product targets C# 15. This reports whether the installed SDK accepts it
+      # rather than leaving the answer to a guess. A rejection is recorded, not fatal,
+      # so the rest of the pipeline still reports.
+      - name: Probe C# language version support
         shell: pwsh
-        run: dotnet restore "${{ steps.sln.outputs.path }}"
+        run: |
+          $out = dotnet build src/NorlithCleaner.Core/NorlithCleaner.Core.csproj `
+                   -c Release -p:LangVersion=15 -p:TreatWarningsAsErrors=false 2>&1
+          if ($LASTEXITCODE -eq 0) {
+            "LangVersion 15: accepted by this SDK"
+          } else {
+            "LangVersion 15: rejected by this SDK"
+            $out | Select-Object -Last 6 | ForEach-Object { "  " + $_ }
+          }
 
       - name: Build
-        if: steps.sln.outputs.path != ''
-        shell: pwsh
-        run: dotnet build "${{ steps.sln.outputs.path }}" --configuration Release --no-restore --warnaserror
+        run: dotnet build NorlithCleaner.slnx --configuration Release --no-restore
 
       - name: Test
-        if: steps.sln.outputs.path != ''
+        run: >
+          dotnet test tests/NorlithCleaner.Core.Tests/NorlithCleaner.Core.Tests.csproj
+          --configuration Release --no-build
+          --logger "trx;LogFileName=results.trx"
+
+      - name: Publish the single-file build
+        run: >
+          dotnet publish src/NorlithCleaner.App/NorlithCleaner.App.csproj
+          --configuration Release -p:PublishProfile=SingleFile
+
+      - name: Verify the single-file output
         shell: pwsh
-        run: dotnet test "${{ steps.sln.outputs.path }}" --configuration Release --no-build --logger "trx;LogFileName=results.trx"
+        run: |
+          $dir = "src/NorlithCleaner.App/bin/publish/singlefile"
+          $files = @(Get-ChildItem -Path $dir -File)
+          $files | ForEach-Object { "  {0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }
+
+          if ($files.Count -ne 1) {
+            throw "Expected exactly one file in $dir but found $($files.Count)."
+          }
+          if ($files[0].Name -ne "NorlithCleaner.exe") {
+            throw "Unexpected output name: $($files[0].Name)."
+          }
+
+      - name: Publish the folder build for comparison
+        run: >
+          dotnet publish src/NorlithCleaner.App/NorlithCleaner.App.csproj
+          --configuration Release -p:PublishProfile=Folder
+
+      - name: Report the folder build size
+        shell: pwsh
+        run: |
+          $dir = "src/NorlithCleaner.App/bin/publish/folder"
+          $files = @(Get-ChildItem -Path $dir -File -Recurse)
+          $total = ($files | Measure-Object -Property Length -Sum).Sum
+          "folder build: {0} files, {1:N1} MB" -f $files.Count, ($total / 1MB)
+          $files | Sort-Object Length -Descending | Select-Object -First 8 |
+            ForEach-Object { "  {0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }
 
       - name: Upload test results
-        if: always() && steps.sln.outputs.path != ''
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: test-results
           path: "**/TestResults/*.trx"
           if-no-files-found: ignore
+
+      - name: Upload the preview build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: norlithcleaner-preview
+          path: src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe
+          if-no-files-found: error

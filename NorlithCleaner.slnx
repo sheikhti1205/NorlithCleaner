@@ -1,0 +1,13 @@
+<Solution>
+
+  <Folder Name="/src/">
+    <Project Path="src/NorlithCleaner.App/NorlithCleaner.App.csproj" />
+    <Project Path="src/NorlithCleaner.Core/NorlithCleaner.Core.csproj" />
+    <Project Path="src/NorlithCleaner.Windows/NorlithCleaner.Windows.csproj" />
+  </Folder>
+
+  <Folder Name="/tests/">
+    <Project Path="tests/NorlithCleaner.Core.Tests/NorlithCleaner.Core.Tests.csproj" />
+  </Folder>
+
+</Solution>
