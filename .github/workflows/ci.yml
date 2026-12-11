@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  toolchain:
+    name: Toolchain
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: "11.0.x"
+      - name: Report versions
+        shell: pwsh
+        run: |
+          dotnet --info
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          [System.Environment]::OSVersion.Version.ToString()
+          (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion
+
+  build:
+    name: Build and test
+    runs-on: windows-latest
+    needs: toolchain
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: "11.0.x"
+
+      - name: Locate solution
+        id: sln
+        shell: pwsh
+        run: |
+          $sln = Get-ChildItem -Path . -Filter *.sln -Recurse |
+            Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' } |
+            Select-Object -First 1
+          if ($sln) {
+            "Found solution: $($sln.FullName)"
+            "path=$($sln.FullName)" >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Host "No solution yet. Phase 0 commits documentation and pipeline only."
+            "path=" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Restore
+        if: steps.sln.outputs.path != ''
+        shell: pwsh
+        run: dotnet restore "${{ steps.sln.outputs.path }}"
+
+      - name: Build
+        if: steps.sln.outputs.path != ''
+        shell: pwsh
+        run: dotnet build "${{ steps.sln.outputs.path }}" --configuration Release --no-restore --warnaserror
+
+      - name: Test
+        if: steps.sln.outputs.path != ''
+        shell: pwsh
+        run: dotnet test "${{ steps.sln.outputs.path }}" --configuration Release --no-build --logger "trx;LogFileName=results.trx"
+
+      - name: Upload test results
+        if: always() && steps.sln.outputs.path != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: test-results
+          path: "**/TestResults/*.trx"
+          if-no-files-found: ignore
