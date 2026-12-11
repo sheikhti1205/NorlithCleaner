@@ -63,10 +63,12 @@ Can be proven in CI:
 - Unit tests for core logic.
 - Native memory operations: `NorlithCleaner.Probe operations` runs all eight once and prints
   what each returned. This is what proves the signatures, the structure sizes and the
-  privilege names, since a wrong one comes back as a failure with a status rather than an
-  answer. It does not show that the operations help, and it does not assert that Windows
-  accepts every one of them: whatever a runner returns is printed, and only a thrown
-  exception or a result naming the wrong operation fails the build.
+  privilege names, because a wrong one comes back as a failure with a status rather than an
+  answer. On the 2025 runner all eight completed (run 48813340169). The build fails on a
+  thrown exception, a result naming another operation, or one of the statuses that mean the
+  request itself was wrong — `STATUS_INVALID_PARAMETER`, `STATUS_BUFFER_TOO_SMALL` and
+  `STATUS_PRIVILEGE_NOT_HELD` — and not on a refusal that the machine explains, which is
+  printed and left alone.
 - The settings file: writing one, reading it back, and every way a bad file can be
   handled.
 - The sign-in task: `tools/NorlithCleaner.Probe` creates a task with a unique name, reads

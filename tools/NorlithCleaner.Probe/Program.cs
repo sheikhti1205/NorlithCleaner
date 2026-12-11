@@ -80,17 +80,39 @@ internal static class Program
                 + (outcome.Succeeded
                     ? "completed"
                     : "reported failure: " + outcome.FailureMessage));
+
+            // Some refusals are the machine's: a drive that will not flush, a cache with
+            // nothing to shrink. The three below are not. A buffer the wrong size, a
+            // parameter the call rejects and a privilege it is not holding all mean this
+            // program asked wrongly, which no amount of machine state explains.
+            if (!outcome.Succeeded
+                && (outcome.NativeErrorCode is not 0
+                    ? IsCallDefect(outcome.NativeErrorCode)
+                    : outcome.FailureMessage.StartsWith(
+                        "Windows would not enable",
+                        StringComparison.Ordinal)))
+            {
+                Console.Error.WriteLine(
+                    info.DisplayName + ": this is a defect in the call, not a refusal by the machine.");
+                problems++;
+            }
         }
 
         if (problems > 0)
         {
-            Console.Error.WriteLine("operations: " + problems + " did not return a result");
+            Console.Error.WriteLine("operations: " + problems + " did not return a usable result");
             return 1;
         }
 
         Console.WriteLine("operations: every operation returned a result");
         return 0;
     }
+
+    /// <summary>Whether a status means the request itself was wrong.</summary>
+    private static bool IsCallDefect(int status) => status is
+        unchecked((int)0xC000000D) // STATUS_INVALID_PARAMETER
+        or unchecked((int)0xC0000023) // STATUS_BUFFER_TOO_SMALL
+        or unchecked((int)0xC0000061); // STATUS_PRIVILEGE_NOT_HELD
 
     private static int Seconds(string[] args)
     {
