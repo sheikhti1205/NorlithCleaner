@@ -35,12 +35,7 @@ public sealed partial class SettingsPage : Page
         }
 
         _updating = true;
-        ThemeBox.SelectedIndex = _state.Settings.Theme switch
-        {
-            AppTheme.Light => 1,
-            AppTheme.Dark => 2,
-            _ => 0,
-        };
+        ThemeBox.SelectedIndex = IndexOf(_state.Settings.Theme);
         CloseToTraySwitch.IsOn = _state.Settings.CloseToTray;
         _updating = false;
 
@@ -348,6 +343,19 @@ public sealed partial class SettingsPage : Page
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             StatusText.Text = "The theme could not be saved: " + exception.Message;
+
+            // The box must show what is stored, not what was asked for.
+            _updating = true;
+            ThemeBox.SelectedIndex = IndexOf(_state.Settings.Theme);
+            _updating = false;
         }
     }
+
+    /// <summary>The position of a theme in the box, which reads system, light, dark.</summary>
+    private static int IndexOf(AppTheme theme) => theme switch
+    {
+        AppTheme.Light => 1,
+        AppTheme.Dark => 2,
+        _ => 0,
+    };
 }

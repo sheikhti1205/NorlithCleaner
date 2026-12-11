@@ -113,13 +113,16 @@ public sealed class CleanupCoordinator : IDisposable
 
         _disposed = true;
 
-        if (IsRunning)
+        GC.SuppressFinalize(this);
+
+        // Read from the gate itself. Asking IsRunning here would answer no, because it
+        // treats a disposed coordinator as idle and the line above just disposed it.
+        if (_gate.CurrentCount == 0)
         {
             return;
         }
 
         _gate.Dispose();
-        GC.SuppressFinalize(this);
     }
 
     private async Task<CleanupReport> RunCoreAsync(

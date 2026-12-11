@@ -26,6 +26,7 @@ public sealed class SettingsSession : IDisposable
     private readonly ISettingsStore _store;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private CleanerSettings _current = CleanerSettings.Default;
+    private int _inFlight;
     private bool _disposed;
 
     /// <summary>Creates a session over one store.</summary>
@@ -72,25 +73,38 @@ public sealed class SettingsSession : IDisposable
 
         var applied = false;
 
-        // Resuming where the caller was is deliberate: this class raises Changed, and the
-        // handlers of that event are the window's, which must run on the interface thread.
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(true);
+        // Counted so that Dispose can tell whether a change is still on its way out. A
+        // change releases the gate as its last act, and a release against a gate that was
+        // disposed underneath it throws from inside a handler during shutdown.
+        Interlocked.Increment(ref _inFlight);
 
         try
         {
-            var next = change(_current)
-                ?? throw new InvalidOperationException("A settings change produced no settings.");
+            // Resuming where the caller was is deliberate: this class raises Changed, and
+            // the handlers of that event are the window's, which must run on the interface
+            // thread.
+            await _gate.WaitAsync(cancellationToken).ConfigureAwait(true);
 
-            // Written first: a change that cannot be stored is not applied, so the window
-            // never shows a setting that the next launch will not have.
-            await _store.SaveAsync(next, cancellationToken).ConfigureAwait(true);
+            try
+            {
+                var next = change(_current)
+                    ?? throw new InvalidOperationException("A settings change produced no settings.");
 
-            _current = next;
-            applied = true;
+                // Written first: a change that cannot be stored is not applied, so the
+                // window never shows a setting that the next launch will not have.
+                await _store.SaveAsync(next, cancellationToken).ConfigureAwait(true);
+
+                _current = next;
+                applied = true;
+            }
+            finally
+            {
+                _gate.Release();
+            }
         }
         finally
         {
-            _gate.Release();
+            Interlocked.Decrement(ref _inFlight);
         }
 
         if (applied)
@@ -108,7 +122,16 @@ public sealed class SettingsSession : IDisposable
         }
 
         _disposed = true;
-        _gate.Dispose();
+
+        // A change that is still running keeps the gate until it finishes. The gate is a
+        // semaphore with nothing unmanaged behind it unless a wait handle was asked for, so
+        // leaving it to be collected costs nothing; disposing it here would make the
+        // release in the running change throw.
+        if (Volatile.Read(ref _inFlight) == 0)
+        {
+            _gate.Dispose();
+        }
+
         GC.SuppressFinalize(this);
     }
 }

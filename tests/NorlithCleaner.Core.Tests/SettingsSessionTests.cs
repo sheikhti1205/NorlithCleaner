@@ -96,6 +96,29 @@ public sealed class SettingsSessionTests
         Assert.Equal(AppTheme.Dark, session.Current.Theme);
     }
 
+    [Fact]
+    public async Task Disposing_during_a_change_does_not_break_the_change()
+    {
+        // Closing the window while a setting is being written disposes the session. The
+        // write is already in flight and releases the gate as its last act, and a release
+        // against a disposed gate throws inside a handler during shutdown, which is the
+        // worst place for this program to raise anything.
+        var store = new RecordingStore { HoldFirstSave = true };
+        var session = new SettingsSession(store);
+
+        var change = session.ChangeAsync(settings => settings with { Theme = AppTheme.Dark });
+
+        await store.FirstSaveStarted;
+
+        session.Dispose();
+
+        store.Release();
+
+        await change;
+
+        Assert.Equal(AppTheme.Dark, session.Current.Theme);
+    }
+
     /// <summary>A store that records what it was given and can hold the first save open.</summary>
     private sealed class RecordingStore : ISettingsStore
     {
