@@ -47,6 +47,19 @@
                     Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
             </StackPanel>
 
+            <StackPanel Spacing="8">
+                <TextBlock Text="From Windows Memory Cleaner" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <TextBlock
+                    Text="If Windows Memory Cleaner is installed, its operation selection and its start-with-Windows choice can be copied here. Nothing in the other program is changed."
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Button
+                    x:Name="ImportButton"
+                    Content="Review what would be imported"
+                    Click="OnImportClick" />
+            </StackPanel>
+
             <StackPanel Spacing="4">
                 <TextBlock Text="About" Style="{StaticResource BodyStrongTextBlockStyle}" />
                 <TextBlock

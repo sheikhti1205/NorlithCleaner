@@ -20,7 +20,7 @@ public sealed class SingleInstanceGuardTests
     }
 
     [Fact]
-    public void A_later_launch_is_heard_by_the_copy_that_owns_the_name()
+    public async Task A_later_launch_is_heard_by_the_copy_that_owns_the_name()
     {
         var name = NewName();
 
@@ -34,7 +34,7 @@ public sealed class SingleInstanceGuardTests
 
         second.SignalOwner();
 
-        Assert.True(heard.Task.Wait(TimeSpan.FromSeconds(10)));
+        await heard.Task.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
     [Fact]

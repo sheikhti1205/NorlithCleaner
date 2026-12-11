@@ -112,7 +112,7 @@ public sealed partial class MainWindow : Window, IDisposable
             return;
         }
 
-        var page = item.Tag as string switch
+        var page = (item.Tag as string) switch
         {
             "cleanup" => typeof(CleanupPage),
             "settings" => typeof(SettingsPage),

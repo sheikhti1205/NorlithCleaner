@@ -1,3 +1,4 @@
+using NorlithCleaner.Core.Import;
 using NorlithCleaner.Core.Memory;
 using NorlithCleaner.Core.Operations;
 using NorlithCleaner.Core.Settings;
@@ -12,26 +13,29 @@ namespace NorlithCleaner.Services;
 /// One instance is created at launch and handed to each page by the frame, which keeps the
 /// pages free of static state and makes what each one depends on visible in its signature.
 /// </remarks>
-internal sealed class ShellState
+public sealed class ShellState
 {
     public ShellState(
         IMemorySnapshotProvider snapshots,
         CleanupCoordinator coordinator,
         ISettingsStore settingsStore,
         string settingsFilePath,
-        IAutoStartRegistration autoStart)
+        IAutoStartRegistration autoStart,
+        ILegacySettingsSource legacySettings)
     {
         ArgumentNullException.ThrowIfNull(snapshots);
         ArgumentNullException.ThrowIfNull(coordinator);
         ArgumentNullException.ThrowIfNull(settingsStore);
         ArgumentException.ThrowIfNullOrWhiteSpace(settingsFilePath);
         ArgumentNullException.ThrowIfNull(autoStart);
+        ArgumentNullException.ThrowIfNull(legacySettings);
 
         Snapshots = snapshots;
         Coordinator = coordinator;
         SettingsStore = settingsStore;
         SettingsFilePath = settingsFilePath;
         AutoStart = autoStart;
+        LegacySettings = legacySettings;
     }
 
     public IMemorySnapshotProvider Snapshots { get; }
@@ -44,6 +48,9 @@ internal sealed class ShellState
     public string SettingsFilePath { get; }
 
     public IAutoStartRegistration AutoStart { get; }
+
+    /// <summary>The settings of the program this one replaces, if it is installed.</summary>
+    public ILegacySettingsSource LegacySettings { get; }
 
     /// <summary>The settings in force.</summary>
     public CleanerSettings Settings { get; private set; } = CleanerSettings.Default;

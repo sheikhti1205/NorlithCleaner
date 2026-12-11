@@ -2,6 +2,8 @@ using System.Reflection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
+using NorlithCleaner.Core.Import;
+using NorlithCleaner.Core.Operations;
 using NorlithCleaner.Core.Settings;
 using NorlithCleaner.Core.Startup;
 using NorlithCleaner.Services;
@@ -137,6 +139,114 @@ public sealed partial class SettingsPage : Page
             // what was asked for.
             await RefreshAutoStartAsync();
         }
+    }
+
+    /// <summary>
+    /// Shows what the other program's settings would become here, and applies them only if
+    /// the user says so.
+    /// </summary>
+    private async void OnImportClick(object sender, RoutedEventArgs e)
+    {
+        if (_state is null)
+        {
+            return;
+        }
+
+        if (!LegacySettingsImport.TryRead(_state.LegacySettings, out var preview) || preview is null)
+        {
+            StatusText.Text =
+                "No settings from Windows Memory Cleaner were found on this PC, so there is nothing to import.";
+            return;
+        }
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "Import from Windows Memory Cleaner",
+            Content = BuildPreview(preview),
+            PrimaryButtonText = "Import",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            StatusText.Text = "Nothing was imported.";
+            return;
+        }
+
+        await ApplyImportAsync(preview);
+    }
+
+    private static StackPanel BuildPreview(LegacyImportPreview preview)
+    {
+        var panel = new StackPanel { Spacing = 8 };
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = "The current selection would be replaced with:",
+        });
+
+        foreach (var operation in preview.Operations)
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = "• " + MemoryOperationCatalog.GetInfo(operation).DisplayName,
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = preview.RunAtLogon
+                ? "Windows Memory Cleaner started with Windows, so this program would too."
+                : "Windows Memory Cleaner did not start with Windows, so this program will not either.",
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Not carried over, because this program has no equivalent: "
+                + string.Join(", ", preview.NotCarriedOver)
+                + ". Windows Memory Cleaner itself is left exactly as it is.",
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        return panel;
+    }
+
+    private async Task ApplyImportAsync(LegacyImportPreview preview)
+    {
+        if (_state is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (preview.RunAtLogon != _state.Settings.RunAtLogon)
+            {
+                await _state.AutoStart.SetEnabledAsync(preview.RunAtLogon);
+            }
+
+            await _state.UpdateAsync(_state.Settings with
+            {
+                Operations = preview.Operations,
+                RunAtLogon = preview.RunAtLogon,
+            });
+
+            StatusText.Text = "The selection was imported.";
+        }
+        catch (AutoStartRegistrationException exception)
+        {
+            StatusText.Text = "The selection was not imported: " + exception.Message;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            StatusText.Text = "The selection could not be saved: " + exception.Message;
+        }
+
+        await RefreshAutoStartAsync();
     }
 
     private async void OnThemeChanged(object sender, SelectionChangedEventArgs e)
