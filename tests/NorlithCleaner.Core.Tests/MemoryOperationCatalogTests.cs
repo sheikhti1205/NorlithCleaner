@@ -44,11 +44,18 @@ public sealed class MemoryOperationCatalogTests
     }
 
     [Fact]
-    public void Only_the_least_disruptive_operation_is_selected_by_default()
+    public void The_least_disruptive_operations_are_the_ones_selected_by_default()
     {
-        var defaults = MemoryOperationCatalog.DefaultSelection;
+        // The default has to be something the preset list can name, otherwise the first
+        // launch shows "Custom" before the user has customised anything. Every Low-risk
+        // operation is in, and nothing else is.
+        var lowRisk = MemoryOperationCatalog.All
+            .Where(info => info.Risk == OperationRisk.Low)
+            .Select(info => info.Operation)
+            .ToArray();
 
-        Assert.Equal([MemoryOperation.LowPriorityStandbyList], defaults);
+        Assert.Equal(lowRisk, MemoryOperationCatalog.DefaultSelection);
+        Assert.Equal(CleanupPreset.Conservative, CleanupPresetCatalog.NameFor(MemoryOperationCatalog.DefaultSelection));
     }
 
     [Fact]

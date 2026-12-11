@@ -22,7 +22,7 @@ readable.
 | Local builds | Implied by normal development | **CI only** | Every build, test and package runs in GitHub Actions |
 | Runtime testing | Windows 11 25H2 and 26H2 test machines | CI for everything provable; manual checklist before release | Hosted runners have no interactive desktop. See below |
 | Windows App SDK package | The metapackage | **`Microsoft.WindowsAppSDK.WinUI`** | The metapackage carries the AI, search and widget components and their native payloads. Measured below |
-| Default selection | Upstream selects several operations | **One operation, the low-priority standby list** | The others change how other programs behave. A cleaning tool should not do that until it is asked |
+| Default selection | Upstream selects several operations | **Every Low-risk operation**, which is the Conservative preset | The others change how other programs behave. A cleaning tool should not do that until it is asked. Selecting exactly what the Conservative preset holds means the first launch names its own selection instead of labelling it "Custom" |
 
 ## Measured package size
 

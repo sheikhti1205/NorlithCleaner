@@ -26,11 +26,7 @@ public enum CleanupPreset
 public static class CleanupPresetCatalog
 {
     private static readonly ReadOnlyCollection<MemoryOperation> ConservativeSelection =
-        Array.AsReadOnly(
-        [
-            MemoryOperation.LowPriorityStandbyList,
-            MemoryOperation.CombinedPageList,
-        ]);
+        Array.AsReadOnly(MemoryOperationCatalog.DefaultSelection.ToArray());
 
     private static readonly ReadOnlyCollection<MemoryOperation> AdvancedSelection =
         Array.AsReadOnly(MemoryOperationCatalog.All.Select(info => info.Operation).ToArray());

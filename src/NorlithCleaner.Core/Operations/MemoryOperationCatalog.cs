@@ -77,7 +77,7 @@ public static class MemoryOperationCatalog
                 "Pages that were separate are shared, so changing one is slightly more "
                 + "work for Windows afterwards. The saving is only as large as the "
                 + "duplication that exists.",
-            SelectedByDefault = false,
+            SelectedByDefault = true,
         },
         new MemoryOperationInfo
         {

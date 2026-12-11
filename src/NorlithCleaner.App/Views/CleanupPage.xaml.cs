@@ -80,8 +80,11 @@ public sealed partial class CleanupPage : Page
 
         if (preset == CleanupPreset.Custom)
         {
-            // Custom is what the name becomes when the selection matches no preset. It is
-            // not something the user picks to change the selection.
+            // Custom is what the name becomes when the selection matches no preset; it is
+            // not something the user picks to change the selection. Choosing it snaps the
+            // list back to the name the current selection actually has, so the box never
+            // shows a name that is not true.
+            ShowPreset(CleanupPresetCatalog.NameFor(Selected()));
             return;
         }
 
