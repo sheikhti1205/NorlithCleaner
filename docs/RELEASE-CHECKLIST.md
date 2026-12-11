@@ -35,6 +35,7 @@ not a result.
 - [ ] The figures match Task Manager's Performance tab within a few tens of megabytes.
       They are read at a different moment, so they will not be identical.
 - [ ] The refresh button updates the time shown under the figures.
+- [ ] Ctrl+R refreshes and Ctrl+Enter cleans, and both are disabled while a run is going.
 - [ ] Clean with only the low-priority standby list selected completes, and reports the
       change in available memory.
 

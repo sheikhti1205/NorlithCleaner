@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
 using NorlithCleaner.Core.Memory;
 using NorlithCleaner.Core.Operations;
@@ -15,6 +16,43 @@ public sealed partial class OverviewPage : Page
     public OverviewPage()
     {
         InitializeComponent();
+
+        // Keyboard routes to the same two actions as the buttons, registered on the buttons
+        // themselves so a disabled button cannot be fired by its shortcut either. They are
+        // added here rather than declared in XAML so the key and modifier types are checked
+        // by the compiler.
+        AddAccelerator(CleanButton, Windows.System.VirtualKey.Enter, Windows.System.VirtualKeyModifiers.Control, OnCleanClick);
+        AddAccelerator(RefreshButton, Windows.System.VirtualKey.R, Windows.System.VirtualKeyModifiers.Control, OnRefreshClick);
+    }
+
+    private void AddAccelerator(
+        UIElement target,
+        Windows.System.VirtualKey key,
+        Windows.System.VirtualKeyModifiers modifiers,
+        RoutedEventHandler handler)
+    {
+        var accelerator = new KeyboardAccelerator
+        {
+            Key = key,
+            Modifiers = modifiers,
+        };
+
+        accelerator.Invoked += (_, args) =>
+        {
+            args.Handled = true;
+
+            // An accelerator belongs to its element's scope, and whether a disabled button
+            // still owns its shortcut is not worth depending on. The check makes the
+            // shortcut and the button follow the same rule.
+            if (!target.IsEnabled)
+            {
+                return;
+            }
+
+            handler(this, new RoutedEventArgs());
+        };
+
+        target.KeyboardAccelerators.Add(accelerator);
     }
 
     /// <summary>The states this page can be in, named rather than inferred.</summary>

@@ -70,9 +70,14 @@
             <Button
                 x:Name="CleanButton"
                 Content="Clean"
+                KeyboardAcceleratorTextOverride="Ctrl+Enter"
                 Style="{StaticResource AccentButtonStyle}"
                 Click="OnCleanClick" />
-            <Button x:Name="RefreshButton" Content="Refresh" Click="OnRefreshClick" />
+            <Button
+                x:Name="RefreshButton"
+                Content="Refresh"
+                KeyboardAcceleratorTextOverride="Ctrl+R"
+                Click="OnRefreshClick" />
             <TextBlock
                 x:Name="UpdatedText"
                 VerticalAlignment="Center"
