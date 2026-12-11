@@ -138,10 +138,16 @@ internal sealed class TrayPresenter : IDisposable
 
         var culture = CultureInfo.CurrentCulture;
 
+        // The time is part of the text because the figure is only as fresh as the last time
+        // the window showed one. Without it a stale number looks like a wrong one, and with
+        // it the tool tip is still telling the truth after the program has sat in the
+        // notification area all afternoon.
         _icon.UpdateToolTip(
             "Norlith Cleaner — "
             + MemoryDisplay.FormatBytes(snapshot.UsedPhysicalBytes, culture)
             + " in use of "
-            + MemoryDisplay.FormatBytes(snapshot.TotalPhysicalBytes, culture));
+            + MemoryDisplay.FormatBytes(snapshot.TotalPhysicalBytes, culture)
+            + " at "
+            + snapshot.CapturedAt.ToLocalTime().ToString("HH:mm", culture));
     }
 }

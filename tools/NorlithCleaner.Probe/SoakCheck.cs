@@ -185,7 +185,7 @@ internal static class SoakCheck
     }
 
     private static string Mb(long bytes) =>
-        (bytes / 1024 / 1024).ToString(CultureInfo.InvariantCulture);
+        ((double)bytes / 1024d / 1024d).ToString("0.0", CultureInfo.InvariantCulture);
 
     private static int Check(string name, long after, long before, long allowedGrowth)
     {
