@@ -70,34 +70,39 @@ jobs:
           dotnet publish src/NorlithCleaner.App/NorlithCleaner.App.csproj
           --configuration Release -p:PublishProfile=SingleFile
 
-      - name: Verify the single-file output
-        shell: pwsh
-        run: |
-          $dir = "src/NorlithCleaner.App/bin/publish/singlefile"
-          $files = @(Get-ChildItem -Path $dir -File)
-          $files | ForEach-Object { "  {0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }
-
-          if ($files.Count -ne 1) {
-            throw "Expected exactly one file in $dir but found $($files.Count)."
-          }
-          if ($files[0].Name -ne "NorlithCleaner.exe") {
-            throw "Unexpected output name: $($files[0].Name)."
-          }
-
       - name: Publish the folder build for comparison
         run: >
           dotnet publish src/NorlithCleaner.App/NorlithCleaner.App.csproj
           --configuration Release -p:PublishProfile=Folder
 
-      - name: Report the folder build size
+      # Size is reported before anything is asserted, so one failing check still
+      # leaves the numbers in the log.
+      - name: Report both layouts
         shell: pwsh
         run: |
-          $dir = "src/NorlithCleaner.App/bin/publish/folder"
-          $files = @(Get-ChildItem -Path $dir -File -Recurse)
-          $total = ($files | Measure-Object -Property Length -Sum).Sum
-          "folder build: {0} files, {1:N1} MB" -f $files.Count, ($total / 1MB)
-          $files | Sort-Object Length -Descending | Select-Object -First 8 |
-            ForEach-Object { "  {0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }
+          foreach ($layout in @("singlefile", "folder")) {
+            $dir = "src/NorlithCleaner.App/bin/publish/$layout"
+            $files = @(Get-ChildItem -Path $dir -File -Recurse)
+            $total = ($files | Measure-Object -Property Length -Sum).Sum
+            "{0}: {1} files, {2:N1} MB" -f $layout, $files.Count, ($total / 1MB)
+            $files | Sort-Object Length -Descending | Select-Object -First 10 |
+              ForEach-Object { "  {0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }
+            ""
+          }
+
+      - name: Verify the single-file output
+        shell: pwsh
+        run: |
+          $dir = "src/NorlithCleaner.App/bin/publish/singlefile"
+          $files = @(Get-ChildItem -Path $dir -File)
+
+          if ($files.Count -ne 1) {
+            $names = ($files | ForEach-Object { $_.Name }) -join ", "
+            throw "Expected exactly one file in $dir but found $($files.Count): $names"
+          }
+          if ($files[0].Name -ne "NorlithCleaner.exe") {
+            throw "Unexpected output name: $($files[0].Name)."
+          }
 
       - name: Upload the preview build
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5

@@ -20,4 +20,10 @@
     <Copyright>Copyright (C) 2026 Sheikh Tawsif Bin Aftab and contributors</Copyright>
   </PropertyGroup>
 
+  <!-- Release builds carry their symbols inside the assembly. Nothing is shipped as a
+       loose .pdb, which also keeps the single-file publish to exactly one file. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
 </Project>
