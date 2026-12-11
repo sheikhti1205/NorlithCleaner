@@ -12,6 +12,7 @@ public sealed partial class MainWindow : Window, IDisposable
     private readonly ShellState _state;
     private bool _disposed;
     private bool _navigated;
+    private bool _exitRequested;
 
     public MainWindow(ShellState state)
     {
@@ -27,8 +28,18 @@ public sealed partial class MainWindow : Window, IDisposable
         _state.SettingsChanged += OnSettingsChanged;
 
         Closed += OnClosed;
+        AppWindow.Closing += OnAppWindowClosing;
         RootGrid.Loaded += OnRootGridLoaded;
     }
+
+    /// <summary>
+    /// Whether the program has a notification-area icon to come back from.
+    /// </summary>
+    /// <remarks>
+    /// Closing to the notification area is only allowed when there is one. Hiding the
+    /// window without an icon would leave a program running that the user cannot reach.
+    /// </remarks>
+    public bool TrayAvailable { get; set; }
 
     /// <summary>Releases the coordinator this window owns.</summary>
     public void Dispose()
@@ -59,6 +70,40 @@ public sealed partial class MainWindow : Window, IDisposable
     {
         AppWindow.Show();
         Activate();
+    }
+
+    /// <summary>Runs the selected operations from the notification-area menu.</summary>
+    public void CleanNow()
+    {
+        BringToFront();
+
+        Nav.SelectedItem = OverviewItem;
+
+        if (ContentFrame.Content is OverviewPage page)
+        {
+            _ = page.StartCleanAsync();
+        }
+    }
+
+    /// <summary>Closes the program from the notification-area menu, whatever the setting says.</summary>
+    public void ExitFromTray()
+    {
+        _exitRequested = true;
+        Dispose();
+        Close();
+    }
+
+    private void OnAppWindowClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
+    {
+        if (_exitRequested || !TrayAvailable || !_state.Settings.CloseToTray)
+        {
+            return;
+        }
+
+        // Cancelling the close leaves the program running, which is what the setting asks
+        // for; the icon in the notification area is the way back.
+        args.Cancel = true;
+        AppWindow.Hide();
     }
 
     /// <summary>

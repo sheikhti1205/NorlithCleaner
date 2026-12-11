@@ -145,6 +145,7 @@ public sealed class JsonSettingsStore : ISettingsStore
                 Operations = selected,
                 RunAtLogon = document.RunAtLogon,
                 Theme = ParseTheme(document.Theme),
+                CloseToTray = document.CloseToTray,
             },
             Warning = warnings.Count == 0 ? null : string.Join(" ", warnings),
         };
@@ -161,6 +162,7 @@ public sealed class JsonSettingsStore : ISettingsStore
             Operations = [.. settings.Operations.Select(operation => Enum.GetName(operation) ?? string.Empty)],
             RunAtLogon = settings.RunAtLogon,
             Theme = Enum.GetName(settings.Theme) ?? nameof(AppTheme.System),
+            CloseToTray = settings.CloseToTray,
         };
 
         var json = JsonSerializer.Serialize(document, Options);
@@ -202,5 +204,7 @@ public sealed class JsonSettingsStore : ISettingsStore
         public bool RunAtLogon { get; init; }
 
         public string? Theme { get; init; }
+
+        public bool CloseToTray { get; init; }
     }
 }

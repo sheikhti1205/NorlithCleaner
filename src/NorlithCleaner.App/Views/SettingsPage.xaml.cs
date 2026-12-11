@@ -42,6 +42,7 @@ public sealed partial class SettingsPage : Page
             AppTheme.Dark => 2,
             _ => 0,
         };
+        CloseToTraySwitch.IsOn = _state.Settings.CloseToTray;
         _updating = false;
 
         VersionText.Text = DescribeVersion();
@@ -320,6 +321,31 @@ public sealed partial class SettingsPage : Page
         }
 
         await RefreshAutoStartAsync();
+    }
+
+    private async void OnCloseToTrayToggled(object sender, RoutedEventArgs e)
+    {
+        if (_updating || _state is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _state.UpdateAsync(_state.Settings with
+            {
+                CloseToTray = CloseToTraySwitch.IsOn,
+            });
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            StatusText.Text = "The change could not be saved: " + exception.Message;
+
+            // The switch must show what is stored, not what was asked for.
+            _updating = true;
+            CloseToTraySwitch.IsOn = _state.Settings.CloseToTray;
+            _updating = false;
+        }
     }
 
     private async void OnThemeChanged(object sender, SelectionChangedEventArgs e)

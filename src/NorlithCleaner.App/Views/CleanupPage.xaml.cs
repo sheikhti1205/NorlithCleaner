@@ -153,7 +153,7 @@ public sealed partial class CleanupPage : Page
         _updating = false;
     }
 
-    private IReadOnlyList<MemoryOperation> Selected() =>
+    private MemoryOperation[] Selected() =>
         _items.Where(item => item.IsChosen).Select(item => item.Operation).ToArray();
 
     private async Task SaveAsync()

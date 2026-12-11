@@ -24,11 +24,21 @@ public sealed record CleanerSettings
     /// <summary>Which colour scheme the window uses.</summary>
     public required AppTheme Theme { get; init; }
 
+    /// <summary>
+    /// Whether closing the window leaves the program running in the notification area.
+    /// </summary>
+    /// <remarks>
+    /// Off by default. A program that keeps running after its window is closed is a
+    /// surprise unless it was asked for.
+    /// </remarks>
+    public bool CloseToTray { get; init; }
+
     /// <summary>The selection offered on first launch.</summary>
     public static CleanerSettings Default { get; } = new()
     {
         Operations = MemoryOperationCatalog.DefaultSelection,
         RunAtLogon = false,
         Theme = AppTheme.System,
+        CloseToTray = false,
     };
 }

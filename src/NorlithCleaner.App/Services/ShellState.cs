@@ -70,6 +70,24 @@ public sealed class ShellState
     /// <summary>Raised after the settings have been saved and replaced.</summary>
     public event EventHandler? SettingsChanged;
 
+    /// <summary>
+    /// Raised on the interface thread whenever a new memory reading has been displayed.
+    /// </summary>
+    /// <remarks>
+    /// The reading is published rather than polled, so the notification-area icon shows
+    /// the same figure as the window instead of sampling the machine on a timer of its own.
+    /// </remarks>
+    public event EventHandler<MemorySnapshot>? MemoryUpdated;
+
+    /// <summary>Publishes a reading that the window has just shown.</summary>
+    /// <param name="snapshot">The reading.</param>
+    public void PublishMemory(MemorySnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        MemoryUpdated?.Invoke(this, snapshot);
+    }
+
     /// <summary>The most recent cleanup run, or null if none has finished.</summary>
     public CleanupReport? LastRun { get; private set; }
 

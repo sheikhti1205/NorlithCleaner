@@ -61,6 +61,21 @@
             </StackPanel>
 
             <StackPanel Spacing="8">
+                <TextBlock Text="Notification area" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <ToggleSwitch
+                    x:Name="CloseToTraySwitch"
+                    Header="Keep running when the window is closed"
+                    OnContent="On"
+                    OffContent="Off"
+                    Toggled="OnCloseToTrayToggled" />
+                <TextBlock
+                    Text="With this on, closing the window leaves the program running with its icon in the notification area, where it can be opened again. Turn it off and closing the window closes the program."
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
                 <TextBlock Text="Diagnostics" Style="{StaticResource BodyStrongTextBlockStyle}" />
                 <TextBlock
                     Text="Copies a description of the version, the settings and the last cleanup. It contains no user name, computer name, path or list of programs, so it is safe to paste into a bug report."

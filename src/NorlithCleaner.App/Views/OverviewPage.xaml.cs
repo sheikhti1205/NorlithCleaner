@@ -61,7 +61,17 @@ public sealed partial class OverviewPage : Page
         await RefreshAsync();
     }
 
-    private async void OnCleanClick(object sender, RoutedEventArgs e)
+    private async void OnCleanClick(object sender, RoutedEventArgs e) => await StartCleanAsync();
+
+    /// <summary>
+    /// Runs the selected operations and reports what happened.
+    /// </summary>
+    /// <remarks>
+    /// Called by the button and by the notification-area menu. Both paths reach the same
+    /// place, and the coordinator refuses a second run while the first is going, so
+    /// clicking twice is harmless.
+    /// </remarks>
+    public async Task StartCleanAsync()
     {
         if (_state is null)
         {
@@ -164,7 +174,6 @@ public sealed partial class OverviewPage : Page
     private void Show(MemorySnapshot snapshot)
     {
         var culture = CultureInfo.CurrentCulture;
-
         UsedText.Text = MemoryDisplay.FormatBytes(snapshot.UsedPhysicalBytes, culture)
             + " of "
             + MemoryDisplay.FormatBytes(snapshot.TotalPhysicalBytes, culture);
@@ -183,6 +192,8 @@ public sealed partial class OverviewPage : Page
 
         UpdatedText.Text = "Updated "
             + snapshot.CapturedAt.ToLocalTime().ToString("HH:mm:ss", culture);
+
+        _state?.PublishMemory(snapshot);
     }
 
     private void SetState(PageState state)

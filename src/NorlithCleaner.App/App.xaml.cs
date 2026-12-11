@@ -14,6 +14,7 @@ public partial class App : Application
 {
     private Window? _window;
     private SingleInstanceGuard? _instance;
+    private TrayPresenter? _tray;
 
     public App()
     {
@@ -63,11 +64,22 @@ public partial class App : Application
             window.DispatcherQueue.TryEnqueue(window.BringToFront);
         instance.Listen();
 
+        var tray = new TrayPresenter(
+            state,
+            window.BringToFront,
+            window.CleanNow,
+            window.ExitFromTray);
+
+        window.TrayAvailable = tray.Start();
+        _tray = tray;
+
         window.Activate();
     }
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
+        _tray?.Dispose();
+        _tray = null;
         _instance?.Dispose();
         _instance = null;
         _window = null;
