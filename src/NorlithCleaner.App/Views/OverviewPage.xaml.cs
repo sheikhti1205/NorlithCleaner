@@ -80,6 +80,8 @@ public sealed partial class OverviewPage : Page
                 progress,
                 CancellationToken.None);
 
+            _state.RecordRun(report);
+
             Show(report.After);
             SetState(report.AllSucceeded ? PageState.Completed : PageState.PartiallyCompleted);
             StatusText.Text = DescribeReport(report);

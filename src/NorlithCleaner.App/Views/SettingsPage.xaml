@@ -60,6 +60,19 @@
                     Click="OnImportClick" />
             </StackPanel>
 
+            <StackPanel Spacing="8">
+                <TextBlock Text="Diagnostics" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <TextBlock
+                    Text="Copies a description of the version, the settings and the last cleanup. It contains no user name, computer name, path or list of programs, so it is safe to paste into a bug report."
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Button
+                    x:Name="CopyDiagnosticsButton"
+                    Content="Copy diagnostics"
+                    Click="OnCopyDiagnosticsClick" />
+            </StackPanel>
+
             <StackPanel Spacing="4">
                 <TextBlock Text="About" Style="{StaticResource BodyStrongTextBlockStyle}" />
                 <TextBlock

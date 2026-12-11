@@ -70,6 +70,18 @@ public sealed class ShellState
     /// <summary>Raised after the settings have been saved and replaced.</summary>
     public event EventHandler? SettingsChanged;
 
+    /// <summary>The most recent cleanup run, or null if none has finished.</summary>
+    public CleanupReport? LastRun { get; private set; }
+
+    /// <summary>Remembers the run that just finished, for the diagnostics report.</summary>
+    /// <param name="report">The run's report.</param>
+    public void RecordRun(CleanupReport report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+
+        LastRun = report;
+    }
+
     /// <summary>Reads the stored settings. Never throws for a bad file.</summary>
     public async Task LoadAsync()
     {

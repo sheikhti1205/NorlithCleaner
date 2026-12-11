@@ -2,11 +2,15 @@ using System.Reflection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
+using NorlithCleaner.Core.Diagnostics;
 using NorlithCleaner.Core.Import;
+using NorlithCleaner.Core.Memory;
 using NorlithCleaner.Core.Operations;
 using NorlithCleaner.Core.Settings;
 using NorlithCleaner.Core.Startup;
+using NorlithCleaner.Platform.Diagnostics;
 using NorlithCleaner.Services;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace NorlithCleaner.Views;
 
@@ -92,14 +96,83 @@ public sealed partial class SettingsPage : Page
         AutoStartSwitch.IsOn = state != AutoStartState.NotRegistered;
         _updating = false;
 
-        AutoStartStateText.Text = state switch
+        AutoStartStateText.Text = DescribeAutoStart(state);
+    }
+
+    private static string DescribeAutoStart(AutoStartState state) => state switch
+    {
+        AutoStartState.Registered => "Registered for this account.",
+        AutoStartState.RegisteredElsewhere =>
+            "A sign-in entry exists but points at a different copy of the program. "
+            + "Turn this off and on again to point it at this one.",
+        _ => "Not registered.",
+    };
+
+    /// <summary>
+    /// Copies a description of the current state, which is what a bug report needs and what
+    /// this program is willing to publish about the machine.
+    /// </summary>
+    private async void OnCopyDiagnosticsClick(object sender, RoutedEventArgs e)
+    {
+        if (_state is null)
         {
-            AutoStartState.Registered => "Registered for this account.",
-            AutoStartState.RegisteredElsewhere =>
-                "A sign-in entry exists but points at a different copy of the program. "
-                + "Turn this off and on again to point it at this one.",
-            _ => "Not registered.",
-        };
+            return;
+        }
+
+        CopyDiagnosticsButton.IsEnabled = false;
+
+        try
+        {
+            string autoStart;
+
+            try
+            {
+                autoStart = DescribeAutoStart(await _state.AutoStart.GetStateAsync());
+            }
+            catch (AutoStartRegistrationException exception)
+            {
+                autoStart = "Could not be read: " + exception.Message;
+            }
+
+            MemorySnapshot? memory;
+
+            try
+            {
+                memory = await _state.Snapshots.GetSnapshotAsync();
+            }
+            catch (MemorySnapshotUnavailableException)
+            {
+                memory = null;
+            }
+
+            var text = DiagnosticsReport.Build(new DiagnosticsInput
+            {
+                AppVersion = DiagnosticsEnvironment.AppVersion,
+                OperatingSystem = DiagnosticsEnvironment.OperatingSystem,
+                OperatingSystemVersion = DiagnosticsEnvironment.OperatingSystemVersion,
+                Architecture = DiagnosticsEnvironment.Architecture,
+                RuntimeVersion = DiagnosticsEnvironment.RuntimeVersion,
+                Settings = _state.Settings,
+                AutoStartState = autoStart,
+                Memory = memory,
+                LastRun = _state.LastRun,
+                GeneratedAt = DateTimeOffset.Now,
+            });
+
+            var package = new DataPackage();
+            package.SetText(text);
+            Clipboard.SetContent(package);
+
+            StatusText.Text = "The diagnostics were copied to the clipboard.";
+        }
+        catch (Exception exception) when (exception is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            StatusText.Text = "The diagnostics could not be copied: " + exception.Message;
+        }
+        finally
+        {
+            CopyDiagnosticsButton.IsEnabled = true;
+        }
     }
 
     private async void OnAutoStartToggled(object sender, RoutedEventArgs e)
