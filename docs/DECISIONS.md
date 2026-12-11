@@ -147,9 +147,9 @@ the failure modes this design is shaped against, and each one has a specific ans
 | Failure mode | What stops it here |
 |---|---|
 | Window stops responding during a run | The native calls run on the thread pool, and progress is reported to the window between operations rather than from inside one |
-| A second run overlaps the first and the program wedges | The coordinator's gate refuses a second run instead of queueing it, and four regression tests check that a refused, cancelled or thrown run leaves it usable |
+| A second run overlaps the first and the program wedges | The coordinator's gate refuses a second run instead of queueing it, and five regression tests check that a refused, cancelled, thrown or disposed-under run leaves it usable |
 | The tray icon's menu deadlocks the window | The tray window and the menu belong to the same thread as the window, and nothing waits for another thread while they are running |
-| Polling that spins a core | There is no polling timer. The tool tip figure is published when the window takes a reading, and the icon is re-added when Explorer broadcasts rather than on a schedule |
+| Polling that spins a core | There is no polling timer. The tool tip figure is published when the window takes a reading and stamped with the time it was read, and the icon is re-added when Explorer broadcasts rather than on a schedule |
 
 These are design answers, not measurements. Only a desktop session can show the window
 staying responsive, which is why it is on the release checklist rather than in CI.
