@@ -1,4 +1,3 @@
-using System.Reflection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
@@ -51,27 +50,7 @@ public sealed partial class SettingsPage : Page
         await RefreshAutoStartAsync();
     }
 
-    private static string DescribeVersion()
-    {
-        var assembly = Assembly.GetEntryAssembly();
-
-        var version = assembly?
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
-            .InformationalVersion
-            ?? assembly?.GetName().Version?.ToString()
-            ?? "unknown";
-
-        // The informational version can carry a source revision suffix, which is useful in
-        // a log and noise in a window.
-        var plus = version.IndexOf('+', StringComparison.Ordinal);
-
-        if (plus > 0)
-        {
-            version = version[..plus];
-        }
-
-        return "Norlith Cleaner " + version;
-    }
+    private static string DescribeVersion() => "Norlith Cleaner " + DiagnosticsEnvironment.AppVersion;
 
     private async Task RefreshAutoStartAsync()
     {

@@ -109,6 +109,22 @@ Closing the window keeps the program running only when the setting is on **and**
 is actually present. Hiding the window with no icon would leave a program that cannot be
 reached.
 
+## Known upstream failure modes
+
+The upstream project has reports of the window freezing, of Optimize getting stuck, and of
+tray deadlocks and busy-spins (issues #183, #190, #211; pull requests #204, #212). Those are
+the failure modes this design is shaped against, and each one has a specific answer here:
+
+| Failure mode | What stops it here |
+|---|---|
+| Window stops responding during a run | The native calls run on the thread pool, and progress is reported to the window between operations rather than from inside one |
+| A second run overlaps the first and the program wedges | The coordinator's gate refuses a second run instead of queueing it, and four regression tests check that a refused, cancelled or thrown run leaves it usable |
+| The tray icon's menu deadlocks the window | The tray window and the menu belong to the same thread as the window, and nothing waits for another thread while they are running |
+| Polling that spins a core | There is no polling timer. The tool tip figure is published when the window takes a reading, and the icon is re-added when Explorer broadcasts rather than on a schedule |
+
+These are design answers, not measurements. Only a desktop session can show the window
+staying responsive, which is why it is on the release checklist rather than in CI.
+
 ## Still open
 
 - Whether the executable will be signed if a free route becomes available.
