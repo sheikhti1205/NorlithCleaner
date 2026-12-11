@@ -75,8 +75,10 @@ jobs:
           --configuration Release --no-build -- auto-start
 
       # The soak check runs the program's own plumbing in a loop and compares threads,
-      # handles and private bytes before and after. Sixty seconds is enough to catch growth
-      # that never settles, and short enough to keep the job quick.
+      # handles and live managed bytes before and after; the process's private bytes are
+      # printed but not asserted, because that figure follows the machine's allocation rate
+      # rather than what the program retains. Sixty seconds is enough to catch growth that
+      # never settles, and short enough to keep the job quick.
       - name: Check that the plumbing settles under load
         run: >
           dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj

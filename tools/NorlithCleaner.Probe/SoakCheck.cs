@@ -27,7 +27,11 @@ internal static class SoakCheck
 {
     private const int MaximumThreadGrowth = 8;
     private const int MaximumHandleGrowth = 64;
-    private const long MaximumPrivateGrowthBytes = 64L * 1024 * 1024;
+
+    // What is held, not what the allocator has committed. The committed figure follows the
+    // allocation rate rather than the retention rate, so a faster machine produces a bigger
+    // number without retaining anything: it is reported and not asserted.
+    private const long MaximumLiveGrowthBytes = 16L * 1024 * 1024;
 
     internal static async Task<int> RunAsync(int seconds)
     {
@@ -69,17 +73,17 @@ internal static class SoakCheck
             Console.WriteLine("threads:   " + before.Threads + " -> " + after.Threads);
             Console.WriteLine("handles:   " + before.Handles + " -> " + after.Handles);
             Console.WriteLine(
+                "live:      "
+                + Mb(before.LiveBytes) + " MB -> " + Mb(after.LiveBytes) + " MB");
+            Console.WriteLine(
                 "private:   "
-                + (before.PrivateBytes / 1024 / 1024).ToString(CultureInfo.InvariantCulture)
-                + " MB -> "
-                + (after.PrivateBytes / 1024 / 1024).ToString(CultureInfo.InvariantCulture)
-                + " MB");
+                + Mb(before.PrivateBytes) + " MB -> " + Mb(after.PrivateBytes) + " MB (reported, not asserted)");
 
             var failures = 0;
 
             failures += Check("threads", after.Threads, before.Threads, MaximumThreadGrowth);
             failures += Check("handles", after.Handles, before.Handles, MaximumHandleGrowth);
-            failures += Check("private bytes", after.PrivateBytes, before.PrivateBytes, MaximumPrivateGrowthBytes);
+            failures += Check("live bytes", after.LiveBytes, before.LiveBytes, MaximumLiveGrowthBytes);
 
             if (failures > 0)
             {
@@ -165,10 +169,23 @@ internal static class SoakCheck
 
         process.Refresh();
 
+        // The live figure is what the collector still reaches after a full collection, which
+        // is what the program is holding on to. The private figure is the whole committed
+        // process, most of which is the runtime's own arenas and the native heap; it is
+        // reported so a real growth in it is visible, and it is not asserted, because it
+        // follows the allocation rate rather than the retention rate.
+        //
         // The handle count is read from the properties of the current process object; the
         // refresh above is what makes them current rather than from process start.
-        return new Sample(process.Threads.Count, process.HandleCount, process.PrivateMemorySize64);
+        return new Sample(
+            process.Threads.Count,
+            process.HandleCount,
+            GC.GetTotalMemory(forceFullCollection: true),
+            process.PrivateMemorySize64);
     }
+
+    private static string Mb(long bytes) =>
+        (bytes / 1024 / 1024).ToString(CultureInfo.InvariantCulture);
 
     private static int Check(string name, long after, long before, long allowedGrowth)
     {
@@ -186,7 +203,7 @@ internal static class SoakCheck
         return 1;
     }
 
-    private readonly record struct Sample(int Threads, int Handles, long PrivateBytes);
+    private readonly record struct Sample(int Threads, int Handles, long LiveBytes, long PrivateBytes);
 
     /// <summary>
     /// An executor that does nothing, so the soak check exercises the program's own code

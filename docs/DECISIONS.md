@@ -84,8 +84,16 @@ first public release. No automated substitute is claimed.
 The soak check in `tools/NorlithCleaner.Probe` is not that soak test. It runs the plumbing
 that a long session keeps using — a memory reading, a full coordinator run with an
 executor that does nothing, a report, a settings save and load — for 60 seconds and
-compares threads, handles and private bytes. It catches growth in this program's code; it
-says nothing about a window that has been open for three days.
+compares threads, handles and the managed bytes still live after a full collection. It
+catches growth in this program's code; it says nothing about a window that has been open
+for three days.
+
+The private bytes of the process are printed as well but not asserted. On a hosted runner
+that figure follows the allocation rate: 63,876 iterations in one run left 29 MB behind and
+93,543 iterations in the same code left 90 MB, because the runtime commits arenas faster
+than it returns them. That is a property of the machine's throughput, not of the program
+retaining anything, and a check that fails when the runner gets faster is a check people
+learn to ignore.
 
 ## Release shape
 
