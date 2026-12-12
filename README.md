@@ -74,12 +74,13 @@ the program raises.
 
 The first start unpacks the bundled .NET runtime and Windows App SDK into a folder under
 `%TEMP%\.net` before the window appears, so it takes a few seconds longer than later starts
-and leaves roughly 180 MB there, about the size of the build's folder layout (178.6 MB).
-The folder is not removed when the program exits, and each build extracts into a folder of
-its own; the removal steps below say which one to delete. Nothing is written to Program
-Files or to the registry apart from the sign-in task, and only if you turn that on: registering
+and leaves roughly 180 MB there; every build measures the unpacked folder and prints the
+figure in the CI log. The folder is not removed when the program exits, and each build
+extracts into a folder of its own; the removal steps below say which one to delete. Nothing is
+written to Program Files, and nothing is written to the registry at all: the only thing
+outside the program's own folders is a sign-in task, and only if you turn that on. Registering
 it passes a definition through a temporary file named `%TEMP%\norlith-task-<guid>.xml`, which
-is deleted as soon as Task Scheduler accepts it.
+is deleted after the attempt, whether Task Scheduler accepted it or not.
 
 The release page also has `SHA256SUMS.txt`. It contains the SHA-256 of the ZIP, not of the
 executable inside it, so compare it before extracting:

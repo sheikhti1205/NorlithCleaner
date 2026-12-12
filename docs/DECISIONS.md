@@ -95,7 +95,7 @@ Can be proven in CI:
   reports whether the icon came back. A build fails when the icon was not created, or was
   created and did not return. What is still manual is the icon's menu and clicks, and a
   restart of the Explorer process itself.
-- Packaging into the release ZIP.
+- Packaging into the release ZIP, and the size of the runtime folder the first start unpacks.
 
 Cannot be proven in CI:
 
@@ -226,6 +226,10 @@ copy of the program is not this copy starting at sign-in, so the file records it
 tests cover each answer: already matching, changed, unreadable before the attempt, refused
 with the machine still in the old state, refused after the machine reached the wanted state
 anyway, and refused with the machine no longer readable.
+
+Opening the Settings page compares the machine with the file and writes the machine's answer
+back when the two differ, so a task that was deleted, disabled or replaced outside the program
+does not leave the file, or the copied diagnostics, claiming an entry that is not there.
 
 ## Settings
 

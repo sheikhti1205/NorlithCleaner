@@ -79,14 +79,35 @@ public sealed partial class SettingsPage : Page
         _updating = false;
 
         AutoStartStateText.Text = DescribeAutoStart(state);
+
+        // The file records what this program was last told; the machine is what is true.
+        // Opening the page is when the two can be compared without asking the user to do
+        // anything, so the stored value follows the machine. Without this, deleting the task
+        // in Task Scheduler leaves the file, and the copied diagnostics, claiming an entry
+        // that no longer exists.
+        var registered = state == AutoStartState.Registered;
+
+        if (_state.Settings.RunAtLogon != registered)
+        {
+            try
+            {
+                await _state.UpdateAsync(settings => settings with { RunAtLogon = registered });
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                StatusText.Text =
+                    "The saved sign-in setting could not be brought in line with the machine: "
+                    + exception.Message;
+            }
+        }
     }
 
     private static string DescribeAutoStart(AutoStartState state) => state switch
     {
         AutoStartState.Registered => "Registered for this account.",
         AutoStartState.RegisteredElsewhere =>
-            "A sign-in entry exists but does not start this copy of the program, as this "
-            + "account, with the privileges it needs. Turn this on to replace it.",
+            "A sign-in entry exists but would not start this copy of the program the way the "
+            + "setting promises. Turn this on to replace it.",
         _ => "Not registered.",
     };
 

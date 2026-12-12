@@ -246,10 +246,10 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
     /// exists. Reading the folder is possible because the program always runs elevated.
     /// </para>
     /// <para>
-    /// <c>File.Exists</c> is not used: it answers false both for a file that is missing and
-    /// for one it was not allowed to look at, which would report an entry nobody can see as no
-    /// entry. Asking for the attributes separates the two, and a file that cannot be inspected
-    /// is reported as an unreadable state instead of as a missing one.
+    /// <c>File.Exists</c> is not used to decide this: it answers false both for a file that is
+    /// missing and for one it was not allowed to look at, which would report an entry nobody
+    /// can see as no entry. Asking for the attributes separates the two, and a file that cannot
+    /// be inspected is reported as an unreadable state instead of as a missing one.
     /// </para>
     /// </remarks>
     private bool TaskRegistrationExists()

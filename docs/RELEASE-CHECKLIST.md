@@ -79,8 +79,8 @@ not a result.
 - [ ] Sign out and back in on an administrator account: the program starts elevated with no
       prompt. This is the whole reason for the scheduled task instead of a Run entry.
 - [ ] Turning Start with Windows off removes the entry.
-- [ ] The state line says "Registered for this account", and says the entry points elsewhere
-      when it does not.
+- [ ] The state line says "Registered for this account", and says the entry would not start
+      this copy when it does not.
 - [ ] Disable the sign-in entry in Task Scheduler, reopen Settings: the switch is off and the
       line says the entry does not start this copy. Turning it on replaces the entry.
 - [ ] With the settings file made read-only, turning Start with Windows on reports that
@@ -164,7 +164,8 @@ not a result.
       leaves nothing running and no scheduled task behind.
 - [ ] After that, the only things the program wrote are `%TEMP%\.net\NorlithCleaner`,
       `%LOCALAPPDATA%\Norlith Cleaner`, and a task definition named
-      `%TEMP%\norlith-task-<guid>.xml`, which is deleted as soon as Task Scheduler accepts
-      it. Delete the two folders and check that no task file is left; nothing of it remains.
+      `%TEMP%\norlith-task-<guid>.xml`, which is deleted after the attempt, whether Task
+      Scheduler accepted it or not. Delete the two folders and check that no task file is
+      left; nothing of it remains.
 - [ ] Delete the settings file by hand: the program starts with its default selection and no
       warning that is not already explained.
