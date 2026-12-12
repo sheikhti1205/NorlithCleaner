@@ -68,6 +68,10 @@ jobs:
           # attempt exists, the answer to "did this commit pass" is not known yet, so nothing is
           # released until every attempt for this name has reached a conclusion. That covers a
           # re-run in progress, which an older success must not stand in for.
+          #
+          # The rule is stated as refusals rather than as a sort of whatever the API returned.
+          # The earlier form sorted every attempt by start time, and a queued attempt has none,
+          # so it failed the step with a cast error instead of naming what was missing.
           $pending = @($ci | Where-Object { $_.status -ne "completed" })
 
           if ($pending.Count -gt 0) {
@@ -83,8 +87,13 @@ jobs:
             throw "A completed CI run for $sha has no finish time, so the newest one cannot be told apart. Nothing is released from a commit whose history cannot be read."
           }
 
+          # The id breaks a tie: two attempts that finished in the same second would otherwise be
+          # ordered by whatever order the API listed them in, which is not age.
           $latest = $ci |
-            Sort-Object -Property @{ Expression = { [datetime]$_.completed_at } } |
+            Sort-Object -Property @(
+              @{ Expression = { [datetime]$_.completed_at } },
+              @{ Expression = { [long]$_.id } }
+            ) |
             Select-Object -Last 1
 
           if ($latest.conclusion -ne "success") {
