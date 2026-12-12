@@ -63,6 +63,13 @@ public sealed partial class SettingsPage : Page
         catch (AutoStartRegistrationException exception)
         {
             AutoStartStateText.Text = exception.Message;
+
+            // The machine cannot be read, so the switch can only show what the settings file
+            // holds. Leaving it where the user put it would show a state the machine never
+            // agreed to, which is the disagreement this page exists to prevent.
+            _updating = true;
+            AutoStartSwitch.IsOn = _state.Settings.RunAtLogon;
+            _updating = false;
             AutoStartSwitch.IsEnabled = false;
             return;
         }
@@ -159,6 +166,10 @@ public sealed partial class SettingsPage : Page
 
         var wanted = AutoStartSwitch.IsOn;
 
+        // The value the file holds now, not the switch's previous position: the two can
+        // disagree, and the file is what the restore has to go back to.
+        var before = _state.Settings.RunAtLogon;
+
         AutoStartSwitch.IsEnabled = false;
 
         try
@@ -173,7 +184,7 @@ public sealed partial class SettingsPage : Page
             var result = await SignInReconciliation.ReconcileAsync(
                 _state.AutoStart,
                 wanted,
-                !wanted);
+                before);
 
             var message = result.Problem switch
             {
@@ -198,8 +209,8 @@ public sealed partial class SettingsPage : Page
         {
             AutoStartSwitch.IsEnabled = true;
 
-            // Whatever happened, the switch shows what the machine now says rather than
-            // what was asked for.
+            // Whatever happened, the switch shows the machine's state, or the stored setting
+            // when the machine cannot be read.
             await RefreshAutoStartAsync();
         }
     }
@@ -250,7 +261,21 @@ public sealed partial class SettingsPage : Page
             DefaultButton = ContentDialogButton.Close,
         };
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        ContentDialogResult answer;
+
+        try
+        {
+            answer = await dialog.ShowAsync();
+        }
+        catch (InvalidOperationException)
+        {
+            // Only one content dialog can be open at a time. A second request is reported
+            // instead of ending the process on an exception nobody asked to see.
+            StatusText.Text = "Another dialog is open. Close it, then try the import again.";
+            return;
+        }
+
+        if (answer != ContentDialogResult.Primary)
         {
             StatusText.Text = "Nothing was imported.";
             return;

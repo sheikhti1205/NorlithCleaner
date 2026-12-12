@@ -78,10 +78,10 @@ Can be proven in CI:
   the program's own per-account name, reads each back, disables and re-enables one, deletes
   it and confirms it is gone. Task Scheduler accepting the definition, and the program
   reading the definition back the way Task Scheduler stored it, are the two things a
-  compiler cannot check. The rules around the task are unit tests against a scripted
-  registration, because a refusal and an unreadable state cannot be produced on demand on
-  the runner: when a change is needed, what the settings file stores after a refusal, and
-  what it stores when the machine cannot be read at all.
+  compiler cannot check. Unit tests against a scripted registration decide the rest, because
+  a refusal and an unreadable state cannot be produced on demand on the runner: whether a
+  change is needed, what the file stores after a refusal, and what it stores when the machine
+  cannot be read at all.
 - The window: `NorlithCleaner.Probe ui` starts the published single file, waits for a visible
   top-level window carrying the product's title, proves it answers a message, closes it with
   the message a close button sends, and requires exit code 0. It then runs the program with
@@ -193,10 +193,11 @@ still started at sign-in.
 
 A query that fails is told apart from a task that is not there. Both come back as a non-zero
 exit code and the message is localised, so the answer is taken from the machine instead: Task
-Scheduler keeps a file for every registration under `System32\Tasks`, and only when that file
-is absent is the state reported as not registered. A task that exists and cannot be read
-raises the same error as a refused change, so the Settings page and an import cannot mistake
-an unreadable entry for no entry and skip a change that is still needed.
+Scheduler keeps a file for every registration under `System32\Tasks`, and the state is
+reported as not registered only when that file is absent. A file that exists but cannot be
+inspected is an unreadable state, not a missing one. Either way the Settings page and an
+import cannot mistake an entry nobody can see for no entry and skip a change that is still
+needed.
 
 The reading the Settings page uses compares the command, the account, the run level and the
 enabled flag. A task that points at the right file but would not start it elevated is

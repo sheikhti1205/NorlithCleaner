@@ -9,8 +9,8 @@ Mundstein. It is not affiliated with or endorsed by the original author.
 
 ## Status
 
-No stable release yet. The program builds, all eight memory operations are run on every build with
-what each one returned, the tests pass in GitHub Actions, and every build starts the
+No stable release yet. The program builds, all eight memory operations are run on every build
+with what each one returned, the tests pass in GitHub Actions, and every build starts the
 published executable on the runner: it proves the window appears and answers, puts the
 notification-area icon in the runner's tray and checks that it comes back when Explorer
 restarts, closes the window, and saves a picture of each page. What that does not cover is
@@ -77,7 +77,9 @@ The first start unpacks the bundled .NET runtime and Windows App SDK into a fold
 and leaves roughly 180 MB there, about the size of the build's folder layout (178.6 MB).
 The folder is not removed when the program exits, and each build extracts into a folder of
 its own; the removal steps below say which one to delete. Nothing is written to Program
-Files or to the registry apart from the sign-in task, and only if you turn that on.
+Files or to the registry apart from the sign-in task, and only if you turn that on: registering
+it passes a definition through a temporary file named `%TEMP%\norlith-task-<guid>.xml`, which
+is deleted as soon as Task Scheduler accepts it.
 
 The release page also has `SHA256SUMS.txt`. It contains the SHA-256 of the ZIP, not of the
 executable inside it, so compare it before extracting:

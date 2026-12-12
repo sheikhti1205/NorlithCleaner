@@ -114,7 +114,7 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
             // Only the first may be reported as no task: reporting the second as no task
             // would let the Settings page and the import skip a change that is still needed
             // and say they succeeded.
-            if (TaskFileExists())
+            if (TaskRegistrationExists())
             {
                 throw new AutoStartRegistrationException(
                     "The sign-in task could not be read. " + Describe(result));
@@ -240,21 +240,47 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
 
     /// <summary>Whether Task Scheduler has a file for this task.</summary>
     /// <remarks>
+    /// <para>
     /// Task Scheduler stores every registration under <c>System32\Tasks</c>, at a path that
     /// mirrors the task's folder and name, so the file is present exactly when a registration
-    /// exists. Reading the folder is possible because the program always runs elevated. When
-    /// the path cannot even be formed, nothing is known beyond the failed query, and the file
-    /// cannot be shown to exist.
+    /// exists. Reading the folder is possible because the program always runs elevated.
+    /// </para>
+    /// <para>
+    /// <c>File.Exists</c> is not used: it answers false both for a file that is missing and
+    /// for one it was not allowed to look at, which would report an entry nobody can see as no
+    /// entry. Asking for the attributes separates the two, and a file that cannot be inspected
+    /// is reported as an unreadable state instead of as a missing one.
+    /// </para>
     /// </remarks>
-    private bool TaskFileExists()
+    private bool TaskRegistrationExists()
     {
+        string path;
+
         try
         {
-            return File.Exists(Path.Combine(Environment.SystemDirectory, "Tasks", _taskName));
+            path = Path.Combine(Environment.SystemDirectory, "Tasks", _taskName);
         }
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException)
         {
+            throw new AutoStartRegistrationException(
+                "The sign-in task's location could not be formed. " + exception.Message,
+                exception);
+        }
+
+        try
+        {
+            _ = File.GetAttributes(path);
+            return true;
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
             return false;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new AutoStartRegistrationException(
+                "The sign-in task's state could not be checked. " + exception.Message,
+                exception);
         }
     }
 

@@ -8,8 +8,8 @@ namespace NorlithCleaner.Platform.Startup;
 /// </summary>
 /// <remarks>
 /// This is reached only when the path of the running program or the name of the account
-/// could not be read. The window can still be used; the sign-in setting says why it does
-/// nothing.
+/// could not be read. The window can still be used; the Settings page shows the reason in
+/// place of the sign-in state.
 /// </remarks>
 public sealed class UnavailableAutoStartRegistration : IAutoStartRegistration
 {
@@ -26,7 +26,7 @@ public sealed class UnavailableAutoStartRegistration : IAutoStartRegistration
 
     /// <inheritdoc />
     public ValueTask<AutoStartState> GetStateAsync(CancellationToken cancellationToken = default) =>
-        ValueTask.FromResult(AutoStartState.NotRegistered);
+        throw new AutoStartRegistrationException(_reason);
 
     /// <inheritdoc />
     public ValueTask SetEnabledAsync(bool enabled, CancellationToken cancellationToken = default) =>

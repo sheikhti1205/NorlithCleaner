@@ -40,9 +40,19 @@ public sealed class RegistryLegacySettingsSource : ILegacySettingsSource
     {
         get
         {
-            using var key = Registry.LocalMachine.OpenSubKey(_keyPath);
+            try
+            {
+                using var key = Registry.LocalMachine.OpenSubKey(_keyPath);
 
-            return key is not null;
+                return key is not null;
+            }
+            catch (Exception exception) when (exception is System.Security.SecurityException or UnauthorizedAccessException)
+            {
+                // A key that exists but cannot be read is treated as one that is not there,
+                // the same as the value read below: an import that cannot see it has nothing
+                // to offer, and this property is read from a handler that must not throw.
+                return false;
+            }
         }
     }
 
@@ -62,7 +72,7 @@ public sealed class RegistryLegacySettingsSource : ILegacySettingsSource
 
             value = key?.GetValue(name);
         }
-        catch (System.Security.SecurityException)
+        catch (Exception exception) when (exception is System.Security.SecurityException or UnauthorizedAccessException)
         {
             // A key that exists but cannot be read is treated as a key that is not there:
             // an import that cannot see the values has nothing to offer.

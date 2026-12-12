@@ -162,7 +162,9 @@ not a result.
 
 - [ ] Turning Start with Windows off, closing the program, and deleting the extracted folder
       leaves nothing running and no scheduled task behind.
-- [ ] After that, `%TEMP%\.net\NorlithCleaner` and `%LOCALAPPDATA%\Norlith Cleaner` are the
-      only paths the program wrote. Delete them and nothing of it remains.
+- [ ] After that, the only things the program wrote are `%TEMP%\.net\NorlithCleaner`,
+      `%LOCALAPPDATA%\Norlith Cleaner`, and a task definition named
+      `%TEMP%\norlith-task-<guid>.xml`, which is deleted as soon as Task Scheduler accepts
+      it. Delete the two folders and check that no task file is left; nothing of it remains.
 - [ ] Delete the settings file by hand: the program starts with its default selection and no
       warning that is not already explained.
