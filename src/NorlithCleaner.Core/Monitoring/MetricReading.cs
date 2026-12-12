@@ -1,47 +1,51 @@
 namespace NorlithCleaner.Core.Monitoring;
 
 /// <summary>
-/// One percentage reading that a machine may or may not expose.
+/// One number to show on a gauge, or the reason there is none.
 /// </summary>
 /// <remarks>
-/// Performance counters are not promiseable: a virtual machine can hide GPU counters,
-/// a driver update can rename them, and a reading that should exist can simply come
-/// back empty. This type keeps "no value, and here is why" distinct from a real zero,
-/// so a monitor never draws an idle machine when the truth is that nothing was
-/// measured.
+/// <para>
+/// A missing counter is not a zero. This machine may have no GPU counters at all, the drive
+/// may not report activity, or a rate counter may not have a second reading yet; drawing any
+/// of those as 0% would tell the user the machine is idle when the truth is that nothing is
+/// being measured. The two states are kept apart here so the interface can say which one it
+/// is showing.
+/// </para>
+/// <para>
+/// The value is a percentage for every reading this program takes. Counters that are not
+/// percentages are formatted by <see cref="MetricFormat"/> instead of being forced into one.
+/// </para>
 /// </remarks>
-/// <param name="Percent">The value in the range 0 to 100, or <see langword="null"/> when no usable value was read.</param>
-/// <param name="UnavailableReason">Why no value could be read, or <see langword="null"/> when <paramref name="Percent"/> carries one.</param>
+/// <param name="Percent">The percentage, or null when there is no usable reading.</param>
+/// <param name="UnavailableReason">Why there is no reading, for the card beside the gauge.</param>
 public sealed record MetricReading(double? Percent, string? UnavailableReason)
 {
-    /// <summary>Whether this reading carries a value rather than the reason it is missing.</summary>
+    /// <summary>Whether there is a reading to draw.</summary>
     public bool Available => Percent.HasValue;
 
-    /// <summary>
-    /// Creates a reading from a raw percentage.
-    /// </summary>
+    /// <summary>A reading, clamped to what a percentage can be.</summary>
+    /// <param name="percent">The value.</param>
+    /// <returns>The reading, or an unavailable one when the value cannot be drawn.</returns>
     /// <remarks>
-    /// A non-finite value is treated as no reading at all, because a driver that
-    /// reports <see cref="double.NaN"/> has not measured anything. Finite values are
-    /// clamped into 0 to 100 so a counter that overshoots cannot produce a bar wider
-    /// than its track. Nothing is rounded: the display decides its own precision.
+    /// Performance counters overshoot: <c>% Disk Time</c> reports above 100 on a busy
+    /// queue, and a sum across processes can too. A gauge that reads 240% means nothing to
+    /// someone looking at it, so the figure is clamped rather than shown raw. A value that is
+    /// not a number at all is unavailable, not zero.
     /// </remarks>
-    /// <param name="percent">The raw percentage to store.</param>
     public static MetricReading Of(double percent)
     {
-        if (!double.IsFinite(percent))
+        if (double.IsNaN(percent) || double.IsInfinity(percent))
         {
             return Unavailable("the counter returned no usable value");
         }
 
-        return new MetricReading(Math.Clamp(percent, 0d, 100d), null);
+        return new MetricReading(Math.Clamp(percent, 0, 100), null);
     }
 
-    /// <summary>
-    /// Creates a reading that explains why no value is available.
-    /// </summary>
-    /// <param name="reason">Why the reading is missing. Shown to the user, so it is a sentence, not a code.</param>
-    /// <exception cref="ArgumentException"><paramref name="reason"/> is empty or whitespace.</exception>
+    /// <summary>A reading that could not be taken.</summary>
+    /// <param name="reason">One sentence saying why, written for the person reading it.</param>
+    /// <returns>The reading.</returns>
+    /// <exception cref="ArgumentException"><paramref name="reason"/> is blank.</exception>
     public static MetricReading Unavailable(string reason)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
