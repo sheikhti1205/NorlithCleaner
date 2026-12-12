@@ -33,17 +33,8 @@ public sealed partial class MainWindow : Window, IDisposable
 
         Closed += OnClosed;
         AppWindow.Closing += OnAppWindowClosing;
-        AppWindow.Changed += OnAppWindowChanged;
         RootGrid.Loaded += OnRootGridLoaded;
     }
-
-    /// <summary>Raised when the window is shown or hidden.</summary>
-    /// <remarks>
-    /// The sampling cadence depends on whether the window is on screen, and every show and
-    /// hide goes through the window manager, so the window manager's own answer is what is
-    /// reported rather than each path remembering to say so.
-    /// </remarks>
-    public event EventHandler? VisibilityChanged;
 
     /// <summary>Whether the window is on screen right now.</summary>
     public bool IsVisibleNow => AppWindow.IsVisible;
@@ -121,14 +112,6 @@ public sealed partial class MainWindow : Window, IDisposable
     }
 
     private void OnClosed(object sender, WindowEventArgs args) => Dispose();
-
-    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
-    {
-        if (args.DidVisibilityChange)
-        {
-            VisibilityChanged?.Invoke(this, EventArgs.Empty);
-        }
-    }
 
     /// <summary>
     /// Keeps the window out of the way when the program starts as the rail at sign-in.

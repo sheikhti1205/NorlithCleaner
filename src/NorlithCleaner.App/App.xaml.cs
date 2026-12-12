@@ -134,6 +134,9 @@ public partial class App : Application
 
         window.RailEnabled = _railEnabled;
         window.RailSource = () => _rail;
+
+        // The window's own event, raised for every show and hide: the sampling cadence
+        // depends on whether it is on screen, and no path has to remember to say so.
         window.VisibilityChanged += (_, _) =>
         {
             _mainVisible = window.IsVisibleNow;
