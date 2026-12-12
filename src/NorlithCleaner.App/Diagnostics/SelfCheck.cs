@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using NorlithCleaner.Platform.Monitoring;
 using NorlithCleaner.Views;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
@@ -201,6 +202,20 @@ internal static partial class SelfCheck
         {
             try
             {
+                // The display the rail was placed on is part of the evidence: a rail that is
+                // placed at an edge no screen has is drawn nowhere, and the picture alone
+                // would blame the drawing.
+                foreach (var display in RailDisplays.Read())
+                {
+                    summary.AppendLine(
+                        "display=" + display.DeviceName
+                        + " " + display.X.ToString(CultureInfo.InvariantCulture)
+                        + "," + display.Y.ToString(CultureInfo.InvariantCulture)
+                        + " " + display.Width.ToString(CultureInfo.InvariantCulture)
+                        + "x" + display.Height.ToString(CultureInfo.InvariantCulture)
+                        + " scale=" + display.Scale.ToString(CultureInfo.InvariantCulture));
+                }
+
                 var rendered = await CaptureAsync(railHandle, Path.Combine(folder, RailImageName));
 
                 summary.AppendLine(
@@ -209,6 +224,8 @@ internal static partial class SelfCheck
                     + " height=" + rendered.Height.ToString(CultureInfo.InvariantCulture)
                     + " colours=" + rendered.Colours.ToString(CultureInfo.InvariantCulture)
                     + " dark=" + rendered.Dark.ToString(CultureInfo.InvariantCulture)
+                    + " left=" + rendered.Left.ToString(CultureInfo.InvariantCulture)
+                    + " top=" + rendered.Top.ToString(CultureInfo.InvariantCulture)
                     + " bytes=" + rendered.Bytes.ToString(CultureInfo.InvariantCulture));
 
                 // A side rail is tall and narrow; a top rail is the reverse. Anything smaller
@@ -323,7 +340,9 @@ internal static partial class SelfCheck
             height,
             CountColours(pixels),
             CountDark(pixels),
-            bytes.LongLength);
+            bytes.LongLength,
+            bounds.Left,
+            bounds.Top);
     }
 
     /// <summary>
@@ -539,7 +558,14 @@ internal static partial class SelfCheck
     }
 
     /// <summary>What one captured page measured.</summary>
-    private readonly record struct Rendered(int Width, int Height, int Colours, int Dark, long Bytes);
+    private readonly record struct Rendered(
+        int Width,
+        int Height,
+        int Colours,
+        int Dark,
+        long Bytes,
+        int Left,
+        int Top);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect
