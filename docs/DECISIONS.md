@@ -116,6 +116,8 @@ Can be proven in CI:
   machine that already holds a settings file or a sign-in task, because it deletes the task and
   the file it created and somebody else's would be lost. Both halves passed on run
   `48948342906`; the first half alone passed on `48942011260`, before the second existed.
+  The self-check waits for the Settings page's own read to finish before it takes the picture
+  and closes the window, so a run cannot end with that write still in flight.
 
 Not yet exercised anywhere:
 

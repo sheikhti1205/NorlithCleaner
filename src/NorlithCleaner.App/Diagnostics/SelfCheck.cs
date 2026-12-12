@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using NorlithCleaner.Views;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 
@@ -45,7 +46,9 @@ internal static partial class SelfCheck
     /// <summary>The file the result is written to inside the folder.</summary>
     public const string SummaryFileName = "summary.txt";
 
-    /// <summary>How long a page has to appear before the run calls it a failure.</summary>
+    /// <summary>
+    /// How long a page has to appear and then to finish what it started doing when it appeared.
+    /// </summary>
     private static readonly TimeSpan PageTimeout = TimeSpan.FromSeconds(15);
 
     /// <summary>Stops the sampler after this many distinct colours have been seen.</summary>
@@ -203,6 +206,16 @@ internal static partial class SelfCheck
                 && page.ActualWidth > 0
                 && page.ActualHeight > 0)
             {
+                // A page that reads the machine when it opens has not drawn its answer yet. The
+                // Settings page asks Task Scheduler whether this program starts at sign-in, and
+                // writes the answer back when the settings file disagrees, so waiting here is
+                // also what makes the write part of a run rather than something a fast exit can
+                // cut off. A page that never finishes is a failure, not a longer wait.
+                if (page is ISettlingPage settling)
+                {
+                    await settling.Settled.WaitAsync(PageTimeout);
+                }
+
                 // The entrance transition is still running at this point. A short settle is
                 // what makes the picture the page rather than the movement into it.
                 await Task.Delay(600);

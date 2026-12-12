@@ -119,8 +119,10 @@ internal static class PageWriteCheck
         {
             // Asked rather than remembered: an enable that threw after the task was created
             // never reaches the line that would have recorded it, and a failed check must not
-            // leave a task behind. The machine was empty before this ran, so a task here is one
-            // this check made.
+            // leave a task behind. The machine held no task for this account one line before
+            // that enable, so a task here is one this check made, unless something else
+            // registered one during the run — which is the risk this check takes by needing a
+            // machine nobody else is using.
             try
             {
                 if (await registration.GetStateAsync().ConfigureAwait(false) != AutoStartState.NotRegistered)
@@ -134,17 +136,23 @@ internal static class PageWriteCheck
                 problems++;
             }
 
-            try
+            // The store writes a temporary file beside the settings file and moves it into
+            // place, so a render killed between the two leaves both. The temporary one has the
+            // settings file's name with ".tmp" on the end.
+            foreach (var path in new[] { settingsPath, settingsPath + ".tmp" })
             {
-                if (File.Exists(settingsPath))
+                try
                 {
-                    File.Delete(settingsPath);
+                    if (File.Exists(path))
+                    {
+                        File.Delete(path);
+                    }
                 }
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                Console.Error.WriteLine("page-write: the settings file could not be removed: " + exception.Message);
-                problems++;
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    Console.Error.WriteLine("page-write: " + path + " could not be removed: " + exception.Message);
+                    problems++;
+                }
             }
         }
 

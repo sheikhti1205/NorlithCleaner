@@ -13,7 +13,7 @@ using Windows.ApplicationModel.DataTransfer;
 
 namespace NorlithCleaner.Views;
 
-public sealed partial class SettingsPage : Page
+public sealed partial class SettingsPage : Page, ISettlingPage
 {
     private ShellState? _state;
     private bool _updating;
@@ -22,6 +22,12 @@ public sealed partial class SettingsPage : Page
     {
         InitializeComponent();
     }
+
+    /// <summary>
+    /// The page's read of the sign-in task, so the self-check can wait for it before it takes
+    /// its picture and closes the window.
+    /// </summary>
+    public Task Settled { get; private set; } = Task.CompletedTask;
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
@@ -42,7 +48,11 @@ public sealed partial class SettingsPage : Page
         VersionText.Text = DescribeVersion();
         SettingsPathText.Text = "Settings file: " + _state.SettingsFilePath;
 
-        await RefreshAutoStartAsync();
+        // Recorded before it is awaited so anything watching the page sees the same work, and
+        // awaited here rather than left as a task nobody observes: a failure belongs in the
+        // page's caller, which is where an unhandled one has always ended up.
+        Settled = RefreshAutoStartAsync();
+        await Settled;
     }
 
     private static string DescribeVersion() => "Norlith Cleaner " + DiagnosticsEnvironment.AppVersion;

@@ -81,11 +81,17 @@ jobs:
       # The tag is the version. "v1.2.3" is a release, "v1.2.3-beta.1" is a pre-release,
       # and no other shape is accepted: a version that is guessed from a commit count is
       # one nobody can predict from the repository.
+      #
+      # The tag arrives through the environment, not by interpolation into this script. A tag
+      # name is attacker-chosen text on a public repository, and text spliced into a script
+      # body before that script checks it is text that can end the string it was spliced into.
       - name: Read the version from the tag
         id: version
         shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          $tag = "${{ github.ref_name }}"
+          $tag = $env:TAG
 
           if ($tag -notmatch '^v(?<version>\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.\-]*)?)$') {
             throw "Tag '$tag' is not a version. Expected v1.2.3 or v1.2.3-beta.1."
@@ -231,16 +237,22 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+          ARCHIVE: ${{ steps.version.outputs.archive }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
+          # Each value arrives through the environment and is used as a variable, for the reason
+          # the version step gives: a tag is text a stranger chose.
           $arguments = @(
-            "release", "create", "${{ github.ref_name }}",
-            "artifacts/${{ steps.version.outputs.archive }}",
+            "release", "create", $env:TAG,
+            "artifacts/$env:ARCHIVE",
             "artifacts/SHA256SUMS.txt",
-            "--title", "Norlith Cleaner ${{ steps.version.outputs.version }}",
+            "--title", "Norlith Cleaner $env:VERSION",
             "--generate-notes"
           )
 
-          if ("${{ steps.version.outputs.prerelease }}" -eq "true") {
+          if ($env:PRERELEASE -eq "true") {
             $arguments += "--prerelease"
           }
 
