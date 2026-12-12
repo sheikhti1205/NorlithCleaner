@@ -76,6 +76,16 @@ public sealed partial class MainWindow : Window, IDisposable
     /// </remarks>
     public string? TraySetupFailure { get; set; }
 
+    /// <summary>
+    /// Whether the rail is enabled, asked at the moment the window is closed.
+    /// </summary>
+    /// <remarks>
+    /// With the rail on, this window is not the program: the rail and the notification area
+    /// are. Closing it hides it, because a program whose only visible part is a strip at the
+    /// screen edge must not end when a window nobody is using is closed.
+    /// </remarks>
+    public bool RailEnabled { get; set; }
+
     /// <summary>Releases the coordinator this window owns.</summary>
     public void Dispose()
     {
@@ -147,17 +157,45 @@ public sealed partial class MainWindow : Window, IDisposable
         }
     }
 
-    /// <summary>Closes the program from the notification-area menu, whatever the setting says.</summary>
-    public void ExitFromTray()
+    /// <summary>Brings the window up on its Settings page.</summary>
+    public void ShowSettings()
+    {
+        BringToFront();
+        Nav.SelectedItem = SettingsItem;
+    }
+
+    /// <summary>Ends the program from outside the notification-area menu.</summary>
+    /// <remarks>
+    /// The flag is set before the close so the close is not turned into a hide by the rail
+    /// or by the close-to-tray setting: this is the one path that means the program ends.
+    /// </remarks>
+    public void ExitForShutdown()
     {
         _exitRequested = true;
         Dispose();
         Close();
     }
 
+    /// <summary>Closes the program from the notification-area menu, whatever the setting says.</summary>
+    public void ExitFromTray() => ExitForShutdown();
+
     private void OnAppWindowClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
     {
-        if (_exitRequested || TrayAvailable?.Invoke() != true || !_state.Settings.CloseToTray)
+        if (_exitRequested)
+        {
+            return;
+        }
+
+        // The rail is the program while it is on: the main window is one way in, not the
+        // only one, so closing it leaves the strip and the icon running.
+        if (RailEnabled)
+        {
+            args.Cancel = true;
+            AppWindow.Hide();
+            return;
+        }
+
+        if (TrayAvailable?.Invoke() != true || !_state.Settings.CloseToTray)
         {
             return;
         }

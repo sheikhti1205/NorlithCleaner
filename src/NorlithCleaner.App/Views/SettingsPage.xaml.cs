@@ -4,10 +4,12 @@ using Microsoft.UI.Xaml.Navigation;
 using NorlithCleaner.Core.Diagnostics;
 using NorlithCleaner.Core.Import;
 using NorlithCleaner.Core.Memory;
+using NorlithCleaner.Core.Monitoring;
 using NorlithCleaner.Core.Operations;
 using NorlithCleaner.Core.Settings;
 using NorlithCleaner.Core.Startup;
 using NorlithCleaner.Platform.Diagnostics;
+using NorlithCleaner.Platform.Monitoring;
 using NorlithCleaner.Services;
 using Windows.ApplicationModel.DataTransfer;
 
@@ -43,6 +45,7 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         _updating = true;
         ThemeBox.SelectedIndex = IndexOf(_state.Settings.Theme);
         CloseToTraySwitch.IsOn = _state.Settings.CloseToTray;
+        LoadRailSection();
         _updating = false;
 
         VersionText.Text = DescribeVersion();
@@ -492,4 +495,225 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         AppTheme.Dark => 2,
         _ => 0,
     };
+
+    /// <summary>Fills the rail section from the settings in force.</summary>
+    private void LoadRailSection()
+    {
+        if (_state is null)
+        {
+            return;
+        }
+
+        var rail = _state.Settings.Rail;
+
+        RailSwitch.IsOn = rail.Enabled;
+
+        RailEdgeBox.SelectedIndex = rail.Edge switch
+        {
+            RailEdge.Left => 0,
+            RailEdge.Top => 1,
+            _ => 2,
+        };
+
+        RailModeBox.SelectedIndex = rail.Mode == RailMode.Dock ? 1 : 0;
+
+        RailFullEdgeSwitch.IsOn = rail.FullEdge;
+        RailAutoHideSwitch.IsOn = rail.AutoHide;
+        RailAutoHideSwitch.IsEnabled = rail.Mode == RailMode.Overlay;
+        RailFullscreenSwitch.IsOn = rail.HideInFullscreen;
+        RailOpacityBox.SelectedIndex = OpacityIndex(rail.OpacityPercent);
+        RailExcludedBox.Text = string.Join(Environment.NewLine, rail.ExcludedApps);
+
+        RailDisplayBox.Items.Clear();
+
+        var displays = RailDisplays.Read();
+
+        for (var index = 0; index < displays.Count; index++)
+        {
+            RailDisplayBox.Items.Add(new ComboBoxItem
+            {
+                Content = "Display " + (index + 1) + (index == 0 ? " (primary)" : string.Empty),
+                Tag = displays[index].DeviceName,
+            });
+        }
+
+        RailDisplayBox.SelectedIndex = displays.Count == 0
+            ? -1
+            : RailDisplaySelection.SelectIndex(displays, rail.DisplayDeviceName);
+    }
+
+    private static int OpacityIndex(int percent) => percent switch
+    {
+        >= 95 => 0,
+        >= 85 => 1,
+        >= 75 => 2,
+        >= 65 => 3,
+        _ => 4,
+    };
+
+    private static int OpacityValue(int index) => index switch
+    {
+        1 => 90,
+        2 => 80,
+        3 => 70,
+        4 => 60,
+        _ => 100,
+    };
+
+    /// <summary>
+    /// Applies one rail change and reports a save that failed.
+    /// </summary>
+    /// <param name="change">The change, applied to the rail settings in force.</param>
+    /// <returns>True when the change was stored.</returns>
+    private async Task<bool> ChangeRailAsync(Func<RailSettings, RailSettings> change)
+    {
+        if (_state is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            await _state.UpdateAsync(settings => settings with { Rail = change(settings.Rail) });
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            StatusText.Text = "The rail setting could not be saved: " + exception.Message;
+
+            // The controls must show what is stored, not what was asked for.
+            _updating = true;
+            LoadRailSection();
+            _updating = false;
+            return false;
+        }
+    }
+
+    private async void OnRailToggled(object sender, RoutedEventArgs e)
+    {
+        if (_updating)
+        {
+            return;
+        }
+
+        var wanted = RailSwitch.IsOn;
+
+        if (await ChangeRailAsync(rail => rail with { Enabled = wanted }))
+        {
+            StatusText.Text = wanted
+                ? "The rail is on. It appears at the chosen edge with its own close and settings controls."
+                : "The rail is off.";
+        }
+    }
+
+    private async void OnRailEdgeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updating)
+        {
+            return;
+        }
+
+        var edge = RailEdgeBox.SelectedIndex switch
+        {
+            0 => RailEdge.Left,
+            1 => RailEdge.Top,
+            _ => RailEdge.Right,
+        };
+
+        await ChangeRailAsync(rail => rail with { Edge = edge });
+    }
+
+    private async void OnRailDisplayChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updating || RailDisplayBox.SelectedItem is not ComboBoxItem item)
+        {
+            return;
+        }
+
+        var name = item.Tag as string;
+
+        // The primary display is stored as no choice at all, so unplugging the display the
+        // rail was on puts it back on the primary one rather than nowhere.
+        var stored = RailDisplayBox.SelectedIndex == 0 ? null : name;
+
+        await ChangeRailAsync(rail => rail with { DisplayDeviceName = stored });
+    }
+
+    private async void OnRailModeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updating)
+        {
+            return;
+        }
+
+        var mode = RailModeBox.SelectedIndex == 1 ? RailMode.Dock : RailMode.Overlay;
+
+        if (await ChangeRailAsync(rail => rail with { Mode = mode }))
+        {
+            _updating = true;
+            RailAutoHideSwitch.IsEnabled = mode == RailMode.Overlay;
+            _updating = false;
+        }
+    }
+
+    private async void OnRailFullEdgeToggled(object sender, RoutedEventArgs e)
+    {
+        if (_updating)
+        {
+            return;
+        }
+
+        await ChangeRailAsync(rail => rail with { FullEdge = RailFullEdgeSwitch.IsOn });
+    }
+
+    private async void OnRailAutoHideToggled(object sender, RoutedEventArgs e)
+    {
+        if (_updating)
+        {
+            return;
+        }
+
+        await ChangeRailAsync(rail => rail with { AutoHide = RailAutoHideSwitch.IsOn });
+    }
+
+    private async void OnRailFullscreenToggled(object sender, RoutedEventArgs e)
+    {
+        if (_updating)
+        {
+            return;
+        }
+
+        await ChangeRailAsync(rail => rail with { HideInFullscreen = RailFullscreenSwitch.IsOn });
+    }
+
+    private async void OnRailOpacityChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updating)
+        {
+            return;
+        }
+
+        var opacity = OpacityValue(RailOpacityBox.SelectedIndex);
+
+        await ChangeRailAsync(rail => rail with { OpacityPercent = opacity });
+    }
+
+    private async void OnRailExcludedClick(object sender, RoutedEventArgs e)
+    {
+        if (_updating)
+        {
+            return;
+        }
+
+        var names = RailExcludedBox.Text
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToList();
+
+        if (await ChangeRailAsync(rail => rail with { ExcludedApps = names }))
+        {
+            StatusText.Text = names.Count == 0
+                ? "No programs keep the rail out of the way."
+                : names.Count + " program(s) keep the rail out of the way.";
+        }
+    }
 }

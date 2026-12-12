@@ -1,10 +1,12 @@
 using Microsoft.UI.Xaml;
+using NorlithCleaner.Core.Monitoring;
 using NorlithCleaner.Core.Operations;
 using NorlithCleaner.Core.Settings;
 using NorlithCleaner.Core.Startup;
 using NorlithCleaner.Diagnostics;
 using NorlithCleaner.Platform.Import;
 using NorlithCleaner.Platform.Memory;
+using NorlithCleaner.Platform.Monitoring;
 using NorlithCleaner.Platform.Settings;
 using NorlithCleaner.Platform.Startup;
 using NorlithCleaner.Services;
@@ -13,16 +15,21 @@ namespace NorlithCleaner;
 
 public partial class App : Application
 {
-    private Window? _window;
+    private MainWindow? _main;
+    private ShellState? _shell;
     private SingleInstanceGuard? _instance;
     private TrayPresenter? _tray;
+    private RailWindow? _rail;
+    private RailSampler? _sampler;
+    private ForegroundWindowWatcher? _foreground;
+    private bool _railEnabled;
 
     public App()
     {
         InitializeComponent();
     }
 
-    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         // The rail's input model rests on one platform behaviour no compiler can confirm:
         // whether a window that never activates still receives hover and a click. The spike
@@ -34,6 +41,8 @@ public partial class App : Application
                 TaskScheduler.Default);
             return;
         }
+
+        var arguments = Environment.GetCommandLineArgs();
 
         // Windows 11 is the floor. Starting below it would run the operations against APIs
         // that are not there and show a window whose layout was never checked, so the program
@@ -80,9 +89,23 @@ public partial class App : Application
             CreateAutoStart(),
             new RegistryLegacySettingsSource());
 
-        var selfCheckFolder = SelfCheck.FolderFrom(Environment.GetCommandLineArgs());
+        _shell = state;
+
+        // The settings are read before any window is created, because whether the main window
+        // opens at all depends on them: at sign-in with the rail on, only the rail and the
+        // notification area appear.
+        try
+        {
+            await state.LoadAsync();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            state.SetLoadWarning("The settings could not be read: " + exception.Message);
+        }
+
+        var selfCheckFolder = SelfCheck.FolderFrom(arguments);
         var window = new MainWindow(state, selfCheckFolder);
-        _window = window;
+        _main = window;
         window.Closed += OnWindowClosed;
 
         instance.ActivationRequested += (_, _) =>
@@ -94,7 +117,7 @@ public partial class App : Application
             window.BringToFront,
             window.ShowIfHidden,
             window.CleanNow,
-            window.ExitFromTray);
+            ExitProgram);
 
         // The icon is created now, but whether it is there is asked again each time it
         // matters: an Explorer restart the program could not recover from leaves it gone.
@@ -104,6 +127,12 @@ public partial class App : Application
         window.TrayAvailable = () => tray.IsShowing;
         _tray = tray;
 
+        ApplyRail(state);
+
+        window.RailEnabled = _railEnabled;
+
+        state.SettingsChanged += (_, _) => OnSettingsChanged();
+
         // The self-check is the only caller that asks for this: proving the icon comes back
         // after an Explorer restart needs the icon to exist, and nothing else can make that
         // happen on a machine nobody is sitting at.
@@ -112,16 +141,234 @@ public partial class App : Application
             window.TrayRestartProven = tray.RestoreAfterShellRestart();
         }
 
-        window.Activate();
+        var startedAtSignIn = HasLogonArgument(arguments);
+
+        if (selfCheckFolder is not null || !(startedAtSignIn && _railEnabled))
+        {
+            window.Activate();
+        }
     }
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
+        StopRail();
         _tray?.Dispose();
         _tray = null;
         _instance?.Dispose();
         _instance = null;
-        _window = null;
+        _main = null;
+        _shell?.Dispose();
+        _shell = null;
+    }
+
+    /// <summary>
+    /// Builds or rebuilds the rail to match the settings in force.
+    /// </summary>
+    /// <param name="state">The state every part of the rail reads through.</param>
+    private void ApplyRail(ShellState state)
+    {
+        var desired = state.Settings.Rail.Sanitized();
+
+        StopRail();
+
+        _railEnabled = desired.Enabled;
+
+        if (!desired.Enabled || _main is null)
+        {
+            return;
+        }
+
+        var sampler = new RailSampler(
+            state,
+            state.Snapshots,
+            static () => new PdhQuerySource(),
+            TimeProvider.System);
+
+        RailWindow rail;
+
+        try
+        {
+            rail = new RailWindow(
+                desired,
+                () => _main?.ShowSettings(),
+                RunCleanFromRail,
+                ExitProgram,
+                ChangeEdgeAsync,
+                sampler.SetAttentive);
+        }
+        catch (Exception exception) when (
+            exception is not OutOfMemoryException and not StackOverflowException)
+        {
+            // A rail that cannot be created is a feature that does not appear. The program
+            // itself still works, and the window the user is looking at says nothing about a
+            // component they have not seen yet.
+            sampler.Dispose();
+            _railEnabled = false;
+            return;
+        }
+
+        sampler.Sampled += (_, sample) => rail.Apply(sample);
+
+        rail.SetMediaCommands(
+            () => _ = sampler.ToggleMediaAsync(),
+            () => _ = sampler.NextMediaAsync(),
+            () => _ = sampler.PreviousMediaAsync());
+
+        _sampler = sampler;
+        _rail = rail;
+
+        sampler.Start();
+        rail.ShowRail();
+        StartForegroundWatch(rail, sampler);
+    }
+
+    private void StartForegroundWatch(RailWindow rail, RailSampler sampler)
+    {
+        var watcher = new ForegroundWindowWatcher();
+
+        watcher.Changed += (_, app) =>
+        {
+            var hide = rail.ShouldHideFor(app);
+
+            rail.SetObscured(hide);
+            sampler.SetPaused(hide);
+        };
+
+        _foreground = watcher;
+
+        // The state at launch matters as much as later changes: starting under a fullscreen
+        // program must not show the rail first and hide it a moment later.
+        watcher.Announce();
+    }
+
+    /// <summary>Removes the rail and everything that feeds it.</summary>
+    private void StopRail()
+    {
+        _foreground?.Dispose();
+        _foreground = null;
+
+        _sampler?.Dispose();
+        _sampler = null;
+
+        if (_rail is not null)
+        {
+            _rail.Dispose();
+            _rail.Close();
+            _rail = null;
+        }
+    }
+
+    private void OnSettingsChanged()
+    {
+        if (_shell is null)
+        {
+            return;
+        }
+
+        var rails = _shell.Settings.Rail.Sanitized();
+        var active = rails.Enabled;
+
+        if (active == _railEnabled && _rail is not null && SameRail(rails, _rail.Settings))
+        {
+            return;
+        }
+
+        ApplyRail(_shell);
+
+        if (_main is not null)
+        {
+            _main.RailEnabled = _railEnabled;
+        }
+    }
+
+    /// <summary>Compares two rail settings by value, including the exclusion list.</summary>
+    private static bool SameRail(RailSettings left, RailSettings right) =>
+        left.Enabled == right.Enabled
+        && left.AutoHide == right.AutoHide
+        && left.Edge == right.Edge
+        && left.Mode == right.Mode
+        && left.FullEdge == right.FullEdge
+        && left.HideInFullscreen == right.HideInFullscreen
+        && left.OpacityPercent == right.OpacityPercent
+        && string.Equals(left.DisplayDeviceName, right.DisplayDeviceName, StringComparison.OrdinalIgnoreCase)
+        && left.ExcludedApps.SequenceEqual(right.ExcludedApps, StringComparer.OrdinalIgnoreCase);
+
+    private Task ChangeEdgeAsync(RailEdge edge) =>
+        _shell?.UpdateAsync(settings => settings with { Rail = settings.Rail with { Edge = edge } })
+        ?? Task.CompletedTask;
+
+    /// <summary>Runs the saved cleanup without opening the window.</summary>
+    /// <remarks>
+    /// The same coordinator the page uses, so a run started from the rail and one started
+    /// from the window cannot overlap, and the report reaches whichever page is open.
+    /// </remarks>
+    private async void RunCleanFromRail()
+    {
+        if (_shell is not { } state)
+        {
+            return;
+        }
+
+        // With nothing selected the coordinator refuses the run, and this is not the place
+        // to raise that: the window's own page is where the selection is made.
+        if (state.Settings.Operations.Count == 0)
+        {
+            _rail?.CleanFinished();
+            return;
+        }
+
+        try
+        {
+            var report = await state.Coordinator.RunAsync(
+                state.Settings.Operations,
+                progress: null,
+                CancellationToken.None);
+
+            state.RecordRun(report);
+        }
+        catch (CleanupAlreadyRunningException)
+        {
+            // Another run owns the coordinator; the report for it is on its way.
+        }
+        catch (MemorySnapshotUnavailableException)
+        {
+            // The rail's own figures will say what is missing; there is nothing to add here.
+        }
+        finally
+        {
+            _rail?.CleanFinished();
+        }
+    }
+
+    /// <summary>Ends the program from the rail, the icon or a second launch.</summary>
+    private void ExitProgram()
+    {
+        if (_main is null)
+        {
+            StopRail();
+            _tray?.Dispose();
+            _tray = null;
+            _instance?.Dispose();
+            _instance = null;
+            Exit();
+            return;
+        }
+
+        StopRail();
+        _main.ExitForShutdown();
+    }
+
+    private static bool HasLogonArgument(IReadOnlyList<string> arguments)
+    {
+        foreach (var argument in arguments)
+        {
+            if (string.Equals(argument, ScheduledTaskDefinition.LogonArgument, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

@@ -87,8 +87,8 @@ internal static partial class DxgiAdapters
         }
     }
 
-    [LibraryImport("dxgi.dll")]
-    private static partial int CreateDXGIFactory1(ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IDxgiFactory1 factory);
+    [DllImport("dxgi.dll", SetLastError = true)]
+    private static extern int CreateDXGIFactory1(ref Guid iid, out IDxgiFactory1 factory);
 
     /// <summary>Formats an adapter's identifier the way a counter instance spells it.</summary>
     /// <param name="luid">The adapter's LUID.</param>
@@ -105,10 +105,14 @@ internal static partial class DxgiAdapters
         public int High;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private unsafe struct AdapterDescription1
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct AdapterDescription1
     {
-        public fixed char Description[128];
+        // The description is a fixed character array in the native structure. Declaring it as
+        // an inline string of the same size lets the marshaler copy it into managed memory
+        // once, so nothing here needs unsafe code or a pointer to a value on the stack.
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string Description;
 
         public uint VendorId;
 
@@ -130,17 +134,7 @@ internal static partial class DxgiAdapters
 
         /// <summary>The description, without the terminator.</summary>
         /// <returns>The adapter's name.</returns>
-        public string Name()
-        {
-            var length = 0;
-
-            while (length < 128 && Description[length] != '\0')
-            {
-                length++;
-            }
-
-            return length == 0 ? string.Empty : new string(Description, 0, length);
-        }
+        public readonly string Name() => Description ?? string.Empty;
     }
 
     [ComImport]

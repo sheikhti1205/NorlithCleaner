@@ -170,17 +170,9 @@ public sealed partial class ForegroundWindowWatcher : IDisposable{
 
     private static string? ReadClassName(nint window)
     {
-        var buffer = new char[256];
-        var length = GetClassName(window, buffer, buffer.Capacity);
+        var buffer = new System.Text.StringBuilder(256);
 
-        if (length <= 0)
-        {
-            return null;
-        }
-
-        var end = Array.IndexOf(buffer, '\0', 0, length);
-
-        return new string(buffer, 0, end < 0 ? length : end);
+        return GetClassName(window, buffer, buffer.Capacity) > 0 ? buffer.ToString() : null;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -204,8 +196,8 @@ public sealed partial class ForegroundWindowWatcher : IDisposable{
         int childId,
         uint threadId);
 
-    [LibraryImport("user32.dll", SetLastError = true)]
-    private static partial nint SetWinEventHook(
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern nint SetWinEventHook(
         int eventMin,
         int eventMax,
         nint module,
@@ -228,7 +220,9 @@ public sealed partial class ForegroundWindowWatcher : IDisposable{
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool GetWindowRect(nint window, ref Rect rect);
 
-    [LibraryImport("user32.dll", EntryPoint = "GetClassNameW", SetLastError = true,
-        StringMarshalling = StringMarshalling.Utf16)]
-    private static partial int GetClassName(nint window, [Out] char[] buffer, int length);
+    [DllImport("user32.dll", EntryPoint = "GetClassNameW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern int GetClassName(
+        nint window,
+        System.Text.StringBuilder buffer,
+        int length);
 }

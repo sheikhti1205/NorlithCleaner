@@ -1,0 +1,1146 @@
+using System.Runtime.InteropServices;
+using Microsoft.UI;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using NorlithCleaner.Core.Memory;
+using NorlithCleaner.Core.Monitoring;
+using NorlithCleaner.Platform.Monitoring;
+using NorlithCleaner.Services;
+using Windows.Graphics;
+using Windows.System;
+using WinRT.Interop;
+
+namespace NorlithCleaner;
+
+/// <summary>
+/// The rail: a thin strip at a screen edge that opens into a monitor.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The window is the rail. It is resized rather than animated, so there is one hit area at any
+/// moment and the part of it that takes a click is the part that is drawn.
+/// </para>
+/// <para>
+/// It never activates on hover: a pointer passing over the edge of the screen must not take
+/// the keyboard from what the user is typing into. A click does activate it, which is what
+/// makes Escape and Tab work in the sheet.
+/// </para>
+/// <para>
+/// Every reading is pushed in from outside. Nothing here samples the machine, so the rail
+/// window can be closed, rebuilt or moved without ever running two samplers.
+/// </para>
+/// </remarks>
+public sealed partial class RailWindow : Window, IDisposable
+{
+    private const int GwlExStyle = -20;
+    private const long WsExNoActivate = 0x08000000L;
+    private const long WsExToolWindow = 0x00000080L;
+
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoZOrder = 0x0004;
+    private const uint SwpNoActivate = 0x0010;
+    private const uint SwpFrameChanged = 0x0020;
+
+    private const int WmMouseActivate = 0x0021;
+    private const int WmLeftButtonDown = 0x0201;
+    private const int WmRightButtonDown = 0x0204;
+    private const int WmMiddleButtonDown = 0x0207;
+    private const int MaActivate = 1;
+    private const int MaNoActivate = 3;
+    private const int HtClient = 1;
+
+    private const double CollapsedWidthDips = 76;
+    private const double ExpandedWidthDips = 384;
+    private const double TopHeightDips = 60;
+    private const double TopExpandedHeightDips = 308;
+    private const double CardWidthDips = 300;
+    private const double CardHeightDips = 240;
+    private const double CardOffsetDips = 84;
+    private const double WidgetHeightDips = 84;
+    private const double TopWidgetWidthDips = 88;
+    private const double StripDips = 6;
+
+    private readonly Action _openSettings;
+    private readonly Action _cleanNow;
+    private readonly Action _exit;
+    private readonly Func<RailEdge, Task> _changeEdge;
+    private readonly Action<bool> _setAttentive;
+    private readonly RailInteraction _interaction = new();
+    private readonly RailDock _dock = new();
+    private readonly List<(Gauge Key, RailGauge View)> _gauges = [];
+    private readonly DispatcherTimer _closeTimer;
+    private readonly DispatcherTimer _autoHideTimer;
+    private readonly StackPanel _strip = new();
+    private readonly StackPanel _cardBody = new();
+    private readonly StackPanel _sheetBody = new();
+
+    private RailSettings _settings;
+    private RailMonitorArea _area = new(string.Empty, 0, 0, 1920, 1040, 1);
+    private RailLayout _collapsed;
+    private RailLayout _expanded;
+    private RailSample? _last;
+    private nint _handle;
+    private bool _pointerInside;
+    private bool _autoHidden;
+    private bool _obscured;
+    private bool _disposed;
+    private bool _showing;
+
+    /// <summary>Creates the rail window for the given settings.</summary>
+    /// <param name="settings">The rail settings in force.</param>
+    /// <param name="openSettings">Shows the main window on its Settings page.</param>
+    /// <param name="cleanNow">Runs the saved cleanup selection.</param>
+    /// <param name="exit">Ends the program.</param>
+    /// <param name="changeEdge">Saves a new edge.</param>
+    /// <param name="setAttentive">Tells the sampler how often to read.</param>
+    public RailWindow(
+        RailSettings settings,
+        Action openSettings,
+        Action cleanNow,
+        Action exit,
+        Func<RailEdge, Task> changeEdge,
+        Action<bool> setAttentive)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(openSettings);
+        ArgumentNullException.ThrowIfNull(cleanNow);
+        ArgumentNullException.ThrowIfNull(exit);
+        ArgumentNullException.ThrowIfNull(changeEdge);
+        ArgumentNullException.ThrowIfNull(setAttentive);
+
+        _settings = settings.Sanitized();
+        _openSettings = openSettings;
+        _cleanNow = cleanNow;
+        _exit = exit;
+        _changeEdge = changeEdge;
+        _setAttentive = setAttentive;
+
+        InitializeComponent();
+
+        Title = "Norlith Cleaner rail";
+
+        _closeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        _closeTimer.Tick += OnCloseTimerTick;
+        _autoHideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        _autoHideTimer.Tick += OnAutoHideTick;
+
+        ConfigureWindow();
+
+        Root.PointerEntered += OnRootPointerEntered;
+        Root.PointerExited += OnRootPointerExited;
+        Root.PointerPressed += OnRootPointerPressed;
+
+        CardSurface.Child = _cardBody;
+        CardSurface.PointerEntered += (_, _) => _interaction.PointerEnteredCard();
+        CardSurface.PointerExited += (_, _) =>
+        {
+            _interaction.PointerLeftCard();
+            _closeTimer.Start();
+        };
+
+        SheetSurface.Child = _sheetBody;
+
+        RebuildStrip();
+        Place();
+    }
+
+    /// <summary>Whether the rail window is on screen.</summary>
+    public bool IsShowing => _showing;
+
+    /// <summary>The settings the rail was built from.</summary>
+    public RailSettings Settings => _settings;
+
+    /// <summary>True when a cleanup from the rail is already running.</summary>
+    /// <remarks>
+    /// The rail's own triggers are ignored while this is set, so a second click cannot start
+    /// a second run on the same operations.
+    /// </remarks>
+    public bool IsCleaning { get; private set; }
+
+    /// <summary>Shows the rail without taking the keyboard.</summary>
+    public void ShowRail()
+    {
+        if (_disposed || _showing)
+        {
+            return;
+        }
+
+        _showing = true;
+
+        if (_settings.Mode == RailMode.Dock)
+        {
+            _ = _dock.Register(_handle);
+            _ = _dock.Reserve(_collapsed, _settings.Edge, _area);
+        }
+
+        AppWindow.Show();
+    }
+
+    /// <summary>Hides the rail while a fullscreen or excluded program is in front.</summary>
+    /// <param name="obscured">Whether it should be out of the way.</param>
+    public void SetObscured(bool obscured)
+    {
+        if (_obscured == obscured || _disposed)
+        {
+            return;
+        }
+
+        _obscured = obscured;
+        _setAttentive(!obscured);
+
+        if (obscured)
+        {
+            Collapse();
+            AppWindow.Hide();
+        }
+        else
+        {
+            AppWindow.Show();
+        }
+    }
+
+    /// <summary>Whether the rail should stay out of the way for what is in front.</summary>
+    /// <param name="app">The foreground program.</param>
+    /// <returns>True when the rail should be hidden.</returns>
+    public bool ShouldHideFor(ForegroundApp app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+
+        // An excluded program wins over everything: the user said the rail is in the way
+        // there, and nothing about that program's size changes the answer.
+        if (AppExclusion.Matches(app.ProcessName, _settings.ExcludedApps))
+        {
+            return true;
+        }
+
+        return _settings.HideInFullscreen
+            && FullscreenPredicate.IsFullscreen(
+                _area,
+                app.Left,
+                app.Top,
+                app.Right,
+                app.Bottom,
+                app.ClassName);
+    }
+
+    /// <summary>Shows a new set of readings.</summary>
+    /// <param name="sample">The readings.</param>
+    public void Apply(RailSample sample)
+    {
+        ArgumentNullException.ThrowIfNull(sample);
+
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (DispatcherQueue.HasThreadAccess)
+        {
+            UpdateCore(sample);
+            return;
+        }
+
+        _ = DispatcherQueue.TryEnqueue(() => UpdateCore(sample));
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _showing = false;
+
+        _closeTimer.Stop();
+        _autoHideTimer.Stop();
+        _dock.Dispose();
+        _strip.Children.Clear();
+        _gauges.Clear();
+        GC.SuppressFinalize(this);
+    }
+
+    private void ConfigureWindow()
+    {
+        AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
+
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.SetBorderAndTitleBar(hasBorder: false, hasTitleBar: false);
+            presenter.IsResizable = false;
+            presenter.IsMaximizable = false;
+            presenter.IsMinimizable = false;
+            presenter.IsAlwaysOnTop = true;
+        }
+
+        _handle = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
+
+        var styles = GetWindowLongPtrW(_handle, GwlExStyle);
+
+        _ = SetWindowLongPtrW(
+            _handle,
+            GwlExStyle,
+            (nint)((long)styles | WsExNoActivate | WsExToolWindow));
+
+        _ = SetWindowPos(
+            _handle,
+            0,
+            0,
+            0,
+            0,
+            0,
+            SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
+
+        Subclass = OnWindowMessage;
+
+        var hook = OnWindowMessage;
+        _ = SetWindowSubclass(_handle, hook, 1, 0);
+
+        try
+        {
+            // The rail sits over the desktop, so the surface behind the strip has to be
+            // translucent rather than an opaque card. Where the backdrop is unavailable the
+            // rail still draws; only the blur is lost.
+            SystemBackdrop = new DesktopAcrylicBackdrop();
+        }
+        catch (Exception exception) when (
+            exception is not OutOfMemoryException and not StackOverflowException)
+        {
+            // An acrylic backdrop is decoration. Without it the solid fill in the XAML is
+            // what the strip is drawn on, and the rail is still readable.
+        }
+    }
+
+    private void Place()
+    {
+        var displays = RailDisplays.Read();
+        var index = RailDisplaySelection.SelectIndex(displays, _settings.DisplayDeviceName);
+
+        if (displays.Count > 0)
+        {
+            _area = displays[Math.Clamp(index, 0, displays.Count - 1)];
+        }
+
+        var count = Math.Max(_gauges.Count, 4);
+
+        _collapsed = RailGeometry.Collapse(_settings.Edge, _settings.FullEdge, _area, count);
+        _expanded = RailGeometry.Expand(_settings.Edge, _settings.FullEdge, _area, count);
+
+        ApplySurface();
+        ShowCollapsed();
+    }
+
+    private void ApplySurface()
+    {
+        var opacity = Math.Clamp(_settings.OpacityPercent, 60, 100) / 100.0;
+        var background = Windows.UI.Color.FromArgb((byte)(opacity * 255), 0x10, 0x14, 0x18);
+
+        RailSurface.Background = new SolidColorBrush(background);
+        CardSurface.Background = new SolidColorBrush(background);
+        SheetSurface.Background = new SolidColorBrush(background);
+
+        var topEdge = _settings.Edge == RailEdge.Top;
+
+        _strip.Orientation = topEdge ? Orientation.Horizontal : Orientation.Vertical;
+        _strip.HorizontalAlignment = HorizontalAlignment.Center;
+        _strip.VerticalAlignment = VerticalAlignment.Center;
+        _strip.Spacing = topEdge ? 4 : 0;
+
+        RebuildSheet();
+    }
+
+    private void ShowCollapsed()
+    {
+        _pointerInside = false;
+
+        AppWindow.MoveAndResize(new RectInt32(
+            _collapsed.X,
+            _collapsed.Y,
+            _collapsed.Width,
+            _collapsed.Height));
+
+        _autoHidden = false;
+        SurfaceRect(expanded: false);
+        _dock.NotifyMoved(_collapsed);
+    }
+
+    private void ShowExpanded()
+    {
+        AppWindow.MoveAndResize(new RectInt32(
+            _expanded.X,
+            _expanded.Y,
+            _expanded.Width,
+            _expanded.Height));
+
+        SurfaceRect(expanded: true);
+        _dock.NotifyMoved(_expanded);
+
+        _setAttentive(true);
+    }
+
+    /// <summary>Sizes and places the strip inside the window for a layout.</summary>
+    /// <param name="expanded">Whether the window is the open one.</param>
+    private void SurfaceRect(bool expanded)
+    {
+        var scale = _area.Scale <= 0 ? 1 : _area.Scale;
+        var side = _settings.Edge != RailEdge.Top;
+        var railWidth = side ? CollapsedWidthDips : (_expanded.Width / scale);
+        var railHeight = side
+            ? (expanded ? _expanded.Height : _collapsed.Height) / scale
+            : (expanded ? TopExpandedHeightDips : TopHeightDips);
+
+        if (!side)
+        {
+            railWidth = _expanded.Width / scale;
+        }
+
+        RailSurface.Width = railWidth;
+        RailSurface.Height = railHeight;
+
+        var left = _settings.Edge switch
+        {
+            RailEdge.Right => (_expanded.Width / scale) - railWidth,
+            _ => 0,
+        };
+
+        Canvas.SetLeft(RailSurface, left);
+        Canvas.SetTop(RailSurface, 0);
+
+        PositionCard();
+    }
+
+    private void PositionCard()
+    {
+        var scale = _area.Scale <= 0 ? 1 : _area.Scale;
+
+        var left = _settings.Edge == RailEdge.Top
+            ? Math.Min(
+                8 + (_interaction.HoveredGauge ?? 0) * TopWidgetWidthDips,
+                Math.Max(8, (_expanded.Width / scale) - CardWidthDips - 8))
+            : CardOffsetDips;
+
+        var top = _settings.Edge == RailEdge.Top
+            ? TopHeightDips + 8
+            : 8 + (_interaction.HoveredGauge ?? 0) * WidgetHeightDips;
+
+        var height = _settings.Edge == RailEdge.Top
+            ? CardHeightDips
+            : Math.Min(CardHeightDips, Math.Max(120, (_expanded.Height / scale) - top - 8));
+
+        CardSurface.Width = CardWidthDips;
+        CardSurface.Height = height;
+
+        Canvas.SetLeft(CardSurface, left);
+        Canvas.SetTop(CardSurface, top);
+
+        SheetSurface.Width = 220;
+        SheetSurface.Height = 208;
+        Canvas.SetLeft(SheetSurface, _settings.Edge == RailEdge.Top ? 8 : CardOffsetDips);
+        Canvas.SetTop(SheetSurface, _settings.Edge == RailEdge.Top ? TopHeightDips + 8 : 8);
+    }
+
+    private void RebuildStrip()
+    {
+        _strip.Children.Clear();
+        _gauges.Clear();
+
+        AddGauge(Gauge.Cpu, "CPU", "Processor use");
+        AddGauge(Gauge.Gpu, "GPU", "Graphics use");
+        AddGauge(Gauge.Memory, "RAM", "Memory use; click to clean");
+        AddGauge(Gauge.Disk, "DISK", "Disk activity");
+
+        _strip.Children.Add(CreateChevron());
+
+        RailSurface.Child = _strip;
+    }
+
+    private void AddGauge(Gauge key, string label, string accessibleName)
+    {
+        var gauge = new RailGauge(label, accessibleName);
+
+        gauge.Root.PointerEntered += (_, _) => EnterGauge(key);
+        gauge.Root.PointerExited += (_, _) =>
+        {
+            _interaction.PointerLeftGauge();
+            _closeTimer.Start();
+        };
+
+        if (key == Gauge.Memory)
+        {
+            gauge.Root.PointerPressed += (_, args) =>
+            {
+                var point = args.GetCurrentPoint(gauge.Root);
+
+                if (point.Properties.IsLeftButtonPressed)
+                {
+                    args.Handled = true;
+                    TriggerClean();
+                }
+            };
+        }
+
+        _gauges.Add((key, gauge));
+        _strip.Children.Add(gauge.Root);
+    }
+
+    private void EnsureGaugesFor(RailSample sample)
+    {
+        var needsBattery = sample.Battery is not null;
+        var needsMedia = sample.Media is not null;
+
+        var hasBattery = _gauges.Any(entry => entry.Key == Gauge.Battery);
+        var hasMedia = _gauges.Any(entry => entry.Key == Gauge.Media);
+
+        if (needsBattery == hasBattery && needsMedia == hasMedia)
+        {
+            return;
+        }
+
+        if (needsBattery && !hasBattery)
+        {
+            // The battery and media gauges sit after the four that are always there, and
+            // before the chevron, so the order never changes under the user's pointer.
+            var index = _strip.Children.Count - 1;
+            var gauge = new RailGauge("BAT", "Battery");
+            gauge.Root.PointerEntered += (_, _) => EnterGauge(Gauge.Battery);
+            gauge.Root.PointerExited += (_, _) =>
+            {
+                _interaction.PointerLeftGauge();
+                _closeTimer.Start();
+            };
+            _gauges.Add((Gauge.Battery, gauge));
+            _strip.Children.Insert(Math.Max(index, 0), gauge.Root);
+        }
+
+        if (needsMedia && !hasMedia)
+        {
+            var index = _strip.Children.Count - 1;
+            var gauge = new RailGauge("PLAY", "Now playing");
+            gauge.Root.PointerEntered += (_, _) => EnterGauge(Gauge.Media);
+            gauge.Root.PointerExited += (_, _) =>
+            {
+                _interaction.PointerLeftGauge();
+                _closeTimer.Start();
+            };
+            _gauges.Add((Gauge.Media, gauge));
+            _strip.Children.Insert(Math.Max(index, 0), gauge.Root);
+        }
+
+        if (!needsBattery && hasBattery)
+        {
+            RemoveGauge(Gauge.Battery);
+        }
+
+        if (!needsMedia && hasMedia)
+        {
+            RemoveGauge(Gauge.Media);
+        }
+
+        Place();
+    }
+
+    private void RemoveGauge(Gauge key)
+    {
+        var index = _gauges.FindIndex(candidate => candidate.Key == key);
+
+        if (index < 0)
+        {
+            return;
+        }
+
+        _strip.Children.Remove(_gauges[index].View.Root);
+        _gauges.RemoveAt(index);
+    }
+
+    private Button CreateChevron()
+    {
+        var chevron = new Button
+        {
+            Width = 32,
+            Height = 32,
+            Padding = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Content = new FontIcon
+            {
+                Glyph = "\uE70D",
+                FontSize = 12,
+                Foreground = new SolidColorBrush(Colors.White),
+            },
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        chevron.Click += (_, _) => ToggleSheet();
+
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chevron, "Rail controls");
+
+        return chevron;
+    }
+
+    private void ToggleSheet()
+    {
+        if (_interaction.Surface == RailSurface.Sheet)
+        {
+            CloseSheet();
+            return;
+        }
+
+        _interaction.ChevronClicked();
+        _cardBody.Visibility = Visibility.Collapsed;
+        CardSurface.Visibility = Visibility.Collapsed;
+        SheetSurface.Visibility = Visibility.Visible;
+        ShowExpanded();
+        _autoHideTimer.Stop();
+    }
+
+    private void CloseSheet()
+    {
+        SheetSurface.Visibility = Visibility.Collapsed;
+        _interaction.Dismissed();
+
+        if (_interaction.Surface == RailSurface.Expanded && _interaction.HoveredGauge.HasValue)
+        {
+            PositionCard();
+            RefreshCard();
+            CardSurface.Visibility = Visibility.Visible;
+            return;
+        }
+
+        _closeTimer.Start();
+    }
+
+    private void RebuildSheet()
+    {
+        _sheetBody.Children.Clear();
+        _sheetBody.Padding = new Thickness(12);
+        _sheetBody.Spacing = 8;
+
+        _sheetBody.Children.Add(new TextBlock
+        {
+            Text = "Rail",
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Margin = new Thickness(0, 0, 0, 4),
+        });
+
+        _sheetBody.Children.Add(SheetButton(EdgeLabel() + " — change", CycleEdge));
+        _sheetBody.Children.Add(SheetButton("Settings", _openSettings));
+        _sheetBody.Children.Add(SheetButton("Exit", _exit));
+    }
+
+    private string EdgeLabel() => _settings.Edge switch
+    {
+        RailEdge.Left => "Left edge",
+        RailEdge.Top => "Top edge",
+        _ => "Right edge",
+    };
+
+    private async void CycleEdge()
+    {
+        var next = _settings.Edge switch
+        {
+            RailEdge.Right => RailEdge.Top,
+            RailEdge.Top => RailEdge.Left,
+            _ => RailEdge.Right,
+        };
+
+        await _changeEdge(next).ConfigureAwait(true);
+    }
+
+    private static Button SheetButton(string text, Action action)
+    {
+        var button = new Button
+        {
+            Content = text,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+        };
+
+        button.Click += (_, _) => action();
+
+        return button;
+    }
+
+    private void EnterGauge(Gauge key)
+    {
+        var index = _gauges.FindIndex(entry => entry.Key == key);
+
+        _interaction.PointerEnteredGauge(index, _gauges.Count);
+        _closeTimer.Stop();
+        _autoHideTimer.Stop();
+        _setAttentive(true);
+
+        if (SheetSurface.Visibility == Visibility.Visible)
+        {
+            return;
+        }
+
+        PositionCard();
+        RefreshCard();
+        CardSurface.Visibility = Visibility.Visible;
+        ShowExpanded();
+    }
+
+    private void OnCloseTimerTick(object? sender, object args)
+    {
+        _closeTimer.Stop();
+
+        if (!_interaction.ShouldCollapse)
+        {
+            return;
+        }
+
+        Collapse();
+    }
+
+    private void Collapse()
+    {
+        _interaction.Collapse();
+        CardSurface.Visibility = Visibility.Collapsed;
+        SheetSurface.Visibility = Visibility.Collapsed;
+        ShowCollapsed();
+        _setAttentive(false);
+
+        if (_settings.AutoHide && _settings.Mode == RailMode.Overlay && !_pointerInside)
+        {
+            _autoHideTimer.Start();
+        }
+    }
+
+    private void OnAutoHideTick(object? sender, object args)
+    {
+        _autoHideTimer.Stop();
+
+        if (!_settings.AutoHide || _pointerInside || _interaction.Surface != RailSurface.Collapsed)
+        {
+            return;
+        }
+
+        HideToStrip();
+    }
+
+    private void HideToStrip()
+    {
+        var scale = _area.Scale <= 0 ? 1 : _area.Scale;
+        var strip = (int)Math.Round(StripDips * scale, MidpointRounding.AwayFromZero);
+
+        var rect = _settings.Edge switch
+        {
+            RailEdge.Top => new RectInt32(_collapsed.X, _collapsed.Y, _collapsed.Width, strip),
+            RailEdge.Right => new RectInt32(
+                _collapsed.X + _collapsed.Width - strip,
+                _collapsed.Y,
+                strip,
+                _collapsed.Height),
+            _ => new RectInt32(_collapsed.X, _collapsed.Y, strip, _collapsed.Height),
+        };
+
+        _autoHidden = true;
+        AppWindow.MoveAndResize(rect);
+    }
+
+    private void OnRootPointerEntered(object sender, PointerRoutedEventArgs args)
+    {
+        _pointerInside = true;
+        _autoHideTimer.Stop();
+
+        if (_autoHidden)
+        {
+            ShowCollapsed();
+            _setAttentive(true);
+        }
+    }
+
+    private void OnRootPointerExited(object sender, PointerRoutedEventArgs args)
+    {
+        _pointerInside = false;
+
+        if (_interaction.Surface == RailSurface.Collapsed)
+        {
+            _setAttentive(false);
+
+            if (_settings.AutoHide && _settings.Mode == RailMode.Overlay)
+            {
+                _autoHideTimer.Start();
+            }
+
+            return;
+        }
+
+        _closeTimer.Start();
+    }
+
+    private void OnRootPointerPressed(object sender, PointerRoutedEventArgs args)
+    {
+        var point = args.GetCurrentPoint(Root);
+
+        if (point.Properties.IsMiddleButtonPressed)
+        {
+            args.Handled = true;
+            TriggerClean();
+        }
+    }
+
+    private void OnRootKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key != VirtualKey.Escape)
+        {
+            return;
+        }
+
+        if (SheetSurface.Visibility == Visibility.Visible)
+        {
+            args.Handled = true;
+            CloseSheet();
+        }
+    }
+
+    private void TriggerClean()
+    {
+        if (IsCleaning || _disposed)
+        {
+            return;
+        }
+
+        IsCleaning = true;
+        _cleanNow();
+    }
+
+    /// <summary>Records that a cleanup the rail started has finished.</summary>
+    public void CleanFinished()
+    {
+        IsCleaning = false;
+        RefreshCard();
+    }
+
+    private void UpdateCore(RailSample sample)
+    {
+        _last = sample;
+        EnsureGaugesFor(sample);
+
+        foreach (var (key, view) in _gauges)
+        {
+            view.Show(PercentFor(key, sample));
+        }
+
+        if (CardSurface.Visibility == Visibility.Visible)
+        {
+            RefreshCard();
+        }
+    }
+
+    private static double? PercentFor(Gauge key, RailSample sample) => key switch
+    {
+        Gauge.Cpu => sample.Cpu.Total.Percent,
+        Gauge.Gpu => sample.Gpu.Total.Percent,
+        Gauge.Memory => sample.Memory.TotalPhysicalBytes == 0
+            ? null
+            : sample.Memory.UsedPhysicalBytes * 100.0 / sample.Memory.TotalPhysicalBytes,
+        Gauge.Disk => sample.Disk.Activity.Percent,
+        Gauge.Battery => sample.Battery?.Percent,
+        Gauge.Media => null,
+        _ => null,
+    };
+
+    private void RefreshCard()
+    {
+        _cardBody.Children.Clear();
+        _cardBody.Padding = new Thickness(14);
+        _cardBody.Spacing = 6;
+
+        if (_last is not { } sample || _interaction.HoveredGauge is not { } index)
+        {
+            return;
+        }
+
+        if (index < 0 || index >= _gauges.Count)
+        {
+            return;
+        }
+
+        var key = _gauges[index].Key;
+
+        _cardBody.Children.Add(new TextBlock
+        {
+            Text = TitleFor(key),
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        });
+
+        _cardBody.Children.Add(new TextBlock
+        {
+            Text = HeadlineFor(key, sample),
+            FontSize = 24,
+            FontWeight = Microsoft.UI.Text.FontWeights.Light,
+            Margin = new Thickness(0, 0, 0, 2),
+        });
+
+        foreach (var line in LinesFor(key, sample))
+        {
+            _cardBody.Children.Add(new TextBlock
+            {
+                Text = line,
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 12,
+                Opacity = 0.75,
+            });
+        }
+
+        if (key == Gauge.Media)
+        {
+            AddMediaControls();
+        }
+    }
+
+    private void AddMediaControls()
+    {
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Margin = new Thickness(0, 6, 0, 0),
+        };
+
+        row.Children.Add(MediaButton("\uE892", "Previous track", () => _mediaPrevious?.Invoke()));
+        row.Children.Add(MediaButton("\uE768", "Play or pause", () => _mediaToggle?.Invoke()));
+        row.Children.Add(MediaButton("\uE893", "Next track", () => _mediaNext?.Invoke()));
+
+        _cardBody.Children.Add(row);
+    }
+
+    private Button MediaButton(string glyph, string name, Action action)
+    {
+        var button = new Button
+        {
+            Width = 36,
+            Height = 32,
+            Padding = new Thickness(0),
+            Content = new FontIcon { Glyph = glyph, FontSize = 14 },
+        };
+
+        button.Click += (_, _) => action();
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
+
+        return button;
+    }
+
+    private Action? _mediaToggle;
+    private Action? _mediaNext;
+    private Action? _mediaPrevious;
+
+    /// <summary>Supplies the media commands the card's buttons use.</summary>
+    /// <param name="toggle">Play or pause.</param>
+    /// <param name="next">Next track.</param>
+    /// <param name="previous">Previous track.</param>
+    public void SetMediaCommands(Action toggle, Action next, Action previous)
+    {
+        _mediaToggle = toggle;
+        _mediaNext = next;
+        _mediaPrevious = previous;
+    }
+
+    private static string TitleFor(Gauge key) => key switch
+    {
+        Gauge.Cpu => "Processor",
+        Gauge.Gpu => "Graphics",
+        Gauge.Memory => "Memory",
+        Gauge.Disk => "Disk",
+        Gauge.Battery => "Battery",
+        _ => "Now playing",
+    };
+
+    private static string HeadlineFor(Gauge key, RailSample sample) => key switch
+    {
+        Gauge.Cpu => Text(sample.Cpu.Total),
+        Gauge.Gpu => Text(sample.Gpu.Total),
+        Gauge.Memory => sample.Memory.TotalPhysicalBytes == 0
+            ? "—"
+            : MetricFormat.Percent(
+                sample.Memory.UsedPhysicalBytes * 100.0 / sample.Memory.TotalPhysicalBytes),
+        Gauge.Disk => Text(sample.Disk.Activity),
+        Gauge.Battery => sample.Battery?.Percent is { } percent ? percent + "%" : "—",
+        _ => sample.Media?.Title ?? "—",
+    };
+
+    private static string Text(MetricReading reading) =>
+        reading.Percent is { } percent ? MetricFormat.Percent(percent) : "—";
+
+    private static IReadOnlyList<string> LinesFor(Gauge key, RailSample sample)
+    {
+        switch (key)
+        {
+            case Gauge.Cpu:
+                var lines = new List<string>();
+
+                if (sample.Cpu.Total.UnavailableReason is { } cpuReason)
+                {
+                    lines.Add(cpuReason);
+                }
+
+                if (sample.Cpu.Cores.Count > 0)
+                {
+                    lines.Add(sample.Cpu.Cores.Count + " logical processors");
+                }
+
+                if (sample.Cpu.PerformanceShare is { } share)
+                {
+                    lines.Add((int)Math.Round(share * 100) + "% performance cores");
+                }
+
+                return lines;
+
+            case Gauge.Gpu:
+                var gpu = new List<string>();
+
+                if (sample.Gpu.Total.UnavailableReason is { } gpuReason)
+                {
+                    gpu.Add(gpuReason);
+                }
+
+                foreach (var adapter in sample.Gpu.Adapters)
+                {
+                    gpu.Add(adapter.Name + " — " + MetricFormat.Percent(adapter.Percent));
+                }
+
+                if (sample.Gpu.DedicatedUsedBytes is { } used)
+                {
+                    gpu.Add("Dedicated memory " + MetricFormat.Bytes(used));
+                }
+
+                return gpu;
+
+            case Gauge.Memory:
+                return
+                [
+                    MetricFormat.Bytes(sample.Memory.UsedPhysicalBytes)
+                        + " of "
+                        + MetricFormat.Bytes(sample.Memory.TotalPhysicalBytes)
+                        + " in use",
+                    MetricFormat.Bytes(sample.Memory.AvailablePhysicalBytes) + " available",
+                ];
+
+            case Gauge.Disk:
+                var disk = new List<string>();
+
+                if (sample.Disk.Activity.UnavailableReason is { } diskReason)
+                {
+                    disk.Add(diskReason);
+                }
+
+                disk.Add("Read " + MetricFormat.BytesPerSecond(sample.Disk.ReadBytesPerSecond));
+                disk.Add("Write " + MetricFormat.BytesPerSecond(sample.Disk.WriteBytesPerSecond));
+
+                foreach (var volume in sample.Disk.Volumes)
+                {
+                    disk.Add(
+                        volume.Name
+                        + " — "
+                        + (int)Math.Round(volume.PercentUsed)
+                        + "% used of "
+                        + MetricFormat.Bytes(volume.TotalBytes));
+                }
+
+                return disk;
+
+            case Gauge.Battery:
+                if (sample.Battery is not { } battery)
+                {
+                    return ["No battery on this machine"];
+                }
+
+                return
+                [
+                    battery.Charging ? "Charging" : "On battery",
+                    battery.Remaining is { } remaining
+                        ? MetricFormat.Duration(remaining) + " remaining"
+                        : "Time remaining is unknown",
+                ];
+
+            default:
+                if (sample.Media is not { } media)
+                {
+                    return ["Nothing is playing"];
+                }
+
+                return
+                [
+                    media.Artist ?? "Unknown artist",
+                    media.AlbumTitle ?? string.Empty,
+                    MetricFormat.Duration(media.Position)
+                        + " / "
+                        + MetricFormat.Duration(media.Duration),
+                ];
+        }
+    }
+
+    private nint OnWindowMessage(nint handle, uint message, nint wParam, nint lParam, nuint id, nint data)
+    {
+        if (message == WmMouseActivate)
+        {
+            var hitTest = (int)(lParam & 0xFFFF);
+            var mouseMessage = (int)((lParam >> 16) & 0xFFFF);
+            var deliberate = hitTest == HtClient
+                && (mouseMessage == WmLeftButtonDown
+                    || mouseMessage == WmRightButtonDown
+                    || mouseMessage == WmMiddleButtonDown);
+
+            return deliberate ? MaActivate : MaNoActivate;
+        }
+
+        return DefSubclassProc(handle, message, wParam, lParam);
+    }
+
+    private enum Gauge
+    {
+        Cpu,
+        Gpu,
+        Memory,
+        Disk,
+        Battery,
+        Media,
+    }
+
+    private static SubclassProc? Subclass { get; set; }
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate nint SubclassProc(
+        nint handle,
+        uint message,
+        nint wParam,
+        nint lParam,
+        nuint id,
+        nint data);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+    private static partial nint GetWindowLongPtrW(nint handle, int index);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    private static partial nint SetWindowLongPtrW(nint handle, int index, nint value);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetWindowPos(
+        nint handle,
+        nint insertAfter,
+        int x,
+        int y,
+        int width,
+        int height,
+        uint flags);
+
+    [DllImport("comctl32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowSubclass(
+        nint handle,
+        SubclassProc procedure,
+        nuint id,
+        nint data);
+
+    [LibraryImport("comctl32.dll")]
+    private static partial nint DefSubclassProc(nint handle, uint message, nint wParam, nint lParam);
+}

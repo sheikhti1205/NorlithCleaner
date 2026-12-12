@@ -5,18 +5,33 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!--
-        One surface, never a transparent region: the rail, its card and the sheet are all drawn
-        inside the window's own rectangle, so there is no part of this window that can take a
-        click without showing what took it.
+        One window, three layers: the rail strip, the card beside it and the control sheet.
+        Nothing here is an invisible hit area: a part of the window that takes a click is a
+        part that draws something. All three are placed in the canvas by the code behind,
+        because their position depends on the edge, the scale and which gauge is open.
     -->
-    <Grid x:Name="Root" Background="Transparent">
-        <Border
-            x:Name="SurfaceBorder"
-            CornerRadius="12"
-            Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}">
+    <Grid x:Name="Root" Background="Transparent" KeyDown="OnRootKeyDown">
+        <Canvas x:Name="Stage">
+            <Border
+                x:Name="RailSurface"
+                CornerRadius="14"
+                Background="#E6101418" />
 
-            <Canvas x:Name="Surface" />
+            <Border
+                x:Name="CardSurface"
+                CornerRadius="12"
+                Background="#F2101418"
+                BorderThickness="1"
+                BorderBrush="#33FFFFFF"
+                Visibility="Collapsed" />
 
-        </Border>
+            <Border
+                x:Name="SheetSurface"
+                CornerRadius="12"
+                Background="#F2101418"
+                BorderThickness="1"
+                BorderBrush="#33FFFFFF"
+                Visibility="Collapsed" />
+        </Canvas>
     </Grid>
 </Window>

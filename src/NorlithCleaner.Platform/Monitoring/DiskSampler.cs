@@ -81,7 +81,7 @@ public sealed class DiskSampler : IDisposable
 
     /// <summary>Reads the fixed volumes, newest reading of their free space.</summary>
     /// <returns>The volumes that could be read, in the order Windows lists them.</returns>
-    private static IReadOnlyList<VolumeUsage> ReadVolumes()
+    private static List<VolumeUsage> ReadVolumes()
     {
         var volumes = new List<VolumeUsage>();
 

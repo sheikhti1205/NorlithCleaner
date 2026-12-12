@@ -147,17 +147,17 @@ public static partial class RailDisplays
 
     private delegate bool MonitorEnumProc(nint monitor, nint deviceContext, ref Rect rectangle, nint data);
 
-    [LibraryImport("user32.dll")]
+    [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool EnumDisplayMonitors(
+    private static extern bool EnumDisplayMonitors(
         nint deviceContext,
         nint clip,
         MonitorEnumProc callback,
         nint data);
 
-    [LibraryImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool GetMonitorInfo(nint monitor, ref MonitorInfoEx info);
+    private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfoEx info);
 
     [LibraryImport("user32.dll")]
     private static partial nint MonitorFromPoint(Point point, int flags);

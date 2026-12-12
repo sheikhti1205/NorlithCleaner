@@ -122,7 +122,10 @@ public sealed partial class PdhQuerySource : IPdhSource
             return;
         }
 
-        PdhCollectQueryData(_query);
+        // The collection itself can fail, and when it does every counter read reports that it
+        // has no value, which the gauges already show as unavailable. There is nothing to
+        // repair at this level, so the code is dropped rather than turned into a false zero.
+        _ = PdhCollectQueryData(_query);
     }
 
     /// <inheritdoc />
@@ -137,7 +140,9 @@ public sealed partial class PdhQuerySource : IPdhSource
 
         if (_query != 0)
         {
-            PdhCloseQuery(_query);
+            // Closing a query cannot be retried or repaired, and the handle is dropped either
+            // way, so a failed close is not worth reporting from Dispose.
+            _ = PdhCloseQuery(_query);
             _query = 0;
         }
     }
@@ -221,8 +226,8 @@ public sealed partial class PdhQuerySource : IPdhSource
     [LibraryImport("pdh.dll", EntryPoint = "PdhAddEnglishCounterW", StringMarshalling = StringMarshalling.Utf16)]
     private static partial uint PdhAddEnglishCounter(nint query, string path, nint userData, out nint counter);
 
-    [LibraryImport("pdh.dll", EntryPoint = "PdhExpandWildCardPathW", StringMarshalling = StringMarshalling.Utf16)]
-    private static partial uint PdhExpandWildCardPath(
+    [DllImport("pdh.dll", EntryPoint = "PdhExpandWildCardPathW", CharSet = CharSet.Unicode)]
+    private static extern uint PdhExpandWildCardPath(
         string? dataSource,
         string wildcardPath,
         [Out] char[]? buffer,

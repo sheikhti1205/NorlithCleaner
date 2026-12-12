@@ -24,6 +24,16 @@ public static class ScheduledTaskDefinition
     public const string Namespace = "http://schemas.microsoft.com/windows/2004/02/mit/task";
 
     /// <summary>
+    /// The argument the sign-in task passes, so a launch can tell it was not a person.
+    /// </summary>
+    /// <remarks>
+    /// At sign-in the program starts with the rail and the tray and no main window, which is
+    /// a different shape from a launch by hand. Passing the reason as an argument keeps that
+    /// decision out of heuristics such as "no one has touched the mouse yet".
+    /// </remarks>
+    public const string LogonArgument = "/logon";
+
+    /// <summary>
     /// Writes the definition for a sign-in trigger that runs the program as the user, with
     /// the highest privileges the user has.
     /// </summary>
@@ -105,6 +115,11 @@ public static class ScheduledTaskDefinition
             writer.WriteAttributeString("Context", "Author");
             writer.WriteStartElement("Exec", Namespace);
             writer.WriteElementString("Command", Namespace, executablePath);
+
+            // The argument says the launch came from the sign-in trigger. Without it the
+            // program cannot tell a person starting it from the task starting it, and would
+            // open the main window at every sign-in.
+            writer.WriteElementString("Arguments", Namespace, LogonArgument);
             writer.WriteEndElement();
             writer.WriteEndElement();
 

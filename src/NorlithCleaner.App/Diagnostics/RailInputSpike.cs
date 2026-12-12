@@ -560,9 +560,9 @@ internal static partial class RailInputSpike
     [LibraryImport("user32.dll")]
     private static partial void keybd_event(byte key, byte scan, uint flags, nint extraInfo);
 
-    [LibraryImport("comctl32.dll", SetLastError = true)]
+    [DllImport("comctl32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool SetWindowSubclass(
+    private static extern bool SetWindowSubclass(
         IntPtr handle,
         SubclassProc procedure,
         nuint id,

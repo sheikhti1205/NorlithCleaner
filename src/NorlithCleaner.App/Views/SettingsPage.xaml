@@ -76,6 +76,93 @@
             </StackPanel>
 
             <StackPanel Spacing="8">
+                <TextBlock Text="Rail" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <ToggleSwitch
+                    x:Name="RailSwitch"
+                    Header="Show a rail at the screen edge"
+                    OnContent="On"
+                    OffContent="Off"
+                    Toggled="OnRailToggled" />
+                <TextBlock
+                    Text="The rail shows processor, graphics, memory and disk use, opens a card when the pointer rests on a gauge, and cleans memory when the memory ring or the middle mouse button is used. With it on, closing this window leaves the rail and the icon running."
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                <ComboBox
+                    x:Name="RailEdgeBox"
+                    Header="Edge"
+                    MinWidth="220"
+                    SelectionChanged="OnRailEdgeChanged">
+                    <ComboBoxItem Content="Left" />
+                    <ComboBoxItem Content="Top" />
+                    <ComboBoxItem Content="Right" />
+                </ComboBox>
+
+                <ComboBox
+                    x:Name="RailDisplayBox"
+                    Header="Display"
+                    MinWidth="220"
+                    SelectionChanged="OnRailDisplayChanged" />
+
+                <ComboBox
+                    x:Name="RailModeBox"
+                    Header="How it shares the screen"
+                    MinWidth="220"
+                    SelectionChanged="OnRailModeChanged">
+                    <ComboBoxItem Content="Float above other windows" />
+                    <ComboBoxItem Content="Reserve a strip of the desktop" />
+                </ComboBox>
+                <TextBlock
+                    Text="A reserved strip keeps other windows clear of the rail. Where Windows will not reserve it, the rail floats instead."
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                <ToggleSwitch
+                    x:Name="RailFullEdgeSwitch"
+                    Header="Use the whole edge on the sides"
+                    OnContent="On"
+                    OffContent="Off"
+                    Toggled="OnRailFullEdgeToggled" />
+
+                <ToggleSwitch
+                    x:Name="RailAutoHideSwitch"
+                    Header="Shrink to a thin strip when not in use"
+                    OnContent="On"
+                    OffContent="Off"
+                    Toggled="OnRailAutoHideToggled" />
+
+                <ToggleSwitch
+                    x:Name="RailFullscreenSwitch"
+                    Header="Stay out of the way of fullscreen programs"
+                    OnContent="On"
+                    OffContent="Off"
+                    Toggled="OnRailFullscreenToggled" />
+
+                <ComboBox
+                    x:Name="RailOpacityBox"
+                    Header="Background opacity"
+                    MinWidth="220"
+                    SelectionChanged="OnRailOpacityChanged">
+                    <ComboBoxItem Content="100%" />
+                    <ComboBoxItem Content="90%" />
+                    <ComboBoxItem Content="80%" />
+                    <ComboBoxItem Content="70%" />
+                    <ComboBoxItem Content="60%" />
+                </ComboBox>
+
+                <TextBox
+                    x:Name="RailExcludedBox"
+                    Header="Programs that keep the rail out of the way"
+                    PlaceholderText="One name per line, such as Code.exe" />
+                <Button
+                    x:Name="RailExcludedButton"
+                    Content="Save the list"
+                    Click="OnRailExcludedClick" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
                 <TextBlock Text="Diagnostics" Style="{StaticResource BodyStrongTextBlockStyle}" />
                 <TextBlock
                     Text="Copies a description of the version, the settings and the last cleanup. It contains no user name, computer name, path or list of programs, so it is safe to paste into a bug report."

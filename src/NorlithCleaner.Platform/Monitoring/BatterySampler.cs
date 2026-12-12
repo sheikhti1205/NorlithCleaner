@@ -19,7 +19,7 @@ public sealed partial class BatterySampler
 
     /// <summary>Takes one reading.</summary>
     /// <returns>The reading. A machine with no battery reports that, not 0%.</returns>
-    public BatterySample Sample()
+    public static BatterySample Sample()
     {
         if (!GetSystemPowerStatus(out var status))
         {

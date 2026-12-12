@@ -38,7 +38,6 @@ public sealed class RailSampler : IDisposable
     private GpuSampler? _gpu;
     private DiskSampler? _disk;
     private MediaSessionMonitor? _media;
-    private BatterySampler? _battery;
     private MediaSample? _lastMedia;
     private volatile bool _attentive;
     private volatile bool _paused;
@@ -88,7 +87,6 @@ public sealed class RailSampler : IDisposable
         _cpu = new CpuSampler(_createSource(), _time);
         _gpu = new GpuSampler(_createSource(), _time);
         _disk = new DiskSampler(_createSource(), _time);
-        _battery = new BatterySampler();
         _media = new MediaSessionMonitor();
 
         _ = Task.Run(() => LoopAsync(_cancellation.Token));
@@ -114,7 +112,6 @@ public sealed class RailSampler : IDisposable
         _gpu = null;
         _disk = null;
         _media = null;
-        _battery = null;
         _lastMedia = null;
     }
 
@@ -125,6 +122,21 @@ public sealed class RailSampler : IDisposable
     /// <summary>Stops taking readings without closing the counters.</summary>
     /// <param name="paused">Whether the rail is hidden by another program.</param>
     public void SetPaused(bool paused) => _paused = paused;
+
+    /// <summary>Starts or pauses whatever is playing.</summary>
+    /// <returns>True when the player accepted the command.</returns>
+    public Task<bool> ToggleMediaAsync() =>
+        _media?.TogglePlayPauseAsync() ?? Task.FromResult(false);
+
+    /// <summary>Skips to the next track.</summary>
+    /// <returns>True when the player accepted the command.</returns>
+    public Task<bool> NextMediaAsync() =>
+        _media?.NextAsync() ?? Task.FromResult(false);
+
+    /// <summary>Goes back to the previous track.</summary>
+    /// <returns>True when the player accepted the command.</returns>
+    public Task<bool> PreviousMediaAsync() =>
+        _media?.PreviousAsync() ?? Task.FromResult(false);
 
     /// <summary>Takes one reading now, on the calling thread.</summary>
     /// <returns>The reading, or null when the sampler is not running.</returns>
@@ -215,7 +227,7 @@ public sealed class RailSampler : IDisposable
         var memory = _memory.GetSnapshotAsync().GetAwaiter().GetResult();
         var capturedAt = _time.GetUtcNow();
 
-        var battery = _battery?.Sample();
+        var battery = BatterySampler.Sample();
 
         return new RailSample(
             _cpu!.Sample(),
