@@ -64,7 +64,16 @@ jobs:
             throw "No CI run was found for $sha. Tag a commit from main whose CI run has finished."
           }
 
-          $latest = $ci |
+          # A queued run has no start time yet, and [datetime]$null makes Sort-Object put it
+          # first, so an unfinished re-run would let an older green attempt decide the release.
+          # Only a run that has finished can pass, and the newest of those is the one that counts.
+          $finished = @($ci | Where-Object { $_.status -eq "completed" -and $_.started_at })
+
+          if ($finished.Count -eq 0) {
+            throw "The CI run for $sha has not finished. Wait for it, then re-run this workflow."
+          }
+
+          $latest = $finished |
             Sort-Object -Property @{ Expression = { [datetime]$_.started_at } } |
             Select-Object -Last 1
 
@@ -143,11 +152,20 @@ jobs:
       # after publishing.
       - name: Start the published program and render its pages
         shell: pwsh
-        run: >
-          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
-          --configuration Release --no-build -- ui
-          src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe
-          "${{ runner.temp }}\self-check"
+        run: |
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj `
+            --configuration Release --no-build -- ui `
+            src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe `
+            "${{ runner.temp }}\self-check"
+
+          # The render opens Settings on a machine with no sign-in task, so the page has nothing
+          # to write and the settings file must not exist afterwards. The page-write check below
+          # needs that: it refuses to start on a machine that already holds one.
+          $settings = Join-Path $env:LOCALAPPDATA "Norlith Cleaner\settings.json"
+
+          if (Test-Path -LiteralPath $settings) {
+            throw "The page render wrote $settings, so the page-write check cannot start."
+          }
 
       # The unit tests decide the rule that writes the machine's sign-in answer into the
       # settings file; this proves the Settings page is wired to it.

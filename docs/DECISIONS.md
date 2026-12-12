@@ -117,7 +117,8 @@ Can be proven in CI:
   the file it created and somebody else's would be lost. Both halves passed on run
   `48948342906`; the first half alone passed on `48942011260`, before the second existed.
   The self-check waits for the Settings page's own read to finish before it takes the picture
-  and closes the window, so a run cannot end with that write still in flight.
+  and closes the window, so a run that succeeds cannot end with that write still in flight. A
+  read that does not finish inside the wait is a failed page, and the build stops there.
 
 Not yet exercised anywhere:
 

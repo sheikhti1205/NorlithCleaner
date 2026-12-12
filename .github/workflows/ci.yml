@@ -142,11 +142,21 @@ jobs:
       # closes it, and then runs the program's own page render. The images are attached below.
       - name: Start the published program and render its pages
         shell: pwsh
-        run: >
-          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
-          --configuration Release --no-build -- ui
-          src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe
-          "${{ runner.temp }}\self-check"
+        run: |
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj `
+            --configuration Release --no-build -- ui `
+            src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe `
+            "${{ runner.temp }}\self-check"
+
+          # The render opens Settings on a machine with no sign-in task, so the page has nothing
+          # to write and the settings file must not exist afterwards. The page-write check below
+          # needs that: it refuses to start on a machine that already holds one. This says so
+          # here, where the cause is, instead of leaving the next step to report the symptom.
+          $settings = Join-Path $env:LOCALAPPDATA "Norlith Cleaner\settings.json"
+
+          if (Test-Path -LiteralPath $settings) {
+            throw "The page render wrote $settings, so the page-write check cannot start."
+          }
 
       # The unit tests decide the rule that writes the machine's sign-in answer into the
       # settings file; this proves the Settings page is wired to it. It starts with no settings
