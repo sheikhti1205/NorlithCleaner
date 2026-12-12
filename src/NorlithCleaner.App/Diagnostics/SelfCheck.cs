@@ -126,9 +126,12 @@ internal static partial class SelfCheck
 
         // Which file this program believes it is. The sign-in task is compared against it, and
         // a single-file build with self-extraction may be running from its unpacked copy, so the
-        // answer is recorded here rather than assumed.
+        // answer is recorded here rather than assumed. The invocation name is recorded beside it
+        // because .NET 11 reports how the program was started there, which is not the same thing.
         summary.AppendLine("program=" + Environment.ProcessPath);
         summary.AppendLine("base=" + AppContext.BaseDirectory);
+        summary.AppendLine(
+            "invoked=" + (Environment.GetCommandLineArgs().FirstOrDefault() ?? "none"));
 
         if (trayAvailable && trayRestarted != true)
         {
