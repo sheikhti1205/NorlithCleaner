@@ -105,6 +105,7 @@ internal static class PageWriteCheck
             {
                 Console.Error.WriteLine(
                     "page-write: the machine starts this copy at sign-in but the file still says it does not");
+                Console.Error.WriteLine("page-write: the file holds: " + await File.ReadAllTextAsync(settingsPath).ConfigureAwait(false));
                 problems++;
             }
         }
