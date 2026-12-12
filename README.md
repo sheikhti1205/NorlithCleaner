@@ -78,8 +78,8 @@ and leaves about 160 MB there; every build measures the unpacked folder and prin
 figure in the CI log. The folder is not removed when the program exits, and each build
 extracts into a folder of its own; the removal steps below say which one to delete. Nothing is
 written to Program Files, and nothing is written to the registry at all: apart from those two
-folders and the program's own settings, the only thing outside the program's folders is a
-sign-in task, and only if you turn that on. Registering
+folders, the program's own settings and the temporary definition described below, the only
+thing outside the program's folders is a sign-in task, and only if you turn that on. Registering
 it passes a definition through a temporary file named `%TEMP%\norlith-task-<guid>.xml`, which
 is deleted after the attempt, whether Task Scheduler accepted it or not; only a delete that
 itself fails leaves it behind.

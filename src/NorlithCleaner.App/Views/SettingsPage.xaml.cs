@@ -71,23 +71,32 @@ public sealed partial class SettingsPage : Page
             state.Settings.RunAtLogon,
             runAtLogon => state.UpdateAsync(settings => settings with { RunAtLogon = runAtLogon }));
 
-        _updating = true;
-        AutoStartSwitch.IsOn = result.RunAtLogon;
-        _updating = false;
-
         if (result.Problem == SignInCaptureProblem.MachineUnreadable)
         {
             // The machine cannot be read, so the switch can only show what the settings file
             // holds. Leaving it where the user put it would show a state the machine never
             // agreed to, which is the disagreement this page exists to prevent.
+            _updating = true;
+            AutoStartSwitch.IsOn = result.RunAtLogon;
+            _updating = false;
             AutoStartStateText.Text = result.Detail ?? "The sign-in task could not be read.";
             return;
         }
 
         if (result.Machine is not { } machine)
         {
+            // The capture always reports one of the three problems, and the unreadable one
+            // has already returned. A null machine here is a contract violation, so the
+            // switch stays out of reach rather than showing a guess.
             return;
         }
+
+        // The machine decides whether the program starts, so the switch shows the machine even
+        // when the file could not be written to match it. Showing the stale file instead would
+        // hide an entry that is really there.
+        _updating = true;
+        AutoStartSwitch.IsOn = machine == AutoStartState.Registered;
+        _updating = false;
 
         AutoStartStateText.Text = DescribeAutoStart(machine);
 
@@ -131,9 +140,12 @@ public sealed partial class SettingsPage : Page
             {
                 autoStart = DescribeAutoStart(await _state.AutoStart.GetStateAsync());
             }
-            catch (AutoStartRegistrationException exception)
+            catch (AutoStartRegistrationException)
             {
-                autoStart = "Could not be read: " + exception.Message;
+                // The reason names the task and its file, and this text is copied to the
+                // clipboard and pasted into a bug report, which promises no path and no
+                // account name. The state line on the page above still says why.
+                autoStart = "Could not be read.";
             }
 
             MemorySnapshot? memory;

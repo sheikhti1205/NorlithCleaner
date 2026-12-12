@@ -148,9 +148,21 @@ jobs:
           src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe
           "${{ runner.temp }}\self-check"
 
+      # The unit tests decide the rule that writes the machine's sign-in answer into the
+      # settings file; this proves the Settings page is wired to it. It registers a task,
+      # opens the program with no settings file, and reads what the program wrote.
+      - name: Check that opening Settings records the machine's sign-in answer
+        shell: pwsh
+        run: >
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
+          --configuration Release --no-build -- page-write
+          src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe
+          "${{ runner.temp }}\page-write"
+
       # The program unpacks its bundled runtime under %TEMP%\.net before the window appears.
       # README quotes what that costs, so it is measured from the unpacked folder itself
-      # rather than inferred from the publish layout.
+      # rather than inferred from the publish layout, and the per-build folders are named
+      # because README says each build gets one.
       - name: Measure the unpacked runtime
         shell: pwsh
         run: |
@@ -163,6 +175,12 @@ jobs:
           $files = @(Get-ChildItem -LiteralPath $root -File -Recurse)
           $total = ($files | Measure-Object -Property Length -Sum).Sum
           "unpacked: {0} files, {1:N1} MB" -f $files.Count, ($total / 1MB)
+
+          foreach ($build in @(Get-ChildItem -LiteralPath $root -Directory)) {
+            $size = (@(Get-ChildItem -LiteralPath $build.FullName -File -Recurse) |
+              Measure-Object -Property Length -Sum).Sum
+            "  build {0}: {1:N1} MB" -f $build.Name, ($size / 1MB)
+          }
 
       - name: Attach the page images
         if: always()

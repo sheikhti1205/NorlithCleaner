@@ -22,7 +22,8 @@ internal static class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("usage: NorlithCleaner.Probe <auto-start|operations|soak|ui> [seconds or paths]");
+            Console.Error.WriteLine(
+                "usage: NorlithCleaner.Probe <auto-start|operations|soak|ui|page-write> [seconds or paths]");
             return 2;
         }
 
@@ -34,6 +35,9 @@ internal static class Program
             "ui" => args.Length >= 3
                 ? await DesktopCheck.RunAsync(args[1], args[2]).ConfigureAwait(false)
                 : Missing("ui <published executable> <folder for the page images>"),
+            "page-write" => args.Length >= 3
+                ? await PageWriteCheck.RunAsync(args[1], args[2]).ConfigureAwait(false)
+                : Missing("page-write <published executable> <folder for the page images>"),
             _ => Unknown(args[0]),
         };
     }

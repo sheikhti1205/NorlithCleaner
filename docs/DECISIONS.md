@@ -98,11 +98,17 @@ Can be proven in CI:
   created and did not return. What is still manual is the icon's menu and clicks, and a
   restart of the Explorer process itself.
 - The size of the runtime folder the first start unpacks, measured on every build.
+- Opening Settings with a registered task and an empty settings file: the published program
+  writes the machine's answer, and the probe fails if the file still says the program does not
+  start at sign-in.
 
 Not yet exercised anywhere:
 
 - Packaging into the release ZIP. The workflow builds, tests, starts the program and
   assembles the archive, but it runs only on a tag, and none has been pushed.
+- The probe's rejection branch for C# 15. The installed SDK accepts the language version, so
+  only the branch that records acceptance has run; a comment and a cleared exit code are what
+  the rejected branch has instead.
 
 Cannot be proven in CI:
 
@@ -241,7 +247,10 @@ comparison lives in `SignInCapture` so it can be tested without a window: a matc
 direction of disagreement, an unreadable machine, and a file that cannot be written. A machine
 that cannot be read writes nothing, and a write that fails leaves the file as it was and is
 reported. The copied diagnostics name the file's value as saved and the machine's as what the
-machine reports, so the two are never printed as one claim.
+machine reports, so the two are never printed as one claim. The page itself is proven by the
+probe, which registers a task, starts the published program with no settings file, and reads
+the file afterwards; the switch shows the machine even when the file could not be written,
+because the machine is what decides whether the program starts.
 
 ## Settings
 

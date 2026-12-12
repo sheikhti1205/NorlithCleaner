@@ -29,7 +29,7 @@ public sealed class DiagnosticsReportTests
     }
 
     [Fact]
-    public void A_failed_operation_appears_with_its_status()
+    public void A_failed_operation_appears_with_the_code_the_call_returned()
     {
         var input = Input() with
         {
