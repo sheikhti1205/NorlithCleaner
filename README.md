@@ -146,7 +146,9 @@ that the commit it is about to publish is one that already built.
 
 The workflow also starts the published executable on the runner, proves its window appears
 and answers, adds the notification-area icon and checks that it returns after the
-Explorer-restart message, closes the window, and saves a picture of each page. What it
+Explorer-restart message, closes the window, and saves a picture of each page. It then opens
+Settings twice on a machine with no settings file — once with a sign-in task registered and
+once without — and checks that the file records the machine's answer both times. What it
 cannot cover is Windows 11 itself: a real Explorer restart, signing in, sleep and resume, a
 long run with the window open. So a release candidate also goes through
 [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md) on a real Windows 11 machine

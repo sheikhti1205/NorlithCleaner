@@ -59,12 +59,38 @@ public sealed class DiagnosticsReportTests
     }
 
     [Fact]
-    public void The_report_carries_no_path_and_no_user_name()
+    public void The_report_leaves_out_a_failure_message_that_names_a_path()
     {
-        var text = DiagnosticsReport.Build(Input());
+        // The report is copied to the clipboard and pasted into a report, so it promises no
+        // path and no account name. An operation's own message is the field most likely to
+        // carry one, and it must not reach the report even when the caller supplies it.
+        var input = Input() with
+        {
+            LastRun = new CleanupReport
+            {
+                Before = Snapshot(available: 1_000),
+                After = Snapshot(available: 1_200),
+                Outcomes =
+                [
+                    new OperationOutcome
+                    {
+                        Operation = MemoryOperation.StandbyList,
+                        Succeeded = false,
+                        Duration = TimeSpan.FromMilliseconds(4),
+                        NativeErrorCode = unchecked((int)0xC0000022),
+                        FailureMessage = @"C:\Users\SheikhTi\AppData\Local\Norlith Cleaner\settings.json was refused.",
+                    },
+                ],
+                StartedAt = DateTimeOffset.UnixEpoch,
+                FinishedAt = DateTimeOffset.UnixEpoch.AddSeconds(1),
+            },
+        };
+
+        var text = DiagnosticsReport.Build(input);
 
         Assert.DoesNotContain("C:\\Users", text, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("SheikhTi", text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Standby list, all: failed (code 0xC0000022)", text, StringComparison.Ordinal);
     }
 
     private static DiagnosticsInput Input() => new()

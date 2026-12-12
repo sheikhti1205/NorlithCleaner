@@ -10,19 +10,22 @@ namespace NorlithCleaner.Probe;
 
 /// <summary>
 /// Proves that opening the Settings page writes the machine's sign-in answer into the settings
-/// file.
+/// file, in both directions.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The unit tests decide the rule; this decides that the page is wired to it. It registers a
-/// sign-in task pointing at the published program, starts the program with its page render
-/// while the settings file says the program does not start at sign-in, and reads the file
-/// afterwards. The machine and the file disagree by construction, so a page that never compares
-/// them leaves the file saying "no", and that is what fails here.
+/// The unit tests decide the rule; this decides that the page is wired to it. It runs the
+/// published program with its page render twice. First a sign-in task is registered for that
+/// executable while no settings file exists, so the machine says yes and the file has to be
+/// written to say so. Then the task is removed while the file still says yes, so the machine
+/// says no and the file has to be written back. A page that never compares them fails the
+/// first half, and a page that only writes once fails the second.
 /// </para>
 /// <para>
-/// The check owns the settings file while it runs: it removes one left by an earlier build,
-/// and removes its own afterwards. It also removes the task it registered, on every path.
+/// The check refuses to start on a machine that already holds a settings file or a sign-in
+/// task for this account. It deletes the task and the file it created, and nothing else: on a
+/// machine where somebody's real entry is already there, those deletes would be data loss, so
+/// that machine is not the one this check runs on.
 /// </para>
 /// </remarks>
 internal static class PageWriteCheck
@@ -48,28 +51,41 @@ internal static class PageWriteCheck
 
         var settingsPath = SettingsFileLocation.DefaultPath;
 
-        try
-        {
-            if (File.Exists(settingsPath))
-            {
-                File.Delete(settingsPath);
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        if (File.Exists(settingsPath))
         {
             Console.Error.WriteLine(
-                "page-write: the existing settings file could not be removed: " + exception.Message);
+                "page-write: a settings file is already there, and this check needs a machine "
+                + "without one because it deletes the file it creates: " + settingsPath);
             return 2;
         }
 
         using var identity = WindowsIdentity.GetCurrent();
         var registration = new WindowsAutoStartRegistration(executable, identity.Name);
         var label = "[" + registration.TaskName + "] ";
+
+        try
+        {
+            if (await registration.GetStateAsync().ConfigureAwait(false) != AutoStartState.NotRegistered)
+            {
+                Console.Error.WriteLine(
+                    label + "a sign-in task is already registered, and this check needs a machine "
+                    + "without one because it removes the task it creates");
+                return 2;
+            }
+        }
+        catch (AutoStartRegistrationException exception)
+        {
+            Console.Error.WriteLine(label + "the sign-in task could not be read: " + exception.Message);
+            return 2;
+        }
+
         var problems = 0;
+        var registered = false;
 
         try
         {
             await registration.SetEnabledAsync(true).ConfigureAwait(false);
+            registered = true;
 
             if (await registration.GetStateAsync().ConfigureAwait(false) != AutoStartState.Registered)
             {
@@ -77,48 +93,41 @@ internal static class PageWriteCheck
                 return 1;
             }
 
-            var exitCode = await RenderAsync(executable, folder).ConfigureAwait(false);
+            problems += await RenderAndReadAsync(
+                "with the task registered", executable, folder, settingsPath, expected: true)
+                .ConfigureAwait(false);
 
-            if (exitCode != 0)
+            if (problems != 0)
             {
-                // The hexadecimal form tells a window that closed itself from the code a
-                // WinUI failure aborts with (0xC000027B), which no message could carry.
-                Console.Error.WriteLine(
-                    "page-write: the program exited with "
-                    + exitCode.ToString(CultureInfo.InvariantCulture)
-                    + " (0x"
-                    + unchecked((uint)exitCode).ToString("X8", CultureInfo.InvariantCulture)
-                    + ")");
                 return 1;
             }
 
-            if (!File.Exists(settingsPath))
+            await registration.SetEnabledAsync(false).ConfigureAwait(false);
+            registered = false;
+
+            if (await registration.GetStateAsync().ConfigureAwait(false) != AutoStartState.NotRegistered)
             {
-                Console.Error.WriteLine("page-write: the program wrote no settings file at " + settingsPath);
+                Console.Error.WriteLine(label + "the sign-in task is still there, so the second half cannot run");
                 return 1;
             }
 
-            var saved = await ReadRunAtLogonAsync(settingsPath).ConfigureAwait(false);
-            Console.WriteLine("page-write: file says run at logon: " + (saved ? "yes" : "no"));
-
-            if (!saved)
-            {
-                Console.Error.WriteLine(
-                    "page-write: the machine starts this copy at sign-in but the file still says it does not");
-                Console.Error.WriteLine("page-write: the file holds: " + await File.ReadAllTextAsync(settingsPath).ConfigureAwait(false));
-                problems++;
-            }
+            problems += await RenderAndReadAsync(
+                "with the task removed", executable, folder, settingsPath, expected: false)
+                .ConfigureAwait(false);
         }
         finally
         {
-            try
+            if (registered)
             {
-                await registration.SetEnabledAsync(false).ConfigureAwait(false);
-            }
-            catch (AutoStartRegistrationException exception)
-            {
-                Console.Error.WriteLine(label + "the task could not be removed: " + exception.Message);
-                problems++;
+                try
+                {
+                    await registration.SetEnabledAsync(false).ConfigureAwait(false);
+                }
+                catch (AutoStartRegistrationException exception)
+                {
+                    Console.Error.WriteLine(label + "the task could not be removed: " + exception.Message);
+                    problems++;
+                }
             }
 
             try
@@ -130,18 +139,66 @@ internal static class PageWriteCheck
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                Console.Error.WriteLine(
-                    "page-write: the settings file could not be removed: " + exception.Message);
+                Console.Error.WriteLine("page-write: the settings file could not be removed: " + exception.Message);
                 problems++;
             }
         }
 
-        if (problems == 0)
+        return problems == 0 ? 0 : 1;
+    }
+
+    /// <summary>Starts the program, then reads the value it left in the settings file.</summary>
+    /// <param name="context">Which half of the check this is, for the log.</param>
+    /// <param name="executable">The published executable.</param>
+    /// <param name="folder">Where the page render writes its images.</param>
+    /// <param name="settingsPath">The settings file the page writes.</param>
+    /// <param name="expected">The value the file must hold afterwards.</param>
+    private static async Task<int> RenderAndReadAsync(
+        string context,
+        string executable,
+        string folder,
+        string settingsPath,
+        bool expected)
+    {
+        var exitCode = await RenderAsync(executable, folder).ConfigureAwait(false);
+
+        if (exitCode != 0)
         {
-            Console.WriteLine("page-write: ok");
+            // The hexadecimal form tells a window that closed itself from the code a WinUI
+            // failure aborts with (0xC000027B), which no message could carry.
+            Console.Error.WriteLine(
+                "page-write: " + context + ", the program exited with "
+                + exitCode.ToString(CultureInfo.InvariantCulture)
+                + " (0x"
+                + unchecked((uint)exitCode).ToString("X8", CultureInfo.InvariantCulture)
+                + ")");
+            return 1;
         }
 
-        return problems == 0 ? 0 : 1;
+        if (!File.Exists(settingsPath))
+        {
+            Console.Error.WriteLine(
+                "page-write: " + context + ", the program wrote no settings file at " + settingsPath);
+            return 1;
+        }
+
+        var saved = await ReadRunAtLogonAsync(settingsPath).ConfigureAwait(false);
+
+        Console.WriteLine(
+            "page-write: " + context + ", the file says run at logon: " + (saved ? "yes" : "no"));
+
+        if (saved == expected)
+        {
+            return 0;
+        }
+
+        Console.Error.WriteLine(
+            "page-write: " + context + ", the file should say "
+            + (expected ? "yes" : "no")
+            + " and it holds: "
+            + await File.ReadAllTextAsync(settingsPath).ConfigureAwait(false));
+
+        return 1;
     }
 
     private static async Task<int> RenderAsync(string executable, string folder)

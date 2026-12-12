@@ -31,8 +31,10 @@ namespace NorlithCleaner.Diagnostics;
 /// <para>
 /// The image is taken after the navigation has settled, because the pages arrive with an
 /// entrance transition and a picture of the first frame of an animation shows a page that is
-/// half way in. Nothing here changes a setting, runs a memory operation or talks to the
-/// network.
+/// half way in. The pages are opened the way the menu opens them, so the Settings page's own
+/// work runs too: on a machine where the sign-in task and the settings file disagree, this run
+/// writes the machine's answer back. Nothing else here changes a setting, runs a memory
+/// operation or talks to the network.
 /// </para>
 /// </remarks>
 internal static partial class SelfCheck

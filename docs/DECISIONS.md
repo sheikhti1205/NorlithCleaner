@@ -56,9 +56,10 @@ commit is 460 files and 178.6 MB, a different measurement.
 
 The program runs from that unpacked copy but reports the file the user started as its own
 path, so the sign-in task it registers points at the file that was downloaded, not at the
-copy under `%TEMP%`. Run `48942011260` recorded both: `program=` named the published
-executable and `base=` named the folder under `%TEMP%\.net\NorlithCleaner`, while the task
-the page wrote was recognised as pointing at this program.
+copy under `%TEMP%`. Two runs recorded the two halves: run `48942011260` printed
+`program=` as the published executable, and run `48940915918` printed `base=` as the folder
+under `%TEMP%\.net\NorlithCleaner`. `base=` was a temporary line and is no longer written;
+`program=` stays in the summary because the logon task is compared against it.
 
 ## What CI can and cannot prove
 
@@ -98,15 +99,22 @@ Can be proven in CI:
   element render it used then was replaced by a screen capture in `258d21f`; run 48835180137
   is the first run whose attached images show the window's own frame, title bar and
   navigation.
+- The window's page render is not read-only: opening Settings runs the page's own work, so
+  `--self-check` writes the settings file when the sign-in task and the file disagree. Nothing
+  else in that run changes a setting.
 - The notification-area icon: the self-check puts the icon in the runner's real notification
   area, takes it away as an Explorer restart does, sends the message Explorer sends, and
   reports whether the icon came back. A build fails when the icon was not created, or was
   created and did not return. What is still manual is the icon's menu and clicks, and a
   restart of the Explorer process itself.
 - The size of the runtime folder the first start unpacks, measured on every build.
-- Opening Settings with a registered task and an empty settings file: the published program
-  writes the machine's answer, and the probe fails if the file still says the program does not
-  start at sign-in. First passed on run `48942011260`.
+- Opening Settings on a machine with no settings file: in both directions. With a sign-in task
+  registered the file is written to say yes; with the task removed and the file still saying
+  yes, the same page writes no. `NorlithCleaner.Probe page-write` runs both halves and fails
+  the build when either value is wrong. It refuses to run on a machine that already holds a
+  settings file or a sign-in task, because it deletes the task and the file it created and
+  somebody else's would be lost. The first half passed on run `48942011260`; the second half
+  was added after that run.
 
 Not yet exercised anywhere:
 
