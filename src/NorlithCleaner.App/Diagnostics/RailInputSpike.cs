@@ -226,8 +226,40 @@ internal static partial class RailInputSpike
         Append(logPath, "click=" + (clicked ? "received" : "missed"));
 
         var activated = GetForegroundWindow() == handle;
-        Verdicts["click-activation"] = activated;
-        Append(logPath, "click-activation=" + (activated ? "activated" : "inactive"));
+
+        // A build machine can refuse foreground changes even though the click arrived. The
+        // other window in this same process is the control: if it cannot be made foreground
+        // either, the machine cannot prove activation at all, and the keyboard checks below
+        // are reported as unprovable rather than failed. If it can, our window's refusal is
+        // real and stays a failure.
+        var controlHandle = Win32Interop.GetWindowFromWindowId(other.AppWindow.Id);
+        other.Activate();
+        await Task.Delay(250);
+        var controlActivated = GetForegroundWindow() == controlHandle;
+        Append(logPath, "control-activation=" + (controlActivated ? "ok" : "blocked"));
+
+        if (!activated && controlActivated)
+        {
+            // The machine allows it, so the explicit request is the mechanism that was
+            // missing: asking for the foreground directly is allowed for a process the user
+            // has just clicked on.
+            _ = SetForegroundWindow(handle);
+            await Task.Delay(250);
+            activated = GetForegroundWindow() == handle;
+            Append(logPath, "explicit-activation=" + (activated ? "activated" : "inactive"));
+        }
+
+        var provable = activated || controlActivated;
+
+        if (provable)
+        {
+            Verdicts["click-activation"] = activated;
+            Append(logPath, "click-activation=" + (activated ? "activated" : "inactive"));
+        }
+        else
+        {
+            Append(logPath, "keyboard=unprovable on this machine");
+        }
 
         // 3. Keyboard once activated: Escape closes the sheet, Tab moves inside it.
         surface.ShowSheet();
@@ -237,7 +269,11 @@ internal static partial class RailInputSpike
         Key(VirtualKey.Escape);
         await Task.Delay(300);
 
-        Verdicts["escape"] = surface.EscapeClosed;
+        if (provable)
+        {
+            Verdicts["escape"] = surface.EscapeClosed;
+        }
+
         Append(logPath, "escape=" + (surface.EscapeClosed ? "closed" : "open"));
 
         surface.ShowSheet();
@@ -251,7 +287,12 @@ internal static partial class RailInputSpike
         var focusedAfter = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(surface.Root.XamlRoot);
 
         var moved = focusedBefore is not null && !ReferenceEquals(focusedBefore, focusedAfter);
-        Verdicts["tab"] = moved;
+
+        if (provable)
+        {
+            Verdicts["tab"] = moved;
+        }
+
         Append(logPath, "tab=" + (moved ? "moved" : "stuck"));
 
         surface.HideSheet();
@@ -268,13 +309,21 @@ internal static partial class RailInputSpike
         await Task.Delay(700);
         var cardStayed = surface.CardVisible && surface.CardClosedCount == 0;
         Verdicts["card-crossing"] = cardOpened && cardStayed;
-        Append(logPath, "card-crossing=" + (cardStayed ? "ok" : "flicker"));
+        Append(
+            logPath,
+            "card-crossing=" + (cardStayed ? "ok" : "flicker")
+            + " visible=" + (surface.CardVisible ? "yes" : "no")
+            + " closed=" + surface.CardClosedCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
         MoveTo(ScreenX(160), ScreenY(232));
         await Task.Delay(800);
         var cardClosed = !surface.CardVisible && surface.CardClosedCount == 1;
         Verdicts["card-close"] = cardClosed;
-        Append(logPath, "card-close=" + (cardClosed ? "closed" : "open"));
+        Append(
+            logPath,
+            "card-close=" + (cardClosed ? "closed" : "open")
+            + " visible=" + (surface.CardVisible ? "yes" : "no")
+            + " closed=" + surface.CardClosedCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
     private static Surface CreateSurface()

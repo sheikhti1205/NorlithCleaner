@@ -1119,8 +1119,10 @@ public sealed partial class RailWindow : Window, IDisposable
     /// <remarks>
     /// <see cref="WsExNoActivate"/> wins over any answer to the activation question: a window
     /// carrying it is never made foreground. Returning <c>MA_ACTIVATE</c> is therefore not
-    /// enough on its own, and the style has to come off first. Hover never clicks, so it is
-    /// still unable to take the keyboard.
+    /// enough on its own, and the style has to come off first. Asking for the foreground
+    /// directly is the other half: the user has just pressed a button on this window, so the
+    /// process is allowed to claim it. Hover never clicks, so it is still unable to take the
+    /// keyboard.
     /// </remarks>
     private void MakeActivatable()
     {
@@ -1139,6 +1141,7 @@ public sealed partial class RailWindow : Window, IDisposable
         }
 
         SetNoActivate(false);
+        _ = SetForegroundWindow(_handle);
     }
 
     /// <summary>Restores the no-activate style and hands the keyboard back.</summary>
