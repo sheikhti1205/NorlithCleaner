@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices.WindowsRuntime;
 using NorlithCleaner.Core.Monitoring;
+using Windows.Foundation;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
 

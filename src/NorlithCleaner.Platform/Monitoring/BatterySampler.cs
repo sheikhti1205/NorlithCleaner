@@ -11,7 +11,7 @@ namespace NorlithCleaner.Platform.Monitoring;
 /// battery is charging, when it is nearly full, and on some firmware. The figure is left out
 /// rather than shown as zero, so a card never claims the machine will die in no time at all.
 /// </remarks>
-public sealed class BatterySampler
+public sealed partial class BatterySampler
 {
     private const byte BatteryFlagNoSystemBattery = 128;
     private const uint BatteryLifeTimeUnknown = 0xFFFFFFFF;
