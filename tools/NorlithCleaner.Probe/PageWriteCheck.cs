@@ -26,7 +26,9 @@ namespace NorlithCleaner.Probe;
 /// The check refuses to start on a machine that already holds a settings file or a sign-in
 /// task for this account. It deletes the task and the file it created, and nothing else: on a
 /// machine where somebody's real entry is already there, those deletes would be data loss, so
-/// that machine is not the one this check runs on.
+/// that machine is not the one this check runs on. Cleanup asks the machine whether the task is
+/// there rather than trusting a flag, because a registration that fails part way through can
+/// leave one behind that no later line would have recorded.
 /// </para>
 /// </remarks>
 internal static class PageWriteCheck
@@ -81,12 +83,10 @@ internal static class PageWriteCheck
         }
 
         var problems = 0;
-        var registered = false;
 
         try
         {
             await registration.SetEnabledAsync(true).ConfigureAwait(false);
-            registered = true;
 
             if (await registration.GetStateAsync().ConfigureAwait(false) != AutoStartState.Registered)
             {
@@ -111,26 +111,27 @@ internal static class PageWriteCheck
                 return 1;
             }
 
-            // Cleared only now: until the task is confirmed gone, the cleanup still owns it.
-            registered = false;
-
             problems += await RenderAndReadAsync(
                 "with the task removed", executable, folder, settingsPath, expected: false)
                 .ConfigureAwait(false);
         }
         finally
         {
-            if (registered)
+            // Asked rather than remembered: an enable that threw after the task was created
+            // never reaches the line that would have recorded it, and a failed check must not
+            // leave a task behind. The machine was empty before this ran, so a task here is one
+            // this check made.
+            try
             {
-                try
+                if (await registration.GetStateAsync().ConfigureAwait(false) != AutoStartState.NotRegistered)
                 {
                     await registration.SetEnabledAsync(false).ConfigureAwait(false);
                 }
-                catch (AutoStartRegistrationException exception)
-                {
-                    Console.Error.WriteLine(label + "the task could not be removed: " + exception.Message);
-                    problems++;
-                }
+            }
+            catch (AutoStartRegistrationException exception)
+            {
+                Console.Error.WriteLine(label + "the task could not be removed: " + exception.Message);
+                problems++;
             }
 
             try
@@ -271,6 +272,13 @@ internal static class PageWriteCheck
         var json = await File.ReadAllTextAsync(path).ConfigureAwait(false);
 
         using var document = JsonDocument.Parse(json);
+
+        // An array or a bare value parses as JSON but is not a settings file, and enumerating it
+        // would throw. It reads as no value, which the caller reports.
+        if (document.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
 
         // The file's names are camel case; matching them loosely keeps this check about the
         // value the page wrote rather than about the spelling the serializer chose.

@@ -114,8 +114,8 @@ Can be proven in CI:
   the build when either value is wrong. It proves the page is wired to the rule; that a value
   which already matches is left unwritten is the unit tests' contract. It refuses to run on a
   machine that already holds a settings file or a sign-in task, because it deletes the task and
-  the file it created and somebody else's would be lost. The first half passed on run
-  `48942011260`; the second half was added after that run.
+  the file it created and somebody else's would be lost. Both halves passed on run
+  `48948342906`; the first half alone passed on `48942011260`, before the second existed.
 
 Not yet exercised anywhere:
 

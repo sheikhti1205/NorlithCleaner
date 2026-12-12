@@ -149,10 +149,10 @@ jobs:
           "${{ runner.temp }}\self-check"
 
       # The unit tests decide the rule that writes the machine's sign-in answer into the
-      # settings file; this proves the Settings page is wired to it. It opens the program
-      # twice on a machine with no settings file: once with a sign-in task registered, so the
-      # file has to be written to say yes, and once with the task removed, so the same page has
-      # to write it back to no.
+      # settings file; this proves the Settings page is wired to it. It starts with no settings
+      # file and opens the program twice: first with a sign-in task registered, so the file has
+      # to be written to say yes; then with the task removed while the file still says yes, so
+      # the same page has to write it back to no.
       - name: Check that opening Settings records the machine's sign-in answer
         shell: pwsh
         run: >

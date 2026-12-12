@@ -81,8 +81,8 @@ written to Program Files, and nothing is written to the registry at all: apart f
 folders, the program's own settings and the temporary definition described below, the only
 thing outside the program's folders is a sign-in task, and only if you turn that on. Registering
 it passes a definition through a temporary file named `%TEMP%\norlith-task-<guid>.xml`, which
-is deleted after the attempt, whether Task Scheduler accepted it or not; only a delete that
-itself fails leaves it behind.
+is deleted after the attempt, whether Task Scheduler accepted it or not. The exception is a
+process that ends between writing the file and deleting it, or a delete that itself fails.
 
 The release page also has `SHA256SUMS.txt`. It contains the SHA-256 of the ZIP, not of the
 executable inside it, so compare it before extracting:
