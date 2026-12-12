@@ -151,6 +151,9 @@ public sealed partial class RailWindow : Window, IDisposable
     /// <summary>Whether the rail window is on screen.</summary>
     public bool IsShowing => _showing;
 
+    /// <summary>The rail window's native handle, for the self-check to picture it.</summary>
+    public nint Handle => _handle;
+
     /// <summary>The settings the rail was built from.</summary>
     public RailSettings Settings => _settings;
 

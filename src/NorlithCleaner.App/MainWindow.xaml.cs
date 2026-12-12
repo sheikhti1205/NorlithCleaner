@@ -76,15 +76,22 @@ public sealed partial class MainWindow : Window, IDisposable
     /// </remarks>
     public string? TraySetupFailure { get; set; }
 
-    /// <summary>
-    /// Whether the rail is enabled, asked at the moment the window is closed.
-    /// </summary>
+    /// <summary>Whether the rail is enabled, asked at the moment the window is closed.</summary>
     /// <remarks>
     /// With the rail on, this window is not the program: the rail and the notification area
     /// are. Closing it hides it, because a program whose only visible part is a strip at the
     /// screen edge must not end when a window nobody is using is closed.
     /// </remarks>
     public bool RailEnabled { get; set; }
+
+    /// <summary>
+    /// The rail window's native handle, or null when the rail is off.
+    /// </summary>
+    /// <remarks>
+    /// Read when the self-check captures the rail. The rail can be rebuilt while the program
+    /// runs, so this is a function rather than a handle captured at launch.
+    /// </remarks>
+    public Func<nint>? RailHandle { get; set; }
 
     /// <summary>Releases the coordinator this window owns.</summary>
     public void Dispose()
@@ -245,8 +252,13 @@ public sealed partial class MainWindow : Window, IDisposable
                 _selfCheckFolder,
                 TrayCreated,
                 TrayRestartProven,
-                TraySetupFailure);
-            Close();
+                TraySetupFailure,
+                RailHandle?.Invoke() ?? 0);
+
+            // The self-check is a launch that ends when the pictures are written. ExitForShutdown
+            // rather than Close, because with the rail on a plain close means "hide this window"
+            // and the process would stay alive with nobody watching it.
+            ExitForShutdown();
         }
     }
 

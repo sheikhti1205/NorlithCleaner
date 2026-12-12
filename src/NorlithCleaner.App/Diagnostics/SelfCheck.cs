@@ -51,6 +51,9 @@ internal static partial class SelfCheck
     /// </summary>
     private static readonly TimeSpan PageTimeout = TimeSpan.FromSeconds(15);
 
+    /// <summary>The name of the rail picture in the folder.</summary>
+    private const string RailImageName = "rail.png";
+
     /// <summary>Stops the sampler after this many distinct colours have been seen.</summary>
     private const int ColourCap = 512;
 
@@ -95,6 +98,10 @@ internal static partial class SelfCheck
     /// Whether the icon came back after the Explorer-restart message, or null when there was
     /// no icon to ask.
     /// </param>
+    /// <param name="railHandle">
+    /// The rail window's native handle, or zero when the rail is off. A window that is not the
+    /// main one is not reachable from the navigation view, so its handle is passed in.
+    /// </param>
     /// <returns>Zero when every page rendered and looked like a page.</returns>
     public static async Task<int> RunAsync(
         NavigationView navigation,
@@ -102,7 +109,8 @@ internal static partial class SelfCheck
         string folder,
         bool trayAvailable = false,
         bool? trayRestarted = null,
-        string? traySetupFailure = null)
+        string? traySetupFailure = null,
+        nint railHandle = 0)
     {
         ArgumentNullException.ThrowIfNull(navigation);
         ArgumentNullException.ThrowIfNull(window);
@@ -186,6 +194,47 @@ internal static partial class SelfCheck
             }
         }
 
+        // The rail is a window of its own, so it is captured by handle after the pages. It is
+        // captured rather than assumed because a strip that draws nothing is indistinguishable
+        // from a strip that draws a background: the colour count is what tells them apart.
+        if (railHandle != 0)
+        {
+            try
+            {
+                var rendered = await CaptureAsync(railHandle, Path.Combine(folder, RailImageName));
+
+                summary.AppendLine(
+                    "rail=width=" + rendered.Width.ToString(CultureInfo.InvariantCulture)
+                    + " height=" + rendered.Height.ToString(CultureInfo.InvariantCulture)
+                    + " colours=" + rendered.Colours.ToString(CultureInfo.InvariantCulture)
+                    + " bytes=" + rendered.Bytes.ToString(CultureInfo.InvariantCulture));
+
+                // A side rail is tall and narrow; a top rail is the reverse. Anything smaller
+                // than that is not the rail, and a figure with fewer than four shades is the
+                // background without the gauges drawn on it.
+                var shaped = rendered.Width >= 8 && rendered.Height >= 200
+                    || rendered.Height >= 8 && rendered.Width >= 200;
+
+                if (!shaped || rendered.Colours < 4)
+                {
+                    summary.AppendLine(
+                        "problem=rail rendered " + rendered.Colours.ToString(CultureInfo.InvariantCulture)
+                        + " colours at " + rendered.Width.ToString(CultureInfo.InvariantCulture) + "x"
+                        + rendered.Height.ToString(CultureInfo.InvariantCulture));
+                    failures++;
+                }
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                summary.AppendLine("problem=rail " + exception.GetType().Name + ": " + exception.Message);
+                failures++;
+            }
+        }
+        else
+        {
+            summary.AppendLine("rail=off");
+        }
+
         summary.AppendLine("result=" + (failures == 0 ? "ok" : failures + " page(s) failed"));
 
         await File.WriteAllTextAsync(Path.Combine(folder, SummaryFileName), summary.ToString());
@@ -237,10 +286,15 @@ internal static partial class SelfCheck
     }
 
     /// <summary>Copies the window's area of the screen to a PNG and reports what it contains.</summary>
-    private static async Task<Rendered> CaptureAsync(Window window, string path)
-    {
-        var handle = Win32Interop.GetWindowFromWindowId(window.AppWindow.Id);
+    private static Task<Rendered> CaptureAsync(Window window, string path) =>
+        CaptureAsync(Win32Interop.GetWindowFromWindowId(window.AppWindow.Id), path);
 
+    /// <summary>Copies a window's area of the screen to a PNG and reports what it contains.</summary>
+    /// <param name="handle">The native handle of the window to copy.</param>
+    /// <param name="path">Where the PNG is written.</param>
+    /// <returns>What the image measured.</returns>
+    private static async Task<Rendered> CaptureAsync(nint handle, string path)
+    {
         if (handle == 0)
         {
             throw new InvalidOperationException("The window has no handle to capture.");

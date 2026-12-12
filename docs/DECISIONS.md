@@ -343,6 +343,59 @@ can finish while another page is on screen, or while the window is hidden in the
 area, and the Overview page shows that result when it is next opened. Without it, the page
 would look as though nothing had been run since the last time it was shown.
 
+## Rail
+
+The rail is a thin strip at the left, right or top edge that opens into a monitor: the
+processor, graphics, memory and disk rings, a battery ring when the machine has one, and a
+media ring when something is playing. A pointer resting on a ring opens a card beside it; the
+card is the detail behind the same reading, not a second screen. A top rail uses the full
+width; a side rail uses part of the edge unless the whole edge is asked for. There is no
+bottom rail.
+
+It floats above other windows by default. A reserved strip is offered as an alternative, and
+where Windows refuses to reserve it the rail falls back to floating rather than disappearing.
+A reserved strip reserves only the rail's own thickness; the cards over the desktop that
+floats beside it are never reserved.
+
+Hovering never takes the keyboard, so a pointer crossing the edge of the screen cannot steal a
+keystroke in the middle of typing. A click does activate the rail, which is what makes Escape
+and Tab work in the control sheet. This rests on one platform behaviour no compiler can
+confirm — that a window which never activates still receives hover and a deliberate click —
+so the published program runs a spike on the build machine and prints four separate verdicts.
+The window procedure returns `MA_NOACTIVATE` for hover and `MA_ACTIVATE` for a button down, so
+the two are proven separately rather than assumed to come as one.
+
+Optimize is a gesture rather than a button: the memory ring cleans when clicked, and the middle
+mouse button anywhere on the rail does the same. It runs the saved cleanup selection through
+the same coordinator the window uses, so a run started from the rail and one started from the
+window cannot overlap. The control sheet holds only placement, Settings and Exit; the launcher
+list was taken out because it duplicated the window, and "Open Norlith" and "Hide rail" were
+taken out because the icon and the auto-hide strip already do those jobs.
+
+An excluded program wins over everything: the rail hides itself and stops sampling while that
+program is in front. Hiding for a fullscreen program is a separate switch and is available in
+floating mode only, because a reserved strip is already part of the desktop. Background
+opacity dims the backgrounds and never the text, so a rail at 60% is still readable.
+
+With the rail on, the rail and the notification area are the program: closing the main window
+hides it rather than ending the program, and Exit is the only path that ends everything. At
+sign-in the program starts with the rail and the icon and no main window, which is why the
+sign-in task passes an argument rather than leaving the program to guess from the clock or the
+input state.
+
+The sampler exists only while the rail is enabled, and when it exists it is the single source
+of the figures: the rail, the Overview page and the icon tooltip all read the same reading.
+Trying to keep two samplers in step would show one figure in the rail and another in the
+window. With the rail off there is no timer at all, which is what the polling row below still
+means.
+
+CI can prove that the settings parse, that the geometry puts the rail at the edge it was asked
+for, that the sampler aggregates engines and adapters and reports an unavailable counter as
+unavailable rather than zero, that the no-activate window still receives hover and a click,
+and that the published program draws a rail whose picture has gauges on it. It cannot prove
+that the figures match what the person sees on their own machine, and it cannot prove how the
+rail feels to use; those are the manual checklist's job.
+
 ## Known upstream failure modes
 
 The upstream project has reports of the window freezing, of Optimize getting stuck, and of
@@ -355,7 +408,7 @@ the failure modes this design is shaped against, and each one has a specific ans
 | Optimize gets stuck and nothing runs again | Each operation is given 60 seconds to return. A call that does not come back is recorded as a failure and the run moves on, so the program stays usable instead of refusing every later run until it is restarted. The abandoned call is recorded against its operation, so that operation is refused by name until the call returns while everything else still runs; without it, repeated attempts would stack calls nobody waits for. A run cancelled while an operation is hung records that call the same way before the cancellation ends the run. Four tests drive an operation that never returns: the report and released gate, the operation after it still running, the refused operation accepted once its call returns, and a cancelled run whose abandoned call is still refused afterwards |
 | A second run overlaps the first and the program wedges | The coordinator's gate refuses a second run instead of queueing it, and five regression tests check that a refused run, a cancelled run, a run that threw, a run disposed under, and a memory reading that failed all leave it usable |
 | The tray icon's menu deadlocks the window | The tray window and the menu belong to the same thread as the window, and nothing waits for another thread while they are running |
-| Polling that spins a core | There is no polling timer. The tool tip figure is published when the window takes a reading and stamped with the time it was read, and the icon is re-added when Explorer broadcasts rather than on a schedule |
+| Polling that spins a core | With the rail off there is no polling timer at all: the tool tip figure is published when the window takes a reading, and the icon is re-added when Explorer broadcasts rather than on a schedule. With the rail on there is one timer, it belongs to the rail, it samples at half rate while the rail is idle, and it stops entirely while a fullscreen or excluded program is in front. It is the only sampler, so nothing else has to poll to stay in step |
 
 These are design answers, not measurements. The window check proves the window answers a
 message while idle; keeping it responsive during a run, and for hours, is what the manual

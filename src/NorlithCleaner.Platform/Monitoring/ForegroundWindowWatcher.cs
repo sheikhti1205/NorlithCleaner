@@ -170,9 +170,20 @@ public sealed partial class ForegroundWindowWatcher : IDisposable{
 
     private static string? ReadClassName(nint window)
     {
-        var buffer = new System.Text.StringBuilder(256);
+        // A plain character buffer rather than a StringBuilder: the class name is a fixed
+        // number of characters, and a buffer is what the interop analysis asks a P/Invoke to
+        // take so nothing here depends on a builder being written into.
+        var buffer = new char[256];
+        var length = GetClassName(window, buffer, buffer.Length);
 
-        return GetClassName(window, buffer, buffer.Capacity) > 0 ? buffer.ToString() : null;
+        if (length <= 0)
+        {
+            return null;
+        }
+
+        var end = Array.IndexOf(buffer, '\0', 0, Math.Min(length, buffer.Length));
+
+        return new string(buffer, 0, end < 0 ? Math.Min(length, buffer.Length) : end);
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -223,6 +234,6 @@ public sealed partial class ForegroundWindowWatcher : IDisposable{
     [DllImport("user32.dll", EntryPoint = "GetClassNameW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern int GetClassName(
         nint window,
-        System.Text.StringBuilder buffer,
+        [Out] char[] buffer,
         int length);
 }
