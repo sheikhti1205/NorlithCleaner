@@ -204,7 +204,8 @@ internal static partial class SelfCheck
                 var rendered = await CaptureAsync(railHandle, Path.Combine(folder, RailImageName));
 
                 summary.AppendLine(
-                    "rail=width=" + rendered.Width.ToString(CultureInfo.InvariantCulture)
+                    "rail=on"
+                    + " width=" + rendered.Width.ToString(CultureInfo.InvariantCulture)
                     + " height=" + rendered.Height.ToString(CultureInfo.InvariantCulture)
                     + " colours=" + rendered.Colours.ToString(CultureInfo.InvariantCulture)
                     + " bytes=" + rendered.Bytes.ToString(CultureInfo.InvariantCulture));
