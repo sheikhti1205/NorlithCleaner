@@ -43,15 +43,12 @@ public static class MetricFormat
     /// <returns>The rate, such as <c>12.4 MB/s</c>, or an em dash when there is none.</returns>
     public static string BytesPerSecond(double? bytesPerSecond)
     {
-        if (bytesPerSecond is not { } value
-            || double.IsNaN(value)
-            || double.IsInfinity(value)
-            || value <= 0)
+        if (bytesPerSecond is not { } value || double.IsNaN(value) || double.IsInfinity(value))
         {
-            return value is 0 ? "0 B/s" : "—";
+            return "—";
         }
 
-        return Size(value) + "/s";
+        return value <= 0 ? "0 B/s" : Size(value) + "/s";
     }
 
     /// <summary>Formats a size.</summary>
