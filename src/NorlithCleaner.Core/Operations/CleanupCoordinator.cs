@@ -268,7 +268,8 @@ public sealed class CleanupCoordinator : IDisposable
     /// independent native calls with no shared mutable state, so overlapping one abandoned
     /// call with the next cannot corrupt the run, and refusing every later run until the
     /// program is restarted would be the worse answer. The abandoned call is recorded, so the
-    /// same operation cannot be started again until it returns.
+    /// same operation cannot be started again until it returns. A run cancelled while an
+    /// operation is hung records that call the same way, before the cancellation ends the run.
     /// </remarks>
     private async Task<OperationOutcome> RunOneAsync(
         MemoryOperation operation,
@@ -289,13 +290,11 @@ public sealed class CleanupCoordinator : IDisposable
             return await execution.ConfigureAwait(false);
         }
 
-        // A cancelled run stops here rather than being mistaken for a timed-out operation.
-        cancellationToken.ThrowIfCancellationRequested();
-
         // The call is still inside Windows and cannot be cancelled, so it is recorded until it
-        // returns. That is what stops the same operation being started again on top of it, and
-        // the same continuation takes the record away and looks at the task's exception, which
-        // would otherwise surface days later as an unobserved one.
+        // returns, before the cancellation check below can end the run. That is what stops the
+        // same operation being started again on top of it, and the same continuation takes the
+        // record away and looks at the task's exception, which would otherwise surface days
+        // later as an unobserved one.
         lock (_outstandingLock)
         {
             _outstanding[operation] = execution;
@@ -318,6 +317,11 @@ public sealed class CleanupCoordinator : IDisposable
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
+
+        // A cancelled run stops here rather than being mistaken for a timed-out operation. The
+        // record stays until the call returns, so cancelling does not lose track of a call the
+        // same way a timeout does not.
+        cancellationToken.ThrowIfCancellationRequested();
 
         return new OperationOutcome
         {

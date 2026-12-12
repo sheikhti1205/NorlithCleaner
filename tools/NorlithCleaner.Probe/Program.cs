@@ -420,7 +420,10 @@ internal static class Program
 
         if (element is null)
         {
-            // Schema order puts the flag first in both sections it is used for.
+            // Task Scheduler leaves out an element that holds the default, so a flag it never
+            // wrote has to be added rather than set. The probe reads the task back after every
+            // rewrite and stops when schtasks refuses the definition, so a position Task
+            // Scheduler will not accept fails the check instead of passing quietly.
             parent.AddFirst(new XElement(ns + flag, enabled ? "true" : "false"));
         }
         else
