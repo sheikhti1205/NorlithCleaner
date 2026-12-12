@@ -136,11 +136,19 @@ internal static class RailCheck
             return 1;
         }
 
-        if (measured.Colours < 4)
+        if (measured.Colours < 12)
         {
             Console.Error.WriteLine(
                 "rail: the window drew " + measured.Colours.ToString(CultureInfo.InvariantCulture)
-                + " colours, which is a background without gauges on it");
+                + " colours, which is a frame without gauges on it");
+            return 1;
+        }
+
+        if (measured.Dark < 25)
+        {
+            Console.Error.WriteLine(
+                "rail: only " + measured.Dark.ToString(CultureInfo.InvariantCulture)
+                + "% of the window is dark, so its content was not drawn");
             return 1;
         }
 
@@ -154,7 +162,8 @@ internal static class RailCheck
             "rail: appeared at "
             + measured.Width.ToString(CultureInfo.InvariantCulture) + "x"
             + measured.Height.ToString(CultureInfo.InvariantCulture)
-            + " with " + measured.Colours.ToString(CultureInfo.InvariantCulture) + " colours");
+            + " with " + measured.Colours.ToString(CultureInfo.InvariantCulture) + " colours, "
+            + measured.Dark.ToString(CultureInfo.InvariantCulture) + "% dark");
 
         return 0;
     }
@@ -185,14 +194,15 @@ internal static class RailCheck
 
             if (!TryParse(values, "width", out var width)
                 || !TryParse(values, "height", out var height)
-                || !TryParse(values, "colours", out var colours))
+                || !TryParse(values, "colours", out var colours)
+                || !TryParse(values, "dark", out var dark))
             {
                 return null;
             }
 
             var shaped = width >= 8 && height >= 200 || height >= 8 && width >= 200;
 
-            return new RailRender(width, height, colours, shaped);
+            return new RailRender(width, height, colours, dark, shaped);
         }
 
         return null;
@@ -235,5 +245,5 @@ internal static class RailCheck
     }
 
     /// <summary>One captured rail window.</summary>
-    private readonly record struct RailRender(int Width, int Height, int Colours, bool Shaped);
+    private readonly record struct RailRender(int Width, int Height, int Colours, int Dark, bool Shaped);
 }

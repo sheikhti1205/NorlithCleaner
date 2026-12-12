@@ -208,19 +208,22 @@ internal static partial class SelfCheck
                     + " width=" + rendered.Width.ToString(CultureInfo.InvariantCulture)
                     + " height=" + rendered.Height.ToString(CultureInfo.InvariantCulture)
                     + " colours=" + rendered.Colours.ToString(CultureInfo.InvariantCulture)
+                    + " dark=" + rendered.Dark.ToString(CultureInfo.InvariantCulture)
                     + " bytes=" + rendered.Bytes.ToString(CultureInfo.InvariantCulture));
 
                 // A side rail is tall and narrow; a top rail is the reverse. Anything smaller
                 // than that is not the rail, and a figure with fewer than four shades is the
-                // background without the gauges drawn on it.
+                // background without the gauges drawn on it. The dark share is the check that
+                // the window's own content was drawn: a frame without content is light.
                 var shaped = rendered.Width >= 8 && rendered.Height >= 200
                     || rendered.Height >= 8 && rendered.Width >= 200;
 
-                if (!shaped || rendered.Colours < 4)
+                if (!shaped || rendered.Colours < 12 || rendered.Dark < 25)
                 {
                     summary.AppendLine(
                         "problem=rail rendered " + rendered.Colours.ToString(CultureInfo.InvariantCulture)
-                        + " colours at " + rendered.Width.ToString(CultureInfo.InvariantCulture) + "x"
+                        + " colours, " + rendered.Dark.ToString(CultureInfo.InvariantCulture)
+                        + "% dark at " + rendered.Width.ToString(CultureInfo.InvariantCulture) + "x"
                         + rendered.Height.ToString(CultureInfo.InvariantCulture));
                     failures++;
                 }
@@ -315,7 +318,12 @@ internal static partial class SelfCheck
 
         await File.WriteAllBytesAsync(path, bytes);
 
-        return new Rendered(width, height, CountColours(pixels), bytes.LongLength);
+        return new Rendered(
+            width,
+            height,
+            CountColours(pixels),
+            CountDark(pixels),
+            bytes.LongLength);
     }
 
     /// <summary>
@@ -500,8 +508,38 @@ internal static partial class SelfCheck
         return seen.Count;
     }
 
+    /// <summary>The share of sampled pixels that are dark, as a percentage.</summary>
+    /// <remarks>
+    /// The rail draws on a near-black surface. A window that has shown its frame but not its
+    /// content is a light rectangle, and that is the failure this measures: the colour count
+    /// alone cannot tell a blank window from a drawn one, because a border and a background
+    /// are already two colours. This is only asked of the rail; a page is judged by its
+    /// colours.
+    /// </remarks>
+    private static int CountDark(byte[] pixels)
+    {
+        var sampled = 0;
+        var dark = 0;
+
+        for (var offset = 0; offset + 3 < pixels.Length; offset += 4 * 16)
+        {
+            sampled++;
+
+            var luminance = (0.299 * pixels[offset + 2])
+                + (0.587 * pixels[offset + 1])
+                + (0.114 * pixels[offset]);
+
+            if (luminance < 60)
+            {
+                dark++;
+            }
+        }
+
+        return sampled == 0 ? 0 : (int)Math.Round(dark * 100.0 / sampled, MidpointRounding.AwayFromZero);
+    }
+
     /// <summary>What one captured page measured.</summary>
-    private readonly record struct Rendered(int Width, int Height, int Colours, long Bytes);
+    private readonly record struct Rendered(int Width, int Height, int Colours, int Dark, long Bytes);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect

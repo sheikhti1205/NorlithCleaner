@@ -173,6 +173,13 @@ public sealed partial class RailWindow : Window, IDisposable
     public bool IsCleaning { get; private set; }
 
     /// <summary>Shows the rail without taking the keyboard.</summary>
+    /// <remarks>
+    /// <see cref="Window.Activate"/> is called because it is the call that brings a WinUI
+    /// window's content to the screen: a window that has only been shown through the window
+    /// manager can stay blank until it has been activated once. The foreground is asked back
+    /// afterwards, so opening the rail from the Settings page does not leave the keyboard in
+    /// the rail, and the style that keeps a hover from activating it is never removed here.
+    /// </remarks>
     public void ShowRail()
     {
         if (_disposed || _showing)
@@ -188,7 +195,15 @@ public sealed partial class RailWindow : Window, IDisposable
             _ = _dock.Reserve(_collapsed, _settings.Edge, _area);
         }
 
+        var foreground = GetForegroundWindow();
+
         AppWindow.Show();
+        Activate();
+
+        if (foreground != 0 && foreground != _handle && GetForegroundWindow() == _handle)
+        {
+            _ = SetForegroundWindow(foreground);
+        }
     }
 
     /// <summary>Hides the rail while a fullscreen or excluded program is in front.</summary>
