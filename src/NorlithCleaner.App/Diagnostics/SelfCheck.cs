@@ -55,6 +55,9 @@ internal static partial class SelfCheck
     /// <summary>The name of the rail picture in the folder.</summary>
     private const string RailImageName = "rail.png";
 
+    /// <summary>The rail pictured again after the click path has taken the keyboard.</summary>
+    private const string RailActivatedImageName = "rail-activated.png";
+
     /// <summary>Stops the sampler after this many distinct colours have been seen.</summary>
     private const int ColourCap = 512;
 
@@ -99,9 +102,11 @@ internal static partial class SelfCheck
     /// Whether the icon came back after the Explorer-restart message, or null when there was
     /// no icon to ask.
     /// </param>
-    /// <param name="railHandle">
-    /// The rail window's native handle, or zero when the rail is off. A window that is not the
-    /// main one is not reachable from the navigation view, so its handle is passed in.
+    /// <param name="rail">
+    /// The rail window, or null when the rail is off. A window that is not the main one is not
+    /// reachable from the navigation view, so the window itself is passed in rather than looked
+    /// for: the self-check needs its handle and, when the picture is empty, what its content
+    /// was laid out as.
     /// </param>
     /// <returns>Zero when every page rendered and looked like a page.</returns>
     public static async Task<int> RunAsync(
@@ -111,7 +116,7 @@ internal static partial class SelfCheck
         bool trayAvailable = false,
         bool? trayRestarted = null,
         string? traySetupFailure = null,
-        nint railHandle = 0)
+        RailWindow? rail = null)
     {
         ArgumentNullException.ThrowIfNull(navigation);
         ArgumentNullException.ThrowIfNull(window);
@@ -198,7 +203,7 @@ internal static partial class SelfCheck
         // The rail is a window of its own, so it is captured by handle after the pages. It is
         // captured rather than assumed because a strip that draws nothing is indistinguishable
         // from a strip that draws a background: the colour count is what tells them apart.
-        if (railHandle != 0)
+        if (rail is not null && rail.Handle != 0)
         {
             try
             {
@@ -216,7 +221,9 @@ internal static partial class SelfCheck
                         + " scale=" + display.Scale.ToString(CultureInfo.InvariantCulture));
                 }
 
-                var rendered = await CaptureAsync(railHandle, Path.Combine(folder, RailImageName));
+                summary.AppendLine("rail-tree=" + rail.Describe());
+
+                var rendered = await CaptureAsync(rail.Handle, Path.Combine(folder, RailImageName));
 
                 summary.AppendLine(
                     "rail=on"
@@ -244,6 +251,25 @@ internal static partial class SelfCheck
                         + rendered.Height.ToString(CultureInfo.InvariantCulture));
                     failures++;
                 }
+
+                // Not a gate, and deliberately so: this is the same window pictured again after
+                // the click path has taken the keyboard. A WinUI window's content is put on the
+                // screen by activation, so a rail that is blank until it is clicked would read
+                // as a drawing bug in the picture above. This is the second half of the answer,
+                // and it costs one more file.
+                rail.ActivateForCheck();
+                await Task.Delay(700);
+
+                var activated = await CaptureAsync(
+                    rail.Handle,
+                    Path.Combine(folder, RailActivatedImageName));
+
+                summary.AppendLine(
+                    "rail-activated=on"
+                    + " colours=" + activated.Colours.ToString(CultureInfo.InvariantCulture)
+                    + " dark=" + activated.Dark.ToString(CultureInfo.InvariantCulture)
+                    + " bytes=" + activated.Bytes.ToString(CultureInfo.InvariantCulture));
+                summary.AppendLine("rail-tree-after=" + rail.Describe());
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {

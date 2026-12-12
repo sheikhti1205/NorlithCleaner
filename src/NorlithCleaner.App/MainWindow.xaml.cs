@@ -85,13 +85,13 @@ public sealed partial class MainWindow : Window, IDisposable
     public bool RailEnabled { get; set; }
 
     /// <summary>
-    /// The rail window's native handle, or null when the rail is off.
+    /// The rail window, or null when the rail is off.
     /// </summary>
     /// <remarks>
     /// Read when the self-check captures the rail. The rail can be rebuilt while the program
     /// runs, so this is a function rather than a handle captured at launch.
     /// </remarks>
-    public Func<nint>? RailHandle { get; set; }
+    public Func<RailWindow?>? RailSource { get; set; }
 
     /// <summary>Releases the coordinator this window owns.</summary>
     public void Dispose()
@@ -253,7 +253,7 @@ public sealed partial class MainWindow : Window, IDisposable
                 TrayCreated,
                 TrayRestartProven,
                 TraySetupFailure,
-                RailHandle?.Invoke() ?? 0);
+                RailSource?.Invoke());
 
             // The self-check is a launch that ends when the pictures are written. ExitForShutdown
             // rather than Close, because with the rail on a plain close means "hide this window"

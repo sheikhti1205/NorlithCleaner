@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
@@ -164,6 +165,51 @@ public sealed partial class RailWindow : Window, IDisposable
 
     /// <summary>The settings the rail was built from.</summary>
     public RailSettings Settings => _settings;
+
+    /// <summary>
+    /// What the window and the strip have been laid out as, for the self-check to report.
+    /// </summary>
+    /// <remarks>
+    /// A picture of a blank window cannot say whether the content was laid out and not painted
+    /// or never laid out at all. These are the figures that tell the two apart, so a failing
+    /// capture comes with the reason it failed.
+    /// </remarks>
+    public string Describe()
+    {
+        static string Size(double width, double height) =>
+            width.ToString("0", CultureInfo.InvariantCulture)
+            + "x" + height.ToString("0", CultureInfo.InvariantCulture);
+
+        var drawn = 0;
+
+        foreach (var entry in _gauges)
+        {
+            if (entry.View.Root.ActualWidth > 0 && entry.View.Root.ActualHeight > 0)
+            {
+                drawn++;
+            }
+        }
+
+        return "root=" + Size(Root.ActualWidth, Root.ActualHeight)
+            + " strip=" + Size(StripSurface.ActualWidth, StripSurface.ActualHeight)
+            + " gauges=" + drawn.ToString(CultureInfo.InvariantCulture)
+            + "/" + _gauges.Count.ToString(CultureInfo.InvariantCulture)
+            + " showing=" + (_showing ? "yes" : "no")
+            + " activatable=" + (_activatable ? "yes" : "no");
+    }
+
+    /// <summary>
+    /// Takes the keyboard the way a deliberate click does, for the self-check's comparison.
+    /// </summary>
+    /// <remarks>
+    /// This exists only so the self-check can picture the same window after the click path has
+    /// run. Nothing in the program calls it: a real user gets here by clicking the rail.
+    /// </remarks>
+    public void ActivateForCheck()
+    {
+        MakeActivatable();
+        Activate();
+    }
 
     /// <summary>True when a cleanup from the rail is already running.</summary>
     /// <remarks>

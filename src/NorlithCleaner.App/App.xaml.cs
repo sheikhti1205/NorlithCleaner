@@ -131,7 +131,7 @@ public partial class App : Application
         ApplyRail(state);
 
         window.RailEnabled = _railEnabled;
-        window.RailHandle = () => _rail?.Handle ?? 0;
+        window.RailSource = () => _rail;
 
         state.SettingsChanged += (_, _) => OnSettingsChanged();
 
