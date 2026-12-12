@@ -1,3 +1,4 @@
+using NorlithCleaner.Core.Monitoring;
 using NorlithCleaner.Core.Operations;
 
 namespace NorlithCleaner.Core.Settings;
@@ -32,6 +33,14 @@ public sealed record CleanerSettings
     /// surprise unless it was asked for.
     /// </remarks>
     public bool CloseToTray { get; init; }
+
+    /// <summary>Where the rail sits and how it is drawn.</summary>
+    /// <remarks>
+    /// Never null. A file written before the rail existed, or one with no rail block, loads
+    /// <see cref="RailSettings.Default"/> so the rest of the program has one object to read
+    /// and does not have to ask whether the feature was ever configured.
+    /// </remarks>
+    public RailSettings Rail { get; init; } = RailSettings.Default;
 
     /// <summary>The selection offered on first launch.</summary>
     public static CleanerSettings Default { get; } = new()

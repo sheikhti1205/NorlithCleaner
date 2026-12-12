@@ -1,0 +1,134 @@
+using NorlithCleaner.Core.Monitoring;
+using Xunit;
+
+namespace NorlithCleaner.Core.Tests;
+
+public sealed class RailGeometryTests
+{
+    private static readonly RailMonitorArea WorkArea =
+        new(@"\\.\DISPLAY1", 0, 0, 1920, 1040, 1d);
+
+    [Fact]
+    public void A_left_rail_is_flush_left_and_centred_on_the_height()
+    {
+        var layout = RailGeometry.Collapse(RailEdge.Left, false, WorkArea, 5);
+
+        Assert.Equal(0, layout.X);
+        Assert.Equal(76, layout.Width);
+        Assert.Equal(436, layout.Height);
+        Assert.Equal(302, layout.Y);
+        Assert.False(layout.Expanded);
+        Assert.Equal(1d, layout.Scale);
+    }
+
+    [Fact]
+    public void A_right_rail_is_flush_right_when_collapsed_and_when_open()
+    {
+        var collapsed = RailGeometry.Collapse(RailEdge.Right, false, WorkArea, 5);
+        var expanded = RailGeometry.Expand(RailEdge.Right, false, WorkArea, 5);
+
+        Assert.Equal(1920 - 76, collapsed.X);
+        Assert.Equal(1920 - 384, expanded.X);
+        Assert.Equal(384, expanded.Width);
+        Assert.True(expanded.Expanded);
+    }
+
+    [Fact]
+    public void A_top_rail_spans_the_work_area()
+    {
+        var collapsed = RailGeometry.Collapse(RailEdge.Top, false, WorkArea, 5);
+        var expanded = RailGeometry.Expand(RailEdge.Top, false, WorkArea, 5);
+
+        Assert.Equal(0, collapsed.X);
+        Assert.Equal(0, collapsed.Y);
+        Assert.Equal(1920, collapsed.Width);
+        Assert.Equal(60, collapsed.Height);
+        Assert.Equal(308, expanded.Height);
+        Assert.Equal(1920, expanded.Width);
+        Assert.Equal(0, expanded.Y);
+    }
+
+    [Fact]
+    public void A_top_rail_ignores_the_full_edge_setting()
+    {
+        var withoutFullEdge = RailGeometry.Collapse(RailEdge.Top, false, WorkArea, 5);
+        var withFullEdge = RailGeometry.Collapse(RailEdge.Top, true, WorkArea, 5);
+
+        Assert.Equal(withoutFullEdge, withFullEdge);
+    }
+
+    [Fact]
+    public void A_full_edge_side_rail_runs_the_whole_height()
+    {
+        var layout = RailGeometry.Collapse(RailEdge.Left, true, WorkArea, 5);
+
+        Assert.Equal(1040, layout.Height);
+        Assert.Equal(0, layout.Y);
+    }
+
+    [Fact]
+    public void A_scale_of_two_doubles_every_measurement()
+    {
+        var area = new RailMonitorArea(@"\\.\DISPLAY1", 0, 0, 3840, 2080, 2d);
+
+        var collapsed = RailGeometry.Collapse(RailEdge.Left, false, area, 1);
+        var expanded = RailGeometry.Expand(RailEdge.Left, false, area, 1);
+        var first = RailGeometry.CardBounds(expanded, area, 0);
+        var second = RailGeometry.CardBounds(expanded, area, 1);
+
+        Assert.Equal(152, collapsed.Width);
+        Assert.Equal(200, collapsed.Height);
+        Assert.Equal(768, expanded.Width);
+        Assert.Equal(168, second.Y - first.Y);
+    }
+
+    [Fact]
+    public void A_card_sits_beside_its_gauge_in_a_side_rail()
+    {
+        var expanded = RailGeometry.Expand(RailEdge.Right, false, WorkArea, 5);
+        var card = RailGeometry.CardBounds(expanded, WorkArea, 0);
+
+        Assert.Equal(expanded.X + 84, card.X);
+        Assert.Equal(expanded.Y + 8, card.Y);
+        Assert.Equal(300, card.Width);
+        Assert.Equal(240, card.Height);
+        Assert.False(card.Expanded);
+        Assert.Equal(1d, card.Scale);
+    }
+
+    [Fact]
+    public void A_card_below_the_last_gauge_is_pushed_back_inside_the_work_area()
+    {
+        var expanded = RailGeometry.Expand(RailEdge.Left, false, WorkArea, 12);
+
+        var card = RailGeometry.CardBounds(expanded, WorkArea, 11);
+
+        Assert.Equal(1040 - 240, card.Y);
+        Assert.True(card.Y + card.Height <= 1040);
+        Assert.True(card.Y >= 0);
+    }
+
+    [Fact]
+    public void A_card_on_the_top_edge_hangs_below_the_rail()
+    {
+        var expanded = RailGeometry.Expand(RailEdge.Top, false, WorkArea, 5);
+
+        var card = RailGeometry.CardBounds(expanded, WorkArea, 0);
+
+        Assert.Equal(8, card.X);
+        Assert.Equal(60 + 8, card.Y);
+        Assert.Equal(300, card.Width);
+        Assert.Equal(240, card.Height);
+    }
+
+    [Fact]
+    public void A_card_near_the_right_end_of_a_top_rail_is_clamped_inside_the_work_area()
+    {
+        var expanded = RailGeometry.Expand(RailEdge.Top, false, WorkArea, 5);
+
+        var card = RailGeometry.CardBounds(expanded, WorkArea, 22);
+
+        Assert.Equal(1920 - 300, card.X);
+        Assert.True(card.X + card.Width <= 1920);
+    }
+}

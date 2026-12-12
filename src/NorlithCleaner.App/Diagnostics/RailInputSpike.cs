@@ -245,10 +245,10 @@ internal static partial class RailInputSpike
         surface.SheetFirst.Focus(FocusState.Programmatic);
         await Task.Delay(150);
 
-        var focusedBefore = FocusManager.GetFocusedElement(surface.Root.XamlRoot);
+        var focusedBefore = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(surface.Root.XamlRoot);
         Key(VirtualKey.Tab);
         await Task.Delay(300);
-        var focusedAfter = FocusManager.GetFocusedElement(surface.Root.XamlRoot);
+        var focusedAfter = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(surface.Root.XamlRoot);
 
         var moved = focusedBefore is not null && !ReferenceEquals(focusedBefore, focusedAfter);
         Verdicts["tab"] = moved;

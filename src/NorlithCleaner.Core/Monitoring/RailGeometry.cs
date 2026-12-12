@@ -1,0 +1,220 @@
+namespace NorlithCleaner.Core.Monitoring;
+
+/// <summary>
+/// The rectangle the rail occupies on one monitor, in physical pixels.
+/// </summary>
+/// <param name="X">Left edge.</param>
+/// <param name="Y">Top edge.</param>
+/// <param name="Width">Width.</param>
+/// <param name="Height">Height.</param>
+/// <param name="Expanded">
+/// Whether this is the open rail rather than the collapsed strip.
+/// </param>
+/// <param name="Scale">Dots per DIP the rectangle was computed at.</param>
+public sealed record RailLayout(
+    int X,
+    int Y,
+    int Width,
+    int Height,
+    bool Expanded,
+    double Scale);
+
+/// <summary>
+/// Works out where the rail and its cards sit on a monitor.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The design is written in DIPs and every result here is physical pixels, so each figure
+/// is multiplied by the monitor's scale and rounded once. A 1.5 scale therefore cannot
+/// drift a pixel per widget down the rail.
+/// </para>
+/// <para>
+/// Nothing here touches a window. The caller applies the rectangles to whatever surface it
+/// draws the rail on, which keeps the arithmetic testable on a machine with no rail.
+/// </para>
+/// </remarks>
+public static class RailGeometry
+{
+    /// <summary>Width of the rail when it is collapsed, in DIPs.</summary>
+    public const int CollapsedWidthDips = 76;
+
+    /// <summary>Height of a collapsed top rail, in DIPs.</summary>
+    public const int TopHeightDips = 60;
+
+    /// <summary>Width of one card, in DIPs.</summary>
+    public const int CardWidthDips = 300;
+
+    /// <summary>Height of one card, in DIPs.</summary>
+    public const int CardHeightDips = 240;
+
+    /// <summary>The gap between the rail and a card beside it, in DIPs.</summary>
+    public const int CardGapDips = 8;
+
+    /// <summary>Height of one widget slot in a side rail, in DIPs.</summary>
+    public const int WidgetHeightDips = 84;
+
+    /// <summary>Width of one widget slot in a top rail, in DIPs.</summary>
+    public const int TopWidgetWidthDips = 88;
+
+    /// <summary>Padding above the first widget and below the last one, in DIPs.</summary>
+    public const int WindowPaddingDips = 8;
+
+    /// <summary>Works out the collapsed strip.</summary>
+    /// <param name="edge">The edge the rail is attached to.</param>
+    /// <param name="fullEdge">
+    /// Whether a side rail runs the full height of the screen instead of hugging its gauges.
+    /// </param>
+    /// <param name="area">The monitor's work area and scale.</param>
+    /// <param name="widgetCount">How many gauges the rail shows.</param>
+    /// <returns>The collapsed rectangle, in physical pixels.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="area"/> is null.</exception>
+    /// <remarks>
+    /// <para>
+    /// A side rail is centred on the monitor's height so it does not read as belonging to
+    /// the top or the bottom of the screen.
+    /// </para>
+    /// <para>
+    /// A top rail always spans the work area and ignores <paramref name="fullEdge"/>: it is
+    /// already as wide as the screen, so there is nothing left to run out to. Any edge value
+    /// other than <see cref="RailEdge.Left"/> and <see cref="RailEdge.Top"/> is treated as
+    /// the right edge, which is the default.
+    /// </para>
+    /// </remarks>
+    public static RailLayout Collapse(
+        RailEdge edge,
+        bool fullEdge,
+        RailMonitorArea area,
+        int widgetCount)
+    {
+        ArgumentNullException.ThrowIfNull(area);
+
+        if (edge == RailEdge.Top)
+        {
+            return new RailLayout(
+                area.X,
+                area.Y,
+                area.Width,
+                Pixels(TopHeightDips, area.Scale),
+                Expanded: false,
+                area.Scale);
+        }
+
+        var height = SideHeight(fullEdge, area, widgetCount);
+        var width = Pixels(CollapsedWidthDips, area.Scale);
+        var x = edge == RailEdge.Left ? area.X : area.X + area.Width - width;
+
+        return new RailLayout(x, CentreY(area, height), width, height, Expanded: false, area.Scale);
+    }
+
+    /// <summary>Works out the open rail, with room for a card beside it.</summary>
+    /// <param name="edge">The edge the rail is attached to.</param>
+    /// <param name="fullEdge">
+    /// Whether a side rail runs the full height of the screen instead of hugging its gauges.
+    /// </param>
+    /// <param name="area">The monitor's work area and scale.</param>
+    /// <param name="widgetCount">How many gauges the rail shows.</param>
+    /// <returns>The open rectangle, in physical pixels.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="area"/> is null.</exception>
+    /// <remarks>
+    /// The open rail keeps the collapsed strip and adds one card's width, with the gap
+    /// between them. It stays flush against its edge, so opening it never moves the strip
+    /// the pointer is on. Any edge value other than <see cref="RailEdge.Left"/> and
+    /// <see cref="RailEdge.Top"/> is treated as the right edge.
+    /// </remarks>
+    public static RailLayout Expand(
+        RailEdge edge,
+        bool fullEdge,
+        RailMonitorArea area,
+        int widgetCount)
+    {
+        ArgumentNullException.ThrowIfNull(area);
+
+        if (edge == RailEdge.Top)
+        {
+            return new RailLayout(
+                area.X,
+                area.Y,
+                area.Width,
+                Pixels(TopHeightDips + CardGapDips + CardHeightDips, area.Scale),
+                Expanded: true,
+                area.Scale);
+        }
+
+        var height = SideHeight(fullEdge, area, widgetCount);
+        var width = Pixels(CollapsedWidthDips + CardGapDips + CardWidthDips, area.Scale);
+        var x = edge == RailEdge.Left ? area.X : area.X + area.Width - width;
+
+        return new RailLayout(x, CentreY(area, height), width, height, Expanded: true, area.Scale);
+    }
+
+    /// <summary>Works out where one gauge's card sits when the rail is open.</summary>
+    /// <param name="expanded">The layout <see cref="Expand"/> returned for this rail.</param>
+    /// <param name="area">The monitor's work area and scale.</param>
+    /// <param name="gaugeIndex">Which gauge's card to place, counting from zero.</param>
+    /// <returns>The card's rectangle, in physical pixels, inside the work area.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="expanded"/> or <paramref name="area"/> is null.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// The card is placed beside its gauge and then pushed back inside the work area, so a
+    /// rail near the bottom of the screen shows its last card above the edge instead of past
+    /// it. A card is never pushed above or left of the work area.
+    /// </para>
+    /// <para>
+    /// The edge is read from the layout rather than passed in: a top rail is the only one as
+    /// wide as the monitor, and a side rail's cards start from the same inset whether the
+    /// rail is on the left or the right.
+    /// </para>
+    /// </remarks>
+    public static RailLayout CardBounds(
+        RailLayout expanded,
+        RailMonitorArea area,
+        int gaugeIndex)
+    {
+        ArgumentNullException.ThrowIfNull(expanded);
+        ArgumentNullException.ThrowIfNull(area);
+
+        var onTopEdge = expanded.Width >= area.Width;
+        var width = Pixels(CardWidthDips, expanded.Scale);
+        var height = Pixels(CardHeightDips, expanded.Scale);
+
+        var x = onTopEdge
+            ? expanded.X + Pixels(
+                WindowPaddingDips + (gaugeIndex * TopWidgetWidthDips),
+                expanded.Scale)
+            : expanded.X + Pixels(CollapsedWidthDips + CardGapDips, expanded.Scale);
+
+        var y = onTopEdge
+            ? expanded.Y + Pixels(TopHeightDips + CardGapDips, expanded.Scale)
+            : expanded.Y + Pixels(
+                WindowPaddingDips + (gaugeIndex * WidgetHeightDips),
+                expanded.Scale);
+
+        return new RailLayout(
+            ClampInside(x, width, area.X, area.Width),
+            ClampInside(y, height, area.Y, area.Height),
+            width,
+            height,
+            Expanded: false,
+            expanded.Scale);
+    }
+
+    private static int SideHeight(bool fullEdge, RailMonitorArea area, int widgetCount) =>
+        fullEdge
+            ? area.Height
+            : Pixels((WindowPaddingDips * 2) + (widgetCount * WidgetHeightDips), area.Scale);
+
+    private static int CentreY(RailMonitorArea area, int height) =>
+        area.Y + ((area.Height - height) / 2);
+
+    private static int Pixels(int dips, double scale) =>
+        (int)Math.Round(dips * scale, MidpointRounding.AwayFromZero);
+
+    private static int ClampInside(int start, int size, int origin, int extent)
+    {
+        var latest = origin + extent - size;
+
+        return Math.Min(Math.Max(start, origin), Math.Max(latest, origin));
+    }
+}

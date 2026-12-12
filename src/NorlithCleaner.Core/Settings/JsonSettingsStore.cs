@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using NorlithCleaner.Core.Monitoring;
 using NorlithCleaner.Core.Operations;
 
 namespace NorlithCleaner.Core.Settings;
@@ -146,6 +147,7 @@ public sealed class JsonSettingsStore : ISettingsStore
                 RunAtLogon = document.RunAtLogon,
                 Theme = ParseTheme(document.Theme),
                 CloseToTray = document.CloseToTray,
+                Rail = ParseRail(document.Rail),
             },
             Warning = warnings.Count == 0 ? null : string.Join(" ", warnings),
         };
@@ -163,6 +165,7 @@ public sealed class JsonSettingsStore : ISettingsStore
             RunAtLogon = settings.RunAtLogon,
             Theme = Enum.GetName(settings.Theme) ?? nameof(AppTheme.System),
             CloseToTray = settings.CloseToTray,
+            Rail = DescribeRail(settings.Rail),
         };
 
         var json = JsonSerializer.Serialize(document, Options);
@@ -194,6 +197,59 @@ public sealed class JsonSettingsStore : ISettingsStore
             ? theme
             : AppTheme.System;
 
+    /// <summary>
+    /// Reads the rail block, treating an absent block as the default rail rather than as a
+    /// problem: a file written before the rail existed is a normal file.
+    /// </summary>
+    /// <remarks>
+    /// Nothing here rejects the file. An unknown edge or mode and an impossible opacity are
+    /// corrected by <see cref="RailSettings.Sanitized"/>, and the rest of the settings load
+    /// unchanged.
+    /// </remarks>
+    private static RailSettings ParseRail(RailDocument? document)
+    {
+        if (document is null)
+        {
+            return RailSettings.Default;
+        }
+
+        return new RailSettings
+        {
+            Enabled = document.Enabled,
+            AutoHide = document.AutoHide,
+            Edge = ParseEdge(document.Edge),
+            Mode = ParseMode(document.Mode),
+            FullEdge = document.FullEdge,
+            HideInFullscreen = document.HideInFullscreen,
+            OpacityPercent = document.OpacityPercent,
+            DisplayDeviceName = document.DisplayDeviceName,
+            ExcludedApps = document.ExcludedApps ?? [],
+        }.Sanitized();
+    }
+
+    private static RailEdge ParseEdge(string? value) =>
+        Enum.TryParse<RailEdge>(value, ignoreCase: true, out var edge) && Enum.IsDefined(edge)
+            ? edge
+            : RailEdge.Right;
+
+    private static RailMode ParseMode(string? value) =>
+        Enum.TryParse<RailMode>(value, ignoreCase: true, out var mode) && Enum.IsDefined(mode)
+            ? mode
+            : RailMode.Overlay;
+
+    private static RailDocument DescribeRail(RailSettings rail) => new()
+    {
+        Enabled = rail.Enabled,
+        AutoHide = rail.AutoHide,
+        Edge = Enum.GetName(rail.Edge),
+        Mode = Enum.GetName(rail.Mode),
+        FullEdge = rail.FullEdge,
+        HideInFullscreen = rail.HideInFullscreen,
+        OpacityPercent = rail.OpacityPercent,
+        DisplayDeviceName = rail.DisplayDeviceName,
+        ExcludedApps = [.. rail.ExcludedApps],
+    };
+
     /// <summary>The shape of the file on disk.</summary>
     private sealed record SettingsDocument
     {
@@ -206,5 +262,32 @@ public sealed class JsonSettingsStore : ISettingsStore
         public string? Theme { get; init; }
 
         public bool CloseToTray { get; init; }
+
+        public RailDocument? Rail { get; init; }
+    }
+
+    /// <summary>The rail block of the file on disk.</summary>
+    private sealed record RailDocument
+    {
+        public bool Enabled { get; init; }
+
+        public bool AutoHide { get; init; }
+
+        public string? Edge { get; init; }
+
+        public string? Mode { get; init; }
+
+        public bool FullEdge { get; init; }
+
+        // Defaults to true so a rail block that omits the field, or one written before the
+        // field existed, still hides over a fullscreen window; an explicit false still
+        // parses as false.
+        public bool HideInFullscreen { get; init; } = true;
+
+        public int OpacityPercent { get; init; }
+
+        public string? DisplayDeviceName { get; init; }
+
+        public IReadOnlyList<string>? ExcludedApps { get; init; }
     }
 }

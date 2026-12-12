@@ -1,3 +1,4 @@
+using NorlithCleaner.Core.Monitoring;
 using NorlithCleaner.Core.Operations;
 using NorlithCleaner.Core.Settings;
 using Xunit;
@@ -211,5 +212,122 @@ public sealed class JsonSettingsStoreTests : IDisposable
 
         Assert.Equal(CleanerSettings.Default.Operations, result.Settings.Operations);
         Assert.Null(result.Warning);
+    }
+
+    [Fact]
+    public async Task An_older_file_with_no_rail_block_keeps_the_default_rail_without_a_warning()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(
+            _file,
+            """
+            { "operations": ["StandbyList"], "runAtLogon": false }
+            """);
+
+        var store = new JsonSettingsStore(_file);
+        var result = await store.LoadAsync();
+
+        Assert.False(result.Settings.Rail.Enabled);
+        Assert.Equal(RailEdge.Right, result.Settings.Rail.Edge);
+        Assert.Equal(RailMode.Overlay, result.Settings.Rail.Mode);
+        Assert.Equal(100, result.Settings.Rail.OpacityPercent);
+        Assert.True(result.Settings.Rail.HideInFullscreen);
+        Assert.Empty(result.Settings.Rail.ExcludedApps);
+        Assert.Null(result.Warning);
+    }
+
+    [Fact]
+    public async Task The_rail_settings_survive_a_save_and_a_load()
+    {
+        var store = new JsonSettingsStore(_file);
+
+        await store.SaveAsync(CleanerSettings.Default with
+        {
+            Rail = new RailSettings
+            {
+                Enabled = true,
+                AutoHide = true,
+                Edge = RailEdge.Top,
+                Mode = RailMode.Dock,
+                FullEdge = true,
+                OpacityPercent = 70,
+                DisplayDeviceName = @"\\.\DISPLAY2",
+                ExcludedApps = ["Code.exe"],
+            },
+        });
+
+        var result = await store.LoadAsync();
+
+        Assert.True(result.Settings.Rail.Enabled);
+        Assert.True(result.Settings.Rail.AutoHide);
+        Assert.Equal(RailEdge.Top, result.Settings.Rail.Edge);
+        Assert.Equal(RailMode.Dock, result.Settings.Rail.Mode);
+        Assert.True(result.Settings.Rail.FullEdge);
+        Assert.True(result.Settings.Rail.HideInFullscreen);
+        Assert.Equal(70, result.Settings.Rail.OpacityPercent);
+        Assert.Equal(@"\\.\DISPLAY2", result.Settings.Rail.DisplayDeviceName);
+        Assert.Equal(["Code.exe"], result.Settings.Rail.ExcludedApps);
+        Assert.Null(result.Warning);
+    }
+
+    [Fact]
+    public async Task An_unknown_rail_edge_and_an_impossible_opacity_are_corrected_on_load()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(
+            _file,
+            """
+            {
+              "operations": ["StandbyList"],
+              "rail": { "edge": "bottom", "opacityPercent": 400 }
+            }
+            """);
+
+        var store = new JsonSettingsStore(_file);
+        var result = await store.LoadAsync();
+
+        Assert.Equal(RailEdge.Right, result.Settings.Rail.Edge);
+        Assert.Equal(100, result.Settings.Rail.OpacityPercent);
+        Assert.Null(result.Warning);
+    }
+
+    [Fact]
+    public async Task A_rail_block_without_hide_in_fullscreen_still_hides_in_fullscreen()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(
+            _file,
+            """
+            {
+              "operations": ["StandbyList"],
+              "rail": { "enabled": true, "edge": "Top" }
+            }
+            """);
+
+        var store = new JsonSettingsStore(_file);
+        var result = await store.LoadAsync();
+
+        Assert.True(result.Settings.Rail.Enabled);
+        Assert.Equal(RailEdge.Top, result.Settings.Rail.Edge);
+        Assert.True(result.Settings.Rail.HideInFullscreen);
+    }
+
+    [Fact]
+    public async Task An_explicit_hide_in_fullscreen_false_is_kept()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(
+            _file,
+            """
+            {
+              "operations": ["StandbyList"],
+              "rail": { "hideInFullscreen": false }
+            }
+            """);
+
+        var store = new JsonSettingsStore(_file);
+        var result = await store.LoadAsync();
+
+        Assert.False(result.Settings.Rail.HideInFullscreen);
     }
 }

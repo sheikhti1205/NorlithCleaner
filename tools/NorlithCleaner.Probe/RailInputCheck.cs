@@ -51,10 +51,13 @@ internal static class RailInputCheck
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("The published program could not be started.");
 
-        var exited = process.WaitForExitAsync();
-        var finished = await Task.WhenAny(exited, Task.Delay(TimeSpan.FromSeconds(90))).ConfigureAwait(false);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
 
-        if (finished != exited)
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
         {
             Console.Error.WriteLine("rail-input: the spike did not finish within ninety seconds");
 
