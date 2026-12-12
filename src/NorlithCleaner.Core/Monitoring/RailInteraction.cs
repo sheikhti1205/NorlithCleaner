@@ -60,6 +60,10 @@ public sealed class RailInteraction
         _gaugeCount = Math.Max(gaugeCount, 0);
         _onGauge = true;
 
+        // The gauge and its card are two regions, never both: moving from one to the other
+        // is one departure and one arrival, and the arrival is what keeps the card open.
+        _onCard = false;
+
         if (index < 0 || index >= _gaugeCount || Surface == RailSurface.Sheet)
         {
             return;
@@ -73,7 +77,11 @@ public sealed class RailInteraction
     public void PointerLeftGauge() => _onGauge = false;
 
     /// <summary>Records that the pointer is over the open card.</summary>
-    public void PointerEnteredCard() => _onCard = true;
+    public void PointerEnteredCard()
+    {
+        _onCard = true;
+        _onGauge = false;
+    }
 
     /// <summary>Records that the pointer left the open card.</summary>
     public void PointerLeftCard() => _onCard = false;
