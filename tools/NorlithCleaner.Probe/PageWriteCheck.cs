@@ -175,7 +175,16 @@ internal static class PageWriteCheck
 
         using var document = JsonDocument.Parse(json);
 
-        return document.RootElement.TryGetProperty("RunAtLogon", out var value)
-            && value.ValueKind == JsonValueKind.True;
+        // The file's names are camel case; matching them loosely keeps this check about the
+        // value the page wrote rather than about the spelling the serializer chose.
+        foreach (var property in document.RootElement.EnumerateObject())
+        {
+            if (string.Equals(property.Name, "runAtLogon", StringComparison.OrdinalIgnoreCase))
+            {
+                return property.Value.ValueKind == JsonValueKind.True;
+            }
+        }
+
+        return false;
     }
 }
