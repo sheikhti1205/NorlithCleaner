@@ -9,9 +9,10 @@ Mundstein. It is not affiliated with or endorsed by the original author.
 
 ## Status
 
-No stable release yet. The current pre-release, `v1.0.0-beta.2`, is on the
+No stable release yet. The current pre-release, `v1.0.0-beta.3`, is on the
 [releases page](https://github.com/sheikhti1205/NorlithCleaner/releases), unsigned and with the
-warning that brings explained below; `v1.0.0-beta.1` is kept for the record and is superseded.
+warning that brings explained below; `v1.0.0-beta.2` and `v1.0.0-beta.1` are kept for the record
+and are superseded.
 
 The program builds, all eight memory operations are run on every build
 with what each one returned, the tests pass in GitHub Actions, and every build starts the

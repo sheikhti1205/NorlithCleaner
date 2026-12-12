@@ -150,6 +150,18 @@ as not registered. The archive is `NorlithCleaner-1.0.0-beta.2-win-x64.zip` (64.
 `e11c3f45b47b031b3ceefd8e9df74dee157818f8f84c8bd6545019501d6875ce`), holds the same three
 entries, and its hash matches `SHA256SUMS.txt` and the release page.
 
+What the third release run proved is `48980053043`, on tag `v1.0.0-beta.3`, from the merge commit
+`23e37a54`. The gate read the workflow runs for that commit and the publish step checked that the
+tag fetch succeeded before it compared the tag. The unit tests totalled 120 with none failed,
+including the new test that a cancelled run still refuses the call it abandoned. The self-check
+again recorded `tray=added` and `tray-restart=ok` with no `tray-setup=` or `problem=` line, and the
+probe recorded the trigger round trip for both task names. The archive is
+`NorlithCleaner-1.0.0-beta.3-win-x64.zip` (64.5 MB, SHA-256
+`977e5b281eeb9f696ba0cbaec03a1b2f4d42dd5c7d78bb1d6920ca3aeea1210a`), holds `NorlithCleaner.exe`,
+`LICENSE` and `NOTICE`, and its hash matches `SHA256SUMS.txt` and the release page. The builds for
+beta.2 and beta.3 differ only in the coordinator's cancellation ordering, which the product never
+reaches today because its only caller passes no cancellation token.
+
 Cannot be proven in CI:
 
 - The icon's menu and clicks, and recovery from a real Explorer process restart.
