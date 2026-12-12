@@ -140,6 +140,16 @@ with `LICENSE` and `NOTICE`, wrote `SHA256SUMS.txt`, and published
 archive hashes to the value the release page lists and holds three entries: the executable,
 `LICENSE` and `NOTICE`.
 
+What the second release run proved is `48972147095`, on tag `v1.0.0-beta.2`, from the merge
+commit `f541cd45`. Its gate read the workflow runs for that commit, which is the evidence the
+first run's gate did not have, and the publish step re-read the tag before creating the
+release. The run recorded `tray=added` and `tray-restart=ok` with no `tray-setup=` line, so the
+integrity filter was accepted, and the probe recorded `after trigger off: RegisteredElsewhere`
+and `after trigger on: Registered` for both task names, so a disabled sign-in trigger is read
+as not registered. The archive is `NorlithCleaner-1.0.0-beta.2-win-x64.zip` (64.5 MB, SHA-256
+`e11c3f45b47b031b3ceefd8e9df74dee157818f8f84c8bd6545019501d6875ce`), holds the same three
+entries, and its hash matches `SHA256SUMS.txt` and the release page.
+
 Cannot be proven in CI:
 
 - The icon's menu and clicks, and recovery from a real Explorer process restart.
