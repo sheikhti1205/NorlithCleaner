@@ -302,7 +302,7 @@ public sealed class CleanupCoordinator : IDisposable
         }
 
         _ = execution.ContinueWith(
-            _ =>
+            completed =>
             {
                 lock (_outstandingLock)
                 {
@@ -313,7 +313,7 @@ public sealed class CleanupCoordinator : IDisposable
                     }
                 }
 
-                _ = execution.Exception;
+                _ = completed.Exception;
             },
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
