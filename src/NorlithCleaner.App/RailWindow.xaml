@@ -13,7 +13,7 @@
     <Grid x:Name="Root" Background="Transparent" KeyDown="OnRootKeyDown">
         <Canvas x:Name="Stage">
             <Border
-                x:Name="RailSurface"
+                x:Name="StripSurface"
                 CornerRadius="14"
                 Background="#E6101418" />
 

@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using NorlithCleaner.Core.Memory;
 using NorlithCleaner.Core.Monitoring;
 using NorlithCleaner.Core.Operations;
 using NorlithCleaner.Core.Settings;

@@ -77,11 +77,12 @@ public sealed partial class RailWindow : Window, IDisposable
     private readonly StackPanel _strip = new();
     private readonly StackPanel _cardBody = new();
     private readonly StackPanel _sheetBody = new();
+    private readonly SubclassProc _subclass;
 
     private RailSettings _settings;
     private RailMonitorArea _area = new(string.Empty, 0, 0, 1920, 1040, 1);
-    private RailLayout _collapsed;
-    private RailLayout _expanded;
+    private RailLayout _collapsed = new(0, 0, 0, 0, false, 1);
+    private RailLayout _expanded = new(0, 0, 0, 0, true, 1);
     private RailSample? _last;
     private nint _handle;
     private bool _pointerInside;
@@ -118,6 +119,11 @@ public sealed partial class RailWindow : Window, IDisposable
         _exit = exit;
         _changeEdge = changeEdge;
         _setAttentive = setAttentive;
+
+        // The subclass procedure is held by this instance for as long as the window lives:
+        // Windows keeps the pointer, and a delegate that is only a local can be collected
+        // while the window still routes its messages through it.
+        _subclass = OnWindowMessage;
 
         InitializeComponent();
 
@@ -300,10 +306,7 @@ public sealed partial class RailWindow : Window, IDisposable
             0,
             SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
 
-        Subclass = OnWindowMessage;
-
-        var hook = OnWindowMessage;
-        _ = SetWindowSubclass(_handle, hook, 1, 0);
+        _ = SetWindowSubclass(_handle, _subclass, 1, 0);
 
         try
         {
@@ -344,7 +347,7 @@ public sealed partial class RailWindow : Window, IDisposable
         var opacity = Math.Clamp(_settings.OpacityPercent, 60, 100) / 100.0;
         var background = Windows.UI.Color.FromArgb((byte)(opacity * 255), 0x10, 0x14, 0x18);
 
-        RailSurface.Background = new SolidColorBrush(background);
+        StripSurface.Background = new SolidColorBrush(background);
         CardSurface.Background = new SolidColorBrush(background);
         SheetSurface.Background = new SolidColorBrush(background);
 
@@ -403,8 +406,8 @@ public sealed partial class RailWindow : Window, IDisposable
             railWidth = _expanded.Width / scale;
         }
 
-        RailSurface.Width = railWidth;
-        RailSurface.Height = railHeight;
+        StripSurface.Width = railWidth;
+        StripSurface.Height = railHeight;
 
         var left = _settings.Edge switch
         {
@@ -412,8 +415,8 @@ public sealed partial class RailWindow : Window, IDisposable
             _ => 0,
         };
 
-        Canvas.SetLeft(RailSurface, left);
-        Canvas.SetTop(RailSurface, 0);
+        Canvas.SetLeft(StripSurface, left);
+        Canvas.SetTop(StripSurface, 0);
 
         PositionCard();
     }
@@ -460,7 +463,7 @@ public sealed partial class RailWindow : Window, IDisposable
 
         _strip.Children.Add(CreateChevron());
 
-        RailSurface.Child = _strip;
+        StripSurface.Child = _strip;
     }
 
     private void AddGauge(Gauge key, string label, string accessibleName)
@@ -1107,8 +1110,6 @@ public sealed partial class RailWindow : Window, IDisposable
         Battery,
         Media,
     }
-
-    private static SubclassProc? Subclass { get; set; }
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate nint SubclassProc(
