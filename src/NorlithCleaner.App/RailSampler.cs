@@ -224,7 +224,9 @@ public sealed class RailSampler : IDisposable
 
     private RailSample Compose()
     {
-        var memory = _memory.GetSnapshotAsync().GetAwaiter().GetResult();
+        // AsTask first: a ValueTask may only be awaited once, and this runs inside Task.Run,
+        // so blocking here is off the interface thread and safe.
+        var memory = _memory.GetSnapshotAsync().AsTask().GetAwaiter().GetResult();
         var capturedAt = _time.GetUtcNow();
 
         var battery = BatterySampler.Sample();

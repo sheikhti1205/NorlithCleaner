@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -119,14 +120,15 @@ internal sealed class RailGauge
 
         var clamped = Math.Clamp(value, 0, 100);
 
-        _value.Text = ((int)Math.Round(clamped, MidpointRounding.AwayFromZero)).ToString();
+        _value.Text = ((int)Math.Round(clamped, MidpointRounding.AwayFromZero))
+            .ToString(CultureInfo.InvariantCulture);
         _arc.Data = Arc(clamped);
     }
 
     /// <summary>Draws an arc from twelve o'clock, clockwise, for a share of a full turn.</summary>
     /// <param name="percent">The share, already clamped.</param>
     /// <returns>The geometry.</returns>
-    private static Geometry Arc(double percent)
+    private static PathGeometry Arc(double percent)
     {
         // A full turn cannot be drawn as one arc: its start and end are the same point, and
         // the renderer takes that as nothing to draw at all. At 100% the ring is closed by a

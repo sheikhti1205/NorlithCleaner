@@ -919,7 +919,7 @@ public sealed partial class RailWindow : Window, IDisposable
         _cardBody.Children.Add(row);
     }
 
-    private Button MediaButton(string glyph, string name, Action action)
+    private static Button MediaButton(string glyph, string name, Action action)
     {
         var button = new Button
         {
@@ -976,7 +976,7 @@ public sealed partial class RailWindow : Window, IDisposable
     private static string Text(MetricReading reading) =>
         reading.Percent is { } percent ? MetricFormat.Percent(percent) : "—";
 
-    private static IReadOnlyList<string> LinesFor(Gauge key, RailSample sample)
+    private static List<string> LinesFor(Gauge key, RailSample sample)
     {
         switch (key)
         {
