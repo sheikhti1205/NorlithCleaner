@@ -298,7 +298,11 @@ internal static partial class RailInputSpike
         surface.HideSheet();
         await Task.Delay(100);
 
-        // 4. A pointer crossing from a gauge into its card, then leaving both.
+        // 4. A pointer crossing from a gauge into its card, then leaving both. The count is
+        // read before the crossing: the earlier hover check already closed the card once, and
+        // this check is about what happens from here.
+        var closedBeforeCard = surface.CardClosedCount;
+
         MoveTo(ScreenX(32), ScreenY(32));
         await Task.Delay(400);
         var cardOpened = surface.CardVisible;
@@ -307,23 +311,25 @@ internal static partial class RailInputSpike
 
         MoveTo(ScreenX(48), ScreenY(112));
         await Task.Delay(700);
-        var cardStayed = surface.CardVisible && surface.CardClosedCount == 0;
+        var cardStayed = surface.CardVisible && surface.CardClosedCount == closedBeforeCard;
         Verdicts["card-crossing"] = cardOpened && cardStayed;
         Append(
             logPath,
             "card-crossing=" + (cardStayed ? "ok" : "flicker")
             + " visible=" + (surface.CardVisible ? "yes" : "no")
-            + " closed=" + surface.CardClosedCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            + " closed=" + (surface.CardClosedCount - closedBeforeCard)
+                .ToString(System.Globalization.CultureInfo.InvariantCulture));
 
         MoveTo(ScreenX(160), ScreenY(232));
         await Task.Delay(800);
-        var cardClosed = !surface.CardVisible && surface.CardClosedCount == 1;
+        var cardClosed = !surface.CardVisible && surface.CardClosedCount == closedBeforeCard + 1;
         Verdicts["card-close"] = cardClosed;
         Append(
             logPath,
             "card-close=" + (cardClosed ? "closed" : "open")
             + " visible=" + (surface.CardVisible ? "yes" : "no")
-            + " closed=" + surface.CardClosedCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            + " closed=" + (surface.CardClosedCount - closedBeforeCard)
+                .ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
     private static Surface CreateSurface()

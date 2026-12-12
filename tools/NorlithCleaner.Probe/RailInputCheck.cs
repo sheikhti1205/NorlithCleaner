@@ -84,12 +84,13 @@ internal static class RailInputCheck
 
         if (log.Contains("result=pass", StringComparison.Ordinal))
         {
-            Console.WriteLine("rail-input: a no-activate window keeps hover and takes a click");
+            Console.WriteLine(
+                "rail-input: a no-activate window kept hover, took the click and kept its card");
             return 0;
         }
 
         Console.Error.WriteLine(
-            "rail-input: the no-activate model did not hold; the rail cannot be built on it as designed");
+            "rail-input: the input model did not hold; every verdict above says which part failed");
         return 1;
     }
 }
