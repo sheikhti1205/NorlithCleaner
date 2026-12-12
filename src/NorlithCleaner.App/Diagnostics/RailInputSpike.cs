@@ -623,6 +623,10 @@ internal static partial class RailInputSpike
     [LibraryImport("user32.dll")]
     private static partial IntPtr GetForegroundWindow();
 
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetForegroundWindow(IntPtr handle);
+
     [LibraryImport("user32.dll")]
     private static partial void mouse_event(uint flags, int x, int y, uint data, nint extraInfo);
 
