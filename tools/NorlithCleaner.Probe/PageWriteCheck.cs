@@ -41,6 +41,11 @@ internal static class PageWriteCheck
             return 2;
         }
 
+        // The program compares the task's command with its own path, which is always absolute.
+        // A relative path here would register a task that looks like another copy and no write
+        // would happen, which is the opposite of what this check is for.
+        executable = Path.GetFullPath(executable);
+
         var settingsPath = SettingsFileLocation.DefaultPath;
 
         try
