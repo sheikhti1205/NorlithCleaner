@@ -81,9 +81,14 @@ internal static class PageWriteCheck
 
             if (exitCode != 0)
             {
+                // The hexadecimal form tells a window that closed itself from the code a
+                // WinUI failure aborts with (0xC000027B), which no message could carry.
                 Console.Error.WriteLine(
                     "page-write: the program exited with "
-                    + exitCode.ToString(CultureInfo.InvariantCulture));
+                    + exitCode.ToString(CultureInfo.InvariantCulture)
+                    + " (0x"
+                    + unchecked((uint)exitCode).ToString("X8", CultureInfo.InvariantCulture)
+                    + ")");
                 return 1;
             }
 

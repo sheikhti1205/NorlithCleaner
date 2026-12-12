@@ -47,6 +47,11 @@ public sealed record SignInCaptureState(
 /// recording a guess. A write that fails leaves the file as it was and reports it, because the
 /// alternative is a file that says something the next launch will not have.
 /// </para>
+/// <para>
+/// Each await resumes on the caller's context, so <paramref name="save"/> runs on the thread
+/// that called this method. A settings change raises an event whose subscribers touch the
+/// window, so running it on a pool thread would touch XAML from the wrong one.
+/// </para>
 /// </remarks>
 public static class SignInCapture
 {
@@ -71,7 +76,7 @@ public static class SignInCapture
 
         try
         {
-            machine = await registration.GetStateAsync(cancellationToken).ConfigureAwait(false);
+            machine = await registration.GetStateAsync(cancellationToken).ConfigureAwait(true);
         }
         catch (AutoStartRegistrationException exception)
         {
@@ -91,7 +96,7 @@ public static class SignInCapture
 
         try
         {
-            await save(registered).ConfigureAwait(false);
+            await save(registered).ConfigureAwait(true);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
