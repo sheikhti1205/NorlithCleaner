@@ -209,7 +209,7 @@ public sealed partial class SettingsPage : Page
     /// that write fails too.
     /// </summary>
     /// <returns>A sentence to append, or an empty string.</returns>
-    private async Task<string> RestoreAutoStartSettingAsync(ShellState state, bool value)
+    private static async Task<string> RestoreAutoStartSettingAsync(ShellState state, bool value)
     {
         try
         {
