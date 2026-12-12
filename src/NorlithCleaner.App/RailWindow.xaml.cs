@@ -58,17 +58,15 @@ public sealed partial class RailWindow : Window, IDisposable
     private const int MaNoActivate = 3;
     private const int HtClient = 1;
 
-    private const double CollapsedWidthDips = 76;
-    private const double ExpandedWidthDips = 384;
-    private const double TopHeightDips = 60;
-    private const double TopExpandedHeightDips = 308;
-    private const double CardWidthDips = 300;
-    private const double CardHeightDips = 240;
-    private const double CardGapDips = 8;
+    private const double CollapsedWidthDips = RailGeometry.CollapsedWidthDips;
+    private const double TopHeightDips = RailGeometry.TopHeightDips;
+    private const double CardWidthDips = RailGeometry.CardWidthDips;
+    private const double CardHeightDips = RailGeometry.CardHeightDips;
+    private const double CardGapDips = RailGeometry.CardGapDips;
+    private const double WidgetHeightDips = RailGeometry.WidgetHeightDips;
+    private const double TopWidgetWidthDips = RailGeometry.TopWidgetWidthDips;
     private const double SheetWidthDips = 220;
     private const double SheetHeightDips = 208;
-    private const double WidgetHeightDips = 84;
-    private const double TopWidgetWidthDips = 88;
     private const double StripDips = 6;
 
     private readonly Action _openSettings;
@@ -76,10 +74,12 @@ public sealed partial class RailWindow : Window, IDisposable
     private readonly Action _exit;
     private readonly Func<RailEdge, Task> _changeEdge;
     private readonly Action<bool> _setAttentive;
+    private readonly Action _sampleNow;
     private readonly RailInteraction _interaction = new();
     private readonly RailDock _dock = new();
     private readonly List<(Gauge Key, RailGauge View)> _gauges = [];
     private readonly DispatcherTimer _closeTimer;
+    private readonly DispatcherTimer _openTimer;
     private readonly DispatcherTimer _autoHideTimer;
     private readonly StackPanel _strip = new();
     private readonly StackPanel _cardBody = new();
@@ -107,13 +107,15 @@ public sealed partial class RailWindow : Window, IDisposable
     /// <param name="exit">Ends the program.</param>
     /// <param name="changeEdge">Saves a new edge.</param>
     /// <param name="setAttentive">Tells the sampler how often to read.</param>
+    /// <param name="sampleNow">Asks the sampler for a reading immediately.</param>
     public RailWindow(
         RailSettings settings,
         Action openSettings,
         Action cleanNow,
         Action exit,
         Func<RailEdge, Task> changeEdge,
-        Action<bool> setAttentive)
+        Action<bool> setAttentive,
+        Action sampleNow)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(openSettings);
@@ -121,6 +123,7 @@ public sealed partial class RailWindow : Window, IDisposable
         ArgumentNullException.ThrowIfNull(exit);
         ArgumentNullException.ThrowIfNull(changeEdge);
         ArgumentNullException.ThrowIfNull(setAttentive);
+        ArgumentNullException.ThrowIfNull(sampleNow);
 
         _settings = settings.Sanitized();
         _openSettings = openSettings;
@@ -128,6 +131,7 @@ public sealed partial class RailWindow : Window, IDisposable
         _exit = exit;
         _changeEdge = changeEdge;
         _setAttentive = setAttentive;
+        _sampleNow = sampleNow;
 
         // The subclass procedure is held by this instance for as long as the window lives:
         // Windows keeps the pointer, and a delegate that is only a local can be collected
@@ -136,10 +140,12 @@ public sealed partial class RailWindow : Window, IDisposable
 
         InitializeComponent();
 
-        Title = "Norlith Cleaner rail";
+        Title = "Norlith Rail";
 
         _closeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         _closeTimer.Tick += OnCloseTimerTick;
+        _openTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+        _openTimer.Tick += OnOpenTimerTick;
         _autoHideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         _autoHideTimer.Tick += OnAutoHideTick;
 
@@ -258,10 +264,13 @@ public sealed partial class RailWindow : Window, IDisposable
 
         _showing = true;
 
-        if (_settings.Mode == RailMode.Dock)
+        if (_settings.Mode == RailMode.Dock && !ReserveDock())
         {
-            _ = _dock.Register(_handle);
-            _ = _dock.Reserve(_collapsed, _settings.Edge, _area);
+            // The shell will not hold the edge for this window. A rail that cannot reserve
+            // its strip floats instead: reserving desktop space for a window that is not
+            // keeping it there is worse than not reserving at all.
+            _dock.Release();
+            _settings = _settings with { Mode = RailMode.Overlay, HideInFullscreen = true };
         }
 
         var foreground = GetForegroundWindow();
@@ -275,6 +284,11 @@ public sealed partial class RailWindow : Window, IDisposable
         }
     }
 
+    /// <summary>Registers the rail with the shell and reserves its strip.</summary>
+    /// <returns>True when the strip is reserved.</returns>
+    private bool ReserveDock() =>
+        _dock.Register(_handle) && _dock.Reserve(_collapsed, _settings.Edge, _area);
+
     /// <summary>Hides the rail while a fullscreen or excluded program is in front.</summary>
     /// <param name="obscured">Whether it should be out of the way.</param>
     public void SetObscured(bool obscured)
@@ -285,17 +299,32 @@ public sealed partial class RailWindow : Window, IDisposable
         }
 
         _obscured = obscured;
-        _setAttentive(!obscured);
 
         if (obscured)
         {
+            // A reserved strip is given back before the window goes away. Hiding the window
+            // and leaving the reservation would reflow the desktop around something that is
+            // not on screen.
+            if (_settings.Mode == RailMode.Dock)
+            {
+                _dock.Release();
+            }
+
             Collapse();
             AppWindow.Hide();
+            return;
         }
-        else
+
+        if (_settings.Mode == RailMode.Dock && !ReserveDock())
         {
-            AppWindow.Show();
+            _settings = _settings with { Mode = RailMode.Overlay, HideInFullscreen = true };
         }
+
+        // The rail comes back closed and not attended: the pointer is somewhere else, and
+        // the figures should be as fresh as the moment they reappear.
+        _setAttentive(false);
+        AppWindow.Show();
+        _sampleNow();
     }
 
     /// <summary>Whether the rail should stay out of the way for what is in front.</summary>
@@ -312,7 +341,8 @@ public sealed partial class RailWindow : Window, IDisposable
             return true;
         }
 
-        return _settings.HideInFullscreen
+        return _settings.Mode == RailMode.Overlay
+            && _settings.HideInFullscreen
             && FullscreenPredicate.IsFullscreen(
                 _area,
                 app.Left,
@@ -354,6 +384,7 @@ public sealed partial class RailWindow : Window, IDisposable
         _showing = false;
 
         _closeTimer.Stop();
+        _openTimer.Stop();
         _autoHideTimer.Stop();
         _dock.Dispose();
         _strip.Children.Clear();
@@ -392,10 +423,10 @@ public sealed partial class RailWindow : Window, IDisposable
             0,
             SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
 
-        // A borderless window still has a frame drawn around its content, which shows as a pale
-        // line inside the rail's edge and leaves the strip a few pixels short of the window.
-        // Extending the frame into the client area is what makes the content reach the edge it
-        // was measured against.
+        // A borderless window still has an invisible frame around its content. The strip is
+        // laid out against the window's client area, so the window has to be placed with that
+        // frame accounted for or the content sits a few pixels inside the edge it was aligned
+        // to, with a pale line of the window's backdrop showing along it.
         var margins = new Margins { Left = -1, Top = -1, Right = -1, Bottom = -1 };
         _ = DwmExtendFrameIntoClientArea(_handle, ref margins);
 
@@ -426,13 +457,24 @@ public sealed partial class RailWindow : Window, IDisposable
             _area = displays[Math.Clamp(index, 0, displays.Count - 1)];
         }
 
-        var count = Math.Max(_gauges.Count, 4);
+        var count = Math.Max(_gauges.Count, 4) + 1;
 
         _collapsed = RailGeometry.Collapse(_settings.Edge, _settings.FullEdge, _area, count);
         _expanded = RailGeometry.Expand(_settings.Edge, _settings.FullEdge, _area, count);
 
         ApplySurface();
-        ShowCollapsed();
+
+        // Gauges can appear and disappear while the rail is open (a battery is reported, a
+        // track ends). Rebuilding must not snap the window shut under the pointer that is
+        // using it, so the layout in force is the one that is applied again.
+        if (_interaction.Surface == RailSurface.Collapsed)
+        {
+            ShowCollapsed();
+        }
+        else
+        {
+            ShowExpanded();
+        }
     }
 
     private void ApplySurface()
@@ -447,9 +489,22 @@ public sealed partial class RailWindow : Window, IDisposable
         var topEdge = _settings.Edge == RailEdge.Top;
 
         _strip.Orientation = topEdge ? Orientation.Horizontal : Orientation.Vertical;
-        _strip.HorizontalAlignment = HorizontalAlignment.Center;
+        _strip.HorizontalAlignment = topEdge
+            ? HorizontalAlignment.Left
+            : HorizontalAlignment.Center;
         _strip.VerticalAlignment = VerticalAlignment.Center;
-        _strip.Spacing = topEdge ? 4 : 0;
+
+        // Gauges butt up against each other and are centred in their own slot. The card for a
+        // gauge is placed from the same slot, so a gap here would put every card after the
+        // first one slightly out of line with the ring above it.
+        _strip.Spacing = 0;
+
+        // On the top edge the card is placed from the same inset the first gauge starts at,
+        // so the first ring and its card line up. A side rail's gauges fill the strip, which
+        // already starts at the window's padding.
+        _strip.Margin = topEdge
+            ? new Thickness(RailGeometry.WindowPaddingDips, 0, 0, 0)
+            : new Thickness(0);
 
         RebuildSheet();
     }
@@ -458,7 +513,7 @@ public sealed partial class RailWindow : Window, IDisposable
     {
         _pointerInside = false;
 
-        AppWindow.MoveAndResize(new RectInt32(
+        PlaceWindow(new RectInt32(
             _collapsed.X,
             _collapsed.Y,
             _collapsed.Width,
@@ -471,7 +526,7 @@ public sealed partial class RailWindow : Window, IDisposable
 
     private void ShowExpanded()
     {
-        AppWindow.MoveAndResize(new RectInt32(
+        PlaceWindow(new RectInt32(
             _expanded.X,
             _expanded.Y,
             _expanded.Width,
@@ -481,6 +536,59 @@ public sealed partial class RailWindow : Window, IDisposable
         _dock.NotifyMoved(_expanded);
 
         _setAttentive(true);
+    }
+
+    /// <summary>
+    /// Places the window so its client area is exactly the rectangle asked for.
+    /// </summary>
+    /// <param name="target">The client rectangle the rail is drawn in, in physical pixels.</param>
+    /// <remarks>
+    /// <see cref="AppWindow.MoveAndResize"/> positions the window including its invisible
+    /// frame. The strip is laid out against the client area, so placing the window at the
+    /// requested rectangle leaves the content inset by the frame: a pale edge on screen and
+    /// a strip that is a few pixels short of the edge it belongs to. The window is moved once,
+    /// measured, and moved again with the frame added to the outside and taken off the origin.
+    /// The extra frame ends up off the screen edge, where nothing can see it.
+    /// </remarks>
+    private void PlaceWindow(RectInt32 target)
+    {
+        AppWindow.MoveAndResize(target);
+
+        if (_handle == 0)
+        {
+            return;
+        }
+
+        var window = default(WindowRect);
+        var client = default(WindowRect);
+
+        if (!GetWindowRect(_handle, ref window) || !GetClientRect(_handle, ref client))
+        {
+            return;
+        }
+
+        var origin = default(NativePoint);
+
+        if (!ClientToScreen(_handle, ref origin))
+        {
+            return;
+        }
+
+        var insetLeft = origin.X - window.Left;
+        var insetTop = origin.Y - window.Top;
+        var extraWidth = (window.Right - window.Left) - client.Right;
+        var extraHeight = (window.Bottom - window.Top) - client.Bottom;
+
+        if (insetLeft == 0 && insetTop == 0 && extraWidth == 0 && extraHeight == 0)
+        {
+            return;
+        }
+
+        AppWindow.MoveAndResize(new RectInt32(
+            target.X - insetLeft,
+            target.Y - insetTop,
+            target.Width + extraWidth,
+            target.Height + extraHeight));
     }
 
     /// <summary>Sizes and places the strip inside the window for a layout.</summary>
@@ -494,7 +602,10 @@ public sealed partial class RailWindow : Window, IDisposable
         var windowHeight = (expanded ? _expanded.Height : _collapsed.Height) / scale;
 
         var railWidth = side ? CollapsedWidthDips : windowWidth;
-        var railHeight = side ? windowHeight : (expanded ? TopExpandedHeightDips : TopHeightDips);
+
+        // A top rail's strip is the bar itself. The window is taller while a card is open,
+        // but the bar keeps its height and the card hangs below it.
+        var railHeight = side ? windowHeight : TopHeightDips;
 
         PlaceStrip(railWidth, railHeight, windowWidth);
         PositionCard();
@@ -589,11 +700,26 @@ public sealed partial class RailWindow : Window, IDisposable
 
     private void AddGauge(Gauge key, string label, string accessibleName)
     {
-        var gauge = new RailGauge(label, accessibleName);
+        _strip.Children.Add(CreateGauge(key, label, accessibleName).Root);
+    }
+
+    /// <summary>Builds a gauge that reports the pointer to this window.</summary>
+    /// <param name="key">Which reading the gauge shows.</param>
+    /// <param name="label">The short name under the ring.</param>
+    /// <param name="accessibleName">What a screen reader should say for it.</param>
+    /// <returns>The gauge, already added to the window's list.</returns>
+    private RailGauge CreateGauge(Gauge key, string label, string accessibleName)
+    {
+        var gauge = new RailGauge(
+            label,
+            accessibleName,
+            _settings.Edge == RailEdge.Top,
+            AccentFor(key));
 
         gauge.Root.PointerEntered += (_, _) => EnterGauge(key);
         gauge.Root.PointerExited += (_, _) =>
         {
+            _openTimer.Stop();
             _interaction.PointerLeftGauge();
             _closeTimer.Start();
         };
@@ -613,8 +739,22 @@ public sealed partial class RailWindow : Window, IDisposable
         }
 
         _gauges.Add((key, gauge));
-        _strip.Children.Add(gauge.Root);
+
+        return gauge;
     }
+
+    /// <summary>The colour a metric's ring shows while its reading is ordinary.</summary>
+    /// <param name="key">Which reading the gauge shows.</param>
+    /// <returns>The accent colour.</returns>
+    private static Windows.UI.Color AccentFor(Gauge key) => key switch
+    {
+        Gauge.Cpu => Windows.UI.Color.FromArgb(0xFF, 0x7F, 0xB2, 0xFF),
+        Gauge.Gpu => Windows.UI.Color.FromArgb(0xFF, 0xB5, 0x8C, 0xFF),
+        Gauge.Memory => Windows.UI.Color.FromArgb(0xFF, 0x6F, 0xD3, 0xA8),
+        Gauge.Disk => Windows.UI.Color.FromArgb(0xFF, 0xF0, 0xA4, 0x6B),
+        Gauge.Battery => Windows.UI.Color.FromArgb(0xFF, 0x8E, 0xD0, 0xFF),
+        _ => Windows.UI.Color.FromArgb(0xFF, 0xFF, 0x9A, 0xCB),
+    };
 
     private void EnsureGaugesFor(RailSample sample)
     {
@@ -634,29 +774,17 @@ public sealed partial class RailWindow : Window, IDisposable
             // The battery and media gauges sit after the four that are always there, and
             // before the chevron, so the order never changes under the user's pointer.
             var index = _strip.Children.Count - 1;
-            var gauge = new RailGauge("BAT", "Battery");
-            gauge.Root.PointerEntered += (_, _) => EnterGauge(Gauge.Battery);
-            gauge.Root.PointerExited += (_, _) =>
-            {
-                _interaction.PointerLeftGauge();
-                _closeTimer.Start();
-            };
-            _gauges.Add((Gauge.Battery, gauge));
-            _strip.Children.Insert(Math.Max(index, 0), gauge.Root);
+            _strip.Children.Insert(
+                Math.Max(index, 0),
+                CreateGauge(Gauge.Battery, "BAT", "Battery").Root);
         }
 
         if (needsMedia && !hasMedia)
         {
             var index = _strip.Children.Count - 1;
-            var gauge = new RailGauge("PLAY", "Now playing");
-            gauge.Root.PointerEntered += (_, _) => EnterGauge(Gauge.Media);
-            gauge.Root.PointerExited += (_, _) =>
-            {
-                _interaction.PointerLeftGauge();
-                _closeTimer.Start();
-            };
-            _gauges.Add((Gauge.Media, gauge));
-            _strip.Children.Insert(Math.Max(index, 0), gauge.Root);
+            _strip.Children.Insert(
+                Math.Max(index, 0),
+                CreateGauge(Gauge.Media, "PLAY", "Now playing").Root);
         }
 
         if (!needsBattery && hasBattery)
@@ -685,7 +813,9 @@ public sealed partial class RailWindow : Window, IDisposable
         _gauges.RemoveAt(index);
     }
 
-    private Button CreateChevron()
+    /// <summary>Builds the chevron that opens the control sheet.</summary>
+    /// <returns>The slot the chevron occupies on the strip.</returns>
+    private Grid CreateChevron()
     {
         var chevron = new Button
         {
@@ -708,7 +838,21 @@ public sealed partial class RailWindow : Window, IDisposable
 
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chevron, "Rail controls");
 
-        return chevron;
+        // The chevron takes one slot of its own. The strip's height is worked out from its
+        // slots, so a button that was not in a slot would push the last gauge out of the
+        // window it is drawn in.
+        var slot = new Grid
+        {
+            Width = 32,
+            Height = WidgetHeightDips,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        slot.Children.Add(chevron);
+
+        // The slot is what the strip holds; the button inside it takes the click.
+        return slot;
     }
 
     private void ToggleSheet()
@@ -809,9 +953,37 @@ public sealed partial class RailWindow : Window, IDisposable
         }
 
         PositionCard();
+        ShowExpanded();
+
+        if (CardSurface.Visibility == Visibility.Visible)
+        {
+            // A card is already open: switching gauges is one movement, not a close and a
+            // wait for the same delay again.
+            RefreshCard();
+            return;
+        }
+
+        // The rail widens at once; the card follows after a moment, so crossing the edge of
+        // the screen does not throw a panel in front of what the pointer was doing.
+        _openTimer.Start();
+    }
+
+    private void OnOpenTimerTick(object? sender, object args)
+    {
+        _openTimer.Stop();
+
+        if (_disposed
+            || SheetSurface.Visibility == Visibility.Visible
+            || _interaction.Surface != RailSurface.Expanded
+            || !_interaction.IsOnGauge
+            || _interaction.HoveredGauge is null)
+        {
+            return;
+        }
+
+        PositionCard();
         RefreshCard();
         CardSurface.Visibility = Visibility.Visible;
-        ShowExpanded();
     }
 
     private void OnCloseTimerTick(object? sender, object args)
@@ -828,6 +1000,7 @@ public sealed partial class RailWindow : Window, IDisposable
 
     private void Collapse()
     {
+        _openTimer.Stop();
         _interaction.Collapse();
         CardSurface.Visibility = Visibility.Collapsed;
         SheetSurface.Visibility = Visibility.Collapsed;
@@ -870,7 +1043,7 @@ public sealed partial class RailWindow : Window, IDisposable
         };
 
         _autoHidden = true;
-        AppWindow.MoveAndResize(rect);
+        PlaceWindow(rect);
 
         // The window is now the six-DIP strip, and the strip inside it is still the full rail:
         // it has to be pinned to this smaller window again, or it would hang off the side the
@@ -898,6 +1071,7 @@ public sealed partial class RailWindow : Window, IDisposable
     private void OnRootPointerExited(object sender, PointerRoutedEventArgs args)
     {
         _pointerInside = false;
+        _openTimer.Stop();
 
         if (_interaction.Surface == RailSurface.Collapsed)
         {
@@ -955,6 +1129,10 @@ public sealed partial class RailWindow : Window, IDisposable
     {
         IsCleaning = false;
         RefreshCard();
+
+        // The figures behind the ring are the reason the cleanup was run; asking for one
+        // reading now shows what it did instead of waiting for the next tick.
+        _sampleNow();
     }
 
     private void UpdateCore(RailSample sample)
@@ -1345,6 +1523,46 @@ public sealed partial class RailWindow : Window, IDisposable
         /// <summary>Bottom edge.</summary>
         public int Bottom;
     }
+
+    /// <summary>A rectangle in screen coordinates.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowRect
+    {
+        /// <summary>Left edge.</summary>
+        public int Left;
+
+        /// <summary>Top edge.</summary>
+        public int Top;
+
+        /// <summary>Right edge.</summary>
+        public int Right;
+
+        /// <summary>Bottom edge.</summary>
+        public int Bottom;
+    }
+
+    /// <summary>A point in screen coordinates.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint
+    {
+        /// <summary>Horizontal position.</summary>
+        public int X;
+
+        /// <summary>Vertical position.</summary>
+        public int Y;
+    }
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetWindowRect(nint handle, ref WindowRect rect);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetClientRect(nint handle, ref WindowRect rect);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ClientToScreen(nint handle, ref NativePoint point);
 
     [LibraryImport("dwmapi.dll", SetLastError = true)]
     private static partial int DwmExtendFrameIntoClientArea(nint handle, ref Margins margins);

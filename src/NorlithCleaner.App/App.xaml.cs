@@ -24,6 +24,8 @@ public partial class App : Application
     private RailSampler? _sampler;
     private ForegroundWindowWatcher? _foreground;
     private bool _railEnabled;
+    private bool _railAttentive;
+    private bool _mainVisible;
 
     public App()
     {
@@ -132,6 +134,12 @@ public partial class App : Application
 
         window.RailEnabled = _railEnabled;
         window.RailSource = () => _rail;
+        window.VisibilityChanged += (_, _) =>
+        {
+            _mainVisible = window.IsVisibleNow;
+            UpdateAttention();
+        };
+        _mainVisible = window.IsVisibleNow;
 
         state.SettingsChanged += (_, _) => OnSettingsChanged();
 
@@ -145,7 +153,13 @@ public partial class App : Application
 
         var startedAtSignIn = HasLogonArgument(arguments);
 
-        if (selfCheckFolder is not null || !(startedAtSignIn && _railEnabled))
+        if (startedAtSignIn && _railEnabled && selfCheckFolder is null)
+        {
+            // Signing in with the rail on starts the program as the rail and the icon. The
+            // main window is created so every other path can reach it, but it is not shown.
+            window.HideForSignIn();
+        }
+        else
         {
             window.Activate();
         }
@@ -196,7 +210,8 @@ public partial class App : Application
                 RunCleanFromRail,
                 ExitProgram,
                 ChangeEdgeAsync,
-                sampler.SetAttentive);
+                SetRailAttentive,
+                sampler.RequestSample);
         }
         catch (Exception exception) when (
             exception is not OutOfMemoryException and not StackOverflowException)
@@ -218,11 +233,33 @@ public partial class App : Application
 
         _sampler = sampler;
         _rail = rail;
+        _railAttentive = false;
+        _mainVisible = _main?.IsVisibleNow == true;
+        state.RequestMemorySample = sampler.RequestSample;
 
         sampler.Start();
+        UpdateAttention();
         rail.ShowRail();
         StartForegroundWatch(rail, sampler);
     }
+
+    /// <summary>Records that the rail itself is in use and refreshes the cadence.</summary>
+    /// <param name="attentive">Whether the rail is hovered or open.</param>
+    private void SetRailAttentive(bool attentive)
+    {
+        _railAttentive = attentive;
+        UpdateAttention();
+    }
+
+    /// <summary>
+    /// Chooses the cadence from every reason to look closely at the machine.
+    /// </summary>
+    /// <remarks>
+    /// The rail being hovered or open is one reason; the main window being on screen is the
+    /// other. Neither sets the cadence back to idle on its own, because the other may still
+    /// be true. A machine with both closed samples at the quiet rate.
+    /// </remarks>
+    private void UpdateAttention() => _sampler?.SetAttentive(_railAttentive || _mainVisible);
 
     private void StartForegroundWatch(RailWindow rail, RailSampler sampler)
     {
@@ -232,8 +269,10 @@ public partial class App : Application
         {
             var hide = rail.ShouldHideFor(app);
 
-            rail.SetObscured(hide);
+            // Pause first when hiding and resume first when returning, so the reading the
+            // rail asks for on its way back is not swallowed by the old paused state.
             sampler.SetPaused(hide);
+            rail.SetObscured(hide);
         };
 
         _foreground = watcher;
@@ -246,11 +285,17 @@ public partial class App : Application
     /// <summary>Removes the rail and everything that feeds it.</summary>
     private void StopRail()
     {
+        if (_shell is { } state)
+        {
+            state.RequestMemorySample = null;
+        }
+
         _foreground?.Dispose();
         _foreground = null;
 
         _sampler?.Dispose();
         _sampler = null;
+        _railAttentive = false;
 
         if (_rail is not null)
         {

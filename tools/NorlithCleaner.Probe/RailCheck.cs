@@ -158,6 +158,43 @@ internal static class RailCheck
             return 1;
         }
 
+        if (ReadFields(summary, "rail-tree=") is not { } tree)
+        {
+            Console.Error.WriteLine("rail: the summary does not describe the rail's content");
+            return 1;
+        }
+
+        if (!tree.TryGetValue("gauges", out var gauges)
+            || !TryParseRatio(gauges, out var drawn, out _)
+            || drawn < 4)
+        {
+            Console.Error.WriteLine(
+                "rail: the strip reports " + (gauges ?? "no gauges")
+                + ", so its gauges were not laid out");
+            return 1;
+        }
+
+        if (!TryParseSize(tree, "root", out var rootWidth, out var rootHeight)
+            || !TryParseSize(tree, "strip", out var stripWidth, out var stripHeight))
+        {
+            Console.Error.WriteLine("rail: the summary does not measure the strip against its window");
+            return 1;
+        }
+
+        // The strip is pinned to the window it is drawn in. A strip wider or taller than
+        // that window is content hanging outside its own surface: the window draws a blank
+        // frame and the part that matters is clipped away.
+        if (stripWidth > rootWidth + 1 || stripHeight > rootHeight + 1)
+        {
+            Console.Error.WriteLine(
+                "rail: the strip is " + stripWidth.ToString(CultureInfo.InvariantCulture) + "x"
+                + stripHeight.ToString(CultureInfo.InvariantCulture)
+                + " inside a " + rootWidth.ToString(CultureInfo.InvariantCulture) + "x"
+                + rootHeight.ToString(CultureInfo.InvariantCulture)
+                + " window, so part of it is outside the surface it is drawn on");
+            return 1;
+        }
+
         Console.WriteLine(
             "rail: appeared at "
             + measured.Width.ToString(CultureInfo.InvariantCulture) + "x"
@@ -166,6 +203,70 @@ internal static class RailCheck
             + measured.Dark.ToString(CultureInfo.InvariantCulture) + "% dark");
 
         return 0;
+    }
+
+    /// <summary>Reads the fields of the first summary line that starts with a prefix.</summary>
+    /// <param name="summary">The self-check's summary text.</param>
+    /// <param name="prefix">The line's leading text, including its equals sign.</param>
+    /// <returns>The fields, or null when the line is absent.</returns>
+    private static Dictionary<string, string>? ReadFields(string summary, string prefix)
+    {
+        foreach (var line in summary.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!line.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var values = new Dictionary<string, string>(StringComparer.Ordinal);
+
+            foreach (var field in line[prefix.Length..].Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var separator = field.IndexOf('=', StringComparison.Ordinal);
+
+                if (separator > 0)
+                {
+                    values[field[..separator]] = field[(separator + 1)..];
+                }
+            }
+
+            return values;
+        }
+
+        return null;
+    }
+
+    private static bool TryParseRatio(string text, out int first, out int second)
+    {
+        first = 0;
+        second = 0;
+
+        var parts = text.Split('/');
+
+        return parts.Length == 2
+            && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out first)
+            && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out second);
+    }
+
+    private static bool TryParseSize(
+        Dictionary<string, string> values,
+        string key,
+        out int width,
+        out int height)
+    {
+        width = 0;
+        height = 0;
+
+        if (!values.TryGetValue(key, out var text))
+        {
+            return false;
+        }
+
+        var parts = text.Split('x');
+
+        return parts.Length == 2
+            && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out width)
+            && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out height);
     }
 
     /// <summary>Reads the measured rail out of the summary, if it is there.</summary>

@@ -20,62 +20,91 @@ namespace NorlithCleaner;
 /// <para>
 /// The label is always visible. A ring with no name is decoration; with one it is a gauge.
 /// </para>
+/// <para>
+/// A side rail stacks the ring above its name in a square slot. A top rail has only the
+/// height of one bar to work with, so it uses a smaller ring in a wide slot: the same reading
+/// and the same name, arranged to fit the edge it is on.
+/// </para>
 /// </remarks>
 internal sealed class RailGauge
 {
-    private const double RingSize = 52;
-    private const double RingThickness = 5;
-    private const double Radius = (RingSize - RingThickness) / 2;
+    private const double SideRingSize = 52;
+    private const double SideRingThickness = 5;
+    private const double TopRingSize = 42;
+    private const double TopRingThickness = 4;
 
     private static readonly SolidColorBrush TrackBrush = new(Windows.UI.Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush FillBrush = new(Windows.UI.Color.FromArgb(0xFF, 0x8A, 0xB4, 0xF8));
+    private static readonly SolidColorBrush AmberBrush = new(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xC2, 0x4D));
+    private static readonly SolidColorBrush AlertBrush = new(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0x6B, 0x62));
     private static readonly SolidColorBrush InkBrush = new(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush QuietBrush = new(Windows.UI.Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF));
 
-    private readonly Microsoft.UI.Xaml.Shapes.Path _arc = new()
-    {
-        Stroke = FillBrush,
-        StrokeThickness = RingThickness,
-        StrokeStartLineCap = PenLineCap.Round,
-        StrokeEndLineCap = PenLineCap.Round,
-    };
+    /// <summary>How a gauge's arc is coloured between the quiet and the urgent ends.</summary>
+    private readonly Windows.UI.Color _accent;
 
-    private readonly TextBlock _value = new()
-    {
-        FontSize = 12,
-        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-        Foreground = InkBrush,
-        HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center,
-    };
+    private readonly double _ringSize;
+    private readonly double _radius;
+    private readonly SolidColorBrush _fill;
+    private readonly Microsoft.UI.Xaml.Shapes.Path _arc;
 
-    private readonly TextBlock _label = new()
-    {
-        FontSize = 10,
-        Foreground = QuietBrush,
-        HorizontalAlignment = HorizontalAlignment.Center,
-    };
+    private readonly TextBlock _value;
+    private readonly TextBlock _label;
 
     /// <summary>Creates a gauge.</summary>
     /// <param name="label">The short name under the ring.</param>
     /// <param name="accessibleName">What a screen reader should say for the ring.</param>
-    public RailGauge(string label, string accessibleName)
+    /// <param name="compact">Whether the gauge is for a top rail, where height is scarce.</param>
+    /// <param name="accent">The ring's colour while the reading is ordinary.</param>
+    public RailGauge(
+        string label,
+        string accessibleName,
+        bool compact,
+        Windows.UI.Color accent)
     {
+        _accent = accent;
+        _ringSize = compact ? TopRingSize : SideRingSize;
+        _radius = (_ringSize - (compact ? TopRingThickness : SideRingThickness)) / 2;
+        _fill = new SolidColorBrush(accent);
+
+        _arc = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Stroke = _fill,
+            StrokeThickness = compact ? TopRingThickness : SideRingThickness,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+        };
+
+        _value = new TextBlock
+        {
+            FontSize = compact ? 11 : 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = InkBrush,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        _label = new TextBlock
+        {
+            FontSize = 10,
+            Foreground = QuietBrush,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+
         _label.Text = label;
 
         var ring = new Grid
         {
-            Width = RingSize,
-            Height = RingSize,
+            Width = _ringSize,
+            Height = _ringSize,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
 
         ring.Children.Add(new Ellipse
         {
-            Width = RingSize,
-            Height = RingSize,
+            Width = _ringSize,
+            Height = _ringSize,
             Stroke = TrackBrush,
-            StrokeThickness = RingThickness,
+            StrokeThickness = compact ? TopRingThickness : SideRingThickness,
             Fill = null,
         });
         ring.Children.Add(_arc);
@@ -83,7 +112,7 @@ internal sealed class RailGauge
 
         var stack = new StackPanel
         {
-            Spacing = 4,
+            Spacing = compact ? 2 : 4,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -93,8 +122,8 @@ internal sealed class RailGauge
 
         Root = new Grid
         {
-            Width = 76,
-            Height = 84,
+            Width = compact ? 88 : 76,
+            Height = compact ? 60 : 84,
             Background = new SolidColorBrush(Colors.Transparent),
             Children = { stack },
         };
@@ -115,6 +144,7 @@ internal sealed class RailGauge
         {
             _value.Text = "—";
             _arc.Data = null;
+            _fill.Color = _accent;
             return;
         }
 
@@ -123,12 +153,20 @@ internal sealed class RailGauge
         _value.Text = ((int)Math.Round(clamped, MidpointRounding.AwayFromZero))
             .ToString(CultureInfo.InvariantCulture);
         _arc.Data = Arc(clamped);
+
+        // Colour says the same thing as the number, one glance sooner. It never carries a
+        // meaning on its own: the figure and the accessible name are always there.
+        _fill.Color = clamped >= 92
+            ? AlertBrush.Color
+            : clamped >= 80
+                ? AmberBrush.Color
+                : _accent;
     }
 
     /// <summary>Draws an arc from twelve o'clock, clockwise, for a share of a full turn.</summary>
     /// <param name="percent">The share, already clamped.</param>
     /// <returns>The geometry.</returns>
-    private static PathGeometry Arc(double percent)
+    private PathGeometry Arc(double percent)
     {
         // A full turn cannot be drawn as one arc: its start and end are the same point, and
         // the renderer takes that as nothing to draw at all. At 100% the ring is closed by a
@@ -146,7 +184,7 @@ internal sealed class RailGauge
         figure.Segments.Add(new ArcSegment
         {
             Point = end,
-            Size = new Size(Radius, Radius),
+            Size = new Size(_radius, _radius),
             SweepDirection = SweepDirection.Clockwise,
             IsLargeArc = sweep > 180,
         });
@@ -157,12 +195,12 @@ internal sealed class RailGauge
         return geometry;
     }
 
-    private static Point PointAt(double degrees)
+    private Point PointAt(double degrees)
     {
         var radians = degrees * Math.PI / 180;
 
         return new Point(
-            (RingSize / 2) + (Radius * Math.Cos(radians)),
-            (RingSize / 2) + (Radius * Math.Sin(radians)));
+            (_ringSize / 2) + (_radius * Math.Cos(radians)),
+            (_ringSize / 2) + (_radius * Math.Sin(radians)));
     }
 }

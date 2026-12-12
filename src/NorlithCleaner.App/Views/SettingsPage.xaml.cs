@@ -504,7 +504,7 @@ public sealed partial class SettingsPage : Page, ISettlingPage
             return;
         }
 
-        var rail = _state.Settings.Rail;
+        var rail = _state.Settings.Rail.Sanitized();
 
         RailSwitch.IsOn = rail.Enabled;
 
@@ -518,9 +518,14 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         RailModeBox.SelectedIndex = rail.Mode == RailMode.Dock ? 1 : 0;
 
         RailFullEdgeSwitch.IsOn = rail.FullEdge;
+        RailFullEdgeSwitch.IsEnabled = rail.Edge != RailEdge.Top;
         RailAutoHideSwitch.IsOn = rail.AutoHide;
         RailAutoHideSwitch.IsEnabled = rail.Mode == RailMode.Overlay;
         RailFullscreenSwitch.IsOn = rail.HideInFullscreen;
+        RailFullscreenSwitch.IsEnabled = rail.Mode == RailMode.Overlay;
+        RailFullscreenCaption.Visibility = rail.Mode == RailMode.Overlay
+            ? Visibility.Collapsed
+            : Visibility.Visible;
         RailOpacityBox.SelectedIndex = OpacityIndex(rail.OpacityPercent);
         RailExcludedBox.Text = string.Join(Environment.NewLine, rail.ExcludedApps);
 
@@ -574,7 +579,8 @@ public sealed partial class SettingsPage : Page, ISettlingPage
 
         try
         {
-            await _state.UpdateAsync(settings => settings with { Rail = change(settings.Rail) });
+            await _state.UpdateAsync(
+                settings => settings with { Rail = change(settings.Rail).Sanitized() });
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -620,7 +626,11 @@ public sealed partial class SettingsPage : Page, ISettlingPage
             _ => RailEdge.Right,
         };
 
-        await ChangeRailAsync(rail => rail with { Edge = edge });
+        if (await ChangeRailAsync(rail => rail with { Edge = edge }))
+        {
+            // A top rail spans the screen already, so there is no side edge left to fill.
+            RailFullEdgeSwitch.IsEnabled = edge != RailEdge.Top;
+        }
     }
 
     private async void OnRailDisplayChanged(object sender, SelectionChangedEventArgs e)
@@ -650,8 +660,10 @@ public sealed partial class SettingsPage : Page, ISettlingPage
 
         if (await ChangeRailAsync(rail => rail with { Mode = mode }))
         {
+            // The saved settings are the sanitised ones: a reserved rail clears both retreats.
+            // Reloading the section shows what is actually stored instead of the request.
             _updating = true;
-            RailAutoHideSwitch.IsEnabled = mode == RailMode.Overlay;
+            LoadRailSection();
             _updating = false;
         }
     }

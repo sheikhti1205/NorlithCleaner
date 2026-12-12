@@ -83,13 +83,27 @@ public sealed class ShellState : IDisposable
     public event EventHandler? SettingsChanged;
 
     /// <summary>
-    /// Raised on the interface thread whenever a new memory reading has been displayed.
+    /// Raised whenever a new memory reading has been published.
     /// </summary>
     /// <remarks>
-    /// The reading is published rather than polled, so the notification-area icon shows
-    /// the same figure as the window instead of sampling the machine on a timer of its own.
+    /// The reading is published rather than polled, so the notification-area icon, the rail
+    /// and the overview show the same figure instead of each sampling the machine on a timer
+    /// of its own. The rail publishes from the thread that took the reading, so a handler
+    /// that draws must marshal to its own thread.
     /// </remarks>
     public event EventHandler<MemorySnapshot>? MemoryUpdated;
+
+    /// <summary>The most recent reading any part of the program has published.</summary>
+    public MemorySnapshot? LastMemory { get; private set; }
+
+    /// <summary>
+    /// Asks the program for a fresh memory reading, or null when nothing is sampling.
+    /// </summary>
+    /// <remarks>
+    /// Set while the rail is on: its sampler is then the one timer in the program, and a
+    /// page that wants a new reading asks it rather than opening a second one.
+    /// </remarks>
+    public Action? RequestMemorySample { get; set; }
 
     /// <summary>Publishes a reading that the window has just shown.</summary>
     /// <param name="snapshot">The reading.</param>
@@ -102,6 +116,7 @@ public sealed class ShellState : IDisposable
             return;
         }
 
+        LastMemory = snapshot;
         MemoryUpdated?.Invoke(this, snapshot);
     }
 
@@ -170,6 +185,7 @@ public sealed class ShellState : IDisposable
         SettingsChanged = null;
         RunRecorded = null;
         MemoryUpdated = null;
+        RequestMemorySample = null;
 
         SettingsSession.Dispose();
         GC.SuppressFinalize(this);

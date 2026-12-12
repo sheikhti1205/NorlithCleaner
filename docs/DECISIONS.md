@@ -353,17 +353,23 @@ width; a side rail uses part of the edge unless the whole edge is asked for. The
 bottom rail.
 
 It floats above other windows by default. A reserved strip is offered as an alternative, and
-where Windows refuses to reserve it the rail falls back to floating rather than disappearing.
-A reserved strip reserves only the rail's own thickness; the cards over the desktop that
-floats beside it are never reserved.
+the program checks what the shell answered: where Windows refuses to reserve it the rail
+becomes a floating one instead of leaving a strip reserved for a window that is not keeping
+it there. A reserved strip reserves only the rail's own thickness; the cards over the desktop
+that float beside it are never reserved. A reserved rail never hides or shrinks, because that
+would reflow the desktop around a window nobody can see.
 
 Hovering never takes the keyboard, so a pointer crossing the edge of the screen cannot steal a
 keystroke in the middle of typing. A click does activate the rail, which is what makes Escape
 and Tab work in the control sheet. This rests on one platform behaviour no compiler can
-confirm — that a window which never activates still receives hover and a deliberate click —
-so the published program runs a spike on the build machine and prints four separate verdicts.
-The window procedure returns `MA_NOACTIVATE` for hover and `MA_ACTIVATE` for a button down, so
-the two are proven separately rather than assumed to come as one.
+confirm — that a window which never activates still receives hover and a deliberate click — so
+the published program runs a spike on the build machine. A window of its own that never
+activates keeps its hover, receives the click and keeps its card open across the crossing from
+the ring into the card. Activating the control window is attempted and reported as unprovable
+on a runner that refuses foreground changes for every window, so that part of the real rail's
+click path is on the manual checklist rather than in CI. The window procedure returns
+`MA_NOACTIVATE` for hover and `MA_ACTIVATE` for a button down, so the two are decided
+separately rather than assumed to come as one.
 
 Optimize is a gesture rather than a button: the memory ring cleans when clicked, and the middle
 mouse button anywhere on the rail does the same. It runs the saved cleanup selection through
@@ -373,9 +379,10 @@ list was taken out because it duplicated the window, and "Open Norlith" and "Hid
 taken out because the icon and the auto-hide strip already do those jobs.
 
 An excluded program wins over everything: the rail hides itself and stops sampling while that
-program is in front. Hiding for a fullscreen program is a separate switch and is available in
-floating mode only, because a reserved strip is already part of the desktop. Background
-opacity dims the backgrounds and never the text, so a rail at 60% is still readable.
+program is in front. Hiding for a fullscreen program is a separate switch, and it lives in
+floating mode only: a reserved strip is already part of the desktop and stays where it is.
+Background opacity dims the backgrounds and never the text, so a rail at 60% is still
+readable.
 
 With the rail on, the rail and the notification area are the program: closing the main window
 hides it rather than ending the program, and Exit is the only path that ends everything. At
@@ -384,18 +391,21 @@ sign-in task passes an argument rather than leaving the program to guess from th
 input state.
 
 The sampler exists only while the rail is enabled, and when it exists it is the single source
-of the figures: the rail, the Overview page and the icon tooltip all read the same reading.
-Trying to keep two samplers in step would show one figure in the rail and another in the
-window. With the rail off there is no timer at all, which is what the polling row below still
-means.
+of the figures: the rail, the Overview page and the icon tooltip all read the same published
+reading, and a refresh asks the rail's sampler for a new one instead of opening a second. It
+samples at the attentive rate while the rail is hovered or open or the main window is on
+screen, and at the quiet rate when neither is true. Trying to keep two samplers in step would
+show one figure in the rail and another in the window. With the rail off there is no timer at
+all, which is what the polling row below still means.
 
-CI can prove that the settings parse, that the geometry puts the rail at the edge it was asked
-for and puts a card beside the strip rather than over it, that the sampler aggregates engines
-and adapters and reports an unavailable counter as
-unavailable rather than zero, that the no-activate window still receives hover and a click,
-and that the published program draws a rail whose picture has gauges on it. It cannot prove
-that the figures match what the person sees on their own machine, and it cannot prove how the
-rail feels to use; those are the manual checklist's job.
+CI can prove that the settings parse and correct themselves, that the geometry puts a side
+rail at the edge it was asked for and puts a card beside the strip rather than over it, that
+the sampler aggregates engines and adapters and reports an unavailable counter as unavailable
+rather than zero, that a window which never activates keeps its hover and takes a click, and
+that the published program draws a right-edge rail whose picture is the rail: the strip
+measured inside its own window, with the rings and their labels on it. It cannot prove the top
+and left edges on a screen, that the figures match what the person sees, keyboard activation
+on the runner, or how the rail feels to use; those are the manual checklist's job.
 
 ## Known upstream failure modes
 

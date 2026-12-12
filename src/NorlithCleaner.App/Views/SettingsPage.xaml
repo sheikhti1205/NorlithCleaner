@@ -139,6 +139,12 @@
                     OnContent="On"
                     OffContent="Off"
                     Toggled="OnRailFullscreenToggled" />
+                <TextBlock
+                    x:Name="RailFullscreenCaption"
+                    Text="Not used while the rail reserves its strip: a reserved rail keeps its place and other windows stay clear of it."
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
 
                 <ComboBox
                     x:Name="RailOpacityBox"

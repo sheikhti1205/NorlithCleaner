@@ -33,8 +33,20 @@ public sealed partial class MainWindow : Window, IDisposable
 
         Closed += OnClosed;
         AppWindow.Closing += OnAppWindowClosing;
+        AppWindow.Changed += OnAppWindowChanged;
         RootGrid.Loaded += OnRootGridLoaded;
     }
+
+    /// <summary>Raised when the window is shown or hidden.</summary>
+    /// <remarks>
+    /// The sampling cadence depends on whether the window is on screen, and every show and
+    /// hide goes through the window manager, so the window manager's own answer is what is
+    /// reported rather than each path remembering to say so.
+    /// </remarks>
+    public event EventHandler? VisibilityChanged;
+
+    /// <summary>Whether the window is on screen right now.</summary>
+    public bool IsVisibleNow => AppWindow.IsVisible;
 
     /// <summary>
     /// Whether the program has a notification-area icon to come back from, asked at the moment
@@ -109,6 +121,24 @@ public sealed partial class MainWindow : Window, IDisposable
     }
 
     private void OnClosed(object sender, WindowEventArgs args) => Dispose();
+
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (args.DidVisibilityChange)
+        {
+            VisibilityChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>
+    /// Keeps the window out of the way when the program starts as the rail at sign-in.
+    /// </summary>
+    /// <remarks>
+    /// The window still exists, so every way back to it works; it is simply not shown. It is
+    /// hidden explicitly rather than relying on the platform never showing a window that has
+    /// not been activated, because the rail is the whole of the program at that moment.
+    /// </remarks>
+    public void HideForSignIn() => AppWindow.Hide();
 
     /// <summary>
     /// Brings the window back after a second launch asked for it.

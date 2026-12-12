@@ -34,6 +34,7 @@ public sealed class RailSampler : IDisposable
     private readonly TimeProvider _time;
 
     private CancellationTokenSource? _cancellation;
+    private Task? _loop;
     private CpuSampler? _cpu;
     private GpuSampler? _gpu;
     private DiskSampler? _disk;
@@ -42,6 +43,10 @@ public sealed class RailSampler : IDisposable
     private volatile bool _attentive;
     private volatile bool _paused;
     private bool _disposed;
+    private TaskCompletionSource<bool> _wake = NewWake();
+
+    private static TaskCompletionSource<bool> NewWake() =>
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Creates a sampler that has not started.</summary>
     /// <param name="state">Where readings are published.</param>
@@ -89,19 +94,48 @@ public sealed class RailSampler : IDisposable
         _disk = new DiskSampler(_createSource(), _time);
         _media = new MediaSessionMonitor();
 
-        _ = Task.Run(() => LoopAsync(_cancellation.Token));
+        // A track ending is a change worth showing at once, not at the next tick. The event
+        // wakes the loop; the subscription itself fails quietly on a machine with no player.
+        _media.Changed += OnMediaChanged;
+        _ = _media.ListenAsync();
+
+        _loop = Task.Run(() => LoopAsync(_cancellation.Token));
     }
 
     /// <summary>Stops the loop and closes every counter it opened.</summary>
     public void Stop()
     {
+        var loop = _loop;
         var cancellation = _cancellation;
+        _loop = null;
         _cancellation = null;
 
         if (cancellation is not null)
         {
             cancellation.Cancel();
-            cancellation.Dispose();
+        }
+
+        // The loop may be inside a reading that uses the readers below. It is given a moment
+        // to leave before they are closed, rather than being pulled from under it.
+        _wake.TrySetResult(true);
+
+        if (loop is not null)
+        {
+            try
+            {
+                _ = loop.Wait(TimeSpan.FromMilliseconds(250));
+            }
+            catch (AggregateException)
+            {
+                // The loop reports its own failures; stopping is the outcome that matters.
+            }
+        }
+
+        cancellation?.Dispose();
+
+        if (_media is not null)
+        {
+            _media.Changed -= OnMediaChanged;
         }
 
         _cpu?.Dispose();
@@ -115,8 +149,25 @@ public sealed class RailSampler : IDisposable
         _lastMedia = null;
     }
 
+    /// <summary>
+    /// Asks for a reading immediately, without changing the cadence.
+    /// </summary>
+    /// <remarks>
+    /// Used when the rail reappears, when a track changes and after a cleanup: these are the
+    /// moments a figure two seconds old looks like a figure that is wrong.
+    /// </remarks>
+    public void RequestSample()
+    {
+        if (_cancellation is not null)
+        {
+            _wake.TrySetResult(true);
+        }
+    }
+
     /// <summary>Says whether the rail is being used, which chooses the cadence.</summary>
-    /// <param name="attentive">Whether the rail is hovered, open or beside a visible window.</param>
+    /// <param name="attentive">
+    /// Whether the rail is hovered or open, or the main window is on screen.
+    /// </param>
     public void SetAttentive(bool attentive) => _attentive = attentive;
 
     /// <summary>Stops taking readings without closing the counters.</summary>
@@ -177,9 +228,28 @@ public sealed class RailSampler : IDisposable
         {
             try
             {
-                await Task.Delay(SamplingCadence.IntervalFor(_attentive), _time, token).ConfigureAwait(false);
+                var wake = _wake;
+                using var delayCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+                var delay = Task.Delay(
+                    SamplingCadence.IntervalFor(_attentive),
+                    _time,
+                    delayCancellation.Token);
+
+                // A requested reading interrupts the wait; otherwise the wait is the cadence.
+                await Task.WhenAny(delay, wake.Task).ConfigureAwait(false);
+                delayCancellation.Cancel();
+
+                if (wake.Task.IsCompleted)
+                {
+                    _wake = NewWake();
+                }
             }
             catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            if (token.IsCancellationRequested)
             {
                 return;
             }
@@ -190,10 +260,14 @@ public sealed class RailSampler : IDisposable
 
     private async Task TickAsync(CancellationToken token)
     {
-        if (_paused)
+        if (_paused || token.IsCancellationRequested)
         {
             return;
         }
+
+        // The media session is read first so the sample below carries the current track
+        // rather than the one before it; its event wakes this loop when that changes.
+        await ReadMediaAsync(token).ConfigureAwait(false);
 
         try
         {
@@ -210,17 +284,35 @@ public sealed class RailSampler : IDisposable
             // the sample it produced, and a crash here would take the whole program.
             Debug.WriteLine("rail sample failed: " + exception.Message);
         }
+    }
 
-        // The media session is read separately because it is asynchronous, and it changes on
-        // its own schedule: a track ending is not a reason to wait for the next tick to
-        // notice. The last reading is carried into the next sample.
-        if (_media is not null)
+    private async Task ReadMediaAsync(CancellationToken token)
+    {
+        // Captured once: the editor thread can clear the field while this is waiting.
+        var media = _media;
+
+        if (media is null || token.IsCancellationRequested)
         {
-            var media = await _media.ReadAsync().ConfigureAwait(false);
+            return;
+        }
 
-            _lastMedia = media.HasSession || media.State != MediaPlayback.None ? media : null;
+        try
+        {
+            var reading = await media.ReadAsync().ConfigureAwait(false);
+
+            _lastMedia = reading.HasSession || reading.State != MediaPlayback.None
+                ? reading
+                : null;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+        {
+            // A player that went away between the event and the read is ordinary. The rail
+            // keeps its last reading until the next one.
+            Debug.WriteLine("rail media read failed: " + exception.Message);
         }
     }
+
+    private void OnMediaChanged(object? sender, EventArgs e) => RequestSample();
 
     private RailSample Compose()
     {

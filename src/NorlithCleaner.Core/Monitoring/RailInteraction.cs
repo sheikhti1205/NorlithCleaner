@@ -73,6 +73,13 @@ public sealed class RailInteraction
         Surface = RailSurface.Expanded;
     }
 
+    /// <summary>Whether the pointer is over a gauge right now.</summary>
+    /// <remarks>
+    /// A card that opens after a delay has to know the pointer is still there. The hovered
+    /// gauge stays recorded until the rail collapses, so it cannot answer that on its own.
+    /// </remarks>
+    public bool IsOnGauge => _onGauge;
+
     /// <summary>Records that the pointer left the gauge it was on.</summary>
     public void PointerLeftGauge() => _onGauge = false;
 

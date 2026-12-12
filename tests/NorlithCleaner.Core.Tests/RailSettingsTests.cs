@@ -130,9 +130,9 @@ public sealed class RailSettingsTests
             Enabled = true,
             AutoHide = true,
             Edge = RailEdge.Top,
-            Mode = RailMode.Dock,
+            Mode = RailMode.Overlay,
             FullEdge = true,
-            HideInFullscreen = false,
+            HideInFullscreen = true,
             OpacityPercent = 90,
             DisplayDeviceName = "DISPLAY1",
         };
@@ -142,10 +142,30 @@ public sealed class RailSettingsTests
         Assert.True(sanitized.Enabled);
         Assert.True(sanitized.AutoHide);
         Assert.Equal(RailEdge.Top, sanitized.Edge);
-        Assert.Equal(RailMode.Dock, sanitized.Mode);
+        Assert.Equal(RailMode.Overlay, sanitized.Mode);
         Assert.True(sanitized.FullEdge);
-        Assert.False(sanitized.HideInFullscreen);
+        Assert.True(sanitized.HideInFullscreen);
         Assert.Equal(90, sanitized.OpacityPercent);
         Assert.Equal("DISPLAY1", sanitized.DisplayDeviceName);
+    }
+
+    [Fact]
+    public void A_reserved_rail_keeps_its_place_and_never_shrinks()
+    {
+        var settings = new RailSettings
+        {
+            Mode = RailMode.Dock,
+            AutoHide = true,
+            HideInFullscreen = true,
+        };
+
+        var sanitized = settings.Sanitized();
+
+        Assert.Equal(RailMode.Dock, sanitized.Mode);
+
+        // Hiding a reserved rail would leave the desktop reflowed around an invisible
+        // window, so neither retreat is allowed while the strip is reserved.
+        Assert.False(sanitized.AutoHide);
+        Assert.False(sanitized.HideInFullscreen);
     }
 }

@@ -248,7 +248,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
                 Enabled = true,
                 AutoHide = true,
                 Edge = RailEdge.Top,
-                Mode = RailMode.Dock,
+                Mode = RailMode.Overlay,
                 FullEdge = true,
                 OpacityPercent = 70,
                 DisplayDeviceName = @"\\.\DISPLAY2",
@@ -261,7 +261,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
         Assert.True(result.Settings.Rail.Enabled);
         Assert.True(result.Settings.Rail.AutoHide);
         Assert.Equal(RailEdge.Top, result.Settings.Rail.Edge);
-        Assert.Equal(RailMode.Dock, result.Settings.Rail.Mode);
+        Assert.Equal(RailMode.Overlay, result.Settings.Rail.Mode);
         Assert.True(result.Settings.Rail.FullEdge);
         Assert.True(result.Settings.Rail.HideInFullscreen);
         Assert.Equal(70, result.Settings.Rail.OpacityPercent);

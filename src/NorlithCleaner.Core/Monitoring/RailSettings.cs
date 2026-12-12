@@ -110,6 +110,11 @@ public sealed record RailSettings
     /// because a longer list or a longer name is a mistake rather than a setting. The list
     /// that comes back is a new one, never the caller's.
     /// </para>
+    /// <para>
+    /// A reserved rail keeps its strip. Hiding it while another program is in front would
+    /// leave the desktop reflowed around a window nobody can see, so dock mode turns off both
+    /// the fullscreen retreat and the shrink to a thin strip. Floating has neither problem.
+    /// </para>
     /// </remarks>
     public RailSettings Sanitized()
     {
@@ -140,6 +145,8 @@ public sealed record RailSettings
             }
         }
 
+        var mode = Enum.IsDefined(Mode) ? Mode : RailMode.Overlay;
+
         return this with
         {
             OpacityPercent = Math.Clamp(
@@ -147,7 +154,9 @@ public sealed record RailSettings
                 MinimumOpacityPercent,
                 MaximumOpacityPercent),
             Edge = Enum.IsDefined(Edge) ? Edge : RailEdge.Right,
-            Mode = Enum.IsDefined(Mode) ? Mode : RailMode.Overlay,
+            Mode = mode,
+            AutoHide = mode == RailMode.Dock ? false : AutoHide,
+            HideInFullscreen = mode == RailMode.Dock ? false : HideInFullscreen,
             DisplayDeviceName = string.IsNullOrWhiteSpace(DisplayDeviceName)
                 ? null
                 : DisplayDeviceName.Trim(),

@@ -81,6 +81,7 @@ public sealed partial class OverviewPage : Page
         {
             _state.SettingsChanged += OnSettingsChanged;
             _state.RunRecorded += OnRunRecorded;
+            _state.MemoryUpdated += OnMemoryUpdated;
             ShowSelection();
         }
 
@@ -99,7 +100,21 @@ public sealed partial class OverviewPage : Page
         {
             _state.SettingsChanged -= OnSettingsChanged;
             _state.RunRecorded -= OnRunRecorded;
+            _state.MemoryUpdated -= OnMemoryUpdated;
         }
+    }
+
+    private void OnMemoryUpdated(object? sender, MemorySnapshot snapshot)
+    {
+        // Published from wherever the reading was taken, which is not this thread when the
+        // rail is sampling.
+        if (DispatcherQueue.HasThreadAccess)
+        {
+            Show(snapshot);
+            return;
+        }
+
+        _ = DispatcherQueue.TryEnqueue(() => Show(snapshot));
     }
 
     private void OnSettingsChanged(object? sender, EventArgs e) => ShowSelection();
@@ -107,6 +122,7 @@ public sealed partial class OverviewPage : Page
     private void OnRunRecorded(object? sender, CleanupReport report)
     {
         _shownReport = report;
+        _state?.PublishMemory(report.After);
         Show(report.After);
         SetState(report.AllSucceeded ? PageState.Completed : PageState.PartiallyCompleted);
         StatusText.Text = DescribeReport(report);
@@ -202,7 +218,22 @@ public sealed partial class OverviewPage : Page
 
         try
         {
-            var snapshot = await _state.Snapshots.GetSnapshotAsync();
+            MemorySnapshot snapshot;
+            var published = _state.RequestMemorySample is null ? null : _state.LastMemory;
+
+            if (published is not null)
+            {
+                // The rail's sampler is the one timer in the program while it is on. A
+                // refresh asks it for a reading instead of opening a second one; the new
+                // reading arrives through MemoryUpdated, and the last one is shown now.
+                _state.RequestMemorySample?.Invoke();
+                snapshot = published;
+            }
+            else
+            {
+                snapshot = await _state.Snapshots.GetSnapshotAsync();
+                _state.PublishMemory(snapshot);
+            }
 
             Show(snapshot);
 
@@ -281,8 +312,6 @@ public sealed partial class OverviewPage : Page
 
         UpdatedText.Text = "Updated "
             + snapshot.CapturedAt.ToLocalTime().ToString("HH:mm:ss", culture);
-
-        _state?.PublishMemory(snapshot);
     }
 
     private void SetState(PageState state)
