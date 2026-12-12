@@ -83,6 +83,9 @@ not a result.
       this copy when it does not.
 - [ ] Disable the sign-in entry in Task Scheduler, reopen Settings: the switch is off and the
       line says the entry does not start this copy. Turning it on replaces the entry.
+- [ ] Delete the sign-in entry in Task Scheduler, reopen Settings: the switch is off, and the
+      settings file records it as off, because opening the page writes the machine's answer
+      back. Nothing puts the old value back on the next launch.
 - [ ] With the settings file made read-only, turning Start with Windows on reports that
       nothing was changed, and no sign-in entry is left behind.
 - [ ] Make `schtasks.exe` fail while the sign-in entry exists (stopping the Task Scheduler
@@ -165,7 +168,14 @@ not a result.
 - [ ] After that, the only things the program wrote are `%TEMP%\.net\NorlithCleaner`,
       `%LOCALAPPDATA%\Norlith Cleaner`, and a task definition named
       `%TEMP%\norlith-task-<guid>.xml`, which is deleted after the attempt, whether Task
-      Scheduler accepted it or not. Delete the two folders and check that no task file is
-      left; nothing of it remains.
+      Scheduler accepted it or not; only a delete that itself fails leaves it. Delete the two
+      folders and check that no task file is left; nothing of it remains. The page images and
+      summary are written only when the program is started with `--self-check <folder>`, which
+      the build does and a normal launch does not.
+
+- [ ] With the settings file made read-only, delete the sign-in entry in Task Scheduler and
+      reopen Settings: the switch shows the machine, and the page says the saved setting could
+      not be brought in line. The copied diagnostics name the saved value and the machine's
+      value separately.
 - [ ] Delete the settings file by hand: the program starts with its default selection and no
       warning that is not already explained.

@@ -17,7 +17,7 @@ public sealed class DiagnosticsReportTests
         Assert.Contains("Version: 1.2.3", text, StringComparison.Ordinal);
         Assert.Contains("Build: 10.0.26100.0", text, StringComparison.Ordinal);
         Assert.Contains("Standby list, low priority", text, StringComparison.Ordinal);
-        Assert.Contains("Start with Windows: no", text, StringComparison.Ordinal);
+        Assert.Contains("Start with Windows (saved): no", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -55,7 +55,7 @@ public sealed class DiagnosticsReportTests
 
         var text = DiagnosticsReport.Build(input);
 
-        Assert.Contains("Standby list, all: failed (status 0xC0000022)", text, StringComparison.Ordinal);
+        Assert.Contains("Standby list, all: failed (code 0xC0000022)", text, StringComparison.Ordinal);
     }
 
     [Fact]

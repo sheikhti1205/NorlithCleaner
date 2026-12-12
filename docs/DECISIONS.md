@@ -97,7 +97,12 @@ Can be proven in CI:
   reports whether the icon came back. A build fails when the icon was not created, or was
   created and did not return. What is still manual is the icon's menu and clicks, and a
   restart of the Explorer process itself.
-- Packaging into the release ZIP, and the size of the runtime folder the first start unpacks.
+- The size of the runtime folder the first start unpacks, measured on every build.
+
+Not yet exercised anywhere:
+
+- Packaging into the release ZIP. The workflow builds, tests, starts the program and
+  assembles the archive, but it runs only on a tag, and none has been pushed.
 
 Cannot be proven in CI:
 
@@ -231,7 +236,12 @@ anyway, and refused with the machine no longer readable.
 
 Opening the Settings page compares the machine with the file and writes the machine's answer
 back when the two differ, so a task that was deleted, disabled or replaced outside the program
-does not leave the file, or the copied diagnostics, claiming an entry that is not there.
+does not leave the file, or the copied diagnostics, claiming an entry that is not there. The
+comparison lives in `SignInCapture` so it can be tested without a window: a match, each
+direction of disagreement, an unreadable machine, and a file that cannot be written. A machine
+that cannot be read writes nothing, and a write that fails leaves the file as it was and is
+reported. The copied diagnostics name the file's value as saved and the machine's as what the
+machine reports, so the two are never printed as one claim.
 
 ## Settings
 
@@ -248,7 +258,11 @@ the first: the screens are separate, but there is one file.
 A change is written before it is applied. A change that cannot be saved is reported and not
 applied, so the window never shows a setting that the next launch will not have. A page that
 keeps a control in a state the file does not have is a bug, and each page puts its controls
-back to the stored value when a save fails.
+back to the stored value when a save fails. The sign-in switch is the exception, because the
+machine rather than the file decides whether the program starts: the switch and the line above
+it show what the machine reports, and the file follows. When the file cannot be written to
+match, they still show the machine and the page says the saved setting could not be brought in
+line, because showing the stale file instead would hide an entry that is really there.
 
 The last run's report lives in the shared state rather than in the page that started it. A run
 can finish while another page is on screen, or while the window is hidden in the notification

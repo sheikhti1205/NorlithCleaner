@@ -45,7 +45,8 @@ jobs:
 
       # The product targets C# 15. This reports whether the installed SDK accepts it
       # rather than leaving the answer to a guess. A rejection is recorded, not fatal,
-      # so the rest of the pipeline still reports.
+      # so the rest of the pipeline still reports; the exit code is cleared explicitly
+      # because the pwsh wrapper would otherwise fail the step on it.
       - name: Probe C# language version support
         shell: pwsh
         run: |
@@ -56,6 +57,10 @@ jobs:
           } else {
             "LangVersion 15: rejected by this SDK"
             $out | Select-Object -Last 6 | ForEach-Object { "  " + $_ }
+
+            # Nothing in this run depends on the answer: the projects pin
+            # LangVersion=latest, and the build below decides whether the product compiles.
+            $global:LASTEXITCODE = 0
           }
 
       - name: Build

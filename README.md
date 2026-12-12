@@ -23,7 +23,7 @@ until a stable release exists here.
 
 - Shows installed, in-use and available physical memory, plus virtual-memory commit.
 - Runs a selectable set of Windows memory-maintenance operations, one run at a time.
-- Reports what each operation actually did, including the native status code when one
+- Reports what each operation actually did, including the code the call returned when one
   fails.
 - Sits in the notification area if you want it to, and can start with Windows.
 - Copies a diagnostics description that contains no user name, computer name, path or
@@ -77,10 +77,12 @@ The first start unpacks the bundled .NET runtime and Windows App SDK into a fold
 and leaves about 160 MB there; every build measures the unpacked folder and prints the
 figure in the CI log. The folder is not removed when the program exits, and each build
 extracts into a folder of its own; the removal steps below say which one to delete. Nothing is
-written to Program Files, and nothing is written to the registry at all: the only thing
-outside the program's own folders is a sign-in task, and only if you turn that on. Registering
+written to Program Files, and nothing is written to the registry at all: apart from those two
+folders and the program's own settings, the only thing outside the program's folders is a
+sign-in task, and only if you turn that on. Registering
 it passes a definition through a temporary file named `%TEMP%\norlith-task-<guid>.xml`, which
-is deleted after the attempt, whether Task Scheduler accepted it or not.
+is deleted after the attempt, whether Task Scheduler accepted it or not; only a delete that
+itself fails leaves it behind.
 
 The release page also has `SHA256SUMS.txt`. It contains the SHA-256 of the ZIP, not of the
 executable inside it, so compare it before extracting:

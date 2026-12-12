@@ -54,8 +54,8 @@ public static class DiagnosticsReport
             text.AppendLine("  - " + MemoryOperationCatalog.GetInfo(operation).DisplayName);
         }
 
-        text.AppendLine("  Start with Windows: " + (input.Settings.RunAtLogon ? "yes" : "no"));
-        text.AppendLine("  Sign-in registration: " + input.AutoStartState);
+        text.AppendLine("  Start with Windows (saved): " + (input.Settings.RunAtLogon ? "yes" : "no"));
+        text.AppendLine("  Sign-in registration (machine): " + input.AutoStartState);
         text.AppendLine();
 
         text.AppendLine("Memory at the time of this report");
@@ -106,7 +106,7 @@ public static class DiagnosticsReport
                     if (outcome.NativeErrorCode != 0)
                     {
                         text.Append(
-                            " (status 0x"
+                            " (code 0x"
                             + outcome.NativeErrorCode.ToString("X8", culture)
                             + ")");
                     }

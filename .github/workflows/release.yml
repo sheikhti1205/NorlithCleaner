@@ -143,6 +143,20 @@ jobs:
           src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe
           "${{ runner.temp }}\self-check"
 
+      # The same measurement CI makes, so a release log carries the figure README quotes.
+      - name: Measure the unpacked runtime
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:TEMP ".net\NorlithCleaner"
+
+          if (-not (Test-Path -LiteralPath $root)) {
+            throw "The program did not unpack itself under $root."
+          }
+
+          $files = @(Get-ChildItem -LiteralPath $root -File -Recurse)
+          $total = ($files | Measure-Object -Property Length -Sum).Sum
+          "unpacked: {0} files, {1:N1} MB" -f $files.Count, ($total / 1MB)
+
       - name: Attach the page images
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5

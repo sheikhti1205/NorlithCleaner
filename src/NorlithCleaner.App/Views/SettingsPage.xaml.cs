@@ -49,57 +49,56 @@ public sealed partial class SettingsPage : Page
 
     private async Task RefreshAutoStartAsync()
     {
-        if (_state is null)
+        var state = _state;
+
+        if (state is null)
         {
             return;
         }
 
-        AutoStartState state;
-
-        try
-        {
-            state = await _state.AutoStart.GetStateAsync();
-        }
-        catch (AutoStartRegistrationException exception)
-        {
-            AutoStartStateText.Text = exception.Message;
-
-            // The machine cannot be read, so the switch can only show what the settings file
-            // holds. Leaving it where the user put it would show a state the machine never
-            // agreed to, which is the disagreement this page exists to prevent.
-            _updating = true;
-            AutoStartSwitch.IsOn = _state.Settings.RunAtLogon;
-            _updating = false;
-            AutoStartSwitch.IsEnabled = false;
-            return;
-        }
-
-        _updating = true;
-        AutoStartSwitch.IsOn = state == AutoStartState.Registered;
-        _updating = false;
-
-        AutoStartStateText.Text = DescribeAutoStart(state);
+        // The switch is out of reach until the machine has answered. A toggle that ran while
+        // this read was still in flight would reconcile against a state the machine has already
+        // left, and could put the older answer back over the newer one.
+        AutoStartSwitch.IsEnabled = false;
 
         // The file records what this program was last told; the machine is what is true.
         // Opening the page is when the two can be compared without asking the user to do
         // anything, so the stored value follows the machine. Without this, deleting the task
         // in Task Scheduler leaves the file, and the copied diagnostics, claiming an entry
         // that no longer exists.
-        var registered = state == AutoStartState.Registered;
+        var result = await SignInCapture.CaptureAsync(
+            state.AutoStart,
+            state.Settings.RunAtLogon,
+            runAtLogon => state.UpdateAsync(settings => settings with { RunAtLogon = runAtLogon }));
 
-        if (_state.Settings.RunAtLogon != registered)
+        _updating = true;
+        AutoStartSwitch.IsOn = result.RunAtLogon;
+        _updating = false;
+
+        if (result.Problem == SignInCaptureProblem.MachineUnreadable)
         {
-            try
-            {
-                await _state.UpdateAsync(settings => settings with { RunAtLogon = registered });
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                StatusText.Text =
-                    "The saved sign-in setting could not be brought in line with the machine: "
-                    + exception.Message;
-            }
+            // The machine cannot be read, so the switch can only show what the settings file
+            // holds. Leaving it where the user put it would show a state the machine never
+            // agreed to, which is the disagreement this page exists to prevent.
+            AutoStartStateText.Text = result.Detail ?? "The sign-in task could not be read.";
+            return;
         }
+
+        if (result.Machine is not { } machine)
+        {
+            return;
+        }
+
+        AutoStartStateText.Text = DescribeAutoStart(machine);
+
+        if (result.Problem == SignInCaptureProblem.SaveFailed)
+        {
+            StatusText.Text =
+                "The saved sign-in setting could not be brought in line with the machine: "
+                + result.Detail;
+        }
+
+        AutoStartSwitch.IsEnabled = true;
     }
 
     private static string DescribeAutoStart(AutoStartState state) => state switch
