@@ -64,17 +64,27 @@ jobs:
             throw "No CI run was found for $sha. Tag a commit from main whose CI run has finished."
           }
 
-          # A queued run has no start time yet, and [datetime]$null makes Sort-Object put it
-          # first, so an unfinished re-run would let an older green attempt decide the release.
-          # Only a run that has finished can pass, and the newest of those is the one that counts.
-          $finished = @($ci | Where-Object { $_.status -eq "completed" -and $_.started_at })
+          # A run that has not finished cannot fail the build politely: while a queued or running
+          # attempt exists, the answer to "did this commit pass" is not known yet, so nothing is
+          # released until every attempt for this name has reached a conclusion. That covers a
+          # re-run in progress, which an older success must not stand in for.
+          $pending = @($ci | Where-Object { $_.status -ne "completed" })
 
-          if ($finished.Count -eq 0) {
-            throw "The CI run for $sha has not finished. Wait for it, then re-run this workflow."
+          if ($pending.Count -gt 0) {
+            throw "A CI run for $sha has not finished. Wait for it, then re-run this workflow."
           }
 
-          $latest = $finished |
-            Sort-Object -Property @{ Expression = { [datetime]$_.started_at } } |
+          # A check run's finish time is what orders two completed attempts. A completed run
+          # written by something other than Actions can lack one, and its position would then be
+          # a guess, so the gate refuses rather than picking whichever it sorts first.
+          $undated = @($ci | Where-Object { -not $_.completed_at })
+
+          if ($undated.Count -gt 0) {
+            throw "A completed CI run for $sha has no finish time, so the newest one cannot be told apart. Nothing is released from a commit whose history cannot be read."
+          }
+
+          $latest = $ci |
+            Sort-Object -Property @{ Expression = { [datetime]$_.completed_at } } |
             Select-Object -Last 1
 
           if ($latest.conclusion -ne "success") {

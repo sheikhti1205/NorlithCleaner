@@ -170,10 +170,12 @@ not a result.
       `%TEMP%\norlith-task-<guid>.xml`, which is deleted after the attempt, whether Task
       Scheduler accepted it or not. The exceptions are an attempt that does not finish — a
       process that ends between writing that file and deleting it — and a delete that itself
-      fails. Delete the two folders and check that no task file is left; nothing of it remains. The page images and
-      summary are written only when the program is started with `--self-check <folder>`, which
-      the build does and a normal launch does not; that run also opens Settings, so it writes
-      the settings file when the sign-in task and the file disagree.
+      fails. The settings folder also holds `settings.json.tmp` while the file is being
+      replaced, and that is gone once the replace finishes. Delete the two folders and check
+      that no task file is left; nothing of it remains. The page images and summary are written
+      only when the program is started with `--self-check <folder>`, which the build does and a
+      normal launch does not; that run also opens Settings, so it writes the settings file when
+      the sign-in task and the file disagree.
 
 - [ ] With the settings file made read-only, delete the sign-in entry in Task Scheduler and
       reopen Settings: the switch shows the machine, and the page says the saved setting could
