@@ -90,6 +90,8 @@ public sealed partial class RailWindow : Window, IDisposable
     private bool _obscured;
     private bool _disposed;
     private bool _showing;
+    private bool _activatable;
+    private nint _previousForeground;
 
     /// <summary>Creates the rail window for the given settings.</summary>
     /// <param name="settings">The rail settings in force.</param>
@@ -712,6 +714,7 @@ public sealed partial class RailWindow : Window, IDisposable
         SheetSurface.Visibility = Visibility.Collapsed;
         ShowCollapsed();
         _setAttentive(false);
+        ReleaseKeyboard();
 
         if (_settings.AutoHide && _settings.Mode == RailMode.Overlay && !_pointerInside)
         {
@@ -1090,15 +1093,89 @@ public sealed partial class RailWindow : Window, IDisposable
         {
             var hitTest = (int)(lParam & 0xFFFF);
             var mouseMessage = (int)((lParam >> 16) & 0xFFFF);
-            var deliberate = hitTest == HtClient
-                && (mouseMessage == WmLeftButtonDown
-                    || mouseMessage == WmRightButtonDown
-                    || mouseMessage == WmMiddleButtonDown);
 
-            return deliberate ? MaActivate : MaNoActivate;
+            // A left or right button is deliberate: it is the click that opens the sheet and
+            // has to carry the keyboard. A middle click is the clean gesture, and taking the
+            // focus away from whatever is being used to free memory is not part of it.
+            var deliberate = hitTest == HtClient
+                && (mouseMessage == WmLeftButtonDown || mouseMessage == WmRightButtonDown);
+
+            if (!deliberate)
+            {
+                return MaNoActivate;
+            }
+
+            MakeActivatable();
+
+            return MaActivate;
         }
 
         return DefSubclassProc(handle, message, wParam, lParam);
+    }
+
+    /// <summary>
+    /// Lets a deliberate click activate the rail so Escape and Tab reach the sheet.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="WsExNoActivate"/> wins over any answer to the activation question: a window
+    /// carrying it is never made foreground. Returning <c>MA_ACTIVATE</c> is therefore not
+    /// enough on its own, and the style has to come off first. Hover never clicks, so it is
+    /// still unable to take the keyboard.
+    /// </remarks>
+    private void MakeActivatable()
+    {
+        if (_activatable || _handle == 0)
+        {
+            return;
+        }
+
+        _activatable = true;
+
+        var foreground = GetForegroundWindow();
+
+        if (foreground != 0 && foreground != _handle)
+        {
+            _previousForeground = foreground;
+        }
+
+        SetNoActivate(false);
+    }
+
+    /// <summary>Restores the no-activate style and hands the keyboard back.</summary>
+    private void ReleaseKeyboard()
+    {
+        if (!_activatable || _handle == 0)
+        {
+            return;
+        }
+
+        _activatable = false;
+        SetNoActivate(true);
+
+        if (_previousForeground != 0 && GetForegroundWindow() == _handle)
+        {
+            _ = SetForegroundWindow(_previousForeground);
+        }
+
+        _previousForeground = 0;
+    }
+
+    private void SetNoActivate(bool noActivate)
+    {
+        var styles = GetWindowLongPtrW(_handle, GwlExStyle);
+        var updated = noActivate
+            ? (long)styles | WsExNoActivate
+            : (long)styles & ~WsExNoActivate;
+
+        _ = SetWindowLongPtrW(_handle, GwlExStyle, (nint)updated);
+        _ = SetWindowPos(
+            _handle,
+            0,
+            0,
+            0,
+            0,
+            0,
+            SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
     }
 
     private enum Gauge
@@ -1136,6 +1213,13 @@ public sealed partial class RailWindow : Window, IDisposable
         int width,
         int height,
         uint flags);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetForegroundWindow();
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetForegroundWindow(nint handle);
 
     [DllImport("comctl32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -262,6 +262,7 @@ internal static partial class RailInputSpike
         await Task.Delay(400);
         var cardOpened = surface.CardVisible;
         Verdicts["card-open"] = cardOpened;
+        Append(logPath, "card-open=" + (cardOpened ? "ok" : "missing"));
 
         MoveTo(ScreenX(48), ScreenY(112));
         await Task.Delay(700);
@@ -373,7 +374,26 @@ internal static partial class RailInputSpike
             var deliberate = hitTest == HtClient
                 && (mouseMessage == WmLeftButtonDown || mouseMessage == WmRightButtonDown);
 
-            return deliberate ? MaActivate : MaNoActivate;
+            if (!deliberate)
+            {
+                return MaNoActivate;
+            }
+
+            // WS_EX_NOACTIVATE wins over the answer given here: the window is never made
+            // foreground while it carries the style. A deliberate click has to take the
+            // keyboard for the sheet, so the style comes off before the activation happens.
+            var styles = GetWindowLongPtrW(handle, GwlExStyle);
+            _ = SetWindowLongPtrW(handle, GwlExStyle, (nint)((long)styles & ~WsExNoActivate));
+            _ = SetWindowPos(
+                handle,
+                0,
+                0,
+                0,
+                0,
+                0,
+                SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
+
+            return MaActivate;
         }
 
         return DefSubclassProc(handle, message, wParam, lParam);
