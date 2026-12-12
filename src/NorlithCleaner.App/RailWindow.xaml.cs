@@ -36,9 +36,13 @@ namespace NorlithCleaner;
 /// </remarks>
 public sealed partial class RailWindow : Window, IDisposable
 {
+    private const int GwlStyle = -16;
     private const int GwlExStyle = -20;
     private const long WsExNoActivate = 0x08000000L;
     private const long WsExToolWindow = 0x00000080L;
+
+    /// <summary>Whether the window manager is holding the window back from being drawn.</summary>
+    private const uint DwmaCloaked = 14;
 
     private const uint SwpNoSize = 0x0001;
     private const uint SwpNoMove = 0x0002;
@@ -195,7 +199,23 @@ public sealed partial class RailWindow : Window, IDisposable
             + " gauges=" + drawn.ToString(CultureInfo.InvariantCulture)
             + "/" + _gauges.Count.ToString(CultureInfo.InvariantCulture)
             + " showing=" + (_showing ? "yes" : "no")
-            + " activatable=" + (_activatable ? "yes" : "no");
+            + " activatable=" + (_activatable ? "yes" : "no")
+            + " visible=" + (IsWindowVisible(_handle) ? "yes" : "no")
+            + " cloaked=" + (IsCloaked(_handle) ? "yes" : "no")
+            + " style=" + ((long)GetWindowLongPtrW(_handle, GwlStyle)).ToString("X8", CultureInfo.InvariantCulture)
+            + " exstyle=" + ((long)GetWindowLongPtrW(_handle, GwlExStyle)).ToString("X8", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Whether the window manager is holding the window back from drawing.</summary>
+    /// <param name="handle">The native handle of the window.</param>
+    /// <returns>True when the window is cloaked.</returns>
+    private static bool IsCloaked(nint handle)
+    {
+        // A cloaked window is laid out and composed like any other and shown to nobody. It is
+        // the one state that makes a correctly drawing window read as blank on screen.
+        var cloaked = 0;
+
+        return DwmGetWindowAttribute(handle, DwmaCloaked, out cloaked, sizeof(int)) == 0 && cloaked != 0;
     }
 
     /// <summary>
@@ -1295,4 +1315,11 @@ public sealed partial class RailWindow : Window, IDisposable
 
     [LibraryImport("comctl32.dll")]
     private static partial nint DefSubclassProc(nint handle, uint message, nint wParam, nint lParam);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsWindowVisible(nint handle);
+
+    [LibraryImport("dwmapi.dll", SetLastError = true)]
+    private static partial int DwmGetWindowAttribute(nint handle, uint attribute, out int value, int size);
 }

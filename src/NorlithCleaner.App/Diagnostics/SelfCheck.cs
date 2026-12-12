@@ -58,6 +58,18 @@ internal static partial class SelfCheck
     /// <summary>The rail pictured again after the click path has taken the keyboard.</summary>
     private const string RailActivatedImageName = "rail-activated.png";
 
+    /// <summary>The rail asked to draw itself, rather than the screen copied where it sits.</summary>
+    private const string RailDrawnImageName = "rail-drawn.png";
+
+    /// <summary>The whole desktop, in the folder.</summary>
+    private const string DesktopImageName = "desktop.png";
+
+    /// <summary>The screen width in pixels, as the window manager reports it.</summary>
+    private const int SmCxScreen = 0;
+
+    /// <summary>The screen height in pixels, as the window manager reports it.</summary>
+    private const int SmCyScreen = 1;
+
     /// <summary>Stops the sampler after this many distinct colours have been seen.</summary>
     private const int ColourCap = 512;
 
@@ -66,6 +78,9 @@ internal static partial class SelfCheck
 
     /// <summary>Includes whatever is layered over the window's area.</summary>
     private const uint BitBltCaptureBlt = 0x40000000;
+
+    /// <summary>Asks a window for everything it draws, including what the compositor draws.</summary>
+    private const uint PrintWindowFullContent = 0x00000002;
 
     /// <summary>Reads bits in the device's colour order rather than a palette.</summary>
     private const uint DibRgbColours = 0;
@@ -270,6 +285,30 @@ internal static partial class SelfCheck
                     + " dark=" + activated.Dark.ToString(CultureInfo.InvariantCulture)
                     + " bytes=" + activated.Bytes.ToString(CultureInfo.InvariantCulture));
                 summary.AppendLine("rail-tree-after=" + rail.Describe());
+
+                // Two more pictures, and neither is a gate. The desktop says whether the rail
+                // is on screen at all, and the window asked to draw itself says whether its
+                // content is painted even when the compositor keeps it out of a screen copy.
+                // Between them they say which half of the pipeline is short a picture.
+                var desktop = await CaptureDesktopAsync(folder);
+
+                summary.AppendLine(
+                    "desktop=on"
+                    + " width=" + desktop.Width.ToString(CultureInfo.InvariantCulture)
+                    + " height=" + desktop.Height.ToString(CultureInfo.InvariantCulture)
+                    + " colours=" + desktop.Colours.ToString(CultureInfo.InvariantCulture)
+                    + " dark=" + desktop.Dark.ToString(CultureInfo.InvariantCulture));
+
+                var drawn = await CaptureAsync(
+                    rail.Handle,
+                    Path.Combine(folder, RailDrawnImageName),
+                    windowRendering: true);
+
+                summary.AppendLine(
+                    "rail-drawn=on"
+                    + " colours=" + drawn.Colours.ToString(CultureInfo.InvariantCulture)
+                    + " dark=" + drawn.Dark.ToString(CultureInfo.InvariantCulture)
+                    + " bytes=" + drawn.Bytes.ToString(CultureInfo.InvariantCulture));
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
@@ -339,8 +378,11 @@ internal static partial class SelfCheck
     /// <summary>Copies a window's area of the screen to a PNG and reports what it contains.</summary>
     /// <param name="handle">The native handle of the window to copy.</param>
     /// <param name="path">Where the PNG is written.</param>
+    /// <param name="windowRendering">
+    /// Whether to ask the window to draw itself rather than copy the screen where it sits.
+    /// </param>
     /// <returns>What the image measured.</returns>
-    private static async Task<Rendered> CaptureAsync(nint handle, string path)
+    private static async Task<Rendered> CaptureAsync(nint handle, string path, bool windowRendering = false)
     {
         if (handle == 0)
         {
@@ -356,7 +398,12 @@ internal static partial class SelfCheck
             throw new InvalidOperationException("The window has no area on screen.");
         }
 
-        var pixels = ReadScreen(bounds.Left, bounds.Top, width, height);
+        var pixels = ReadScreen(
+            bounds.Left,
+            bounds.Top,
+            width,
+            height,
+            windowRendering ? handle : 0);
         var bytes = await EncodePngAsync(width, height, pixels);
 
         await File.WriteAllBytesAsync(path, bytes);
@@ -403,8 +450,41 @@ internal static partial class SelfCheck
             + Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture));
     }
 
+    /// <summary>
+    /// Pictures the whole desktop, so a rail that is not on screen is told apart from one that
+    /// draws nothing.
+    /// </summary>
+    /// <param name="folder">Where the PNG is written.</param>
+    /// <returns>What the image measured.</returns>
+    private static async Task<Rendered> CaptureDesktopAsync(string folder)
+    {
+        var width = GetSystemMetrics(SmCxScreen);
+        var height = GetSystemMetrics(SmCyScreen);
+
+        if (width <= 0 || height <= 0)
+        {
+            throw new InvalidOperationException("The screen has no size to copy.");
+        }
+
+        var pixels = ReadScreen(0, 0, width, height);
+        var bytes = await EncodePngAsync(width, height, pixels);
+
+        await File.WriteAllBytesAsync(Path.Combine(folder, DesktopImageName), bytes);
+
+        return new Rendered(width, height, CountColours(pixels), CountDark(pixels), bytes.LongLength, 0, 0);
+    }
+
     /// <summary>Copies a rectangle of the screen into a top-down BGRA buffer.</summary>
-    private static byte[] ReadScreen(int left, int top, int width, int height)
+    /// <param name="left">Left edge of the rectangle in screen coordinates.</param>
+    /// <param name="top">Top edge of the rectangle in screen coordinates.</param>
+    /// <param name="width">Width of the rectangle.</param>
+    /// <param name="height">Height of the rectangle.</param>
+    /// <param name="window">
+    /// When non-zero, asks that window to render itself into the buffer instead of copying the
+    /// screen. A window that the compositor draws on its own surface is not always in a copy
+    /// taken from the screen, and this is how the picture gets at what the window itself draws.
+    /// </param>
+    private static byte[] ReadScreen(int left, int top, int width, int height, nint window = 0)
     {
         var screen = GetDC(0);
 
@@ -426,7 +506,9 @@ internal static partial class SelfCheck
                 throw new InvalidOperationException("A copy of the screen could not be prepared.");
             }
 
-            if (!BitBlt(
+            var copied = window != 0
+                ? PrintWindow(window, memory, PrintWindowFullContent)
+                : BitBlt(
                     memory,
                     0,
                     0,
@@ -435,10 +517,12 @@ internal static partial class SelfCheck
                     screen,
                     left,
                     top,
-                    BitBltSourceCopy | BitBltCaptureBlt))
+                    BitBltSourceCopy | BitBltCaptureBlt);
+
+            if (!copied)
             {
                 throw new InvalidOperationException(
-                    "The window could not be copied from the screen: "
+                    "The picture could not be copied: "
                     + Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture));
             }
 
@@ -674,6 +758,13 @@ internal static partial class SelfCheck
     [LibraryImport("gdi32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool DeleteObject(nint objectHandle);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool PrintWindow(nint window, nint deviceContext, uint flags);
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetSystemMetrics(int index);
 
     [LibraryImport("gdi32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
