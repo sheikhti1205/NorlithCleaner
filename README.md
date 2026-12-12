@@ -9,7 +9,11 @@ Mundstein. It is not affiliated with or endorsed by the original author.
 
 ## Status
 
-No stable release yet. The program builds, all eight memory operations are run on every build
+No stable release yet. The first pre-release, `v1.0.0-beta.1`, is on the
+[releases page](https://github.com/sheikhti1205/NorlithCleaner/releases), unsigned and with the
+warning that brings explained below.
+
+The program builds, all eight memory operations are run on every build
 with what each one returned, the tests pass in GitHub Actions, and every build starts the
 published executable on the runner: it proves the window appears and answers, puts the
 notification-area icon in the runner's tray and checks that it comes back when Explorer

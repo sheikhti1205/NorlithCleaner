@@ -122,11 +122,18 @@ Can be proven in CI:
 
 Not yet exercised anywhere:
 
-- Packaging into the release ZIP. The workflow builds, tests, starts the program and
-  assembles the archive, but it runs only on a tag, and none has been pushed.
 - The probe's rejection branch for C# 15. The installed SDK accepts the language version, so
   only the branch that records acceptance has run; a comment and a cleared exit code are what
   the rejected branch has instead.
+
+What the first release run proved is `48964705080`, on tag `v1.0.0-beta.1`. It is the one that
+has executed the part only a tag can reach: it read the version from the tag, passed its own
+gate, ran the tests, the sign-in task, all eight operations, the window and page render, the
+page-write check and the unpack measurement again, then staged the single published executable
+with `LICENSE` and `NOTICE`, wrote `SHA256SUMS.txt`, and published
+`NorlithCleaner-1.0.0-beta.1-win-x64.zip` (64.5 MB) as a pre-release. Downloaded here, the
+archive hashes to the value the release page lists and holds three entries: the executable,
+`LICENSE` and `NOTICE`.
 
 Cannot be proven in CI:
 
@@ -137,7 +144,7 @@ Cannot be proven in CI:
 - Anything specific to Windows 11 rather than Windows Server 2025, including the appearance
   of the backdrop on a themed desktop.
 
-Those are a manual checklist run once against a release candidate, before the first public
+Those are a manual checklist run once against a release candidate, before the first stable
 release. The window check above proves the program starts, shows a window, draws its pages
 and puts its icon back after an Explorer restart; it does not prove the sign-in run.
 
