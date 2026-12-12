@@ -56,7 +56,7 @@ commit is 460 files and 178.6 MB, a different measurement.
 
 The program runs from that unpacked copy but reports the file the user started as its own
 path, so the sign-in task it registers points at the file that was downloaded, not at the
-copy under `%TEMP%`. Two runs recorded the two halves: run `48942011260` printed
+copy under `%TEMP%`. Two runs together recorded both lines: run `48942011260` printed
 `program=` as the published executable, and run `48940915918` printed `base=` as the folder
 under `%TEMP%\.net\NorlithCleaner`. `base=` was a temporary line and is no longer written;
 `program=` stays in the summary because the logon task is compared against it.
@@ -111,10 +111,11 @@ Can be proven in CI:
 - Opening Settings on a machine with no settings file: in both directions. With a sign-in task
   registered the file is written to say yes; with the task removed and the file still saying
   yes, the same page writes no. `NorlithCleaner.Probe page-write` runs both halves and fails
-  the build when either value is wrong. It refuses to run on a machine that already holds a
-  settings file or a sign-in task, because it deletes the task and the file it created and
-  somebody else's would be lost. The first half passed on run `48942011260`; the second half
-  was added after that run.
+  the build when either value is wrong. It proves the page is wired to the rule; that a value
+  which already matches is left unwritten is the unit tests' contract. It refuses to run on a
+  machine that already holds a settings file or a sign-in task, because it deletes the task and
+  the file it created and somebody else's would be lost. The first half passed on run
+  `48942011260`; the second half was added after that run.
 
 Not yet exercised anywhere:
 

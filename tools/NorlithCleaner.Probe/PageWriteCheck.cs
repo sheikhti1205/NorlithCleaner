@@ -18,8 +18,9 @@ namespace NorlithCleaner.Probe;
 /// published program with its page render twice. First a sign-in task is registered for that
 /// executable while no settings file exists, so the machine says yes and the file has to be
 /// written to say so. Then the task is removed while the file still says yes, so the machine
-/// says no and the file has to be written back. A page that never compares them fails the
-/// first half, and a page that only writes once fails the second.
+/// says no and the file has to be written back. A page that never writes fails the first half,
+/// and a page that writes only once fails the second. Whether a value that already matches is
+/// left unwritten is the unit tests' contract; this check is about the page being wired to it.
 /// </para>
 /// <para>
 /// The check refuses to start on a machine that already holds a settings file or a sign-in
@@ -103,13 +104,15 @@ internal static class PageWriteCheck
             }
 
             await registration.SetEnabledAsync(false).ConfigureAwait(false);
-            registered = false;
 
             if (await registration.GetStateAsync().ConfigureAwait(false) != AutoStartState.NotRegistered)
             {
                 Console.Error.WriteLine(label + "the sign-in task is still there, so the second half cannot run");
                 return 1;
             }
+
+            // Cleared only now: until the task is confirmed gone, the cleanup still owns it.
+            registered = false;
 
             problems += await RenderAndReadAsync(
                 "with the task removed", executable, folder, settingsPath, expected: false)
@@ -142,6 +145,11 @@ internal static class PageWriteCheck
                 Console.Error.WriteLine("page-write: the settings file could not be removed: " + exception.Message);
                 problems++;
             }
+        }
+
+        if (problems == 0)
+        {
+            Console.WriteLine("page-write: ok");
         }
 
         return problems == 0 ? 0 : 1;
@@ -182,21 +190,51 @@ internal static class PageWriteCheck
             return 1;
         }
 
-        var saved = await ReadRunAtLogonAsync(settingsPath).ConfigureAwait(false);
+        bool? saved;
+
+        try
+        {
+            saved = await ReadRunAtLogonAsync(settingsPath).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Console.Error.WriteLine(
+                "page-write: " + context + ", the settings file could not be read: " + exception.Message);
+            return 1;
+        }
+
+        if (saved is not { } value)
+        {
+            // The serializer always writes the key, so a file without it is not the file the
+            // page wrote. Reading the absence as "no" would let the second half pass on a file
+            // that says nothing.
+            Console.Error.WriteLine(
+                "page-write: " + context + ", the settings file records no run at logon value");
+            return 1;
+        }
 
         Console.WriteLine(
-            "page-write: " + context + ", the file says run at logon: " + (saved ? "yes" : "no"));
+            "page-write: " + context + ", the file says run at logon: " + (value ? "yes" : "no"));
 
-        if (saved == expected)
+        if (value == expected)
         {
             return 0;
         }
 
-        Console.Error.WriteLine(
-            "page-write: " + context + ", the file should say "
-            + (expected ? "yes" : "no")
-            + " and it holds: "
-            + await File.ReadAllTextAsync(settingsPath).ConfigureAwait(false));
+        try
+        {
+            Console.Error.WriteLine(
+                "page-write: " + context + ", the file should say "
+                + (expected ? "yes" : "no")
+                + " and it holds: "
+                + await File.ReadAllTextAsync(settingsPath).ConfigureAwait(false));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine(
+                "page-write: " + context + ", and the file could not be read to show why: "
+                + exception.Message);
+        }
 
         return 1;
     }
@@ -226,7 +264,9 @@ internal static class PageWriteCheck
         return process.ExitCode;
     }
 
-    private static async Task<bool> ReadRunAtLogonAsync(string path)
+    /// <summary>Reads the run-at-logon value, or null when the file does not hold one.</summary>
+    /// <param name="path">The settings file.</param>
+    private static async Task<bool?> ReadRunAtLogonAsync(string path)
     {
         var json = await File.ReadAllTextAsync(path).ConfigureAwait(false);
 
@@ -238,10 +278,15 @@ internal static class PageWriteCheck
         {
             if (string.Equals(property.Name, "runAtLogon", StringComparison.OrdinalIgnoreCase))
             {
-                return property.Value.ValueKind == JsonValueKind.True;
+                return property.Value.ValueKind switch
+                {
+                    JsonValueKind.True => true,
+                    JsonValueKind.False => false,
+                    _ => null,
+                };
             }
         }
 
-        return false;
+        return null;
     }
 }
