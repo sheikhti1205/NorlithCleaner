@@ -107,11 +107,19 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
 
         if (!result.Succeeded)
         {
-            // A missing task is reported as a non-zero exit code, which is the normal state
-            // rather than an error worth surfacing. A refusal for another reason looks the
-            // same from here; that is acceptable because this program always reads the task
-            // elevated, and because the reading is only used to decide what the toggle says,
-            // never to decide that something was removed.
+            // A missing task and a refused query both come back as a non-zero exit code, and
+            // the message is localised, so the exit code cannot tell them apart. Task
+            // Scheduler keeps each registration on disk, and that is the fact that separates
+            // "nothing is registered" from "something is registered and could not be read".
+            // Only the first may be reported as no task: reporting the second as no task
+            // would let the Settings page and the import skip a change that is still needed
+            // and say they succeeded.
+            if (TaskFileExists())
+            {
+                throw new AutoStartRegistrationException(
+                    "The sign-in task could not be read. " + Describe(result));
+            }
+
             return AutoStartState.NotRegistered;
         }
 
@@ -131,9 +139,9 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
             {
                 // Not swallowing this: a refusal here means the task may still be there, and
                 // reporting success would leave the toggle saying off while the program went
-                // on starting at sign-in. Reading the state afterwards and trusting it would
-                // not help either, because a missing task and a refused query fail the same
-                // way. The caller is told, and it re-reads the state on its own.
+                // on starting at sign-in. The caller reads the state again and stores what it
+                // reports, so a delete that failed after removing the task still ends with the
+                // file saying what is true.
                 throw new AutoStartRegistrationException(
                     "The sign-in task could not be removed. " + Describe(deleted));
             }
@@ -145,9 +153,21 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
 
         try
         {
-            await using (var stream = File.Create(definition))
+            try
             {
-                ScheduledTaskDefinition.Write(stream, _executablePath, _userId);
+                await using (var stream = File.Create(definition))
+                {
+                    ScheduledTaskDefinition.Write(stream, _executablePath, _userId);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // A definition that cannot be written is the same answer as a command that
+                // refuses the task, and the caller is promised one exception type.
+                throw new AutoStartRegistrationException(
+                    "The sign-in task's definition could not be written to a temporary file. "
+                        + exception.Message,
+                    exception);
             }
 
             var created = await RunAsync(["/Create", "/TN", _taskName, "/XML", definition, "/F"], cancellationToken)
@@ -161,10 +181,28 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
         }
         finally
         {
-            if (File.Exists(definition))
+            DeleteDefinitionFile(definition);
+        }
+    }
+
+    /// <summary>Removes the temporary task definition, leaving a louder failure alone.</summary>
+    /// <remarks>
+    /// The definition holds nothing secret and the next attempt writes a new one, so a failed
+    /// delete is not worth replacing the answer the caller is about to receive; it is only
+    /// traced.
+    /// </remarks>
+    private static void DeleteDefinitionFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
             {
-                File.Delete(definition);
+                File.Delete(path);
             }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine("The temporary task definition could not be deleted: " + exception.Message);
         }
     }
 
@@ -196,6 +234,26 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
         {
             // The task exists but its definition could not be read, so it cannot be
             // confirmed to start this program.
+            return false;
+        }
+    }
+
+    /// <summary>Whether Task Scheduler has a file for this task.</summary>
+    /// <remarks>
+    /// Task Scheduler stores every registration under <c>System32\Tasks</c>, at a path that
+    /// mirrors the task's folder and name, so the file is present exactly when a registration
+    /// exists. Reading the folder is possible because the program always runs elevated. When
+    /// the path cannot even be formed, nothing is known beyond the failed query, and the file
+    /// cannot be shown to exist.
+    /// </remarks>
+    private bool TaskFileExists()
+    {
+        try
+        {
+            return File.Exists(Path.Combine(Environment.SystemDirectory, "Tasks", _taskName));
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException)
+        {
             return false;
         }
     }
@@ -315,18 +373,31 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
             startInfo.ArgumentList.Add(argument);
         }
 
-        using var process = Process.Start(startInfo)
-            ?? throw new AutoStartRegistrationException("The Task Scheduler command could not be started.");
+        try
+        {
+            using var process = Process.Start(startInfo)
+                ?? throw new AutoStartRegistrationException("The Task Scheduler command could not be started.");
 
-        var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var error = process.StandardError.ReadToEndAsync(cancellationToken);
+            var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var error = process.StandardError.ReadToEndAsync(cancellationToken);
 
-        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
 
-        return new ProcessResult(
-            process.ExitCode,
-            (await output.ConfigureAwait(false)).Trim(),
-            (await error.ConfigureAwait(false)).Trim());
+            return new ProcessResult(
+                process.ExitCode,
+                (await output.ConfigureAwait(false)).Trim(),
+                (await error.ConfigureAwait(false)).Trim());
+        }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+        {
+            // `Process.Start` reports a program that policy or security software would not let
+            // this process run as a `Win32Exception`, and the output pipes can fail if the
+            // program ends in an unusual way. The interface promises one exception type for
+            // every refusal, so a caller never has to know which layer said no.
+            throw new AutoStartRegistrationException(
+                "The Task Scheduler command could not be run. " + exception.Message,
+                exception);
+        }
     }
 
     private sealed record ProcessResult(int ExitCode, string StandardOutput, string StandardError)

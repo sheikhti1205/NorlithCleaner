@@ -9,7 +9,7 @@ Mundstein. It is not affiliated with or endorsed by the original author.
 
 ## Status
 
-No release yet. The program builds, all eight memory operations are run on every build with
+No stable release yet. The program builds, all eight memory operations are run on every build with
 what each one returned, the tests pass in GitHub Actions, and every build starts the
 published executable on the runner: it proves the window appears and answers, puts the
 notification-area icon in the runner's tray and checks that it comes back when Explorer
@@ -17,7 +17,7 @@ restarts, closes the window, and saves a picture of each page. What that does no
 Windows 11 itself: the runner is Windows Server, so a real desktop, signing out and back in,
 sleep and resume, and hours of use are still unproven until a release candidate goes through
 [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md). Treat the repository as pre-release
-until a release exists here.
+until a stable release exists here.
 
 ## What it does
 

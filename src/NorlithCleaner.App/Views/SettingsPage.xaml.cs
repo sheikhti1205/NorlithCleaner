@@ -165,25 +165,30 @@ public sealed partial class SettingsPage : Page
         {
             // The setting is written first, so the file and the window agree on what was
             // asked for before the machine is touched. If the machine then refuses, the
-            // write is undone: a file that says "start at sign-in" over a task that does
-            // not exist is the same disagreement in the other direction, and the copied
-            // diagnostics read the file.
+            // stored value is put back to what the machine reports: a file that says "start
+            // at sign-in" over a task that does not exist is the same disagreement in the
+            // other direction, and the copied diagnostics read the file.
             await _state.UpdateAsync(settings => settings with { RunAtLogon = wanted });
 
-            try
+            var result = await SignInReconciliation.ReconcileAsync(
+                _state.AutoStart,
+                wanted,
+                !wanted);
+
+            var message = result.Problem switch
             {
-                await _state.AutoStart.SetEnabledAsync(wanted);
-            }
-            catch (AutoStartRegistrationException exception)
+                SignInProblem.None => result.RunAtLogon
+                    ? "Norlith Cleaner will start when you sign in."
+                    : "Norlith Cleaner will not start when you sign in.",
+                _ => "The sign-in entry could not be changed: " + result.Detail,
+            };
+
+            if (result.RunAtLogon != wanted)
             {
-                StatusText.Text = exception.Message;
-                await RestoreAutoStartSettingAsync(_state, !wanted);
-                return;
+                message += await RestoreAutoStartSettingAsync(_state, result.RunAtLogon);
             }
 
-            StatusText.Text = wanted
-                ? "Norlith Cleaner will start when you sign in."
-                : "Norlith Cleaner will not start when you sign in.";
+            StatusText.Text = message;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -199,16 +204,21 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    /// <summary>Puts the saved sign-in setting back after the machine refused the change.</summary>
-    private async Task RestoreAutoStartSettingAsync(ShellState state, bool previous)
+    /// <summary>
+    /// Puts the saved sign-in setting back after the machine refused a change, and says so if
+    /// that write fails too.
+    /// </summary>
+    /// <returns>A sentence to append, or an empty string.</returns>
+    private async Task<string> RestoreAutoStartSettingAsync(ShellState state, bool value)
     {
         try
         {
-            await state.UpdateAsync(settings => settings with { RunAtLogon = previous });
+            await state.UpdateAsync(settings => settings with { RunAtLogon = value });
+            return string.Empty;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            StatusText.Text += " The saved setting could not be put back either: " + exception.Message;
+            return " The saved setting could not be put back either: " + exception.Message;
         }
     }
 
@@ -293,6 +303,10 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
+        // What the file holds now, used if the machine cannot be read at all: the import must
+        // not store a sign-in claim that nothing could be checked against.
+        var before = _state.Settings.RunAtLogon;
+
         try
         {
             // The same order as the toggle above: the file is written first, so what is
@@ -311,33 +325,41 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
-        var machine = await _state.AutoStart.GetStateAsync();
-
         // The machine is reconciled with the imported value rather than compared with the
         // saved one. They can disagree without the saved value changing: the task can be
         // deleted in Task Scheduler or left pointing at an older copy, or a settings file
         // can be restored from a backup. The preview says what will happen at sign-in, so
         // the machine has to match it afterwards, not just the file.
-        if (AutoStartReconciliation.NeedsChange(machine, preview.RunAtLogon))
+        var result = await SignInReconciliation.ReconcileAsync(
+            _state.AutoStart,
+            preview.RunAtLogon,
+            before);
+
+        var message = result.Problem switch
         {
-            try
-            {
-                await _state.AutoStart.SetEnabledAsync(preview.RunAtLogon);
-            }
-            catch (AutoStartRegistrationException exception)
-            {
-                // The operations are already stored and are worth keeping; only the sign-in
-                // setting goes back, so the file never claims an entry that does not exist.
-                StatusText.Text =
-                    "The operations were imported, but the sign-in entry could not be changed: "
-                    + exception.Message;
-                await RestoreAutoStartSettingAsync(_state, machine == AutoStartState.Registered);
-                await RefreshAutoStartAsync();
-                return;
-            }
+            SignInProblem.None => "The selection was imported.",
+            SignInProblem.MachineUnreadable =>
+                "The operations were imported, but the sign-in state could not be read, so the "
+                + "sign-in setting was left as it was: " + result.Detail,
+            SignInProblem.ChangeRefused =>
+                "The operations were imported, but the sign-in entry could not be changed: "
+                + result.Detail,
+            _ =>
+                "The operations were imported, but the sign-in entry could not be changed and "
+                + "the result could not be read, so the sign-in setting was left as it was: "
+                + result.Detail,
+        };
+
+        // The operations are already stored and are worth keeping; only the sign-in setting
+        // goes back, so the file never claims an entry that does not exist. The value comes
+        // from the reconciliation, which reads the machine again after a refusal instead of
+        // trusting what it said before the attempt.
+        if (result.RunAtLogon != preview.RunAtLogon)
+        {
+            message += await RestoreAutoStartSettingAsync(_state, result.RunAtLogon);
         }
 
-        StatusText.Text = "The selection was imported.";
+        StatusText.Text = message;
 
         await RefreshAutoStartAsync();
     }

@@ -30,6 +30,11 @@ public enum AutoStartState
 public interface IAutoStartRegistration
 {
     /// <summary>Reads the current state without changing anything.</summary>
+    /// <exception cref="AutoStartRegistrationException">
+    /// The state could not be read. A state that cannot be read is never reported as
+    /// <see cref="AutoStartState.NotRegistered"/>: a caller must be able to tell "nothing is
+    /// registered" from "something is registered and could not be seen".
+    /// </exception>
     ValueTask<AutoStartState> GetStateAsync(CancellationToken cancellationToken = default);
 
     /// <summary>Turns the registration on or off.</summary>

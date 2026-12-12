@@ -85,6 +85,10 @@ not a result.
       line says the entry does not start this copy. Turning it on replaces the entry.
 - [ ] With the settings file made read-only, turning Start with Windows on reports that
       nothing was changed, and no sign-in entry is left behind.
+- [ ] Make `schtasks.exe` fail while the sign-in entry exists (stopping the Task Scheduler
+      service usually does it, though its recovery may restart the service): Settings says the
+      state could not be read and disables the switch, rather than reporting "Not registered"
+      over an entry that is still there. Hard to force; check the screen and the code path.
 
 ## Notification area
 
@@ -121,6 +125,9 @@ not a result.
       what was imported, not the saved value with what was imported.
 - [ ] With the settings file made read-only, Import reports that nothing was imported, the
       selection is unchanged, and no sign-in entry was created.
+- [ ] With the sign-in entry in place and `schtasks.exe` failing (see the Settings note),
+      Import reports that the operations were imported but the sign-in state could not be
+      read, and the file still holds the sign-in value it had before the import.
 - [ ] Windows Memory Cleaner still has its own settings afterwards.
 
 ## Diagnostics

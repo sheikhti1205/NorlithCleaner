@@ -78,7 +78,10 @@ Can be proven in CI:
   the program's own per-account name, reads each back, disables and re-enables one, deletes
   it and confirms it is gone. Task Scheduler accepting the definition, and the program
   reading the definition back the way Task Scheduler stored it, are the two things a
-  compiler cannot check.
+  compiler cannot check. The rules around the task are unit tests against a scripted
+  registration, because a refusal and an unreadable state cannot be produced on demand on
+  the runner: when a change is needed, what the settings file stores after a refusal, and
+  what it stores when the machine cannot be read at all.
 - The window: `NorlithCleaner.Probe ui` starts the published single file, waits for a visible
   top-level window carrying the product's title, proves it answers a message, closes it with
   the message a close button sends, and requires exit code 0. It then runs the program with
@@ -185,8 +188,15 @@ single fixed name would let one account's "turn this off" remove another account
 and would leave the Settings page of one account reporting on the other.
 
 Turning it off only reports success when `schtasks` removed the task. A refusal is shown
-instead of assumed away, because a missing task and a refused query fail the same way and
-guessing would leave the toggle saying off while the program still started at sign-in.
+instead of assumed away, because guessing would leave the toggle saying off while the program
+still started at sign-in.
+
+A query that fails is told apart from a task that is not there. Both come back as a non-zero
+exit code and the message is localised, so the answer is taken from the machine instead: Task
+Scheduler keeps a file for every registration under `System32\Tasks`, and only when that file
+is absent is the state reported as not registered. A task that exists and cannot be read
+raises the same error as a refused change, so the Settings page and an import cannot mistake
+an unreadable entry for no entry and skip a change that is still needed.
 
 The reading the Settings page uses compares the command, the account, the run level and the
 enabled flag. A task that points at the right file but would not start it elevated is
@@ -199,14 +209,22 @@ Task Scheduler normalises a definition: it drops every setting that equals its d
 working task comes back with no `Enabled` element and only a disabled one carries `false`.
 
 Turning the setting on writes the setting first and changes the machine after. If the machine
-refuses, the write is undone, so the file never claims a sign-in entry that does not exist.
-The import path obeys the same rule, and it compares the imported choice with what the
-machine reports rather than with the value already saved: the two can disagree because the
-task was deleted in Task Scheduler, disabled, or left pointing at an older copy, or because
-the settings file was restored from a backup. A sign-in choice that already matches changes
-nothing; one that does not is applied, or put back to the machine's actual state if the
-machine refuses. The selection it did import stays, because that part was saved and is what
-the file says.
+refuses, it is read again and the write is undone to what it reports, so the file never claims
+a sign-in entry that does not exist and never keeps claiming one that was just removed. The
+import path obeys the same rule, and it compares the imported choice with what the machine
+reports rather than with the value already saved: the two can disagree because the task was
+deleted in Task Scheduler, disabled, or left pointing at an older copy, or because the
+settings file was restored from a backup. A sign-in choice that already matches changes
+nothing; one that does not is applied, or stored as the machine's actual state if the machine
+refuses. The selection it did import stays, because that part was saved and is what the file
+says.
+
+Both paths use one function, `SignInReconciliation`, which reads, changes, and reads again
+after a refusal; its answer is the value the file then holds. An entry that points at another
+copy of the program is not this copy starting at sign-in, so the file records it as off. Its
+tests cover each answer: already matching, changed, unreadable before the attempt, refused
+with the machine still in the old state, refused after the machine reached the wanted state
+anyway, and refused with the machine no longer readable.
 
 ## Settings
 
