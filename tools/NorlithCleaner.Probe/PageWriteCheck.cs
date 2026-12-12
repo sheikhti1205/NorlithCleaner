@@ -45,7 +45,10 @@ internal static class PageWriteCheck
 
         try
         {
-            File.Delete(settingsPath);
+            if (File.Exists(settingsPath))
+            {
+                File.Delete(settingsPath);
+            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -109,7 +112,10 @@ internal static class PageWriteCheck
 
             try
             {
-                File.Delete(settingsPath);
+                if (File.Exists(settingsPath))
+                {
+                    File.Delete(settingsPath);
+                }
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
