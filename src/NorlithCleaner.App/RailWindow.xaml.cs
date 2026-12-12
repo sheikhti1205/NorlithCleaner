@@ -64,7 +64,9 @@ public sealed partial class RailWindow : Window, IDisposable
     private const double TopExpandedHeightDips = 308;
     private const double CardWidthDips = 300;
     private const double CardHeightDips = 240;
-    private const double CardOffsetDips = 84;
+    private const double CardGapDips = 8;
+    private const double SheetWidthDips = 220;
+    private const double SheetHeightDips = 208;
     private const double WidgetHeightDips = 84;
     private const double TopWidgetWidthDips = 88;
     private const double StripDips = 6;
@@ -524,12 +526,23 @@ public sealed partial class RailWindow : Window, IDisposable
     private void PositionCard()
     {
         var scale = _area.Scale <= 0 ? 1 : _area.Scale;
+        var windowWidth = _expanded.Width / scale;
 
-        var left = _settings.Edge == RailEdge.Top
-            ? Math.Min(
+        // The strip is at the left of a left rail and at the right of a right rail, so the card
+        // starts after the strip on one edge and ends before it on the other. Either way it is
+        // one gap away from the strip, never over it.
+        var beside = _settings.Edge == RailEdge.Right
+            ? windowWidth - CollapsedWidthDips - CardGapDips
+            : CollapsedWidthDips + CardGapDips;
+
+        var left = _settings.Edge switch
+        {
+            RailEdge.Top => Math.Min(
                 8 + (_interaction.HoveredGauge ?? 0) * TopWidgetWidthDips,
-                Math.Max(8, (_expanded.Width / scale) - CardWidthDips - 8))
-            : CardOffsetDips;
+                Math.Max(8, windowWidth - CardWidthDips - 8)),
+            RailEdge.Right => beside - CardWidthDips,
+            _ => beside,
+        };
 
         var top = _settings.Edge == RailEdge.Top
             ? TopHeightDips + 8
@@ -545,9 +558,17 @@ public sealed partial class RailWindow : Window, IDisposable
         Canvas.SetLeft(CardSurface, left);
         Canvas.SetTop(CardSurface, top);
 
-        SheetSurface.Width = 220;
-        SheetSurface.Height = 208;
-        Canvas.SetLeft(SheetSurface, _settings.Edge == RailEdge.Top ? 8 : CardOffsetDips);
+        SheetSurface.Width = SheetWidthDips;
+        SheetSurface.Height = SheetHeightDips;
+
+        var sheetLeft = _settings.Edge switch
+        {
+            RailEdge.Top => 8,
+            RailEdge.Right => beside - SheetWidthDips,
+            _ => beside,
+        };
+
+        Canvas.SetLeft(SheetSurface, sheetLeft);
         Canvas.SetTop(SheetSurface, _settings.Edge == RailEdge.Top ? TopHeightDips + 8 : 8);
     }
 

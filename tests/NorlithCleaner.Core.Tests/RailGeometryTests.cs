@@ -83,9 +83,9 @@ public sealed class RailGeometryTests
     }
 
     [Fact]
-    public void A_card_sits_beside_its_gauge_in_a_side_rail()
+    public void A_card_sits_beside_its_gauge_in_a_left_rail()
     {
-        var expanded = RailGeometry.Expand(RailEdge.Right, false, WorkArea, 5);
+        var expanded = RailGeometry.Expand(RailEdge.Left, false, WorkArea, 5);
         var card = RailGeometry.CardBounds(expanded, WorkArea, 0);
 
         Assert.Equal(expanded.X + 84, card.X);
@@ -94,6 +94,18 @@ public sealed class RailGeometryTests
         Assert.Equal(240, card.Height);
         Assert.False(card.Expanded);
         Assert.Equal(1d, card.Scale);
+    }
+
+    [Fact]
+    public void A_card_on_a_right_rail_sits_before_the_strip()
+    {
+        var expanded = RailGeometry.Expand(RailEdge.Right, false, WorkArea, 5);
+        var card = RailGeometry.CardBounds(expanded, WorkArea, 0);
+
+        // The strip is the last 76 of the expanded window, and the card ends one gap before it.
+        Assert.Equal(expanded.X, card.X);
+        Assert.Equal(expanded.X + expanded.Width - 84, card.X + card.Width);
+        Assert.True(card.X + card.Width <= expanded.X + expanded.Width - 84);
     }
 
     [Fact]

@@ -164,7 +164,8 @@ public static class RailGeometry
     /// <para>
     /// The edge is read from the layout rather than passed in: a top rail is the only one as
     /// wide as the monitor, and a side rail's cards start from the same inset whether the
-    /// rail is on the left or the right.
+    /// rail is on the left or the right. That inset is measured from the edge the strip is
+    /// not on, so the card never covers the strip the pointer has to reach.
     /// </para>
     /// </remarks>
     public static RailLayout CardBounds(
@@ -176,14 +177,31 @@ public static class RailGeometry
         ArgumentNullException.ThrowIfNull(area);
 
         var onTopEdge = expanded.Width >= area.Width;
+
+        // A side rail is flush with one edge of the work area. The card goes on the side away
+        // from that edge, so it is beside the strip on a left rail and before it on a right one.
+        var onRightEdge = !onTopEdge && expanded.X + expanded.Width >= area.X + area.Width;
+
         var width = Pixels(CardWidthDips, expanded.Scale);
         var height = Pixels(CardHeightDips, expanded.Scale);
 
-        var x = onTopEdge
-            ? expanded.X + Pixels(
+        int x;
+
+        if (onTopEdge)
+        {
+            x = expanded.X + Pixels(
                 WindowPaddingDips + (gaugeIndex * TopWidgetWidthDips),
-                expanded.Scale)
-            : expanded.X + Pixels(CollapsedWidthDips + CardGapDips, expanded.Scale);
+                expanded.Scale);
+        }
+        else if (onRightEdge)
+        {
+            x = expanded.X + expanded.Width
+                - Pixels(CollapsedWidthDips + CardGapDips + CardWidthDips, expanded.Scale);
+        }
+        else
+        {
+            x = expanded.X + Pixels(CollapsedWidthDips + CardGapDips, expanded.Scale);
+        }
 
         var y = onTopEdge
             ? expanded.Y + Pixels(TopHeightDips + CardGapDips, expanded.Scale)
