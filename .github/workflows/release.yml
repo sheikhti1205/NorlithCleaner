@@ -107,7 +107,7 @@ jobs:
             Select-Object -Last 1
 
           if ($latest.conclusion -ne "success") {
-            throw "CI on $sha finished '$($latest.conclusion)'. Nothing is released from a commit that did not pass; wait for the run, then re-run this workflow."
+            throw "CI on $sha finished '$($latest.conclusion)'. Nothing is released from a commit that did not pass; re-run CI for that commit, then re-run this workflow."
           }
 
           "CI passed on $sha and it is part of main"
@@ -295,6 +295,13 @@ jobs:
           # branch. Fetching the tag is what reads the remote's answer rather than the local
           # copy the checkout left behind.
           git fetch --force --no-tags origin "+refs/tags/${env:TAG}:refs/tags/${env:TAG}"
+
+          # The fetch has to be known to have worked. Left unchecked, a failed fetch would let
+          # the read below answer from the tag the checkout left behind, so a tag deleted and
+          # recreated elsewhere during the run could still pass this test.
+          if ($LASTEXITCODE -ne 0) {
+            throw "Tag $env:TAG could not be read from the remote, so it cannot be shown to still point at this commit. Nothing is published."
+          }
 
           $tagged = git rev-parse "refs/tags/${env:TAG}^{commit}"
 

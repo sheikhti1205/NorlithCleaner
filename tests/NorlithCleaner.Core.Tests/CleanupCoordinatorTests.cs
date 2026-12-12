@@ -220,6 +220,45 @@ public sealed class CleanupCoordinatorTests
     }
 
     [Fact]
+    public async Task A_cancelled_run_records_the_call_it_abandoned()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var executor = new BlockingExecutor(entered, release);
+        using var cancellation = new CancellationTokenSource();
+
+        using var coordinator = new CleanupCoordinator(
+            new FixedSnapshotProvider(),
+            executor,
+            TimeProvider.System,
+            TimeSpan.FromMilliseconds(200));
+
+        try
+        {
+            var run = coordinator.RunAsync([MemoryOperation.StandbyList], cancellationToken: cancellation.Token);
+
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            // The operation is inside the executor and the deadline has not passed. Cancelling
+            // now ends the run at that deadline, with the call still running inside Windows.
+            cancellation.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+
+            // The call the cancelled run abandoned must be tracked exactly like a timed-out one,
+            // or the next run would start a second call on top of it.
+            var refusal = await Assert.ThrowsAsync<CleanupAlreadyRunningException>(
+                () => coordinator.RunAsync([MemoryOperation.StandbyList]));
+
+            Assert.Contains("Standby list, all", refusal.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            release.SetResult();
+        }
+    }
+
+    [Fact]
     public async Task A_run_that_finishes_leaves_the_coordinator_usable()
     {
         using var coordinator = new CleanupCoordinator(
