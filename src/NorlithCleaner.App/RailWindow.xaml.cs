@@ -196,6 +196,7 @@ public sealed partial class RailWindow : Window, IDisposable
 
         return "root=" + Size(Root.ActualWidth, Root.ActualHeight)
             + " strip=" + Size(StripSurface.ActualWidth, StripSurface.ActualHeight)
+            + " left=" + Canvas.GetLeft(StripSurface).ToString("0", CultureInfo.InvariantCulture)
             + " gauges=" + drawn.ToString(CultureInfo.InvariantCulture)
             + "/" + _gauges.Count.ToString(CultureInfo.InvariantCulture)
             + " showing=" + (_showing ? "yes" : "no")
@@ -389,6 +390,13 @@ public sealed partial class RailWindow : Window, IDisposable
             0,
             SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
 
+        // A borderless window still has a frame drawn around its content, which shows as a pale
+        // line inside the rail's edge and leaves the strip a few pixels short of the window.
+        // Extending the frame into the client area is what makes the content reach the edge it
+        // was measured against.
+        var margins = new Margins { Left = -1, Top = -1, Right = -1, Bottom = -1 };
+        _ = DwmExtendFrameIntoClientArea(_handle, ref margins);
+
         _ = SetWindowSubclass(_handle, _subclass, 1, 0);
 
         try
@@ -479,29 +487,38 @@ public sealed partial class RailWindow : Window, IDisposable
     {
         var scale = _area.Scale <= 0 ? 1 : _area.Scale;
         var side = _settings.Edge != RailEdge.Top;
-        var railWidth = side ? CollapsedWidthDips : (_expanded.Width / scale);
-        var railHeight = side
-            ? (expanded ? _expanded.Height : _collapsed.Height) / scale
-            : (expanded ? TopExpandedHeightDips : TopHeightDips);
 
-        if (!side)
-        {
-            railWidth = _expanded.Width / scale;
-        }
+        var windowWidth = (expanded ? _expanded.Width : _collapsed.Width) / scale;
+        var windowHeight = (expanded ? _expanded.Height : _collapsed.Height) / scale;
 
-        StripSurface.Width = railWidth;
-        StripSurface.Height = railHeight;
+        var railWidth = side ? CollapsedWidthDips : windowWidth;
+        var railHeight = side ? windowHeight : (expanded ? TopExpandedHeightDips : TopHeightDips);
 
-        var left = _settings.Edge switch
-        {
-            RailEdge.Right => (_expanded.Width / scale) - railWidth,
-            _ => 0,
-        };
-
-        Canvas.SetLeft(StripSurface, left);
-        Canvas.SetTop(StripSurface, 0);
-
+        PlaceStrip(railWidth, railHeight, windowWidth);
         PositionCard();
+    }
+
+    /// <summary>
+    /// Sizes the strip and pins it to the edge of a window of the given width.
+    /// </summary>
+    /// <param name="width">Width of the strip, in DIPs.</param>
+    /// <param name="height">Height of the strip, in DIPs.</param>
+    /// <param name="windowWidth">
+    /// Width of the window the strip is drawn in, in DIPs. The strip is pinned to the window's
+    /// right edge on a right rail, so a window that has shrunk to the six-DIP strip still shows
+    /// the strip instead of the part of the window that is no longer there. The strip is wider
+    /// than that window and hangs off its left side, where the window clips it.
+    /// </param>
+    private void PlaceStrip(double width, double height, double windowWidth)
+    {
+        StripSurface.Width = width;
+        StripSurface.Height = height;
+
+        Canvas.SetLeft(
+            StripSurface,
+            _settings.Edge == RailEdge.Right ? windowWidth - width : 0);
+
+        Canvas.SetTop(StripSurface, 0);
     }
 
     private void PositionCard()
@@ -833,6 +850,16 @@ public sealed partial class RailWindow : Window, IDisposable
 
         _autoHidden = true;
         AppWindow.MoveAndResize(rect);
+
+        // The window is now the six-DIP strip, and the strip inside it is still the full rail:
+        // it has to be pinned to this smaller window again, or it would hang off the side the
+        // window no longer covers and the rest would be empty air.
+        var side = _settings.Edge != RailEdge.Top;
+
+        PlaceStrip(
+            side ? CollapsedWidthDips : _collapsed.Width / scale,
+            side ? _collapsed.Height / scale : TopHeightDips,
+            strip / scale);
     }
 
     private void OnRootPointerEntered(object sender, PointerRoutedEventArgs args)
@@ -1280,6 +1307,26 @@ public sealed partial class RailWindow : Window, IDisposable
         nint lParam,
         nuint id,
         nint data);
+
+    /// <summary>How far the window's frame reaches into its client area, in pixels.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Margins
+    {
+        /// <summary>Left edge.</summary>
+        public int Left;
+
+        /// <summary>Top edge.</summary>
+        public int Top;
+
+        /// <summary>Right edge.</summary>
+        public int Right;
+
+        /// <summary>Bottom edge.</summary>
+        public int Bottom;
+    }
+
+    [LibraryImport("dwmapi.dll", SetLastError = true)]
+    private static partial int DwmExtendFrameIntoClientArea(nint handle, ref Margins margins);
 
     [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
     private static partial nint GetWindowLongPtrW(nint handle, int index);
