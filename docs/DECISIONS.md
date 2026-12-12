@@ -54,6 +54,12 @@ transport compresses that to. That unpacked folder measured 454 files and 160.7 
 `48929304459` on `368c3c1`, which is the figure README quotes; the folder publish at the same
 commit is 460 files and 178.6 MB, a different measurement.
 
+The program runs from that unpacked copy but reports the file the user started as its own
+path, so the sign-in task it registers points at the file that was downloaded, not at the
+copy under `%TEMP%`. Run `48942011260` recorded both: `program=` named the published
+executable and `base=` named the folder under `%TEMP%\.net\NorlithCleaner`, while the task
+the page wrote was recognised as pointing at this program.
+
 ## What CI can and cannot prove
 
 GitHub-hosted Windows runners are Windows Server, not Windows 11, but they do have an
@@ -100,7 +106,7 @@ Can be proven in CI:
 - The size of the runtime folder the first start unpacks, measured on every build.
 - Opening Settings with a registered task and an empty settings file: the published program
   writes the machine's answer, and the probe fails if the file still says the program does not
-  start at sign-in.
+  start at sign-in. First passed on run `48942011260`.
 
 Not yet exercised anywhere:
 
