@@ -1,0 +1,22 @@
+<Window
+    x:Class="NorlithCleaner.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid x:Name="RootGrid">
+        <NavigationView
+            x:Name="Nav"
+            PaneDisplayMode="Top"
+            IsSettingsVisible="False"
+            IsBackButtonVisible="Collapsed"
+            SelectionChanged="OnNavSelectionChanged">
+            <NavigationView.MenuItems>
+                <NavigationViewItem x:Name="OverviewItem" Content="Overview" Tag="overview" Icon="Home" />
+                <NavigationViewItem x:Name="CleanupItem" Content="Cleanup" Tag="cleanup" Icon="Repair" />
+                <NavigationViewItem x:Name="SettingsItem" Content="Settings" Tag="settings" Icon="Setting" />
+            </NavigationView.MenuItems>
+            <Frame x:Name="ContentFrame" />
+        </NavigationView>
+    </Grid>
+
+</Window>

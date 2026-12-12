@@ -2,8 +2,8 @@ Norlith Cleaner
 Copyright (C) 2026 Sheikh Tawsif Bin Aftab and contributors
 
 This program is free software: you can redistribute it and/or modify it under the
-terms of the GNU General Public License as published by the Free Software Foundation,
-either version 3 of the License, or (at your option) any later version.
+terms of the GNU General Public License, version 3, as published by the Free Software
+Foundation.
 
 This program is distributed in the hope that it will be useful, but WITHOUT ANY
 WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
@@ -25,6 +25,10 @@ Norlith Cleaner is a successor to Windows Memory Cleaner, and derives from it.
 
 The original project's licence and copyright notices are preserved. Its memory
 operations were studied and ported as described in PROVENANCE.md.
+
+Windows Memory Cleaner is released under version 3 of the GPL without an "or later"
+grant, so this work as a whole is offered under version 3 rather than version 3 or
+later.
 
 Norlith Cleaner is an independent project. It is not affiliated with, sponsored by or
 endorsed by Igor Mundstein, and it does not use his name as its author.

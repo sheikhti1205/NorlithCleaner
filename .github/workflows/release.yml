@@ -1,0 +1,296 @@
+name: Release
+
+# A release is a tag and nothing else. Pushing the tag is the decision to publish, so the
+# same commit that passed CI on the branch is the one that ships.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+
+jobs:
+  release:
+    name: Build and publish the release
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      checks: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # The gate below asks whether the tag's commit is part of main, which needs the
+          # history rather than one commit.
+          fetch-depth: 0
+
+      # The tag names a commit; this refuses a commit that CI has not passed on, and a commit
+      # that is not part of main. Without it, "the commit that ships is the one CI passed" is
+      # a habit rather than a rule, and a tag pushed from a branch or from an unfinished run
+      # would publish anyway.
+      - name: Check that this commit passed CI and is on main
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $sha = "${{ github.sha }}"
+
+          git merge-base --is-ancestor $sha origin/main
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "$sha is not part of main. Merge it, then tag the merge commit."
+          }
+
+          # Paginated: a commit with more than thirty check runs would otherwise look like
+          # one with none. A re-run of a job leaves the earlier attempt behind, so the answer
+          # is the newest check run for the name, not the presence of any failed one.
+          # --slurp wraps the pages in one array. Without it gh concatenates the pages, which
+          # is not JSON and cannot be parsed as one document.
+          $pages = @(gh api --paginate --slurp "repos/${{ github.repository }}/commits/$sha/check-runs" | ConvertFrom-Json)
+          $runs = @($pages | ForEach-Object { $_.check_runs })
+
+          "check runs on ${sha}: $($runs.Count)"
+          $ci = @($runs | Where-Object { $_.name -eq "Build, test and publish" })
+
+          if ($ci.Count -eq 0) {
+            throw "No CI run was found for $sha. Tag a commit from main whose CI run has finished."
+          }
+
+          # A run that has not finished cannot fail the build politely: while a queued or running
+          # attempt exists, the answer to "did this commit pass" is not known yet, so nothing is
+          # released until every attempt for this name has reached a conclusion. That covers a
+          # re-run in progress, which an older success must not stand in for.
+          #
+          # The rule is stated as refusals rather than as a sort of whatever the API returned.
+          # The earlier form sorted every attempt by start time, and a queued attempt has none,
+          # so it failed the step with a cast error instead of naming what was missing.
+          $pending = @($ci | Where-Object { $_.status -ne "completed" })
+
+          if ($pending.Count -gt 0) {
+            throw "A CI run for $sha has not finished. Wait for it, then re-run this workflow."
+          }
+
+          # A check run's finish time is what orders two completed attempts. A completed run
+          # written by something other than Actions can lack one, and its position would then be
+          # a guess, so the gate refuses rather than picking whichever it sorts first.
+          $undated = @($ci | Where-Object { -not $_.completed_at })
+
+          if ($undated.Count -gt 0) {
+            throw "A completed CI run for $sha has no finish time, so the newest one cannot be told apart. Nothing is released from a commit whose history cannot be read."
+          }
+
+          # The id breaks a tie: two attempts that finished in the same second would otherwise be
+          # ordered by whatever order the API listed them in, which is not age.
+          $latest = $ci |
+            Sort-Object -Property @(
+              @{ Expression = { [datetime]$_.completed_at } },
+              @{ Expression = { [long]$_.id } }
+            ) |
+            Select-Object -Last 1
+
+          if ($latest.conclusion -ne "success") {
+            throw "CI on $sha finished '$($latest.conclusion)'. Nothing is released from a commit that did not pass; wait for the run, then re-run this workflow."
+          }
+
+          "CI passed on $sha and it is part of main"
+
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: "11.0.x"
+
+      # The tag is the version. "v1.2.3" is a release, "v1.2.3-beta.1" is a pre-release,
+      # and no other shape is accepted: a version that is guessed from a commit count is
+      # one nobody can predict from the repository.
+      #
+      # The tag arrives through the environment, not by interpolation into this script. A tag
+      # name is attacker-chosen text on a public repository, and text spliced into a script
+      # body before that script checks it is text that can end the string it was spliced into.
+      - name: Read the version from the tag
+        id: version
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $tag = $env:TAG
+
+          if ($tag -notmatch '^v(?<version>\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.\-]*)?)$') {
+            throw "Tag '$tag' is not a version. Expected v1.2.3 or v1.2.3-beta.1."
+          }
+
+          $version = $Matches['version']
+          $prerelease = $version.Contains('-') ? "true" : "false"
+
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$prerelease" >> $env:GITHUB_OUTPUT
+          "archive=NorlithCleaner-$version-win-x64.zip" >> $env:GITHUB_OUTPUT
+          Write-Host "version $version, pre-release: $prerelease"
+
+      - name: Restore
+        run: dotnet restore NorlithCleaner.slnx
+
+      - name: Build
+        run: >-
+          dotnet build NorlithCleaner.slnx --configuration Release --no-restore
+          -p:Version=${{ steps.version.outputs.version }}
+          -p:ContinuousIntegrationBuild=true
+
+      # A release build that has not had the tests run against it is not a release.
+      - name: Test
+        run: >-
+          dotnet test --project tests/NorlithCleaner.Core.Tests/NorlithCleaner.Core.Tests.csproj
+          --configuration Release --no-build
+
+      - name: Check the sign-in task registration
+        run: >-
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
+          --configuration Release --no-build -- auto-start
+
+      # The operations are the product. A release is not built from a commit whose native
+      # calls have only been compiled.
+      - name: Run every memory operation once
+        run: >-
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
+          --configuration Release --no-build -- operations
+
+      - name: Publish
+        run: >-
+          dotnet publish src/NorlithCleaner.App/NorlithCleaner.App.csproj
+          --configuration Release -p:PublishProfile=SingleFile
+          -p:Version=${{ steps.version.outputs.version }}
+
+      # The archive is built from an executable that has been started. A window that never
+      # appears, or a page that never draws, is not something a tag push should find out about
+      # after publishing.
+      - name: Start the published program and render its pages
+        shell: pwsh
+        run: |
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj `
+            --configuration Release --no-build -- ui `
+            src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe `
+            "${{ runner.temp }}\self-check"
+
+          # The render opens Settings on a machine with no sign-in task, so the page has nothing
+          # to write and the settings file must not exist afterwards. The page-write check below
+          # needs that: it refuses to start on a machine that already holds one.
+          $settings = Join-Path $env:LOCALAPPDATA "Norlith Cleaner\settings.json"
+
+          if (Test-Path -LiteralPath $settings) {
+            throw "The page render wrote $settings, so the page-write check cannot start."
+          }
+
+      # The unit tests decide the rule that writes the machine's sign-in answer into the
+      # settings file; this proves the Settings page is wired to it.
+      - name: Check that opening Settings records the machine's sign-in answer
+        shell: pwsh
+        run: >
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
+          --configuration Release --no-build -- page-write
+          src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe
+          "${{ runner.temp }}\page-write"
+
+      # The same measurement CI makes, so a release log carries the figure README quotes.
+      - name: Measure the unpacked runtime
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:TEMP ".net\NorlithCleaner"
+
+          if (-not (Test-Path -LiteralPath $root)) {
+            throw "The program did not unpack itself under $root."
+          }
+
+          $files = @(Get-ChildItem -LiteralPath $root -File -Recurse)
+          $total = ($files | Measure-Object -Property Length -Sum).Sum
+          "unpacked: {0} files, {1:N1} MB" -f $files.Count, ($total / 1MB)
+
+          foreach ($build in @(Get-ChildItem -LiteralPath $root -Directory)) {
+            $size = (@(Get-ChildItem -LiteralPath $build.FullName -File -Recurse) |
+              Measure-Object -Property Length -Sum).Sum
+            "  build {0}: {1:N1} MB" -f $build.Name, ($size / 1MB)
+          }
+
+      - name: Attach the page images
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: norlithcleaner-pages
+          path: ${{ runner.temp }}\self-check
+          if-no-files-found: warn
+
+      # The archive holds the executable and the two texts the licence requires to travel
+      # with it. Nothing else: there is no installer, no configuration and no folder of
+      # runtime files, because the executable carries its own.
+      - name: Assemble the archive
+        shell: pwsh
+        run: |
+          $publish = "src/NorlithCleaner.App/bin/publish/singlefile"
+          $stage = "artifacts/release"
+
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+
+          $exe = Join-Path $publish "NorlithCleaner.exe"
+
+          if (-not (Test-Path $exe)) {
+            $found = (Get-ChildItem -Path $publish -File) -join ", "
+            throw "NorlithCleaner.exe was not published. Found: $found"
+          }
+
+          $published = @(Get-ChildItem -Path $publish -File)
+
+          if ($published.Count -ne 1) {
+            throw "The single-file publish produced $($published.Count) files, not one."
+          }
+
+          Copy-Item $exe -Destination $stage
+          Copy-Item LICENSE -Destination $stage
+          Copy-Item NOTICE -Destination $stage
+
+          $size = (Get-Item $exe).Length / 1MB
+          "{0:N1} MB executable" -f $size
+
+          Compress-Archive -Path "$stage/*" -DestinationPath "artifacts/${{ steps.version.outputs.archive }}"
+
+          $archive = Get-Item "artifacts/${{ steps.version.outputs.archive }}"
+          "archive: {0} ({1:N1} MB)" -f $archive.Name, ($archive.Length / 1MB)
+
+      # An unsigned executable is a file people are asked to run as administrator. A
+      # published hash does not make it trustworthy, but it does let someone check that
+      # what they downloaded is what was built here.
+      - name: Write the checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Path "artifacts/${{ steps.version.outputs.archive }}" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  ${{ steps.version.outputs.archive }}" | Set-Content -Path artifacts/SHA256SUMS.txt -Encoding utf8NoBOM
+          Get-Content artifacts/SHA256SUMS.txt
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+          ARCHIVE: ${{ steps.version.outputs.archive }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          # Each value arrives through the environment and is used as a variable, for the reason
+          # the version step gives: a tag is text a stranger chose.
+          $arguments = @(
+            "release", "create", $env:TAG,
+            "artifacts/$env:ARCHIVE",
+            "artifacts/SHA256SUMS.txt",
+            "--title", "Norlith Cleaner $env:VERSION",
+            "--generate-notes"
+          )
+
+          if ($env:PRERELEASE -eq "true") {
+            $arguments += "--prerelease"
+          }
+
+          gh @arguments

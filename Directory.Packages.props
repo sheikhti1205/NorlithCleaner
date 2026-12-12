@@ -1,0 +1,20 @@
+<Project>
+
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The WinUI component package, not the Microsoft.WindowsAppSDK metapackage. The
+         metapackage also depends on the ML, AI, Search, Widgets and DWrite components,
+         and in self-contained mode their native binaries are copied next to the app
+         whether or not a line of code touches them: onnxruntime.dll alone is 22.5 MB and
+         DirectML.dll is 17.8 MB. WinUI brings Base, Foundation and InteractiveExperiences,
+         which is the whole framework a XAML desktop window needs. -->
+    <PackageVersion Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageVersion Include="xunit.v3" Version="4.0.4" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
+  </ItemGroup>
+
+</Project>

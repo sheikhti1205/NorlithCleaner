@@ -13,68 +13,198 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+
 jobs:
-  toolchain:
-    name: Toolchain
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
-        with:
-          dotnet-version: "11.0.x"
-      - name: Report versions
-        shell: pwsh
-        run: |
-          dotnet --info
-          (Get-CimInstance Win32_OperatingSystem).Caption
-          [System.Environment]::OSVersion.Version.ToString()
-          (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion
-
   build:
-    name: Build and test
+    name: Build, test and publish
     runs-on: windows-latest
-    needs: toolchain
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 1
 
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: "11.0.x"
 
-      - name: Locate solution
-        id: sln
+      - name: Report the toolchain
         shell: pwsh
         run: |
-          $sln = Get-ChildItem -Path . -Filter *.sln -Recurse |
-            Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' } |
-            Select-Object -First 1
-          if ($sln) {
-            "Found solution: $($sln.FullName)"
-            "path=$($sln.FullName)" >> $env:GITHUB_OUTPUT
-          } else {
-            Write-Host "No solution yet. Phase 0 commits documentation and pipeline only."
-            "path=" >> $env:GITHUB_OUTPUT
-          }
+          Write-Host ("dotnet: " + (dotnet --version))
+          $os = (Get-CimInstance Win32_OperatingSystem).Caption
+          Write-Host ("os:     " + $os + " " + [System.Environment]::OSVersion.Version)
+          $build = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion
+          Write-Host ("build:  " + $build)
 
       - name: Restore
-        if: steps.sln.outputs.path != ''
+        run: dotnet restore NorlithCleaner.slnx
+
+      # The product targets C# 15. This reports whether the installed SDK accepts it
+      # rather than leaving the answer to a guess. A rejection is recorded, not fatal,
+      # so the rest of the pipeline still reports; the exit code is cleared explicitly
+      # because the pwsh wrapper would otherwise fail the step on it.
+      - name: Probe C# language version support
         shell: pwsh
-        run: dotnet restore "${{ steps.sln.outputs.path }}"
+        run: |
+          $out = dotnet build src/NorlithCleaner.Core/NorlithCleaner.Core.csproj `
+                   -c Release -p:LangVersion=15 -p:TreatWarningsAsErrors=false 2>&1
+          if ($LASTEXITCODE -eq 0) {
+            "LangVersion 15: accepted by this SDK"
+          } else {
+            "LangVersion 15: rejected by this SDK"
+            $out | Select-Object -Last 6 | ForEach-Object { "  " + $_ }
+
+            # Nothing in this run depends on the answer: the projects pin
+            # LangVersion=latest, and the build below decides whether the product compiles.
+            $global:LASTEXITCODE = 0
+          }
 
       - name: Build
-        if: steps.sln.outputs.path != ''
-        shell: pwsh
-        run: dotnet build "${{ steps.sln.outputs.path }}" --configuration Release --no-restore --warnaserror
+        run: dotnet build NorlithCleaner.slnx --configuration Release --no-restore
 
       - name: Test
-        if: steps.sln.outputs.path != ''
-        shell: pwsh
-        run: dotnet test "${{ steps.sln.outputs.path }}" --configuration Release --no-build --logger "trx;LogFileName=results.trx"
+        run: >
+          dotnet test --project tests/NorlithCleaner.Core.Tests/NorlithCleaner.Core.Tests.csproj
+          --configuration Release --no-build
 
-      - name: Upload test results
-        if: always() && steps.sln.outputs.path != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      # Creating the sign-in task is the one thing a compiler cannot check: either Task
+      # Scheduler accepts the definition or it does not. The probe registers a task with a
+      # unique name, reads it back, removes it, and checks that it is gone.
+      - name: Check the sign-in task registration
+        run: >
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
+          --configuration Release --no-build -- auto-start
+
+      # Every native operation is run once. This is the only place the ported calls are made
+      # during a build, and it is what shows that the signatures, the structure sizes and the
+      # privilege names are right: a wrong one comes back as a failure with a status instead
+      # of an answer. It is not evidence that the operations help, which needs a desktop.
+      - name: Run every memory operation once
+        run: >
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
+          --configuration Release --no-build -- operations
+
+      # The soak check runs the program's own plumbing in a loop and compares threads,
+      # handles and live managed bytes before and after; the process's private bytes are
+      # printed but not asserted, because that figure follows the machine's allocation rate
+      # rather than what the program retains. Sixty seconds is enough to catch growth that
+      # never settles, and short enough to keep the job quick.
+      - name: Check that the plumbing settles under load
+        run: >
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
+          --configuration Release --no-build -- soak 60
+
+      - name: Publish the single-file build
+        run: >
+          dotnet publish src/NorlithCleaner.App/NorlithCleaner.App.csproj
+          --configuration Release -p:PublishProfile=SingleFile
+
+      - name: Publish the folder build for comparison
+        run: >
+          dotnet publish src/NorlithCleaner.App/NorlithCleaner.App.csproj
+          --configuration Release -p:PublishProfile=Folder
+
+      # Size is reported before anything is asserted, so one failing check still
+      # leaves the numbers in the log.
+      - name: Report both layouts
+        shell: pwsh
+        run: |
+          foreach ($layout in @("singlefile", "folder")) {
+            $dir = "src/NorlithCleaner.App/bin/publish/$layout"
+            $files = @(Get-ChildItem -Path $dir -File -Recurse)
+            $total = ($files | Measure-Object -Property Length -Sum).Sum
+            "{0}: {1} files, {2:N1} MB" -f $layout, $files.Count, ($total / 1MB)
+            $files | Sort-Object Length -Descending | Select-Object -First 10 |
+              ForEach-Object { "  {0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }
+            ""
+          }
+
+      - name: Verify the single-file output
+        shell: pwsh
+        run: |
+          $dir = "src/NorlithCleaner.App/bin/publish/singlefile"
+          $files = @(Get-ChildItem -Path $dir -File)
+
+          if ($files.Count -ne 1) {
+            $names = ($files | ForEach-Object { $_.Name }) -join ", "
+            throw "Expected exactly one file in $dir but found $($files.Count): $names"
+          }
+          if ($files[0].Name -ne "NorlithCleaner.exe") {
+            throw "Unexpected output name: $($files[0].Name)."
+          }
+
+      # A hosted runner has a desktop, so the program can be started here. This starts the
+      # published single file, waits for a window with the product's title, proves it answers,
+      # closes it, and then runs the program's own page render. The images are attached below.
+      - name: Start the published program and render its pages
+        shell: pwsh
+        run: |
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj `
+            --configuration Release --no-build -- ui `
+            src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe `
+            "${{ runner.temp }}\self-check"
+
+          # The render opens Settings on a machine with no sign-in task, so the page has nothing
+          # to write and the settings file must not exist afterwards. The page-write check below
+          # needs that: it refuses to start on a machine that already holds one. This says so
+          # here, where the cause is, instead of leaving the next step to report the symptom.
+          $settings = Join-Path $env:LOCALAPPDATA "Norlith Cleaner\settings.json"
+
+          if (Test-Path -LiteralPath $settings) {
+            throw "The page render wrote $settings, so the page-write check cannot start."
+          }
+
+      # The unit tests decide the rule that writes the machine's sign-in answer into the
+      # settings file; this proves the Settings page is wired to it. It starts with no settings
+      # file and opens the program twice: first with a sign-in task registered, so the file has
+      # to be written to say yes; then with the task removed while the file still says yes, so
+      # the same page has to write it back to no.
+      - name: Check that opening Settings records the machine's sign-in answer
+        shell: pwsh
+        run: >
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
+          --configuration Release --no-build -- page-write
+          src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe
+          "${{ runner.temp }}\page-write"
+
+      # The program unpacks its bundled runtime under %TEMP%\.net before the window appears.
+      # README quotes what that costs, so it is measured from the unpacked folder itself
+      # rather than inferred from the publish layout, and the per-build folders are named
+      # because README says each build gets one.
+      - name: Measure the unpacked runtime
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:TEMP ".net\NorlithCleaner"
+
+          if (-not (Test-Path -LiteralPath $root)) {
+            throw "The program did not unpack itself under $root."
+          }
+
+          $files = @(Get-ChildItem -LiteralPath $root -File -Recurse)
+          $total = ($files | Measure-Object -Property Length -Sum).Sum
+          "unpacked: {0} files, {1:N1} MB" -f $files.Count, ($total / 1MB)
+
+          foreach ($build in @(Get-ChildItem -LiteralPath $root -Directory)) {
+            $size = (@(Get-ChildItem -LiteralPath $build.FullName -File -Recurse) |
+              Measure-Object -Property Length -Sum).Sum
+            "  build {0}: {1:N1} MB" -f $build.Name, ($size / 1MB)
+          }
+
+      - name: Attach the page images
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
-          name: test-results
-          path: "**/TestResults/*.trx"
-          if-no-files-found: ignore
+          name: norlithcleaner-pages
+          path: ${{ runner.temp }}\self-check
+          if-no-files-found: warn
+
+      - name: Upload the preview build
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: norlithcleaner-preview
+          path: src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe
+          if-no-files-found: error

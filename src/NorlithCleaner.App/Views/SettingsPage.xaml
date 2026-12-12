@@ -1,0 +1,119 @@
+<Page
+    x:Class="NorlithCleaner.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer Padding="24">
+        <StackPanel Spacing="20" MaxWidth="640" HorizontalAlignment="Left">
+
+            <StackPanel Spacing="2">
+                <TextBlock Text="Settings" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <TextBlock
+                    Text="These settings belong to this PC and this account."
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="Appearance" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <ComboBox
+                    x:Name="ThemeBox"
+                    Header="Theme"
+                    MinWidth="220"
+                    SelectionChanged="OnThemeChanged">
+                    <ComboBoxItem Content="Follow Windows" />
+                    <ComboBoxItem Content="Light" />
+                    <ComboBoxItem Content="Dark" />
+                </ComboBox>
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="Starting with Windows" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <ToggleSwitch
+                    x:Name="AutoStartSwitch"
+                    Header="Start when I sign in"
+                    OnContent="On"
+                    OffContent="Off"
+                    Toggled="OnAutoStartToggled" />
+                <TextBlock
+                    Text="On an administrator account it starts with the permissions it already asks for, so signing in raises no prompt. It is registered for this account only and can be turned off here."
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock
+                    x:Name="AutoStartStateText"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="From Windows Memory Cleaner" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <TextBlock
+                    Text="If Windows Memory Cleaner is installed, its operation selection and its start-with-Windows choice can be copied here. Nothing in the other program is changed."
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Button
+                    x:Name="ImportButton"
+                    Content="Review what would be imported"
+                    Click="OnImportClick" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="Notification area" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <ToggleSwitch
+                    x:Name="CloseToTraySwitch"
+                    Header="Keep running when the window is closed"
+                    OnContent="On"
+                    OffContent="Off"
+                    Toggled="OnCloseToTrayToggled" />
+                <TextBlock
+                    Text="With this on, closing the window leaves the program running with its icon in the notification area, where it can be opened again. Turn it off and closing the window closes the program."
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="Diagnostics" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <TextBlock
+                    Text="Copies a description of the version, the settings and the last cleanup. It contains no user name, computer name, path or list of programs, so it is safe to paste into a bug report."
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Button
+                    x:Name="CopyDiagnosticsButton"
+                    Content="Copy diagnostics"
+                    Click="OnCopyDiagnosticsClick" />
+            </StackPanel>
+
+            <StackPanel Spacing="4">
+                <TextBlock Text="About" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <TextBlock
+                    x:Name="VersionText"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock
+                    Text="A successor to WinMemoryCleaner, which is licensed under the GNU General Public License version 3. This program is too, and the original's notices are kept with it."
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock
+                    x:Name="SettingsPathText"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    IsTextSelectionEnabled="True"
+                    Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            </StackPanel>
+
+            <TextBlock
+                x:Name="StatusText"
+                TextWrapping="Wrap"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+        </StackPanel>
+    </ScrollViewer>
+
+</Page>

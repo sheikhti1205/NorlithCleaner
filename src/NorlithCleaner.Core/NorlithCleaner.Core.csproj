@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Deliberately plain net11.0 rather than net11.0-windows: Core must not be able
+         to reference WinUI, the Windows App SDK, or a native handle. The compiler
+         enforces the boundary instead of a code review. -->
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>NorlithCleaner.Core</RootNamespace>
+    <AssemblyName>NorlithCleaner.Core</AssemblyName>
+  </PropertyGroup>
+
+</Project>

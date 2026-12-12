@@ -1,0 +1,29 @@
+<Project>
+
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- NuGet audit advisories come from transitive dependencies this project cannot
+         patch. They stay visible as warnings instead of failing the build. -->
+    <WarningsNotAsErrors>NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Product>Norlith Cleaner</Product>
+    <Company>Norlith Cleaner contributors</Company>
+    <Copyright>Copyright (C) 2026 Sheikh Tawsif Bin Aftab and contributors</Copyright>
+  </PropertyGroup>
+
+  <!-- Release builds carry their symbols inside the assembly. Nothing is shipped as a
+       loose .pdb, which also keeps the single-file publish to exactly one file. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
+</Project>

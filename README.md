@@ -9,16 +9,28 @@ Mundstein. It is not affiliated with or endorsed by the original author.
 
 ## Status
 
-Early. The repository is at Phase 0–1 of the implementation plan: provenance,
-licensing and the build pipeline. There is no release, no installer and no binary
-yet. Do not expect anything to run.
+No stable release yet. The program builds, all eight memory operations are run on every build
+with what each one returned, the tests pass in GitHub Actions, and every build starts the
+published executable on the runner: it proves the window appears and answers, puts the
+notification-area icon in the runner's tray and checks that it comes back when Explorer
+restarts, closes the window, and saves a picture of each page. What that does not cover is
+Windows 11 itself: the runner is Windows Server, so a real desktop, signing out and back in,
+sleep and resume, and hours of use are still unproven until a release candidate goes through
+[`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md). Treat the repository as pre-release
+until a stable release exists here.
 
 ## What it does
 
 - Shows installed, in-use and available physical memory, plus virtual-memory commit.
 - Runs a selectable set of Windows memory-maintenance operations, one run at a time.
-- Reports what each operation actually did, including native error codes.
+- Reports what each operation actually did, including the code the call returned when one
+  fails.
 - Sits in the notification area if you want it to, and can start with Windows.
+- Copies a diagnostics description that contains no user name, computer name, path or
+  list of running programs.
+- Can copy the operation selection and the start-with-Windows choice from Windows Memory
+  Cleaner, after showing you what would be taken. The other program is only read, never
+  changed.
 
 ## What it does not do
 
@@ -32,8 +44,79 @@ yet. Do not expect anything to run.
 
 ## Requirements
 
-- Windows 11 25H2 (build 26200) or later, x64.
-- Nothing else. The distributed build carries its own runtime.
+- Windows 11, build 22000 or later, x64.
+- An administrator account, and permission to approve the elevation prompt once when the
+  program starts.
+- Nothing else: the download carries its own .NET runtime and Windows App SDK.
+
+## Installing
+
+There is no installer. A release is a ZIP containing `NorlithCleaner.exe`, `LICENSE` and
+`NOTICE`. Extract it to a folder you own that is not inside another program's folder, and
+run `NorlithCleaner.exe`.
+
+Windows does not know who published the executable, because it is not code-signed, so it
+shows a SmartScreen warning: choose **More info**, check that the publisher line reads
+**Unknown publisher**, and choose **Run anyway**. The download carries a mark that Windows
+puts on files from the internet; if Windows refuses to start the executable at all,
+right-click the ZIP, open **Properties**, tick **Unblock**, and extract it again.
+
+Windows 11 has a second gate, Smart App Control, and where it is on it blocks an unsigned
+program it has no reputation for before the program starts. It offers no way to allow a
+single program through. If you see that block, you can turn Smart App Control off in
+**Windows Security → App & browser control**, and turn it back on in the same place when you
+are done; recent Windows versions no longer need a reinstall for that. The other choice is
+to wait for a signed build. This release is not signed.
+
+Windows then asks for elevation once, showing the same unknown publisher. The operations
+change system-wide memory state, which needs administrator rights. That is the only prompt
+the program raises.
+
+The first start unpacks the bundled .NET runtime and Windows App SDK into a folder under
+`%TEMP%\.net` before the window appears, so it takes a few seconds longer than later starts
+and leaves about 160 MB there; every build measures the unpacked folder and prints the
+figure in the CI log. The folder is not removed when the program exits, and each build
+extracts into a folder of its own; the removal steps below say which one to delete. Nothing is
+written to Program Files, and nothing is written to the registry at all: apart from those two
+folders, the program's own settings and the temporary definition described below, the only
+thing outside the program's folders is a sign-in task, and only if you turn that on. Registering
+it passes a definition through a temporary file named `%TEMP%\norlith-task-<guid>.xml`, which
+is deleted after the attempt, whether Task Scheduler accepted it or not. The exception is a
+process that ends between writing the file and deleting it, or a delete that itself fails.
+
+The release page also has `SHA256SUMS.txt`. It contains the SHA-256 of the ZIP, not of the
+executable inside it, so compare it before extracting:
+
+```powershell
+Get-FileHash .\NorlithCleaner-<version>-win-x64.zip -Algorithm SHA256
+```
+
+If the hash does not match the line in `SHA256SUMS.txt`, delete the download and do not run
+it.
+
+Turning on **Start with Windows** in Settings registers a sign-in task that runs elevated,
+so signing in on an administrator account does not raise a second prompt.
+
+## Removing it
+
+1. Turn off **Start with Windows** in Settings. That deletes the sign-in task.
+2. Choose **Exit** from the notification-area menu.
+3. Delete the folder you extracted, and `%LOCALAPPDATA%\Norlith Cleaner`, which holds
+   `settings.json`.
+4. Delete `%TEMP%\.net\NorlithCleaner`, the folder the program unpacks itself into. Its
+   subfolders are named with a hash, one per build; the program does not remove them on
+   exit, so a build you have replaced leaves one behind. Each is about 160 MB.
+
+Deleting the program's folder while **Start with Windows** is still on leaves the sign-in
+task pointing at a file that no longer exists, and Task Scheduler reports a failed task at
+each sign-in. The task is named `Norlith Cleaner (<account>)`, using the account's short
+name, such as `Norlith Cleaner (SheikhTi)`; delete it in Task Scheduler's library. Extracting
+a new copy somewhere else does not remove it: the Settings page reports the setting as off,
+because the task still points at the old file, and turning the toggle on replaces the task
+with one for the new folder instead of deleting anything.
+
+The program itself is not installed anywhere else: there is no service, no driver, and no
+uninstaller to run.
 
 ## Built with
 
@@ -43,9 +126,33 @@ yet. Do not expect anything to run.
 
 ## Building
 
-Builds and tests run in GitHub Actions. See
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml). The project does not expect a
-local toolchain, and no release artifact is produced from a developer machine.
+Builds, tests and packaging run in GitHub Actions. See
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) and
+[`.github/workflows/release.yml`](.github/workflows/release.yml). The project expects no
+local toolchain, and no release artifact comes from a developer machine.
+
+A release is made by pushing a tag:
+
+```text
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+The workflow builds, tests, publishes the single-file executable, writes
+`NorlithCleaner-<version>-win-x64.zip` and `SHA256SUMS.txt`, and attaches both to a
+GitHub release. A tag with a suffix such as `v1.0.0-beta.1` produces a pre-release. It
+refuses a commit whose CI run has not passed, so the first thing a release does is check
+that the commit it is about to publish is one that already built.
+
+The workflow also starts the published executable on the runner, proves its window appears
+and answers, adds the notification-area icon and checks that it returns after the
+Explorer-restart message, closes the window, and saves a picture of each page. It then opens
+Settings twice, starting with no settings file — once with a sign-in task registered and once
+with it removed — and checks that the file records the machine's answer both times. What it
+cannot cover is Windows 11 itself: a real Explorer restart, signing in, sleep and resume, a
+long run with the window open. So a release candidate also goes through
+[`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md) on a real Windows 11 machine
+before the tag is pushed.
 
 ## Licence
 

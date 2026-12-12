@@ -20,33 +20,302 @@ readable.
 | Original repository | Provenance anchor | Provenance anchor, **no GitHub fork** | A fork pins the project to the upstream identity and issue tracker. Attribution is explicit instead |
 | Branching | PR pipeline with branch protection | **Branch and pull request** | The release gates assume a reviewed commit |
 | Local builds | Implied by normal development | **CI only** | Every build, test and package runs in GitHub Actions |
-| Runtime testing | Windows 11 25H2 and 26H2 test machines | CI for everything provable; manual checklist before release | Hosted runners have no interactive desktop. See below |
+| Runtime testing | Windows 11 25H2 and 26H2 test machines | CI for everything provable; manual checklist before release | Hosted runners have a desktop and a shell, so the window and the window's pages can be proven there; Windows 11 itself cannot. See below |
+| Windows App SDK package | The metapackage | **`Microsoft.WindowsAppSDK.WinUI`** | The metapackage carries the AI, search and widget components and their native payloads. Measured below |
+| Default selection | Upstream selects several operations | **Every Low-risk operation**, which is the Conservative preset | The others change how other programs behave. A cleaning tool should not do that until it is asked. Selecting exactly what the Conservative preset holds means the first launch names its own selection instead of labelling it "Custom" |
+
+## Measured package size
+
+Every row is a self-contained `win-x64` publish, measured in CI on `windows-2025-vs2026`.
+Each pair is two layouts of one commit, so the first three rows compare packaging choices
+and the last two compare the shipped file with the folder it replaces.
+
+| Commit | Layout | Files | Size |
+|---|---|---|---|
+| `9806d18` | Single file, `Microsoft.WindowsAppSDK` metapackage, uncompressed | 1 | 234.0 MB |
+| `4385e25` | Single file, `Microsoft.WindowsAppSDK.WinUI`, uncompressed | 1 | 171.0 MB |
+| `4385e25` | Folder, `Microsoft.WindowsAppSDK.WinUI` | 460 | 178.2 MB |
+| `2d6e218` | Single file, `Microsoft.WindowsAppSDK.WinUI`, compressed | 1 | **70.4 MB** |
+| `2d6e218` | Folder, `Microsoft.WindowsAppSDK.WinUI` | 460 | 178.5 MB |
+
+Compression was turned on in `599eb52`, after the first three rows were measured, so those
+are uncompressed sizes and the last row is not comparable with them. It is comparable with
+the folder row: the same 460 files become a download of 70.4 MB.
+
+The 63 MB difference is not this program. It is `onnxruntime.dll` (22.5 MB),
+`DirectML.dll` (17.8 MB) and the rest of the machine-learning, search and widget payloads
+that the metapackage references and nothing here uses. The Windows App SDK maintainers
+confirm the split is supported for exactly this reason.
+
+The first launch still extracts the native Windows App SDK components to a temporary
+folder, so "single file" describes what is downloaded, not a process that never writes to
+disk. The 70.4 MB is the file on disk as CI publishes it; the download is whatever the
+transport compresses that to. That unpacked folder measured 454 files and 160.7 MB in run
+`48929304459` on `368c3c1`, which is the figure README quotes; the folder publish at the same
+commit is 460 files and 178.6 MB, a different measurement.
+
+The program runs from that unpacked copy but reports the file the user started as its own
+path, so the sign-in task it registers points at the file that was downloaded, not at the
+copy under `%TEMP%`. Two runs together recorded both lines: run `48942011260` printed
+`program=` as the published executable, and run `48940915918` printed `base=` as the folder
+under `%TEMP%\.net\NorlithCleaner`. `base=` was a temporary line and is no longer written;
+`program=` stays in the summary because the logon task is compared against it.
 
 ## What CI can and cannot prove
 
-GitHub-hosted Windows runners are Windows Server, not Windows 11, and have no
-interactive desktop.
+GitHub-hosted Windows runners are Windows Server, not Windows 11, but they do have an
+interactive desktop: the agent runs in a signed-in session, and a desktop program started
+there gets a real window.
 
 Can be proven in CI:
 
-- Compilation, analyzers and formatting.
+- Compilation and analyzers.
 - Unit tests for core logic.
-- Native memory operations, because the NT memory APIs are kernel-level and do not
-  need a desktop session. These are the highest-risk part of the product and they are
-  covered.
-- Packaging into the release ZIP.
+- Native memory operations: `NorlithCleaner.Probe operations` runs all eight once and prints
+  what each returned. This is what proves the signatures, the structure sizes and the
+  privilege names, because a wrong one comes back as a failure with a status rather than an
+  answer. On the 2025 runner all eight completed (run 48813340169). The build fails on a
+  thrown exception, a result naming another operation, or a status that means the request
+  itself was wrong: `STATUS_INVALID_PARAMETER`, `STATUS_BUFFER_TOO_SMALL`,
+  `STATUS_PRIVILEGE_NOT_HELD`, `ERROR_NOT_ALL_ASSIGNED` and `ERROR_NO_SUCH_PRIVILEGE`. The
+  last two matter: a privilege name that does not exist arrives as a Win32 code, not an NT
+  status, so without them a misspelt name would print a failure and pass the build. A refusal
+  the machine explains — a volume that will not flush — is printed and left alone.
+- The settings file: writing one, reading it back, and every way a bad file can be
+  handled.
+- The sign-in task: `tools/NorlithCleaner.Probe` creates a task with a unique name and with
+  the program's own per-account name, reads each back, disables and re-enables one, deletes
+  it and confirms it is gone. Task Scheduler accepting the definition, and the program
+  reading the definition back the way Task Scheduler stored it, are the two things a
+  compiler cannot check. Unit tests against a scripted registration decide the rest, because
+  a refusal and an unreadable state cannot be produced on demand on the runner: whether a
+  change is needed, what the file stores after a refusal, and what it stores when the machine
+  cannot be read at all.
+- The window: `NorlithCleaner.Probe ui` starts the published single file, waits for a visible
+  top-level window carrying the product's title, proves it answers a message, closes it with
+  the message a close button sends, and requires exit code 0. It then runs the program with
+  `--self-check`, which puts each page on screen and copies the window's pixels to a PNG.
+  The images are attached to the run. The window check first passed on run 48829149346. The
+  element render it used then was replaced by a screen capture in `258d21f`; run 48835180137
+  is the first run whose attached images show the window's own frame, title bar and
+  navigation.
+- The window's page render is not read-only: opening Settings runs the page's own work, so
+  `--self-check` writes the settings file when the sign-in task and the file disagree. Nothing
+  else in that run changes a setting.
+- The notification-area icon: the self-check puts the icon in the runner's real notification
+  area, takes it away as an Explorer restart does, sends the message Explorer sends, and
+  reports whether the icon came back. A build fails when the icon was not created, or was
+  created and did not return. What is still manual is the icon's menu and clicks, and a
+  restart of the Explorer process itself.
+- The size of the runtime folder the first start unpacks, measured on every build.
+- Opening Settings on a machine with no settings file: in both directions. With a sign-in task
+  registered the file is written to say yes; with the task removed and the file still saying
+  yes, the same page writes no. `NorlithCleaner.Probe page-write` runs both halves and fails
+  the build when either value is wrong. It proves the page is wired to the rule; that a value
+  which already matches is left unwritten is the unit tests' contract. It refuses to run on a
+  machine that already holds a settings file or a sign-in task, because it deletes the task and
+  the file it created and somebody else's would be lost. Both halves passed on run
+  `48948342906`; the first half alone passed on `48942011260`, before the second existed.
+  The self-check waits for the Settings page's own read to finish before it takes the picture
+  and closes the window, so a run that succeeds cannot end with that write still in flight. A
+  read that does not finish inside the wait is a failed page, and the build stops there.
+
+Not yet exercised anywhere:
+
+- Packaging into the release ZIP. The workflow builds, tests, starts the program and
+  assembles the archive, but it runs only on a tag, and none has been pushed.
+- The probe's rejection branch for C# 15. The installed SDK accepts the language version, so
+  only the branch that records acceptance has run; a comment and a cleared exit code are what
+  the rejected branch has instead.
 
 Cannot be proven in CI:
 
-- The window rendering.
-- The tray icon and Explorer restart recovery.
+- The icon's menu and clicks, and recovery from a real Explorer process restart.
+- The sign-in task actually starting the program at sign-in, elevated and without a prompt.
 - Sleep/resume behaviour.
 - A 72-hour soak with a live UI.
+- Anything specific to Windows 11 rather than Windows Server 2025, including the appearance
+  of the backdrop on a themed desktop.
 
-Those four are a manual checklist run once against a release candidate, before the
-first public release. No automated substitute is claimed.
+Those are a manual checklist run once against a release candidate, before the first public
+release. The window check above proves the program starts, shows a window, draws its pages
+and puts its icon back after an Explorer restart; it does not prove the sign-in run.
+
+The soak check in `tools/NorlithCleaner.Probe` is not that soak test. It runs the plumbing
+that a long session keeps using — a memory reading, a full coordinator run with an
+executor that does nothing, a report, a settings save and load — for 60 seconds and
+compares threads, handles and the managed bytes still live after a full collection. It
+catches growth in this program's code; it says nothing about a window that has been open
+for three days.
+
+The private bytes of the process are printed as well but not asserted. On a hosted runner
+that figure is not a measure of what the program kept: 63,537 iterations in run `48800667099`
+left 29 MB behind, 79,764 in run `48837867205` left 89.8 MB, and 124,590 in run `48798754443`
+left 29 MB again. The runtime commits arenas faster than it returns them, so the number
+follows how the machine happened to schedule the allocation, not a leak. A check that fails
+when the runner gets faster is a check people learn to ignore, which is why the assertion is
+the managed bytes still live after a full collection.
+
+## Release shape
+
+| Topic | Decision |
+|---|---|
+| Version | The git tag is the version: `v1.2.3` is a release, `v1.2.3-beta.1` is a pre-release. Nothing is guessed from a commit count |
+| Archive | `NorlithCleaner-<version>-win-x64.zip`, containing `NorlithCleaner.exe`, `LICENSE` and `NOTICE` |
+| Checksum | `SHA256SUMS.txt` is attached to the same release, because an unsigned executable that is run as administrator should be checkable |
+| Trigger | Pushing the tag, on a commit whose CI run passed. The workflow checks the commit's check runs: it refuses while any attempt is unfinished, refuses when a finished attempt has no finish time, and refuses when the newest finished attempt is not a success |
+| Signing | None. No certificate is held and no signing service has been arranged. SmartScreen warns; Smart App Control blocks the program outright where it is on. The README says both |
+
+`LICENSE` and `NOTICE` travel in the archive because GPL-3.0 requires the licence and the
+attribution to accompany the binary. They are the only files besides the executable: no
+installer, no configuration, no folder of runtime files.
+
+Signing was checked, not dismissed. SignPath Foundation signs open-source projects for free,
+including one with a GPL-3.0 licence and a public repository, but it requires an existing
+release, a published signing policy, multi-factor authentication on every account involved,
+and manual approval of each release. That is an account and a decision for the project
+owner, not something a build can adopt by itself. Until it is arranged, Windows treats the
+program as an unknown publisher: SmartScreen offers **Run anyway**, and Smart App Control,
+where it is on, blocks it with no per-program exception. The README tells a reader both,
+including that Smart App Control can be turned off for the installation and turned back on
+afterwards.
+
+First launch costs something. `IncludeAllContentForSelfExtract` is set, which extracts the
+bundled Windows App SDK components and the managed assemblies to a folder under `%TEMP%\.net`
+before the window appears, and the SDK warns that this is a compatibility mode. The runtime
+does not remove that folder when the program exits, and each build gets a folder of its own,
+so the README's removal steps delete it. It stays because the WinUI framework expects its
+native components and resource files on disk, and nothing here has been run on a desktop to
+prove the alternative works. A release candidate that starts cleanly without it is the
+evidence that would remove the line, and the warning with it.
+
+## Notification area
+
+The tray icon ships in the first release. It is a hidden window of the program's own with
+a Windows popup menu, not a XAML flyout: a popup menu takes screen coordinates directly and
+the system handles the dismissal behaviour that a flyout would have to reproduce.
+
+The hidden window is an ordinary hidden window rather than a message-only one, because
+message-only windows do not receive broadcast messages, and the broadcast that matters is
+Explorer announcing it has restarted. The icon is added again when that arrives.
+
+Closing the window keeps the program running only when the setting is on **and** the icon
+is actually present. Hiding the window with no icon would leave a program that cannot be
+reached.
+
+Bringing the window back restores it first when it is minimized. Showing or activating a
+minimized window leaves it minimized, which would make the icon and a second launch look
+like they did nothing.
+
+Nothing raised from the tray's window procedure is allowed to throw. An exception there
+reaches nobody up the stack and ends the process, so a click that fails is recorded and
+swallowed, and the icon is still there to click again.
+
+## Starting with Windows
+
+The sign-in task is named after the account that turns it on, as in
+`Norlith Cleaner (name)`. Task Scheduler keeps one namespace for the whole machine, so a
+single fixed name would let one account's "turn this off" remove another account's entry,
+and would leave the Settings page of one account reporting on the other.
+
+Turning it off only reports success when `schtasks` removed the task. A refusal is shown
+instead of assumed away, because guessing would leave the toggle saying off while the program
+still started at sign-in.
+
+A query that fails is told apart from a task that is not there. Both come back as a non-zero
+exit code and the message is localised, so the answer is taken from the machine instead: Task
+Scheduler keeps a file for every registration under `System32\Tasks`, and the state is
+reported as not registered only when that file is absent. A file that exists but cannot be
+inspected is an unreadable state, not a missing one. Either way the Settings page and an
+import cannot mistake an entry nobody can see for no entry and skip a change that is still
+needed.
+
+The reading the Settings page uses compares the command, the account, the run level and the
+enabled flag. A task that points at the right file but would not start it elevated is
+reported as not this program, rather than as a working auto-start. The account is compared as
+a security identifier, because Task Scheduler stores the principal's account that way and the
+logon trigger's as a name; the two are the same account written differently in one document.
+
+The reading is against what the task would do rather than the bytes that were written, since
+Task Scheduler normalises a definition: it drops every setting that equals its default, so a
+working task comes back with no `Enabled` element and only a disabled one carries `false`.
+
+Turning the setting on writes the setting first and changes the machine after. If the machine
+refuses, it is read again and the write is undone to what it reports, so the file never claims
+a sign-in entry that does not exist and never keeps claiming one that was just removed. The
+import path obeys the same rule, and it compares the imported choice with what the machine
+reports rather than with the value already saved: the two can disagree because the task was
+deleted in Task Scheduler, disabled, or left pointing at an older copy, or because the
+settings file was restored from a backup. A sign-in choice that already matches changes
+nothing; one that does not is applied, or stored as the machine's actual state if the machine
+refuses. The selection it did import stays, because that part was saved and is what the file
+says.
+
+Both paths use one function, `SignInReconciliation`, which reads, changes, and reads again
+after a refusal; its answer is the value the file then holds. An entry that points at another
+copy of the program is not this copy starting at sign-in, so the file records it as off. Its
+tests cover each answer: already matching, changed, unreadable before the attempt, refused
+with the machine still in the old state, refused after the machine reached the wanted state
+anyway, and refused with the machine no longer readable.
+
+Opening the Settings page compares the machine with the file and writes the machine's answer
+back when the two differ, so a task that was deleted, disabled or replaced outside the program
+does not leave the file, or the copied diagnostics, claiming an entry that is not there. The
+comparison lives in `SignInCapture` so it can be tested without a window: a match, each
+direction of disagreement, an unreadable machine, and a file that cannot be written. A machine
+that cannot be read writes nothing, and a write that fails leaves the file as it was and is
+reported. The copied diagnostics name the file's value as saved and the machine's as what the
+machine reports, so the two are never printed as one claim. The page itself is proven by the
+probe, which registers a task, starts the published program with no settings file, and reads
+the file afterwards; the switch shows the machine even when the file could not be written,
+because the machine is what decides whether the program starts.
+
+## Settings
+
+The file is JSON with the operations stored by name, written to a temporary file and moved
+into place, so a crash during a save leaves the old file or the new one and never half of
+either. A name the program does not recognise is dropped with a warning rather than
+discarding every other setting.
+
+Every change goes through one gate in `SettingsSession`, and a change is expressed as a
+function applied to the settings that are current when it runs, not as a finished copy taken
+earlier. Two pages can therefore change two settings at once without the second overwriting
+the first: the screens are separate, but there is one file.
+
+A change is written before it is applied. A change that cannot be saved is reported and not
+applied, so the window never shows a setting that the next launch will not have. A page that
+keeps a control in a state the file does not have is a bug, and each page puts its controls
+back to the stored value when a save fails. The sign-in switch is the exception, because the
+machine rather than the file decides whether the program starts: the switch and the line above
+it show what the machine reports, and the file follows. When the file cannot be written to
+match, they still show the machine and the page says the saved setting could not be brought in
+line, because showing the stale file instead would hide an entry that is really there.
+
+The last run's report lives in the shared state rather than in the page that started it. A run
+can finish while another page is on screen, or while the window is hidden in the notification
+area, and the Overview page shows that result when it is next opened. Without it, the page
+would look as though nothing had been run since the last time it was shown.
+
+## Known upstream failure modes
+
+The upstream project has reports of the window freezing, of Optimize getting stuck, and of
+tray deadlocks and busy-spins (issues #183, #190, #211; pull requests #204, #212). Those are
+the failure modes this design is shaped against, and each one has a specific answer here:
+
+| Failure mode | What stops it here |
+|---|---|
+| Window stops responding during a run | The native calls run on the thread pool, and progress is reported to the window between operations rather than from inside one |
+| Optimize gets stuck and nothing runs again | Each operation is given 60 seconds to return. A call that does not come back is recorded as a failure, the run moves on and the gate is released, so the program stays usable instead of refusing every later run until it is restarted. Two tests drive an operation that never returns: one checks the report and the released gate, the other that the operation after it still runs |
+| A second run overlaps the first and the program wedges | The coordinator's gate refuses a second run instead of queueing it, and five regression tests check that a refused run, a cancelled run, a run that threw, a run disposed under, and a memory reading that failed all leave it usable |
+| The tray icon's menu deadlocks the window | The tray window and the menu belong to the same thread as the window, and nothing waits for another thread while they are running |
+| Polling that spins a core | There is no polling timer. The tool tip figure is published when the window takes a reading and stamped with the time it was read, and the icon is re-added when Explorer broadcasts rather than on a schedule |
+
+These are design answers, not measurements. The window check proves the window answers a
+message while idle; keeping it responsive during a run, and for hours, is what the manual
+checklist is for, not CI.
 
 ## Still open
 
-- The release ZIP name and version scheme.
-- Whether the tray icon ships in the first release.
+- Arranging code signing through SignPath Foundation. The route is free and the project is
+  eligible once it has a release, but it needs the owner's account, a published signing
+  policy and approval of each release. The reasoning is under Release shape.
