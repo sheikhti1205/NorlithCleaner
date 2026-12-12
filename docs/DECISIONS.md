@@ -390,7 +390,8 @@ window. With the rail off there is no timer at all, which is what the polling ro
 means.
 
 CI can prove that the settings parse, that the geometry puts the rail at the edge it was asked
-for, that the sampler aggregates engines and adapters and reports an unavailable counter as
+for and puts a card beside the strip rather than over it, that the sampler aggregates engines
+and adapters and reports an unavailable counter as
 unavailable rather than zero, that the no-activate window still receives hover and a click,
 and that the published program draws a rail whose picture has gauges on it. It cannot prove
 that the figures match what the person sees on their own machine, and it cannot prove how the
