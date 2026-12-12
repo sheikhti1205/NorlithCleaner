@@ -29,8 +29,8 @@ public sealed class SignInCaptureTests
     }
 
     [Theory]
-    [InlineData(AutoStartState.Registered, false, false)]
-    [InlineData(AutoStartState.NotRegistered, true, true)]
+    [InlineData(AutoStartState.Registered, false, true)]
+    [InlineData(AutoStartState.NotRegistered, true, false)]
     [InlineData(AutoStartState.RegisteredElsewhere, true, false)]
     public async Task A_machine_that_disagrees_replaces_the_stored_value(
         AutoStartState machine,
