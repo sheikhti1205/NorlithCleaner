@@ -93,6 +93,11 @@ internal sealed class TrayPresenter : IDisposable
     /// <summary>Whether the icon is in the notification area right now.</summary>
     public bool IsShowing => _icon?.IsShowing == true;
 
+    /// <summary>
+    /// Why the icon could not be set up to hear Explorer's restart broadcast, or null.
+    /// </summary>
+    public string? SetupFailure => _icon?.SetupFailure?.Message;
+
     /// <inheritdoc />
     public void Dispose()
     {

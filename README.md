@@ -16,10 +16,11 @@ warning that brings explained below.
 The program builds, all eight memory operations are run on every build
 with what each one returned, the tests pass in GitHub Actions, and every build starts the
 published executable on the runner: it proves the window appears and answers, puts the
-notification-area icon in the runner's tray and checks that it comes back when Explorer
-restarts, closes the window, and saves a picture of each page. What that does not cover is
-Windows 11 itself: the runner is Windows Server, so a real desktop, signing out and back in,
-sleep and resume, and hours of use are still unproven until a release candidate goes through
+notification-area icon in the runner's tray and checks that it comes back after the message
+Explorer sends when it restarts, closes the window, and saves a picture of each page. What
+that does not cover is Windows 11 itself: the runner is Windows Server, so a real desktop,
+signing out and back in, sleep and resume, and hours of use are still unproven until a
+release candidate goes through
 [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md). Treat the repository as pre-release
 until a stable release exists here.
 
@@ -59,15 +60,17 @@ There is no installer. A release is a ZIP containing `NorlithCleaner.exe`, `LICE
 `NOTICE`. Extract it to a folder you own that is not inside another program's folder, and
 run `NorlithCleaner.exe`.
 
-Windows does not know who published the executable, because it is not code-signed, so it
-shows a SmartScreen warning: choose **More info**, check that the publisher line reads
-**Unknown publisher**, and choose **Run anyway**. The download carries a mark that Windows
-puts on files from the internet; if Windows refuses to start the executable at all,
-right-click the ZIP, open **Properties**, tick **Unblock**, and extract it again.
+Windows does not know who published the executable, because it is not code-signed, so Windows
+may show a SmartScreen warning: choose **More info**, check that the publisher line reads
+**Unknown publisher**, and choose **Run anyway**. Whether that dialog appears depends on the
+machine's policy and on the download's reputation; a machine whose policy blocks unknown
+apps refuses the executable outright. The download also carries a mark that Windows puts on
+files from the internet; if Windows refuses to start the executable at all, right-click the
+ZIP, open **Properties**, tick **Unblock**, and extract it again.
 
-Windows 11 has a second gate, Smart App Control, and where it is on it blocks an unsigned
-program it has no reputation for before the program starts. It offers no way to allow a
-single program through. If you see that block, you can turn Smart App Control off in
+Windows 11 has a second gate, Smart App Control, and where it is on it can block a program it
+has no reputation for before the program starts. It offers no way to allow a single program
+through. If you see that block, you can turn Smart App Control off in
 **Windows Security → App & browser control**, and turn it back on in the same place when you
 are done; recent Windows versions no longer need a reinstall for that. The other choice is
 to wait for a signed build. This release is not signed.
@@ -81,9 +84,10 @@ The first start unpacks the bundled .NET runtime and Windows App SDK into a fold
 and leaves about 160 MB there; every build measures the unpacked folder and prints the
 figure in the CI log. The folder is not removed when the program exits, and each build
 extracts into a folder of its own; the removal steps below say which one to delete. Nothing is
-written to Program Files, and nothing is written to the registry at all: apart from those two
-folders, the program's own settings and the temporary definition described below, the only
-thing outside the program's folders is a sign-in task, and only if you turn that on. Registering
+written to Program Files, and the program writes nothing to the registry itself: apart from
+those two folders, the program's own settings and the temporary definition described below,
+the only thing outside the program's folders is a sign-in task, and only if you turn that on.
+Task Scheduler keeps its own record of that task, and removing the task removes it. Registering
 it passes a definition through a temporary file named `%TEMP%\norlith-task-<guid>.xml`, which
 is deleted after the attempt, whether Task Scheduler accepted it or not. The exception is a
 process that ends between writing the file and deleting it, or a delete that itself fails.
@@ -114,7 +118,7 @@ so signing in on an administrator account does not raise a second prompt.
 Deleting the program's folder while **Start with Windows** is still on leaves the sign-in
 task pointing at a file that no longer exists, and Task Scheduler reports a failed task at
 each sign-in. The task is named `Norlith Cleaner (<account>)`, using the account's short
-name, such as `Norlith Cleaner (SheikhTi)`; delete it in Task Scheduler's library. Extracting
+name, such as `Norlith Cleaner (alex)`; delete it in Task Scheduler's library. Extracting
 a new copy somewhere else does not remove it: the Settings page reports the setting as off,
 because the task still points at the old file, and turning the toggle on replaces the task
 with one for the new folder instead of deleting anything.
@@ -144,19 +148,20 @@ git push origin v1.0.0
 
 The workflow builds, tests, publishes the single-file executable, writes
 `NorlithCleaner-<version>-win-x64.zip` and `SHA256SUMS.txt`, and attaches both to a
-GitHub release. A tag with a suffix such as `v1.0.0-beta.1` produces a pre-release. It
-refuses a commit whose CI run has not passed, so the first thing a release does is check
-that the commit it is about to publish is one that already built.
+GitHub release. A tag with a suffix such as `v1.0.0-beta.1` produces a pre-release. Before
+it builds anything it refuses a commit that is not part of `main`, or whose CI run for that
+exact commit — the workflow file itself, triggered by a push — has not finished and passed.
+It also refuses to publish if the tag no longer points at the commit it tested.
 
 The workflow also starts the published executable on the runner, proves its window appears
-and answers, adds the notification-area icon and checks that it returns after the
-Explorer-restart message, closes the window, and saves a picture of each page. It then opens
+and answers, adds the notification-area icon and checks that it returns after the message
+Explorer sends, closes the window, and saves a picture of each page. It then opens
 Settings twice, starting with no settings file — once with a sign-in task registered and once
 with it removed — and checks that the file records the machine's answer both times. What it
 cannot cover is Windows 11 itself: a real Explorer restart, signing in, sleep and resume, a
 long run with the window open. So a release candidate also goes through
 [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md) on a real Windows 11 machine
-before the tag is pushed.
+before the first stable release.
 
 ## Licence
 

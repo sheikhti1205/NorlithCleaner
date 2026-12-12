@@ -149,14 +149,24 @@ public sealed partial class OverviewPage : Page
             SetState(report.AllSucceeded ? PageState.Completed : PageState.PartiallyCompleted);
             StatusText.Text = DescribeReport(report);
         }
-        catch (CleanupAlreadyRunningException)
+        catch (CleanupAlreadyRunningException exception)
         {
-            // A second request is refused while the first is still going. The page must stay
-            // in the running state it already set: going idle here would enable both buttons
-            // over a run that is still in progress, which is the state the coordinator exists
-            // to prevent. The report for the run that is going ends the state when it arrives.
-            SetState(PageState.Running);
-            StatusText.Text = "A cleanup is already running.";
+            // Either a run is still going, or a native call from an earlier run has not
+            // returned. In the first case the page stays in the running state it already set:
+            // going idle here would enable both buttons over a run that is still in progress,
+            // and the report for that run ends the state when it arrives. In the second case
+            // no report is coming, so the buttons come back and the message says which
+            // operation is still out there.
+            if (_state.Coordinator.IsRunning)
+            {
+                SetState(PageState.Running);
+                StatusText.Text = "A cleanup is already running.";
+            }
+            else
+            {
+                SetState(PageState.Idle);
+                StatusText.Text = exception.Message;
+            }
         }
         catch (MemorySnapshotUnavailableException exception)
         {

@@ -66,6 +66,16 @@ public sealed partial class MainWindow : Window, IDisposable
     /// </summary>
     public bool? TrayRestartProven { get; set; }
 
+    /// <summary>
+    /// Why the icon could not be set up to hear Explorer's restart broadcast, or null.
+    /// </summary>
+    /// <remarks>
+    /// The icon still works when this is set; only its recovery from a real Explorer restart
+    /// is lost. Recorded so the self-check reports the reason instead of an unexplained
+    /// failure.
+    /// </remarks>
+    public string? TraySetupFailure { get; set; }
+
     /// <summary>Releases the coordinator this window owns.</summary>
     public void Dispose()
     {
@@ -196,7 +206,8 @@ public sealed partial class MainWindow : Window, IDisposable
                 this,
                 _selfCheckFolder,
                 TrayCreated,
-                TrayRestartProven);
+                TrayRestartProven,
+                TraySetupFailure);
             Close();
         }
     }

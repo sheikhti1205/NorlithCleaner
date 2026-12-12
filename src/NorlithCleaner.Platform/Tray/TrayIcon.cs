@@ -118,6 +118,26 @@ public sealed unsafe class TrayIcon : IDisposable
                 "The Explorer-restart message could not be registered.");
         }
 
+        // This window belongs to an elevated process and Explorer runs at medium integrity.
+        // Windows blocks a message sent from a lower-integrity process to a higher one, so
+        // Explorer's broadcast would never arrive here and the icon would not come back after
+        // a real Explorer restart. Allowing this one message is what makes the recovery below
+        // reachable in practice; the probe's own message cannot show the difference, because
+        // it is sent from this process to this process.
+        if (!NativeTrayMethods.ChangeWindowMessageFilterEx(
+                _window,
+                _taskbarCreated,
+                NativeTrayMethods.MessageFilterAllow,
+                0))
+        {
+            // Not fatal: the icon still appears and still takes clicks. What is lost is the
+            // recovery from an Explorer restart, so the failure is recorded and the probe
+            // reports it instead of passing a check it did not really run.
+            SetupFailure = new Win32Exception(
+                Marshal.GetLastWin32Error(),
+                "The Explorer-restart message could not be allowed through the integrity filter.");
+        }
+
         _icon = LoadIcon();
     }
 
@@ -136,6 +156,16 @@ public sealed unsafe class TrayIcon : IDisposable
 
     /// <summary>Whether the icon is currently in the notification area.</summary>
     public bool IsShowing => _added;
+
+    /// <summary>
+    /// Why the icon could not be set up to hear Explorer's restart broadcast, or null.
+    /// </summary>
+    /// <remarks>
+    /// The icon still works when this is set. What does not work is coming back after a real
+    /// Explorer restart, which is the one event that removes a working icon without telling
+    /// its owner.
+    /// </remarks>
+    public Exception? SetupFailure { get; private set; }
 
     /// <summary>Raised when the icon is clicked with the left button.</summary>
     public event EventHandler? Activated;
@@ -254,6 +284,15 @@ public sealed unsafe class TrayIcon : IDisposable
         // with the recovery being tested, and would pass this check without the handler ever
         // having to add anything back.
         if (!Remove())
+        {
+            return false;
+        }
+
+        // The message this sends is the same one Explorer broadcasts, but it is sent from this
+        // process and so is not subject to the integrity filter a real broadcast meets. Without
+        // the filter in place there is nothing to prove, and a pass here would be a claim the
+        // check cannot make.
+        if (SetupFailure is not null)
         {
             return false;
         }

@@ -249,6 +249,40 @@ internal static class Program
                 return 1;
             }
 
+            // A trigger can be disabled on its own, leaving the task enabled: that is what
+            // Task Scheduler's Disable on the sign-in trigger produces, and it is a different
+            // element from the task's own flag. The trigger will not fire, so the reading must
+            // not call it registered.
+            var triggerOff = await SetTriggerEnabledAsync(registration.TaskName, enabled: false).ConfigureAwait(false);
+            var afterTriggerOff = await registration.GetStateAsync().ConfigureAwait(false);
+            Console.WriteLine(label + "after trigger off: " + afterTriggerOff);
+
+            if (triggerOff != 0)
+            {
+                Console.Error.WriteLine(label + "the trigger could not be disabled, so the check is incomplete");
+                return 1;
+            }
+
+            if (afterTriggerOff != AutoStartState.RegisteredElsewhere)
+            {
+                Console.Error.WriteLine(
+                    label + "expected RegisteredElsewhere for a disabled trigger, got " + afterTriggerOff);
+                await DumpTaskAsync(registration.TaskName).ConfigureAwait(false);
+                return 1;
+            }
+
+            var triggerOn = await SetTriggerEnabledAsync(registration.TaskName, enabled: true).ConfigureAwait(false);
+            var afterTriggerOn = await registration.GetStateAsync().ConfigureAwait(false);
+            Console.WriteLine(label + "after trigger on:  " + afterTriggerOn);
+
+            if (triggerOn != 0 || afterTriggerOn != AutoStartState.Registered)
+            {
+                Console.Error.WriteLine(
+                    label + "expected Registered after enabling the trigger again, got " + afterTriggerOn);
+                await DumpTaskAsync(registration.TaskName).ConfigureAwait(false);
+                return 1;
+            }
+
             await registration.SetEnabledAsync(false).ConfigureAwait(false);
 
             var afterDelete = await registration.GetStateAsync().ConfigureAwait(false);
@@ -279,15 +313,27 @@ internal static class Program
         }
     }
 
-    /// <summary>Re-registers an existing task with its enabled flag changed.</summary>
+    /// <summary>Re-registers an existing task with the task's own enabled flag changed.</summary>
+    private static Task<int> SetTaskEnabledAsync(string taskName, bool enabled) =>
+        RewriteTaskAsync(taskName, (document, ns) => SetFlag(document, ns, ["Settings"], "Enabled", enabled));
+
+    /// <summary>Re-registers an existing task with its sign-in trigger enabled or disabled.</summary>
+    private static Task<int> SetTriggerEnabledAsync(string taskName, bool enabled) =>
+        RewriteTaskAsync(
+            taskName,
+            (document, ns) => SetFlag(document, ns, ["Triggers", "LogonTrigger"], "Enabled", enabled));
+
+    /// <summary>
+    /// Re-registers an existing task after changing one element of its definition.
+    /// </summary>
     /// <remarks>
-    /// The task's own definition is read back, the flag is set in it, and the result is
+    /// The task's own definition is read back, the element is set in it, and the result is
     /// registered over the task. Task Scheduler drops settings that equal their default, so a
-    /// working task comes back with no <c>Enabled</c> element; setting the flag means adding
-    /// it to the settings, not editing one that is already there.
+    /// working task comes back without the element; setting a flag means adding it, not
+    /// editing one that is already there.
     /// </remarks>
     /// <returns>The exit code of the registration, or of the read that came before it.</returns>
-    private static async Task<int> SetTaskEnabledAsync(string taskName, bool enabled)
+    private static async Task<int> RewriteTaskAsync(string taskName, Func<XDocument, XNamespace, bool> change)
     {
         var (queryExit, xml, queryError) = await RunSchtasksAsync("/Query", "/TN", taskName, "/XML").ConfigureAwait(false);
 
@@ -300,23 +346,11 @@ internal static class Program
 
         var document = XDocument.Parse(xml);
         var ns = document.Root?.Name.Namespace ?? XNamespace.None;
-        var settings = document.Root?.Element(ns + "Settings");
 
-        if (document.Root is null || settings is null)
+        if (document.Root is null || !change(document, ns))
         {
-            Console.Error.WriteLine("the task definition has no settings to change");
+            Console.Error.WriteLine("the task definition has no element to change");
             return 1;
-        }
-
-        var flag = settings.Element(ns + "Enabled");
-
-        if (flag is null)
-        {
-            settings.AddFirst(new XElement(ns + "Enabled", enabled ? "true" : "false"));
-        }
-        else
-        {
-            flag.Value = enabled ? "true" : "false";
         }
 
         var path = Path.Combine(
@@ -349,6 +383,52 @@ internal static class Program
                 File.Delete(path);
             }
         }
+    }
+
+    /// <summary>Sets a flag inside a section, adding it when Task Scheduler dropped it.</summary>
+    /// <param name="document">The task definition.</param>
+    /// <param name="ns">The definition's namespace.</param>
+    /// <param name="path">The section to change, outermost element first.</param>
+    /// <param name="flag">The element to set inside that section.</param>
+    /// <param name="enabled">The value to write.</param>
+    /// <returns>False when the document has no such section.</returns>
+    private static bool SetFlag(
+        XDocument document,
+        XNamespace ns,
+        string[] path,
+        string flag,
+        bool enabled)
+    {
+        var parent = document.Root;
+
+        foreach (var name in path)
+        {
+            parent = parent?.Element(ns + name);
+
+            if (parent is null)
+            {
+                return false;
+            }
+        }
+
+        if (parent is null)
+        {
+            return false;
+        }
+
+        var element = parent.Element(ns + flag);
+
+        if (element is null)
+        {
+            // Schema order puts the flag first in both sections it is used for.
+            parent.AddFirst(new XElement(ns + flag, enabled ? "true" : "false"));
+        }
+        else
+        {
+            element.Value = enabled ? "true" : "false";
+        }
+
+        return true;
     }
 
     /// <summary>

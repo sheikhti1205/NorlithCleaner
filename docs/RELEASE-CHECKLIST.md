@@ -1,14 +1,16 @@
 # Release checklist
 
-Run this against a release candidate on a real Windows 11 machine, before the first public
-release and after any change to the window, the notification area or the sign-in task.
+Run this against a release candidate on a real Windows 11 machine, before the first **stable**
+release and after any change to the window, the notification area or the sign-in task. A
+pre-release does not need a full pass of this list; a stable release does.
 
 CI covers compilation, the analyzers, the unit tests, one run of every memory operation with
-what each returned, the settings file, the sign-in task with its disable and re-enable round
-trip, and the window: it starts the published executable on the runner, proves the window
-appears and answers, closes it, captures each page, and proves the notification-area icon
-comes back after an Explorer restart. What is left here is everything that needs Windows 11,
-a themed desktop, a real sign-in, a real Explorer restart, or hours of use. A release
+what each returned, the settings file, the sign-in task (including a task disabled, its
+sign-in trigger disabled on its own, and both re-enabled), and the window: it starts the
+published executable on the runner, proves the window appears and answers, closes it,
+captures each page, and proves the notification-area icon comes back after the message
+Explorer sends when it restarts. What is left here is everything that needs Windows 11,
+a themed desktop, a real sign-in, a real Explorer restart, or hours of use. A stable release
 candidate that has not been through this list is not a release candidate.
 
 Record the commit being tested and the build it came from. "It worked" without either is
@@ -24,16 +26,17 @@ not a result.
       import section if it is not there.
 - [ ] The ZIP downloaded from the release page, extracted to a folder that is not inside
       another program's folder.
-- [ ] Smart App Control is off, or its state is recorded. Where it is on, Windows blocks an
-      unsigned program with no reputation and offers no per-program exception, so the rest of
-      this list cannot run on that machine. Note the state; do not turn the feature off for
-      this check unless the machine is disposable.
+- [ ] Smart App Control is off, or its state is recorded. Where it is on, Windows may block an
+      unsigned program it has no reputation for and offers no per-program exception, so the
+      rest of this list cannot run on that machine. Note the state; do not turn the feature off
+      for this check unless the machine is disposable.
 
 ## First launch
 
-- [ ] The SmartScreen warning appears. It is expected: the executable is unsigned. With Smart
-      App Control on, the program is blocked instead, with no **Run anyway**; that is recorded
-      under Before you start rather than worked around here.
+- [ ] The SmartScreen warning appears. It is expected: the executable is unsigned, and Windows
+      has no reputation for it yet. With Smart App Control on, the program may be blocked
+      instead, with no **Run anyway**; that is recorded under Before you start rather than
+      worked around here.
 - [ ] One elevation prompt. Not two, not one per operation.
 - [ ] On the standard account, the prompt appears and asks for an administrator. Cancelling it
       starts nothing at all: no window, no process left behind.

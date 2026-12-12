@@ -217,6 +217,8 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
     /// against the bytes this program wrote, because Task Scheduler normalises a definition
     /// on the way in: it stores one account as a security identifier and drops settings that
     /// equal their default, so a byte comparison would fail on a task that is exactly right.
+    /// The task itself can be disabled, and its sign-in trigger can be disabled on its own
+    /// while the task stays enabled; either one stops it firing, so both are read.
     /// </remarks>
     private bool PointsAtThisProgram(string taskXml)
     {
@@ -228,6 +230,7 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
                 && Matches(Value(document, "Principal", "RunLevel"), "HighestAvailable", trimQuotes: false)
                 && NamesThisAccount(Value(document, "Principal", "UserId"))
                 && NamesThisAccount(Value(document, "LogonTrigger", "UserId"))
+                && Enabled(Value(document, "LogonTrigger", "Enabled"))
                 && Enabled(Value(document, "Settings", "Enabled"));
         }
         catch (System.Xml.XmlException)
