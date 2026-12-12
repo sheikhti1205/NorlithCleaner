@@ -78,7 +78,7 @@ public sealed class DiagnosticsReportTests
                         Succeeded = false,
                         Duration = TimeSpan.FromMilliseconds(4),
                         NativeErrorCode = unchecked((int)0xC0000022),
-                        FailureMessage = @"C:\Users\SheikhTi\AppData\Local\Norlith Cleaner\settings.json was refused.",
+                        FailureMessage = @"C:\Users\jdoe\AppData\Local\Norlith Cleaner\settings.json was refused.",
                     },
                 ],
                 StartedAt = DateTimeOffset.UnixEpoch,
@@ -89,7 +89,7 @@ public sealed class DiagnosticsReportTests
         var text = DiagnosticsReport.Build(input);
 
         Assert.DoesNotContain("C:\\Users", text, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("SheikhTi", text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("jdoe", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Standby list, all: failed (code 0xC0000022)", text, StringComparison.Ordinal);
     }
 

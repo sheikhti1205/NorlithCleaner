@@ -24,6 +24,18 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        // Windows 11 is the floor. Starting below it would run the operations against APIs
+        // that are not there and show a window whose layout was never checked, so the program
+        // says why once and leaves instead of failing somewhere less clear.
+        if (!WindowsVersion.IsSupported(Environment.OSVersion.Version.Build))
+        {
+            NativeDialog.Error(
+                "Norlith Cleaner needs Windows 11 (build 22000 or later). This copy of Windows is older, so the program will not start.",
+                "Norlith Cleaner");
+            Environment.Exit(1);
+            return;
+        }
+
         var instance = new SingleInstanceGuard(SingleInstanceGuard.DefaultName);
 
         if (!instance.IsFirstInstance)
@@ -77,6 +89,7 @@ public partial class App : Application
         // matters: an Explorer restart the program could not recover from leaves it gone.
         _ = tray.Start();
         window.TrayCreated = tray.IsShowing;
+        window.TraySetupFailure = tray.SetupFailure;
         window.TrayAvailable = () => tray.IsShowing;
         _tray = tray;
 

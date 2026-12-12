@@ -23,6 +23,14 @@ namespace NorlithCleaner.Core.Operations;
 /// run, which is the "Optimize gets stuck" failure mode reported against the upstream
 /// program. The run stops waiting, records that operation as failed, and carries on.
 /// </para>
+/// <para>
+/// A call that was given up on is still inside Windows, and it cannot be cancelled. Starting
+/// the same operation again while that call is out would put a second call on top of it, and
+/// repeating that would leave one thread running for every attempt. So an
+/// operation whose earlier call has not returned is refused in a later run, by name, until
+/// that call comes back. Other operations are unaffected: the run is refused only when the
+/// selection contains one of those operations, and the refusal says which.
+/// </para>
 /// </remarks>
 public sealed class CleanupCoordinator : IDisposable
 {
@@ -34,6 +42,11 @@ public sealed class CleanupCoordinator : IDisposable
     private readonly TimeProvider _time;
     private readonly TimeSpan _operationTimeout;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly object _outstandingLock = new();
+
+    /// <summary>Calls that were given up on and may still be running inside Windows.</summary>
+    private readonly Dictionary<MemoryOperation, Task> _outstanding = [];
+
     private bool _disposed;
 
     /// <summary>Creates a coordinator.</summary>
@@ -82,7 +95,10 @@ public sealed class CleanupCoordinator : IDisposable
     /// <exception cref="ArgumentOutOfRangeException">
     /// The selection contains a value that is not a declared operation.
     /// </exception>
-    /// <exception cref="CleanupAlreadyRunningException">A run is already in progress.</exception>
+    /// <exception cref="CleanupAlreadyRunningException">
+    /// A run is already in progress, or the selection contains an operation whose earlier
+    /// call has still not returned.
+    /// </exception>
     /// <exception cref="MemorySnapshotUnavailableException">
     /// Memory could not be read before or after the run.
     /// </exception>
@@ -108,12 +124,49 @@ public sealed class CleanupCoordinator : IDisposable
 
         try
         {
+            RefuseEarlierCallsThatNeverReturned(ordered);
+
             return await RunCoreAsync(ordered, progress, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>
+    /// Refuses a run that would start an operation whose earlier call has not returned.
+    /// </summary>
+    /// <remarks>
+    /// The message names the operations instead of saying a cleanup is running, because none
+    /// is: the earlier run ended, and what is still out there is one native call that was
+    /// given up on. A user who reads "a cleanup is already running" would wait for a report
+    /// that is never coming.
+    /// </remarks>
+    private void RefuseEarlierCallsThatNeverReturned(IReadOnlyList<MemoryOperation> ordered)
+    {
+        List<string>? names = null;
+
+        lock (_outstandingLock)
+        {
+            foreach (var operation in ordered)
+            {
+                if (_outstanding.TryGetValue(operation, out var call) && !call.IsCompleted)
+                {
+                    (names ??= []).Add(MemoryOperationCatalog.GetInfo(operation).DisplayName);
+                }
+            }
+        }
+
+        if (names is null)
+        {
+            return;
+        }
+
+        throw new CleanupAlreadyRunningException(
+            "An earlier call has not returned yet: "
+            + string.Join(", ", names)
+            + ". Running it again while that call is still inside Windows would pile a second one on top of it. Try again in a moment.");
     }
 
     /// <summary>Releases the gate used to keep runs apart.</summary>
@@ -214,7 +267,8 @@ public sealed class CleanupCoordinator : IDisposable
     /// operation starts while it may still be running inside the process: the operations are
     /// independent native calls with no shared mutable state, so overlapping one abandoned
     /// call with the next cannot corrupt the run, and refusing every later run until the
-    /// program is restarted would be the worse answer.
+    /// program is restarted would be the worse answer. The abandoned call is recorded, so the
+    /// same operation cannot be started again until it returns.
     /// </remarks>
     private async Task<OperationOutcome> RunOneAsync(
         MemoryOperation operation,
@@ -238,12 +292,31 @@ public sealed class CleanupCoordinator : IDisposable
         // A cancelled run stops here rather than being mistaken for a timed-out operation.
         cancellationToken.ThrowIfCancellationRequested();
 
-        // The abandoned task holds its exception until someone looks at it, which would
-        // surface days later as an unobserved task exception. Looking at it costs one line.
+        // The call is still inside Windows and cannot be cancelled, so it is recorded until it
+        // returns. That is what stops the same operation being started again on top of it, and
+        // the same continuation takes the record away and looks at the task's exception, which
+        // would otherwise surface days later as an unobserved one.
+        lock (_outstandingLock)
+        {
+            _outstanding[operation] = execution;
+        }
+
         _ = execution.ContinueWith(
-            static task => _ = task.Exception,
+            _ =>
+            {
+                lock (_outstandingLock)
+                {
+                    if (_outstanding.TryGetValue(operation, out var tracked)
+                        && ReferenceEquals(tracked, execution))
+                    {
+                        _ = _outstanding.Remove(operation);
+                    }
+                }
+
+                _ = execution.Exception;
+            },
             CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously | TaskContinuationOptions.OnlyOnFaulted,
+            TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
 
         return new OperationOutcome

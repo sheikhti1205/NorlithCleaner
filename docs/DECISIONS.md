@@ -1,13 +1,12 @@
 # Decisions
 
-The implementation plan lives in [`blueprint/`](blueprint/). It was written before this
-repository existed and before several product decisions were taken. Where the two
-disagree, this file wins. The blueprint is kept unchanged so the reasoning stays
-readable.
+This file records what the program does and why, where the reason is not obvious from the
+code. Where a sentence here disagrees with the code, the code is right and the sentence is a
+defect.
 
-## Deviations from the blueprint
+## Where this differs from the starting plan
 
-| Topic | Blueprint says | What this project does | Why |
+| Topic | The plan said | What this project does | Why |
 |---|---|---|---|
 | Name | Public name TBD; "Project Lucent" as a codename | **Norlith Cleaner** | Chosen by the project owner |
 | Elevation | App runs unelevated; elevate per operation; optional broker process | **Whole app elevates once at launch** (`requireAdministrator`) | Reading RAM and watching the tray need no rights; every memory operation does. One prompt at launch beats one per operation |
@@ -23,6 +22,7 @@ readable.
 | Runtime testing | Windows 11 25H2 and 26H2 test machines | CI for everything provable; manual checklist before release | Hosted runners have a desktop and a shell, so the window and the window's pages can be proven there; Windows 11 itself cannot. See below |
 | Windows App SDK package | The metapackage | **`Microsoft.WindowsAppSDK.WinUI`** | The metapackage carries the AI, search and widget components and their native payloads. Measured below |
 | Default selection | Upstream selects several operations | **Every Low-risk operation**, which is the Conservative preset | The others change how other programs behave. A cleaning tool should not do that until it is asked. Selecting exactly what the Conservative preset holds means the first launch names its own selection instead of labelling it "Custom" |
+| Supported Windows | Windows 11 25H2 build 26200 minimum | **Windows 11 build 22000 and later**, and the program refuses to start below 22000 | 22000 is the first Windows 11 release and the floor the APIs used here provide. Saying so once and leaving beats starting and failing partway through a change to the machine |
 
 ## Measured package size
 
@@ -64,8 +64,8 @@ under `%TEMP%\.net\NorlithCleaner`. `base=` was a temporary line and is no longe
 ## What CI can and cannot prove
 
 GitHub-hosted Windows runners are Windows Server, not Windows 11, but they do have an
-interactive desktop: the agent runs in a signed-in session, and a desktop program started
-there gets a real window.
+interactive desktop: GitHub's runner agent runs in a signed-in session, and a desktop program
+started there gets a real window.
 
 Can be proven in CI:
 
@@ -84,13 +84,15 @@ Can be proven in CI:
 - The settings file: writing one, reading it back, and every way a bad file can be
   handled.
 - The sign-in task: `tools/NorlithCleaner.Probe` creates a task with a unique name and with
-  the program's own per-account name, reads each back, disables and re-enables one, deletes
-  it and confirms it is gone. Task Scheduler accepting the definition, and the program
-  reading the definition back the way Task Scheduler stored it, are the two things a
-  compiler cannot check. Unit tests against a scripted registration decide the rest, because
-  a refusal and an unreadable state cannot be produced on demand on the runner: whether a
-  change is needed, what the file stores after a refusal, and what it stores when the machine
-  cannot be read at all.
+  the program's own per-account name, reads each back, disables and re-enables the task,
+  disables its sign-in trigger on its own and re-enables that, deletes the task and confirms
+  it is gone. The trigger case matters because Task Scheduler keeps two separate enabled
+  flags, and a trigger that is off never fires even though the task is on. Task Scheduler
+  accepting the definition, and the program reading the definition back the way Task
+  Scheduler stored it, are the two things a compiler cannot check. Unit tests against a
+  scripted registration decide the rest, because a refusal and an unreadable state cannot be
+  produced on demand on the runner: whether a change is needed, what the file stores after a
+  refusal, and what it stores when the machine cannot be read at all.
 - The window: `NorlithCleaner.Probe ui` starts the published single file, waits for a visible
   top-level window carrying the product's title, proves it answers a message, closes it with
   the message a close button sends, and requires exit code 0. It then runs the program with
@@ -105,8 +107,11 @@ Can be proven in CI:
 - The notification-area icon: the self-check puts the icon in the runner's real notification
   area, takes it away as an Explorer restart does, sends the message Explorer sends, and
   reports whether the icon came back. A build fails when the icon was not created, or was
-  created and did not return. What is still manual is the icon's menu and clicks, and a
-  restart of the Explorer process itself.
+  created and did not return. The message it sends comes from this process, so it proves the
+  handler, not the integrity filter that lets a real broadcast from Explorer reach an elevated
+  window; the filter is set when the window is created and a refusal is reported as
+  `tray-setup=` in the summary rather than passed over. What is still manual is the icon's
+  menu and clicks, and a restart of the Explorer process itself.
 - The size of the runtime folder the first start unpacks, measured on every build.
 - Opening Settings on a machine with no settings file: in both directions. With a sign-in task
   registered the file is written to say yes; with the task removed and the file still saying
@@ -146,7 +151,8 @@ Cannot be proven in CI:
 
 Those are a manual checklist run once against a release candidate, before the first stable
 release. The window check above proves the program starts, shows a window, draws its pages
-and puts its icon back after an Explorer restart; it does not prove the sign-in run.
+and puts its icon back after the message Explorer sends when it restarts; it does not prove
+a real Explorer restart, and it does not prove the sign-in run.
 
 The soak check in `tools/NorlithCleaner.Probe` is not that soak test. It runs the plumbing
 that a long session keeps using — a memory reading, a full coordinator run with an
@@ -170,8 +176,9 @@ the managed bytes still live after a full collection.
 | Version | The git tag is the version: `v1.2.3` is a release, `v1.2.3-beta.1` is a pre-release. Nothing is guessed from a commit count |
 | Archive | `NorlithCleaner-<version>-win-x64.zip`, containing `NorlithCleaner.exe`, `LICENSE` and `NOTICE` |
 | Checksum | `SHA256SUMS.txt` is attached to the same release, because an unsigned executable that is run as administrator should be checkable |
-| Trigger | Pushing the tag, on a commit whose CI run passed. The workflow checks the commit's check runs: it refuses while any attempt is unfinished, refuses when a finished attempt has no finish time, and refuses when the newest finished attempt is not a success |
-| Signing | None. No certificate is held and no signing service has been arranged. SmartScreen warns; Smart App Control blocks the program outright where it is on. The README says both |
+| Trigger | Pushing the tag, on a commit that is part of `main`. The workflow reads the workflow runs for that exact commit, filtered to `ci.yml` and a `push` event: it refuses while any attempt is unfinished, refuses when an attempt has no finish time, and refuses when the newest finished attempt is not a success. A check run is not trusted for this, because a pull request's runs are reported against the pull request's head while the job builds a synthetic merge commit, and any application can write a check run with the same name |
+| Tag binding | The publish step re-reads the tag from the remote and refuses if it no longer points at the commit the job tested, and `gh release create` runs with `--verify-tag` so a tag that vanished is not recreated from the default branch |
+| Signing | None. No certificate is held and no signing service has been arranged. SmartScreen warns; Smart App Control can block the program where it is on. The README says both |
 
 `LICENSE` and `NOTICE` travel in the archive because GPL-3.0 requires the licence and the
 attribution to accompany the binary. They are the only files besides the executable: no
@@ -182,10 +189,10 @@ including one with a GPL-3.0 licence and a public repository, but it requires an
 release, a published signing policy, multi-factor authentication on every account involved,
 and manual approval of each release. That is an account and a decision for the project
 owner, not something a build can adopt by itself. Until it is arranged, Windows treats the
-program as an unknown publisher: SmartScreen offers **Run anyway**, and Smart App Control,
-where it is on, blocks it with no per-program exception. The README tells a reader both,
-including that Smart App Control can be turned off for the installation and turned back on
-afterwards.
+program as an unknown publisher: SmartScreen usually offers **Run anyway**, and Smart App
+Control, where it is on and has no reputation for the file, can block it with no per-program
+exception. The README tells a reader both, including that Smart App Control can be turned off
+for the installation and turned back on afterwards.
 
 First launch costs something. `IncludeAllContentForSelfExtract` is set, which extracts the
 bundled Windows App SDK components and the managed assemblies to a folder under `%TEMP%\.net`
@@ -205,6 +212,14 @@ the system handles the dismissal behaviour that a flyout would have to reproduce
 The hidden window is an ordinary hidden window rather than a message-only one, because
 message-only windows do not receive broadcast messages, and the broadcast that matters is
 Explorer announcing it has restarted. The icon is added again when that arrives.
+
+That broadcast is sent by Explorer, which runs at medium integrity, and this program runs
+elevated. Windows blocks a message sent from a lower-integrity process to a higher one, so an
+elevated window does not receive the broadcast by default and the recovery would never run
+where it is needed. The window allows that one message through
+(`ChangeWindowMessageFilterEx` with `MSGFLT_ALLOW`) when it is created. The acceptance is
+reported in the self-check; the check's own message comes from this process, so it exercises
+the handler but not the filter, and that limit is stated rather than glossed over.
 
 Closing the window keeps the program running only when the setting is on **and** the icon
 is actually present. Hiding the window with no icon would leave a program that cannot be
@@ -238,10 +253,13 @@ import cannot mistake an entry nobody can see for no entry and skip a change tha
 needed.
 
 The reading the Settings page uses compares the command, the account, the run level and the
-enabled flag. A task that points at the right file but would not start it elevated is
-reported as not this program, rather than as a working auto-start. The account is compared as
-a security identifier, because Task Scheduler stores the principal's account that way and the
-logon trigger's as a name; the two are the same account written differently in one document.
+two enabled flags: the task's own, and the sign-in trigger's. A trigger disabled on its own
+leaves the task enabled and still never fires, so reading only the task's flag would report an
+auto-start that never happens. A task that points at the right file but would not start it
+elevated is reported as not this program, rather than as a working auto-start. The account is
+compared as a security identifier, because Task Scheduler stores the principal's account that
+way and the logon trigger's as a name; the two are the same account written differently in one
+document.
 
 The reading is against what the task would do rather than the bytes that were written, since
 Task Scheduler normalises a definition: it drops every setting that equals its default, so a
@@ -312,7 +330,7 @@ the failure modes this design is shaped against, and each one has a specific ans
 | Failure mode | What stops it here |
 |---|---|
 | Window stops responding during a run | The native calls run on the thread pool, and progress is reported to the window between operations rather than from inside one |
-| Optimize gets stuck and nothing runs again | Each operation is given 60 seconds to return. A call that does not come back is recorded as a failure, the run moves on and the gate is released, so the program stays usable instead of refusing every later run until it is restarted. Two tests drive an operation that never returns: one checks the report and the released gate, the other that the operation after it still runs |
+| Optimize gets stuck and nothing runs again | Each operation is given 60 seconds to return. A call that does not come back is recorded as a failure and the run moves on, so the program stays usable instead of refusing every later run until it is restarted. The abandoned call is recorded against its operation, so that operation is refused by name until the call returns while everything else still runs; without it, repeated attempts would stack calls nobody waits for. Three tests drive an operation that never returns: the report and released gate, the operation after it still running, and the refused operation accepted once its call returns |
 | A second run overlaps the first and the program wedges | The coordinator's gate refuses a second run instead of queueing it, and five regression tests check that a refused run, a cancelled run, a run that threw, a run disposed under, and a memory reading that failed all leave it usable |
 | The tray icon's menu deadlocks the window | The tray window and the menu belong to the same thread as the window, and nothing waits for another thread while they are running |
 | Polling that spins a core | There is no polling timer. The tool tip figure is published when the window takes a reading and stamped with the time it was read, and the icon is re-added when Explorer broadcasts rather than on a schedule |

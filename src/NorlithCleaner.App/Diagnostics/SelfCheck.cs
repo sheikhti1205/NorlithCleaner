@@ -101,7 +101,8 @@ internal static partial class SelfCheck
         Window window,
         string folder,
         bool trayAvailable = false,
-        bool? trayRestarted = null)
+        bool? trayRestarted = null,
+        string? traySetupFailure = null)
     {
         ArgumentNullException.ThrowIfNull(navigation);
         ArgumentNullException.ThrowIfNull(window);
@@ -129,6 +130,11 @@ internal static partial class SelfCheck
         summary.AppendLine("tray=" + (trayAvailable ? "added" : "unavailable"));
         summary.AppendLine("tray-restart=" + restart);
 
+        if (traySetupFailure is not null)
+        {
+            summary.AppendLine("tray-setup=" + traySetupFailure);
+        }
+
         // Which file this program believes it is. The sign-in task is compared against it, and
         // this summary stays on the machine that ran the check, so recording it here does not
         // touch the promise that the copied diagnostics carry no path.
@@ -136,7 +142,9 @@ internal static partial class SelfCheck
 
         if (trayAvailable && trayRestarted != true)
         {
-            summary.AppendLine("problem=tray the icon did not come back after an Explorer restart");
+            summary.AppendLine(
+                "problem=tray the icon did not come back after the Explorer-restart message"
+                + (traySetupFailure is null ? string.Empty : " (" + traySetupFailure + ")"));
             failures++;
         }
 

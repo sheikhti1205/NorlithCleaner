@@ -164,6 +164,62 @@ public sealed class CleanupCoordinatorTests
     }
 
     [Fact]
+    public async Task An_operation_whose_call_never_returned_is_refused_until_it_does()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var executor = new BlockingFirstExecutor(release);
+
+        using var coordinator = new CleanupCoordinator(
+            new FixedSnapshotProvider(),
+            executor,
+            TimeProvider.System,
+            TimeSpan.FromMilliseconds(200));
+
+        try
+        {
+            var report = await coordinator.RunAsync([MemoryOperation.LowPriorityStandbyList]);
+
+            Assert.False(report.Outcomes[0].Succeeded);
+
+            // The abandoned call is still inside the executor. Starting the same operation
+            // again would put a second call on top of the one nobody is waiting for.
+            var refusal = await Assert.ThrowsAsync<CleanupAlreadyRunningException>(
+                () => coordinator.RunAsync([MemoryOperation.LowPriorityStandbyList]));
+
+            Assert.Contains("Standby list, low priority", refusal.Message, StringComparison.Ordinal);
+
+            // A different operation is not held up by it.
+            var other = await coordinator.RunAsync([MemoryOperation.WorkingSets]);
+
+            Assert.True(other.Outcomes[0].Succeeded);
+        }
+        finally
+        {
+            release.SetResult();
+        }
+
+        // The record is taken away when the call returns, so the same operation is accepted
+        // again. The continuation runs on the pool, so the answer is waited for rather than
+        // assumed.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+
+        while (true)
+        {
+            try
+            {
+                var again = await coordinator.RunAsync([MemoryOperation.LowPriorityStandbyList]);
+
+                Assert.True(again.Outcomes[0].Succeeded);
+                return;
+            }
+            catch (CleanupAlreadyRunningException) when (DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(20);
+            }
+        }
+    }
+
+    [Fact]
     public async Task A_run_that_finishes_leaves_the_coordinator_usable()
     {
         using var coordinator = new CleanupCoordinator(

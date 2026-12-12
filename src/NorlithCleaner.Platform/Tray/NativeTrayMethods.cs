@@ -18,6 +18,12 @@ internal static unsafe partial class NativeTrayMethods
     /// <summary>The message Explorer broadcasts when it has restarted.</summary>
     internal const uint TaskbarCreatedMessageId = 0;
 
+    /// <summary>
+    /// <c>MSGFLT_ALLOW</c> for <c>ChangeWindowMessageFilterEx</c>: let this message through
+    /// from a process at a lower integrity level.
+    /// </summary>
+    internal const uint MessageFilterAllow = 1;
+
     internal const int IconMessage = (int)WindowMessageApp + 1;
 
     internal const uint NotifyAdd = 0;
@@ -79,6 +85,21 @@ internal static unsafe partial class NativeTrayMethods
 
     [LibraryImport("user32.dll", EntryPoint = "SendMessageW", SetLastError = true)]
     internal static partial nint SendMessage(nint window, uint message, nint wParam, nint lParam);
+
+    /// <summary>
+    /// Changes which messages a window accepts from processes at a lower integrity level.
+    /// </summary>
+    /// <remarks>
+    /// The last parameter is optional to Windows and null is what the documented call passes
+    /// when it only wants the filter changed.
+    /// </remarks>
+    [LibraryImport("user32.dll", EntryPoint = "ChangeWindowMessageFilterEx", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool ChangeWindowMessageFilterEx(
+        nint window,
+        uint message,
+        uint action,
+        nint changeFilter);
 
     [LibraryImport("shell32.dll", EntryPoint = "Shell_NotifyIconW", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

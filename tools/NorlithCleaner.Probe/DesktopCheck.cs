@@ -307,7 +307,7 @@ internal static partial class DesktopCheck
         }
         else if (trayAdded && !trayRestartOk)
         {
-            Console.Error.WriteLine("pages: the icon did not come back after an Explorer restart");
+            Console.Error.WriteLine("pages: the icon did not come back after the Explorer-restart message");
             problems++;
         }
 

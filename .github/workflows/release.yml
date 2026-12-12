@@ -24,7 +24,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: write
-      checks: read
+      # The gate reads the workflow runs for the tag's commit.
+      actions: read
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -49,19 +50,28 @@ jobs:
             throw "$sha is not part of main. Merge it, then tag the merge commit."
           }
 
-          # Paginated: a commit with more than thirty check runs would otherwise look like
-          # one with none. A re-run of a job leaves the earlier attempt behind, so the answer
-          # is the newest check run for the name, not the presence of any failed one.
-          # --slurp wraps the pages in one array. Without it gh concatenates the pages, which
-          # is not JSON and cannot be parsed as one document.
-          $pages = @(gh api --paginate --slurp "repos/${{ github.repository }}/commits/$sha/check-runs" | ConvertFrom-Json)
-          $runs = @($pages | ForEach-Object { $_.check_runs })
+          # The answer comes from workflow runs, not from check runs. A check run carries a
+          # job's name and nothing else that ties it to the commit: a pull_request run is
+          # reported against the pull request's head while its jobs build a synthetic merge
+          # commit, and a check run written by another application can carry the same name.
+          # Asking for this workflow file, a push event and this exact commit is what ties
+          # the evidence to the commit that is being released.
+          #
+          # Paginated and slurped: a commit with more than a hundred runs would otherwise
+          # look like one with none, and --slurp wraps the pages in one array. Without it gh
+          # concatenates the pages, which is not JSON and cannot be parsed as one document.
+          $pages = @(gh api --paginate --slurp "repos/${{ github.repository }}/actions/runs?head_sha=$sha&per_page=100" | ConvertFrom-Json)
+          $runs = @($pages | ForEach-Object { $_.workflow_runs })
 
-          "check runs on ${sha}: $($runs.Count)"
-          $ci = @($runs | Where-Object { $_.name -eq "Build, test and publish" })
+          "workflow runs on ${sha}: $($runs.Count)"
+          $ci = @($runs | Where-Object {
+            $_.path -eq ".github/workflows/ci.yml" -and
+            $_.event -eq "push" -and
+            $_.head_sha -eq $sha
+          })
 
           if ($ci.Count -eq 0) {
-            throw "No CI run was found for $sha. Tag a commit from main whose CI run has finished."
+            throw "No CI run was found for $sha. Tag a commit that was pushed to main and whose CI run has finished."
           }
 
           # A run that has not finished cannot fail the build politely: while a queued or running
@@ -78,10 +88,10 @@ jobs:
             throw "A CI run for $sha has not finished. Wait for it, then re-run this workflow."
           }
 
-          # A check run's finish time is what orders two completed attempts. A completed run
-          # written by something other than Actions can lack one, and its position would then be
-          # a guess, so the gate refuses rather than picking whichever it sorts first.
-          $undated = @($ci | Where-Object { -not $_.completed_at })
+          # A run's finish time is what orders two completed attempts. A run without one
+          # cannot be placed, and its position would then be a guess, so the gate refuses
+          # rather than picking whichever it sorts first.
+          $undated = @($ci | Where-Object { -not $_.updated_at })
 
           if ($undated.Count -gt 0) {
             throw "A completed CI run for $sha has no finish time, so the newest one cannot be told apart. Nothing is released from a commit whose history cannot be read."
@@ -91,7 +101,7 @@ jobs:
           # ordered by whatever order the API listed them in, which is not age.
           $latest = $ci |
             Sort-Object -Property @(
-              @{ Expression = { [datetime]$_.completed_at } },
+              @{ Expression = { [datetime]$_.updated_at } },
               @{ Expression = { [long]$_.id } }
             ) |
             Select-Object -Last 1
@@ -279,6 +289,23 @@ jobs:
           ARCHIVE: ${{ steps.version.outputs.archive }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
+          # The tag must still point at the commit this run checked and tested. A tag deleted
+          # and recreated while the job ran would otherwise publish a commit whose build
+          # never happened here, and gh would quietly create a missing tag from the default
+          # branch. Fetching the tag is what reads the remote's answer rather than the local
+          # copy the checkout left behind.
+          git fetch --force --no-tags origin "+refs/tags/${env:TAG}:refs/tags/${env:TAG}"
+
+          $tagged = git rev-parse "refs/tags/${env:TAG}^{commit}"
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Tag $env:TAG could not be read from the remote. Nothing is published."
+          }
+
+          if ($tagged -ne $env:GITHUB_SHA) {
+            throw "Tag $env:TAG points at $tagged, not at the commit this run tested ($env:GITHUB_SHA). Nothing is published."
+          }
+
           # Each value arrives through the environment and is used as a variable, for the reason
           # the version step gives: a tag is text a stranger chose.
           $arguments = @(
@@ -286,6 +313,8 @@ jobs:
             "artifacts/$env:ARCHIVE",
             "artifacts/SHA256SUMS.txt",
             "--title", "Norlith Cleaner $env:VERSION",
+            # Fail rather than create the tag from the default branch if it is gone.
+            "--verify-tag",
             "--generate-notes"
           )
 
