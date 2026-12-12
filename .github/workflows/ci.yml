@@ -103,6 +103,16 @@ jobs:
           dotnet publish src/NorlithCleaner.App/NorlithCleaner.App.csproj
           --configuration Release -p:PublishProfile=SingleFile
 
+      # The rail's input model is a behaviour, not a signature: a window that never activates
+      # has to keep hover and still take a deliberate click. The program's own spike answers
+      # it and prints each verdict, so a partial pass cannot read as a whole one.
+      - name: Check the no-activate input model
+        run: >
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
+          --configuration Release --no-build -- rail-input
+          src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe
+          "${{ runner.temp }}\rail-input.log"
+
       - name: Publish the folder build for comparison
         run: >
           dotnet publish src/NorlithCleaner.App/NorlithCleaner.App.csproj

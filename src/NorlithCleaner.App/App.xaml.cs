@@ -24,6 +24,17 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        // The rail's input model rests on one platform behaviour no compiler can confirm:
+        // whether a window that never activates still receives hover and a click. The spike
+        // answers it on the build machine before any rail code exists.
+        if (RailInputSpike.TryGetLogPath(Environment.GetCommandLineArgs()) is { } spikeLog)
+        {
+            _ = RailInputSpike.RunAsync(spikeLog).ContinueWith(
+                task => Environment.Exit(task.Result),
+                TaskScheduler.Default);
+            return;
+        }
+
         // Windows 11 is the floor. Starting below it would run the operations against APIs
         // that are not there and show a window whose layout was never checked, so the program
         // says why once and leaves instead of failing somewhere less clear.
