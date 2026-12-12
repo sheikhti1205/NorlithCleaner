@@ -74,7 +74,7 @@ the program raises.
 
 The first start unpacks the bundled .NET runtime and Windows App SDK into a folder under
 `%TEMP%\.net` before the window appears, so it takes a few seconds longer than later starts
-and leaves roughly 180 MB there; every build measures the unpacked folder and prints the
+and leaves about 160 MB there; every build measures the unpacked folder and prints the
 figure in the CI log. The folder is not removed when the program exits, and each build
 extracts into a folder of its own; the removal steps below say which one to delete. Nothing is
 written to Program Files, and nothing is written to the registry at all: the only thing
@@ -103,7 +103,7 @@ so signing in on an administrator account does not raise a second prompt.
    `settings.json`.
 4. Delete `%TEMP%\.net\NorlithCleaner`, the folder the program unpacks itself into. Its
    subfolders are named with a hash, one per build; the program does not remove them on
-   exit, so a build you have replaced leaves one behind. Each is roughly 180 MB.
+   exit, so a build you have replaced leaves one behind. Each is about 160 MB.
 
 Deleting the program's folder while **Start with Windows** is still on leaves the sign-in
 task pointing at a file that no longer exists, and Task Scheduler reports a failed task at

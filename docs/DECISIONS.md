@@ -50,7 +50,9 @@ confirm the split is supported for exactly this reason.
 The first launch still extracts the native Windows App SDK components to a temporary
 folder, so "single file" describes what is downloaded, not a process that never writes to
 disk. The 70.4 MB is the file on disk as CI publishes it; the download is whatever the
-transport compresses that to.
+transport compresses that to. That unpacked folder measured 454 files and 160.7 MB in run
+`48929304459` on `368c3c1`, which is the figure README quotes; the folder publish at the same
+commit is 460 files and 178.6 MB, a different measurement.
 
 ## What CI can and cannot prove
 
