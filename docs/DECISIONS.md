@@ -415,6 +415,18 @@ window the size of the card with nothing on it painted a band of backdrop beside
 window procedure returns `MA_NOACTIVATE` for hover and `MA_ACTIVATE` for a button down, so the
 two are decided separately rather than assumed to come as one.
 
+The window paints nothing but its three surfaces. Its composition surface is given a fully
+transparent brush rather than a material, so the strip, the card and the sheet are the only
+pixels it draws and the space around them is the desktop, not a panel. An earlier build used an
+acrylic backdrop: it blurred the whole window rectangle, and because a window region clips the
+click and not that layer, the empty space between the strip and the card read as a pale rounded
+rectangle floating over a coloured wallpaper. That is the shape that was reported. The surfaces
+are opaque theme brushes, so the opacity setting dims the panel while the readings keep full
+strength, and a dark rail on a light desktop is dark all the way across because the window's
+requested theme comes from the app's own setting. The main window is painted the same way: its
+root is the page background brush and its frame follows the theme setting through the DWM dark
+mode attribute, so a dark window on a light system no longer keeps a white title bar.
+
 Optimize is a gesture rather than a button: the memory ring cleans when clicked, and the middle
 mouse button anywhere on the rail does the same. It runs the saved cleanup selection through
 the same coordinator the window uses, so a run started from the rail and one started from the
@@ -455,7 +467,13 @@ measured inside its own window, with the rings and their labels on it, and enoug
 shades to tell a drawn rail from a blank panel. The open card, the control sheet and a card in
 the dark theme are pictured as well, and each is gated: a card or sheet that draws too little,
 and a dark rail whose own share of the window is not dark, fail the run. That last gate is the
-one that catches a light backdrop under a dark strip. The rail's picture also reports the share
+one that catches a light backdrop under a dark strip. The window's composition surface is
+checked directly rather than by colour: the run fails when the rail's surface is not the
+transparent brush, because the build desktop is white and a near-white blur and a see-through
+gap look the same there. The share of an open card or sheet that still shows the desktop behind
+it is measured and reported beside the pictures, but it is evidence rather than a gate for that
+same reason; proving the transparency on a coloured wallpaper is the manual checklist's job. The
+rail's picture also reports the share
 carrying a ring's colour, but that figure is not a gate: the rail follows the theme, so a
 light-theme rail is a light panel and a low reading can leave very little coloured ink in one
 frame. It cannot prove the top
