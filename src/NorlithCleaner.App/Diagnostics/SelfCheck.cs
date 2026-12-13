@@ -318,6 +318,24 @@ internal static partial class SelfCheck
                 summary.AppendLine(
                     "rail-mode=" + (rail.ModeInForce == RailMode.Dock ? "dock" : "float"));
 
+                // The pale panel over the desktop came from the window's composition surface,
+                // not from the surfaces the rail draws. That surface has to be transparent, and
+                // this is the one figure a build machine can check on its own: the build desktop
+                // is white, where a near-white blur and a see-through gap cannot be told apart by
+                // colour, so the surface itself is asked rather than a picture of it.
+                if (!rail.BackdropIsTransparent)
+                {
+                    summary.AppendLine(
+                        "problem=rail backdrop is opaque: the window paints behind its surfaces");
+                    failures++;
+                }
+
+                // The collapsed rail is pictured for the record before anything opens over it.
+                // `match` below is reported against this and is evidence only, not a gate, for
+                // the reason above: the white build desktop hides the difference the gate would
+                // need to see.
+                CaptureBackground();
+
                 Mark(folder, "rail: capture");
                 var rendered = await CaptureAsync(rail.Handle, Path.Combine(folder, RailImageName));
 
@@ -392,6 +410,7 @@ internal static partial class SelfCheck
                     + " colours=" + card.Colours.ToString(CultureInfo.InvariantCulture)
                     + " dark=" + card.Dark.ToString(CultureInfo.InvariantCulture)
                     + " vivid=" + card.Vivid.ToString(CultureInfo.InvariantCulture)
+                    + " match=" + card.Match.ToString(CultureInfo.InvariantCulture)
                     + " bytes=" + card.Bytes.ToString(CultureInfo.InvariantCulture));
 
                 if (card.Width < 100 || card.Colours < 20)
@@ -403,6 +422,10 @@ internal static partial class SelfCheck
                     failures++;
                 }
 
+                // `match` above is evidence, not a gate: the white build desktop cannot tell a
+                // near-white blur from a see-through gap, so the surface itself is checked by
+                // `rail.BackdropIsTransparent` instead. A low figure here is recorded for
+                // whoever looks at the summary; it does not fail the run.
                 Mark(folder, "sheet: open");
                 rail.ShowSheetForCheck();
                 await Task.Delay(500);
@@ -416,6 +439,7 @@ internal static partial class SelfCheck
                     + " colours=" + sheet.Colours.ToString(CultureInfo.InvariantCulture)
                     + " dark=" + sheet.Dark.ToString(CultureInfo.InvariantCulture)
                     + " vivid=" + sheet.Vivid.ToString(CultureInfo.InvariantCulture)
+                    + " match=" + sheet.Match.ToString(CultureInfo.InvariantCulture)
                     + " bytes=" + sheet.Bytes.ToString(CultureInfo.InvariantCulture));
 
                 if (sheet.Width < 100 || sheet.Colours < 16)
@@ -592,7 +616,91 @@ internal static partial class SelfCheck
             CountVivid(pixels),
             bytes.LongLength,
             bounds.Left,
-            bounds.Top);
+            bounds.Top,
+            MatchBackground(pixels, width, height, bounds.Left, bounds.Top));
+    }
+
+    private static byte[]? _background;
+    private static int _backgroundWidth;
+    private static int _backgroundHeight;
+
+    /// <summary>Remembers what is on screen where the rail is, before it grows over it.</summary>
+    /// <remarks>
+    /// Taken while the rail is collapsed. The area the card and the sheet will later cover is
+    /// still the desktop in this picture, so a later capture of the same rectangle can be told
+    /// apart: the parts the window did not draw must still equal this, and a panel the window
+    /// painted behind its surfaces will not.
+    /// </remarks>
+    private static void CaptureBackground()
+    {
+        _backgroundWidth = GetSystemMetrics(SmCxScreen);
+        _backgroundHeight = GetSystemMetrics(SmCyScreen);
+
+        if (_backgroundWidth <= 0 || _backgroundHeight <= 0)
+        {
+            _background = null;
+            return;
+        }
+
+        _background = ReadScreen(0, 0, _backgroundWidth, _backgroundHeight);
+    }
+
+    /// <summary>How much of a captured rectangle still shows the background behind it.</summary>
+    /// <param name="pixels">The captured rectangle, top-down.</param>
+    /// <param name="width">Its width in pixels.</param>
+    /// <param name="height">Its height in pixels.</param>
+    /// <param name="left">Its left edge in screen coordinates.</param>
+    /// <param name="top">Its top edge in screen coordinates.</param>
+    /// <returns>The share that matches, 0 to 100, or -1 when there is no reference.</returns>
+    private static int MatchBackground(byte[] pixels, int width, int height, int left, int top)
+    {
+        var background = _background;
+
+        if (background is null)
+        {
+            return -1;
+        }
+
+        var sampled = 0;
+        var matched = 0;
+
+        for (var y = 0; y < height; y++)
+        {
+            var screenY = top + y;
+
+            if (screenY < 0 || screenY >= _backgroundHeight)
+            {
+                continue;
+            }
+
+            for (var x = 0; x < width; x++)
+            {
+                var screenX = left + x;
+
+                if (screenX < 0 || screenX >= _backgroundWidth)
+                {
+                    continue;
+                }
+
+                // Both buffers are the same channel order, so the comparison does not care
+                // which it is. The alpha byte is ignored: a screen copy is opaque.
+                var p = ((y * width) + x) * 4;
+                var b = ((screenY * _backgroundWidth) + screenX) * 4;
+
+                if (Math.Abs(pixels[p] - background[b]) <= 4
+                    && Math.Abs(pixels[p + 1] - background[b + 1]) <= 4
+                    && Math.Abs(pixels[p + 2] - background[b + 2]) <= 4)
+                {
+                    matched++;
+                }
+
+                sampled++;
+            }
+        }
+
+        return sampled == 0
+            ? 0
+            : (int)Math.Round(matched * 100.0 / sampled, MidpointRounding.AwayFromZero);
     }
 
     /// <summary>
@@ -648,7 +756,7 @@ internal static partial class SelfCheck
 
         await File.WriteAllBytesAsync(Path.Combine(folder, DesktopImageName), bytes);
 
-        return new Rendered(width, height, CountColours(pixels), CountDark(pixels), CountVivid(pixels), bytes.LongLength, 0, 0);
+        return new Rendered(width, height, CountColours(pixels), CountDark(pixels), CountVivid(pixels), bytes.LongLength, 0, 0, -1);
     }
 
     /// <summary>Copies a rectangle of the screen into a top-down BGRA buffer.</summary>
@@ -884,7 +992,8 @@ internal static partial class SelfCheck
         int Vivid,
         long Bytes,
         int Left,
-        int Top);
+        int Top,
+        int Match);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect
