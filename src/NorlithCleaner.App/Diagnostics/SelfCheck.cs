@@ -325,8 +325,11 @@ internal static partial class SelfCheck
                 // colour, so the surface itself is asked rather than a picture of it.
                 if (!rail.BackdropIsTransparent)
                 {
+                    var reason = rail.BackdropError;
+
                     summary.AppendLine(
-                        "problem=rail backdrop is opaque: the window paints behind its surfaces");
+                        "problem=rail backdrop is opaque: the window paints behind its surfaces"
+                        + (string.IsNullOrEmpty(reason) ? string.Empty : " (" + reason + ")"));
                     failures++;
                 }
 

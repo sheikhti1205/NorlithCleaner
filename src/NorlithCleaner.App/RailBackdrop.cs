@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
@@ -27,15 +28,23 @@ namespace NorlithCleaner;
 /// <see cref="Microsoft.UI.Composition.CompositionBrush"/>. The system backdrop is drawn by the
 /// system compositor, and the interface the platform hands this class declares the property in
 /// the <c>Windows.UI.Composition</c> projection, which is a different type from the one the XAML
-/// tree uses. A brush from the XAML compositor does not convert to it.
+/// tree uses. That compositor needs a dispatcher queue on its thread, which is created here when
+/// the WinUI one is not visible through the older projection.
 /// </para>
 /// </remarks>
-internal sealed class RailBackdrop : SystemBackdrop
+internal sealed partial class RailBackdrop : SystemBackdrop
 {
+    private const int ThreadCurrent = 2;
+    private const int ApartmentSta = 2;
+
+    private static readonly object Gate = new();
+
     private static Windows.UI.Composition.Compositor? _compositor;
+    private static nint _dispatcherQueueController;
 
     private ICompositionSupportsSystemBackdrop? _target;
     private Windows.UI.Composition.CompositionBrush? _brush;
+    private string? _error;
 
     /// <summary>
     /// Whether the transparent brush is in place on the window's composition surface.
@@ -47,36 +56,113 @@ internal sealed class RailBackdrop : SystemBackdrop
     /// </remarks>
     public bool IsTransparent => _brush is not null;
 
+    /// <summary>Why the surface is not transparent, when it is not.</summary>
+    /// <remarks>
+    /// Reported by the self-check beside the flag so a failed run names the reason instead of
+    /// only the symptom. Null when the brush is in place or nothing has been tried yet.
+    /// </remarks>
+    public string? Error => _error;
+
     /// <inheritdoc />
     protected override void OnTargetConnected(
         ICompositionSupportsSystemBackdrop connectedTarget,
         XamlRoot xamlRoot)
     {
-        base.OnTargetConnected(connectedTarget, xamlRoot);
-
         _target = connectedTarget;
 
-        // One compositor is enough for every rail window this process shows, and it is created
-        // on the UI thread, which already owns the dispatcher queue it needs. A colour brush
-        // with zero alpha paints nothing at all, so the transport is there and the pixels are
-        // not: that is the see-through surface, with no blur and no tint to follow a theme.
-        _compositor ??= new Windows.UI.Composition.Compositor();
-        _brush = _compositor.CreateColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
-        connectedTarget.SystemBackdrop = _brush;
+        try
+        {
+            // A colour brush with zero alpha paints nothing at all, so the transport is there
+            // and the pixels are not: that is the see-through surface, with no blur and no tint
+            // to follow a theme. The brush is set on the surface before it is kept, so a surface
+            // that refused it is not reported as transparent.
+            var brush = Compositor().CreateColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
+
+            connectedTarget.SystemBackdrop = brush;
+
+            _brush = brush;
+            _error = null;
+        }
+        catch (Exception exception) when (
+            exception is not OutOfMemoryException and not StackOverflowException)
+        {
+            _error = exception.GetType().Name + ": " + exception.Message;
+        }
+
+        base.OnTargetConnected(connectedTarget, xamlRoot);
     }
 
     /// <inheritdoc />
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop disconnectedTarget)
     {
-        base.OnTargetDisconnected(disconnectedTarget);
+        var backdrop = disconnectedTarget.SystemBackdrop;
+
+        disconnectedTarget.SystemBackdrop = null;
 
         if (_target is not null && ReferenceEquals(_target, disconnectedTarget))
         {
-            _target.SystemBackdrop = null;
             _target = null;
         }
 
-        _brush?.Dispose();
+        backdrop?.Dispose();
+
         _brush = null;
+
+        base.OnTargetDisconnected(disconnectedTarget);
     }
+
+    /// <summary>The one system compositor every rail window in this process shares.</summary>
+    private static Windows.UI.Composition.Compositor Compositor()
+    {
+        lock (Gate)
+        {
+            if (_compositor is not null)
+            {
+                return _compositor;
+            }
+
+            EnsureDispatcherQueueController();
+
+            return _compositor = new Windows.UI.Composition.Compositor();
+        }
+    }
+
+    /// <summary>Gives this thread the dispatcher queue the system compositor asks for.</summary>
+    /// <remarks>
+    /// WinUI 3 runs on its own dispatcher queue, which the older <c>Windows.System</c> projection
+    /// does not always see. When it does not, one is created on the current thread, at the UI
+    /// apartment, which is where the rail's window is shown.
+    /// </remarks>
+    private static void EnsureDispatcherQueueController()
+    {
+        if (Windows.System.DispatcherQueue.GetForCurrentThread() is not null
+            || _dispatcherQueueController != 0)
+        {
+            return;
+        }
+
+        var options = new DispatcherQueueOptions
+        {
+            Size = Marshal.SizeOf<DispatcherQueueOptions>(),
+            ThreadType = ThreadCurrent,
+            ApartmentType = ApartmentSta,
+        };
+
+        _ = CreateDispatcherQueueController(options, out _dispatcherQueueController);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DispatcherQueueOptions
+    {
+        public int Size;
+
+        public int ThreadType;
+
+        public int ApartmentType;
+    }
+
+    [LibraryImport("CoreMessaging.dll")]
+    private static partial int CreateDispatcherQueueController(
+        DispatcherQueueOptions options,
+        out nint dispatcherQueueController);
 }

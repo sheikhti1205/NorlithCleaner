@@ -349,6 +349,10 @@ public sealed partial class RailWindow : Window, IDisposable
     /// </remarks>
     public bool BackdropIsTransparent => SystemBackdrop is RailBackdrop { IsTransparent: true };
 
+    /// <summary>Why the window's surface is not transparent, when it is not.</summary>
+    /// <remarks>Reported by the self-check so a failed run names the reason, not only the symptom.</remarks>
+    public string? BackdropError => (SystemBackdrop as RailBackdrop)?.Error;
+
     /// <summary>
     /// What the window and the strip have been laid out as, for the self-check to report.
     /// </summary>
@@ -383,6 +387,7 @@ public sealed partial class RailWindow : Window, IDisposable
             + " showing=" + (_showing ? "yes" : "no")
             + " activatable=" + (_activatable ? "yes" : "no")
             + " backdrop=" + (BackdropIsTransparent ? "transparent" : "opaque")
+            + (BackdropError is { Length: > 0 } fault ? " backdrop-error=" + fault : string.Empty)
             + " visible=" + (IsWindowVisible(_handle) ? "yes" : "no")
             + " cloaked=" + (IsCloaked(_handle) ? "yes" : "no")
             + " style=" + ((long)GetWindowLongPtrW(_handle, GwlStyle)).ToString("X8", CultureInfo.InvariantCulture)
