@@ -6,9 +6,10 @@
 
     <!--
         One window, three layers: the rail strip, the card beside it and the control sheet.
-        Nothing here is an invisible hit area: a part of the window that takes a click is a
-        part that draws something. All three are placed in the canvas by the code behind,
-        because their position depends on the edge, the scale and which gauge is open.
+        Nothing here is an invisible hit area: the window is shaped to the surfaces that are
+        showing, so the empty part of its rectangle belongs to the desktop and not to the rail.
+        All three are placed in the canvas by the code behind, because their position depends
+        on the edge, the scale and which gauge is open.
     -->
     <Grid x:Name="Root" Background="Transparent" KeyDown="OnRootKeyDown">
         <Canvas x:Name="Stage">

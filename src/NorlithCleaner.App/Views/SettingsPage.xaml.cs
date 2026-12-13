@@ -520,10 +520,10 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         RailFullEdgeSwitch.IsOn = rail.FullEdge;
         RailFullEdgeSwitch.IsEnabled = rail.Edge != RailEdge.Top;
         RailAutoHideSwitch.IsOn = rail.AutoHide;
-        RailAutoHideSwitch.IsEnabled = rail.Mode == RailMode.Overlay;
+        RailAutoHideSwitch.IsEnabled = rail.RetreatsAllowed;
         RailFullscreenSwitch.IsOn = rail.HideInFullscreen;
-        RailFullscreenSwitch.IsEnabled = rail.Mode == RailMode.Overlay;
-        RailFullscreenCaption.Visibility = rail.Mode == RailMode.Overlay
+        RailFullscreenSwitch.IsEnabled = rail.RetreatsAllowed;
+        RailFullscreenCaption.Visibility = rail.RetreatsAllowed
             ? Visibility.Collapsed
             : Visibility.Visible;
         RailOpacityBox.SelectedIndex = OpacityIndex(rail.OpacityPercent);
@@ -660,7 +660,7 @@ public sealed partial class SettingsPage : Page, ISettlingPage
 
         if (await ChangeRailAsync(rail => rail with { Mode = mode }))
         {
-            // The saved settings are the sanitised ones: a reserved rail clears both retreats.
+            // The stored switches keep their values; only their use depends on the mode.
             // Reloading the section shows what is actually stored instead of the request.
             _updating = true;
             LoadRailSection();

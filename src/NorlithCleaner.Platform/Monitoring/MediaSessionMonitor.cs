@@ -137,7 +137,10 @@ public sealed class MediaSessionMonitor : IDisposable
     {
         var manager = await GetManagerAsync().ConfigureAwait(false);
 
-        if (manager is null)
+        // The sampler can be stopped while the manager is being fetched. Subscribing after
+        // that would leave a handler on a process-wide object with nothing left to remove it,
+        // and every settings change would add one more.
+        if (manager is null || _disposed)
         {
             return;
         }

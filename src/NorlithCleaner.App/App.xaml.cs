@@ -135,14 +135,15 @@ public partial class App : Application
         window.RailEnabled = _railEnabled;
         window.RailSource = () => _rail;
 
-        // The window's own event, raised for every show and hide: the sampling cadence
-        // depends on whether it is on screen, and no path has to remember to say so.
-        window.VisibilityChanged += (_, _) =>
+        // Whether the window is on screen is what chooses the sampling cadence, and the
+        // window reports it itself, because hide, show, minimize and restore do not all
+        // raise the same platform event.
+        window.DisplayedChanged += (_, _) =>
         {
-            _mainVisible = window.IsVisibleNow;
+            _mainVisible = window.IsDisplayed;
             UpdateAttention();
         };
-        _mainVisible = window.IsVisibleNow;
+        _mainVisible = window.IsDisplayed;
 
         state.SettingsChanged += (_, _) => OnSettingsChanged();
 
@@ -237,7 +238,7 @@ public partial class App : Application
         _sampler = sampler;
         _rail = rail;
         _railAttentive = false;
-        _mainVisible = _main?.IsVisibleNow == true;
+        _mainVisible = _main?.IsDisplayed == true;
         state.RequestMemorySample = sampler.RequestSample;
 
         sampler.Start();

@@ -91,6 +91,18 @@ public sealed record RailSettings
     public static RailSettings Default { get; } = new() { HideInFullscreen = true };
 
     /// <summary>
+    /// Whether the rail may step out of the way at all.
+    /// </summary>
+    /// <remarks>
+    /// A reserved strip is part of the desktop: hiding it while another program is in front
+    /// would leave the desktop reflowed around a window nobody can see, so dock mode allows
+    /// neither the shrink to a thin strip nor the fullscreen retreat. The stored switches are
+    /// left as the user set them, so returning to floating restores their choice instead of
+    /// silently clearing it.
+    /// </remarks>
+    public bool RetreatsAllowed => Mode == RailMode.Overlay;
+
+    /// <summary>
     /// Returns a copy in which every value is usable.
     /// </summary>
     /// <returns>A copy that differs from this one only where a value had to be corrected.</returns>
@@ -111,9 +123,9 @@ public sealed record RailSettings
     /// that comes back is a new one, never the caller's.
     /// </para>
     /// <para>
-    /// A reserved rail keeps its strip. Hiding it while another program is in front would
-    /// leave the desktop reflowed around a window nobody can see, so dock mode turns off both
-    /// the fullscreen retreat and the shrink to a thin strip. Floating has neither problem.
+    /// A reserved rail keeps its strip, but that rule is applied where the rail is used, not
+    /// here: the stored retreat switches are kept as the user set them so switching back to
+    /// floating restores them. <see cref="RetreatsAllowed"/> is the answer for the caller.
     /// </para>
     /// </remarks>
     public RailSettings Sanitized()
@@ -155,8 +167,6 @@ public sealed record RailSettings
                 MaximumOpacityPercent),
             Edge = Enum.IsDefined(Edge) ? Edge : RailEdge.Right,
             Mode = mode,
-            AutoHide = mode == RailMode.Dock ? false : AutoHide,
-            HideInFullscreen = mode == RailMode.Dock ? false : HideInFullscreen,
             DisplayDeviceName = string.IsNullOrWhiteSpace(DisplayDeviceName)
                 ? null
                 : DisplayDeviceName.Trim(),

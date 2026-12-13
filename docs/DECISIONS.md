@@ -352,15 +352,24 @@ card is the detail behind the same reading, not a second screen. A top rail uses
 width; a side rail uses part of the edge unless the whole edge is asked for. There is no
 bottom rail.
 
-It floats above other windows by default. A reserved strip is offered as an alternative, and
-the program checks what the shell answered: where Windows refuses to reserve it the rail
-becomes a floating one instead of leaving a strip reserved for a window that is not keeping
-it there. A reserved strip reserves only the rail's own thickness; the cards over the desktop
-that float beside it are never reserved. A reserved rail never hides or shrinks, because that
-would reflow the desktop around a window nobody can see.
+It floats above other windows by default. A reserved strip is offered as an alternative. The
+strip is registered with the shell as an appbar, which offers the rectangle around other
+reserved areas and lets the shell keep whatever has to stay clear; the strip itself is then
+pinned to its screen edge so it sits flush rather than a few pixels in. Where Windows refuses
+the registration or the reservation, the rail floats instead of leaving a strip reserved for a
+window that is not keeping it there. A reserved strip reserves only the rail's own thickness;
+the cards over the desktop that float beside it are never reserved. A reserved rail never hides
+or shrinks, because that would reflow the desktop around a window nobody can see: while it is
+reserved, neither the thin-strip retreat nor the fullscreen retreat nor the excluded-program
+retreat moves it, and the Settings switches that ask for them keep their stored values for when
+the rail floats again.
 
 Hovering never takes the keyboard, so a pointer crossing the edge of the screen cannot steal a
-keystroke in the middle of typing. A click does activate the rail, which is what makes Escape
+keystroke in the middle of typing. The window is also shaped to what it draws: the strip, and
+the card or sheet while one is showing. The rest of the window's rectangle is not part of the
+window at all, so a click beside the card goes to the program behind it instead of landing on
+an invisible surface, and the rail's translucent backdrop is never painted over the desktop
+there. A click still activates the rail, which is what makes Escape
 and Tab work in the control sheet. This rests on one platform behaviour no compiler can
 confirm — that a window which never activates still receives hover and a deliberate click — so
 the published program runs a spike on the build machine. A window of its own that never
@@ -378,10 +387,11 @@ window cannot overlap. The control sheet holds only placement, Settings and Exit
 list was taken out because it duplicated the window, and "Open Norlith" and "Hide rail" were
 taken out because the icon and the auto-hide strip already do those jobs.
 
-An excluded program wins over everything: the rail hides itself and stops sampling while that
-program is in front. Hiding for a fullscreen program is a separate switch, and it lives in
-floating mode only: a reserved strip is already part of the desktop and stays where it is.
-Background opacity dims the backgrounds and never the text, so a rail at 60% is still
+An excluded program hides the floating rail and stops the sampling while that program is in
+front. A reserved strip is part of the desktop, so it stays where it is and the exclusion does
+not move it; the list therefore applies to the floating rail, and Settings says so. Hiding for
+a fullscreen program is a separate switch, and it also lives in floating mode only for the same
+reason. Background opacity dims the backgrounds and never the text, so a rail at 60% is still
 readable.
 
 With the rail on, the rail and the notification area are the program: closing the main window
@@ -392,11 +402,14 @@ input state.
 
 The sampler exists only while the rail is enabled, and when it exists it is the single source
 of the figures: the rail, the Overview page and the icon tooltip all read the same published
-reading, and a refresh asks the rail's sampler for a new one instead of opening a second. It
-samples at the attentive rate while the rail is hovered or open or the main window is on
-screen, and at the quiet rate when neither is true. Trying to keep two samplers in step would
-show one figure in the rail and another in the window. With the rail off there is no timer at
-all, which is what the polling row below still means.
+reading. A refresh asks the rail's sampler for a new reading instead of opening a second; when
+nothing has been published yet the page shows the reading when it arrives rather than taking
+one of its own. It samples at the attentive rate while the rail is hovered or open or the main
+window is displayed, and at the quiet rate when neither is true. "Displayed" is read from the
+window manager with the presenter state, because hiding, showing, minimizing and restoring do
+not all raise the same platform event on current Windows App SDK versions. Trying to keep two
+samplers in step would show one figure in the rail and another in the window. With the rail off
+there is no timer at all, which is what the polling row below still means.
 
 CI can prove that the settings parse and correct themselves, that the geometry puts a side
 rail at the edge it was asked for and puts a card beside the strip rather than over it, that

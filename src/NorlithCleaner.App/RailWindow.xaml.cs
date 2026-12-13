@@ -57,6 +57,7 @@ public sealed partial class RailWindow : Window, IDisposable
     private const int MaActivate = 1;
     private const int MaNoActivate = 3;
     private const int HtClient = 1;
+    private const int RgnOr = 2;
 
     private const double CollapsedWidthDips = RailGeometry.CollapsedWidthDips;
     private const double TopHeightDips = RailGeometry.TopHeightDips;
@@ -92,6 +93,7 @@ public sealed partial class RailWindow : Window, IDisposable
     private RailLayout _expanded = new(0, 0, 0, 0, true, 1);
     private RailSample? _last;
     private nint _handle;
+    private bool _dockMode;
     private bool _pointerInside;
     private bool _autoHidden;
     private bool _obscured;
@@ -126,6 +128,7 @@ public sealed partial class RailWindow : Window, IDisposable
         ArgumentNullException.ThrowIfNull(sampleNow);
 
         _settings = settings.Sanitized();
+        _dockMode = _settings.Mode == RailMode.Dock;
         _openSettings = openSettings;
         _cleanNow = cleanNow;
         _exit = exit;
@@ -177,6 +180,14 @@ public sealed partial class RailWindow : Window, IDisposable
 
     /// <summary>The settings the rail was built from.</summary>
     public RailSettings Settings => _settings;
+
+    /// <summary>Whether the rail may step out of the way at all.</summary>
+    /// <remarks>
+    /// Read from the mode in force rather than the stored request: a reservation the shell
+    /// refused leaves the rail floating, and a floating rail is allowed the retreats its
+    /// stored switches ask for.
+    /// </remarks>
+    private bool RetreatsAllowed => !_dockMode;
 
     /// <summary>
     /// What the window and the strip have been laid out as, for the self-check to report.
@@ -264,13 +275,15 @@ public sealed partial class RailWindow : Window, IDisposable
 
         _showing = true;
 
-        if (_settings.Mode == RailMode.Dock && !ReserveDock())
+        if (_dockMode && !ReserveDock())
         {
             // The shell will not hold the edge for this window. A rail that cannot reserve
             // its strip floats instead: reserving desktop space for a window that is not
-            // keeping it there is worse than not reserving at all.
+            // keeping it there is worse than not reserving at all. The fallback is kept
+            // here, not written back into the settings, so the next save does not rebuild a
+            // rail that would only try the same reservation again.
             _dock.Release();
-            _settings = _settings with { Mode = RailMode.Overlay, HideInFullscreen = true };
+            _dockMode = false;
         }
 
         var foreground = GetForegroundWindow();
@@ -291,9 +304,14 @@ public sealed partial class RailWindow : Window, IDisposable
 
     /// <summary>Hides the rail while a fullscreen or excluded program is in front.</summary>
     /// <param name="obscured">Whether it should be out of the way.</param>
+    /// <remarks>
+    /// A reserved strip never takes part: it is part of the desktop, and stepping aside would
+    /// reflow everything behind it. The caller's decision already accounts for that, and this
+    /// guard means a stale answer cannot move a reserved rail either.
+    /// </remarks>
     public void SetObscured(bool obscured)
     {
-        if (_obscured == obscured || _disposed)
+        if (_obscured == obscured || _disposed || !RetreatsAllowed)
         {
             return;
         }
@@ -302,22 +320,9 @@ public sealed partial class RailWindow : Window, IDisposable
 
         if (obscured)
         {
-            // A reserved strip is given back before the window goes away. Hiding the window
-            // and leaving the reservation would reflow the desktop around something that is
-            // not on screen.
-            if (_settings.Mode == RailMode.Dock)
-            {
-                _dock.Release();
-            }
-
             Collapse();
             AppWindow.Hide();
             return;
-        }
-
-        if (_settings.Mode == RailMode.Dock && !ReserveDock())
-        {
-            _settings = _settings with { Mode = RailMode.Overlay, HideInFullscreen = true };
         }
 
         // The rail comes back closed and not attended: the pointer is somewhere else, and
@@ -334,15 +339,22 @@ public sealed partial class RailWindow : Window, IDisposable
     {
         ArgumentNullException.ThrowIfNull(app);
 
-        // An excluded program wins over everything: the user said the rail is in the way
-        // there, and nothing about that program's size changes the answer.
+        // A reserved strip keeps its place even for an excluded program: it is part of the
+        // desktop, and hiding it would reflow every window behind it. The exclusion applies
+        // to the floating rail, which is the rail the user can actually get out of the way.
+        if (!RetreatsAllowed)
+        {
+            return false;
+        }
+
+        // An excluded program wins over the size question: the user said the rail is in the
+        // way there, and nothing about that program's size changes the answer.
         if (AppExclusion.Matches(app.ProcessName, _settings.ExcludedApps))
         {
             return true;
         }
 
-        return _settings.Mode == RailMode.Overlay
-            && _settings.HideInFullscreen
+        return _settings.HideInFullscreen
             && FullscreenPredicate.IsFullscreen(
                 _area,
                 app.Left,
@@ -521,7 +533,6 @@ public sealed partial class RailWindow : Window, IDisposable
 
         _autoHidden = false;
         SurfaceRect(expanded: false);
-        _dock.NotifyMoved(_collapsed);
     }
 
     private void ShowExpanded()
@@ -533,7 +544,6 @@ public sealed partial class RailWindow : Window, IDisposable
             _expanded.Height));
 
         SurfaceRect(expanded: true);
-        _dock.NotifyMoved(_expanded);
 
         _setAttentive(true);
     }
@@ -681,7 +691,151 @@ public sealed partial class RailWindow : Window, IDisposable
 
         Canvas.SetLeft(SheetSurface, sheetLeft);
         Canvas.SetTop(SheetSurface, _settings.Edge == RailEdge.Top ? TopHeightDips + 8 : 8);
+
+        UpdateSurfaceRegion();
     }
+
+    /// <summary>
+    /// Shapes the window to the surfaces the rail actually draws.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The open rail is one window holding the strip, a gap and a card, and the space beside
+    /// them is empty. Left alone, that empty space belongs to this window: it paints the
+    /// window's translucent backdrop over whatever is underneath and swallows the clicks meant
+    /// for it. Answering the hit test with <c>HTTRANSPARENT</c> does not fix it, because that
+    /// answer only passes the click on to another window on the same thread, and everything
+    /// under the rail belongs to somebody else. A window region takes the space out of the
+    /// window at the window manager's level, so the click is never sent here at all.
+    /// </para>
+    /// <para>
+    /// The region is the union of the strip, the card while it is showing and the sheet while
+    /// it is showing. Nothing is grown or padded: a point that is not drawn is not ours.
+    /// </para>
+    /// </remarks>
+    private void UpdateSurfaceRegion()
+    {
+        if (_handle == 0)
+        {
+            return;
+        }
+
+        var origin = default(NativePoint);
+        var frame = default(WindowRect);
+
+        if (!ClientToScreen(_handle, ref origin) || !GetWindowRect(_handle, ref frame))
+        {
+            return;
+        }
+
+        var scale = _area.Scale <= 0 ? 1 : _area.Scale;
+        var insetX = origin.X - frame.Left;
+        var insetY = origin.Y - frame.Top;
+        var region = CreateRectRgn(0, 0, 0, 0);
+
+        if (region == 0)
+        {
+            return;
+        }
+
+        var any = false;
+
+        // The region is measured from the window's own corner, which sits a few pixels outside
+        // the client area the surfaces are laid out in. The inset is that difference.
+        void Include(FrameworkElement element)
+        {
+            var (left, top, right, bottom) = SurfaceBounds(element);
+
+            if (double.IsNaN(left) || double.IsNaN(top) || double.IsNaN(right) || double.IsNaN(bottom))
+            {
+                return;
+            }
+
+            var l = insetX + Pixels(left, scale);
+            var t = insetY + Pixels(top, scale);
+            var r = insetX + Pixels(right, scale);
+            var b = insetY + Pixels(bottom, scale);
+
+            if (r <= l || b <= t)
+            {
+                return;
+            }
+
+            var piece = CreateRectRgn(l, t, r, b);
+
+            if (piece == 0)
+            {
+                return;
+            }
+
+            _ = CombineRgn(region, region, piece, RgnOr);
+            _ = DeleteObject(piece);
+            any = true;
+        }
+
+        Include(StripSurface);
+
+        if (CardSurface.Visibility == Visibility.Visible)
+        {
+            Include(CardSurface);
+        }
+
+        if (SheetSurface.Visibility == Visibility.Visible)
+        {
+            Include(SheetSurface);
+        }
+
+        if (!any)
+        {
+            // Nothing has been laid out yet. A window with an empty region would be invisible
+            // and impossible to hit, so this puts the whole window back instead.
+            _ = DeleteObject(region);
+            _ = SetWindowRgn(_handle, 0, 1);
+
+            return;
+        }
+
+        // The system owns the region once it accepts it; only a refused one is deleted here.
+        if (SetWindowRgn(_handle, region, 1) == 0)
+        {
+            _ = DeleteObject(region);
+        }
+    }
+
+    /// <summary>The edges of a laid-out surface, in DIPs inside the window's client area.</summary>
+    private static (double Left, double Top, double Right, double Bottom) SurfaceBounds(
+        FrameworkElement element)
+    {
+        var left = Canvas.GetLeft(element);
+        var top = Canvas.GetTop(element);
+        var width = element.Width;
+        var height = element.Height;
+
+        if (double.IsNaN(left))
+        {
+            left = 0;
+        }
+
+        if (double.IsNaN(top))
+        {
+            top = 0;
+        }
+
+        if (double.IsNaN(width))
+        {
+            width = element.ActualWidth;
+        }
+
+        if (double.IsNaN(height))
+        {
+            height = element.ActualHeight;
+        }
+
+        return (left, top, left + width, top + height);
+    }
+
+    private static int Pixels(double dips, double scale) =>
+        (int)Math.Round(dips * scale, MidpointRounding.AwayFromZero);
 
     private void RebuildStrip()
     {
@@ -840,11 +994,15 @@ public sealed partial class RailWindow : Window, IDisposable
 
         // The chevron takes one slot of its own. The strip's height is worked out from its
         // slots, so a button that was not in a slot would push the last gauge out of the
-        // window it is drawn in.
+        // window it is drawn in. The slot is the size of a widget on the edge in use: a top
+        // rail's bar is shorter than a side rail's widget, and a side-sized slot would be
+        // clipped by it.
+        var topEdge = _settings.Edge == RailEdge.Top;
+
         var slot = new Grid
         {
-            Width = 32,
-            Height = WidgetHeightDips,
+            Width = topEdge ? TopWidgetWidthDips : 32,
+            Height = topEdge ? TopHeightDips : WidgetHeightDips,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -881,10 +1039,15 @@ public sealed partial class RailWindow : Window, IDisposable
             PositionCard();
             RefreshCard();
             CardSurface.Visibility = Visibility.Visible;
-            return;
+        }
+        else
+        {
+            _closeTimer.Start();
         }
 
-        _closeTimer.Start();
+        // Whatever the sheet was covering is not drawn any more, so the window stops covering
+        // it too.
+        UpdateSurfaceRegion();
     }
 
     private void RebuildSheet()
@@ -984,6 +1147,7 @@ public sealed partial class RailWindow : Window, IDisposable
         PositionCard();
         RefreshCard();
         CardSurface.Visibility = Visibility.Visible;
+        UpdateSurfaceRegion();
     }
 
     private void OnCloseTimerTick(object? sender, object args)
@@ -1008,7 +1172,7 @@ public sealed partial class RailWindow : Window, IDisposable
         _setAttentive(false);
         ReleaseKeyboard();
 
-        if (_settings.AutoHide && _settings.Mode == RailMode.Overlay && !_pointerInside)
+        if (_settings.AutoHide && RetreatsAllowed && !_pointerInside)
         {
             _autoHideTimer.Start();
         }
@@ -1018,7 +1182,10 @@ public sealed partial class RailWindow : Window, IDisposable
     {
         _autoHideTimer.Stop();
 
-        if (!_settings.AutoHide || _pointerInside || _interaction.Surface != RailSurface.Collapsed)
+        if (!_settings.AutoHide
+            || !RetreatsAllowed
+            || _pointerInside
+            || _interaction.Surface != RailSurface.Collapsed)
         {
             return;
         }
@@ -1054,6 +1221,8 @@ public sealed partial class RailWindow : Window, IDisposable
             side ? CollapsedWidthDips : _collapsed.Width / scale,
             side ? _collapsed.Height / scale : TopHeightDips,
             strip / scale);
+
+        UpdateSurfaceRegion();
     }
 
     private void OnRootPointerEntered(object sender, PointerRoutedEventArgs args)
@@ -1077,7 +1246,7 @@ public sealed partial class RailWindow : Window, IDisposable
         {
             _setAttentive(false);
 
-            if (_settings.AutoHide && _settings.Mode == RailMode.Overlay)
+            if (_settings.AutoHide && RetreatsAllowed)
             {
                 _autoHideTimer.Start();
             }
@@ -1563,6 +1732,19 @@ public sealed partial class RailWindow : Window, IDisposable
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool ClientToScreen(nint handle, ref NativePoint point);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    private static partial int SetWindowRgn(nint handle, nint region, int redraw);
+
+    [LibraryImport("gdi32.dll", SetLastError = true)]
+    private static partial nint CreateRectRgn(int left, int top, int right, int bottom);
+
+    [LibraryImport("gdi32.dll", SetLastError = true)]
+    private static partial int CombineRgn(nint destination, nint source1, nint source2, int mode);
+
+    [LibraryImport("gdi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DeleteObject(nint gdiObject);
 
     [LibraryImport("dwmapi.dll", SetLastError = true)]
     private static partial int DwmExtendFrameIntoClientArea(nint handle, ref Margins margins);

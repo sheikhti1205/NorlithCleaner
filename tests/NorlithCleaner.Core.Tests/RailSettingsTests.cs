@@ -150,7 +150,7 @@ public sealed class RailSettingsTests
     }
 
     [Fact]
-    public void A_reserved_rail_keeps_its_place_and_never_shrinks()
+    public void A_reserved_rail_keeps_the_retreat_switches_the_user_stored()
     {
         var settings = new RailSettings
         {
@@ -163,9 +163,18 @@ public sealed class RailSettingsTests
 
         Assert.Equal(RailMode.Dock, sanitized.Mode);
 
-        // Hiding a reserved rail would leave the desktop reflowed around an invisible
-        // window, so neither retreat is allowed while the strip is reserved.
-        Assert.False(sanitized.AutoHide);
-        Assert.False(sanitized.HideInFullscreen);
+        // The rail does not shrink or hide while its strip is reserved, but that is a rule
+        // applied where the rail runs, not a rewrite of what the user chose: returning to a
+        // floating rail must bring both switches back as they were.
+        Assert.True(sanitized.AutoHide);
+        Assert.True(sanitized.HideInFullscreen);
+        Assert.False(sanitized.RetreatsAllowed);
+    }
+
+    [Fact]
+    public void A_floating_rail_may_step_out_of_the_way()
+    {
+        Assert.True(new RailSettings { Mode = RailMode.Overlay }.RetreatsAllowed);
+        Assert.True(new RailSettings().RetreatsAllowed);
     }
 }

@@ -141,7 +141,7 @@
                     Toggled="OnRailFullscreenToggled" />
                 <TextBlock
                     x:Name="RailFullscreenCaption"
-                    Text="Not used while the rail reserves its strip: a reserved rail keeps its place and other windows stay clear of it."
+                    Text="Auto-hide and staying out of the way of fullscreen programs are both off while the rail reserves its strip: a reserved rail keeps its place and other windows stay clear of it. The switches keep their saved values for when the rail floats again."
                     Style="{StaticResource CaptionTextBlockStyle}"
                     TextWrapping="Wrap"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -166,6 +166,11 @@
                     x:Name="RailExcludedButton"
                     Content="Save the list"
                     Click="OnRailExcludedClick" />
+                <TextBlock
+                    Text="Applies while the rail floats. A rail that reserves its strip keeps its place even when one of these programs is in front."
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
 
             <StackPanel Spacing="8">

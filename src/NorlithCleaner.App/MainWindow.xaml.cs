@@ -33,11 +33,58 @@ public sealed partial class MainWindow : Window, IDisposable
 
         Closed += OnClosed;
         AppWindow.Closing += OnAppWindowClosing;
+        AppWindow.Changed += OnAppWindowChanged;
+        VisibilityChanged += OnWindowVisibilityChanged;
         RootGrid.Loaded += OnRootGridLoaded;
+        _displayed = IsDisplayed;
     }
 
-    /// <summary>Whether the window is on screen right now.</summary>
-    public bool IsVisibleNow => AppWindow.IsVisible;
+    private bool _displayed;
+
+    /// <summary>Whether the window is on screen and not minimized.</summary>
+    /// <remarks>
+    /// <see cref="Microsoft.UI.Windowing.AppWindow.IsVisible"/> stays true while the window is
+    /// minimized, so it is not the same question as "is anything of this window on screen". A
+    /// minimized window has nothing to show, and the sampling cadence should not stay high for
+    /// it. A hidden window has nothing on screen either.
+    /// </remarks>
+    public bool IsDisplayed =>
+        AppWindow.IsVisible
+        && (AppWindow.Presenter is not OverlappedPresenter presenter
+            || presenter.State != OverlappedPresenterState.Minimized);
+
+    /// <summary>Raised when the window starts or stops being displayed.</summary>
+    /// <remarks>
+    /// Two platform events are needed, not because the code wants two: hide and show raise
+    /// <see cref="Microsoft.UI.Windowing.AppWindow.Changed"/> but not the window's own
+    /// visibility event on current Windows App SDK versions, and minimize and restore are the
+    /// other way round. Reading the present state on either event covers all four.
+    /// </remarks>
+    public event EventHandler? DisplayedChanged;
+
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (args.DidVisibilityChange || args.DidPresenterChange)
+        {
+            RaiseDisplayedChanged();
+        }
+    }
+
+    private void OnWindowVisibilityChanged(object? sender, WindowVisibilityChangedEventArgs args) =>
+        RaiseDisplayedChanged();
+
+    private void RaiseDisplayedChanged()
+    {
+        var displayed = IsDisplayed;
+
+        if (displayed == _displayed)
+        {
+            return;
+        }
+
+        _displayed = displayed;
+        DisplayedChanged?.Invoke(this, EventArgs.Empty);
+    }
 
     /// <summary>
     /// Whether the program has a notification-area icon to come back from, asked at the moment

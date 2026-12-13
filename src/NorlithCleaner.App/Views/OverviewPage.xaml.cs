@@ -218,24 +218,28 @@ public sealed partial class OverviewPage : Page
 
         try
         {
-            MemorySnapshot snapshot;
-            var published = _state.RequestMemorySample is null ? null : _state.LastMemory;
+            var requestSample = _state.RequestMemorySample;
+            var snapshot = _state.LastMemory;
 
-            if (published is not null)
+            if (requestSample is null)
             {
-                // The rail's sampler is the one timer in the program while it is on. A
-                // refresh asks it for a reading instead of opening a second one; the new
-                // reading arrives through MemoryUpdated, and the last one is shown now.
-                _state.RequestMemorySample?.Invoke();
-                snapshot = published;
-            }
-            else
-            {
+                // With no rail there is no sampler, so this page takes the reading itself.
                 snapshot = await _state.Snapshots.GetSnapshotAsync();
                 _state.PublishMemory(snapshot);
             }
+            else
+            {
+                // The rail's sampler is the one timer in the program while it is on. A
+                // refresh asks it for a reading instead of opening a second one, and the
+                // reading arrives through MemoryUpdated. Until the first one lands there is
+                // nothing to show but the last published reading, if there is one.
+                requestSample();
+            }
 
-            Show(snapshot);
+            if (snapshot is not null)
+            {
+                Show(snapshot);
+            }
 
             var message =
                 "Windows uses spare memory for cache and takes it back when it is needed. "
