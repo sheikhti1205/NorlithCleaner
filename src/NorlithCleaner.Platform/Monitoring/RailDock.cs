@@ -77,8 +77,8 @@ public sealed partial class RailDock : IDisposable
     /// <remarks>
     /// The rectangle is offered to the shell, which answers with the part of it that is still
     /// free. The strip counts as reserved only when that answer covers the whole strip the
-    /// window occupies: the rail does not shrink itself to a shorter answer, so a rectangle
-    /// shortened by a taskbar or another reserved strip is a refusal and the rail floats.
+    /// window occupies: the rail does not shrink itself to a shorter or shifted answer, so any
+    /// part taken by a taskbar or another reserved strip is a refusal and the rail floats.
     /// </remarks>
     public bool Reserve(RailLayout layout, RailEdge edge, RailMonitorArea workArea)
     {
@@ -151,9 +151,9 @@ public sealed partial class RailDock : IDisposable
 
         _ = SHAppBarMessage(AppBarQueryPos, ref data);
 
-        // The shell may have narrowed either side. That answer is what gets asked for, but
-        // the strip only counts as reserved if the grant covers the strip the window actually
-        // occupies, because the window is not resized to a shorter answer.
+        // The shell may have narrowed the offered rectangle at either end. Its answer is what
+        // is asked for, with the side that faces the screen edge put back so the strip stays
+        // flush; the window is not resized to a shorter answer, so `Covers` below decides.
         var answer = data.Rectangle;
 
         if (edge == RailEdge.Left)
@@ -175,11 +175,10 @@ public sealed partial class RailDock : IDisposable
 
         var granted = data.Rectangle;
 
-        // A pixel of rounding is not a refusal; a strip that is visibly shorter is.
-        return granted.Left <= layout.X + 1
-            && granted.Top <= layout.Y + 1
-            && granted.Right >= layout.X + layout.Width - 1
-            && granted.Bottom >= layout.Y + layout.Height - 1;
+        // The shell answers TRUE either way, so the rectangle it left behind is the answer:
+        // part of the strip may belong to the taskbar or to another appbar, and a rail that
+        // sat there would cover it. `Covers` decides that with a pixel of slack.
+        return RailGeometry.Covers(layout, granted.Left, granted.Top, granted.Right, granted.Bottom);
     }
 
     /// <summary>Gives the reserved strip back.</summary>

@@ -297,10 +297,11 @@ public sealed partial class RailWindow : Window, IDisposable
             // its strip floats instead: reserving desktop space for a window that is not
             // keeping it there is worse than not reserving at all. The request stays in the
             // settings as the user made it, because Windows may hold the edge on the next
-            // launch and the choice is still theirs; this window is floating until then.
+            // launch and the choice is still theirs; this window is floating until then. The
+            // foreground watch is started after this call and announces itself, so it judges
+            // the state that results from here rather than needing a signal now.
             _dockMode = false;
             _dock.Release();
-            ModeChanged?.Invoke(this, EventArgs.Empty);
         }
 
         var foreground = GetForegroundWindow();
@@ -484,13 +485,7 @@ public sealed partial class RailWindow : Window, IDisposable
         // strip is held; a floating rail reads the area afresh every time.
         if (!(_dockMode && _showing))
         {
-            var displays = RailDisplays.Read();
-            var index = RailDisplaySelection.SelectIndex(displays, _settings.DisplayDeviceName);
-
-            if (displays.Count > 0)
-            {
-                _area = displays[Math.Clamp(index, 0, displays.Count - 1)];
-            }
+            RefreshArea();
         }
 
         var count = Math.Max(_gauges.Count, 4) + 1;
@@ -508,6 +503,14 @@ public sealed partial class RailWindow : Window, IDisposable
             _dockMode = false;
             _dock.Release();
             fellBack = true;
+
+            // The area kept while docked is the one from before the reservation. Now that the
+            // strip is free again the desktop is a different size, and placing the floating
+            // rail on the old one would put it under whatever took the strip.
+            RefreshArea();
+
+            _collapsed = RailGeometry.Collapse(_settings.Edge, _settings.FullEdge, _area, count);
+            _expanded = RailGeometry.Expand(_settings.Edge, _settings.FullEdge, _area, count);
         }
 
         ApplySurface();
@@ -527,6 +530,18 @@ public sealed partial class RailWindow : Window, IDisposable
         if (fellBack)
         {
             ModeChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>Reads the work area of the display the rail belongs on.</summary>
+    private void RefreshArea()
+    {
+        var displays = RailDisplays.Read();
+        var index = RailDisplaySelection.SelectIndex(displays, _settings.DisplayDeviceName);
+
+        if (displays.Count > 0)
+        {
+            _area = displays[Math.Clamp(index, 0, displays.Count - 1)];
         }
     }
 

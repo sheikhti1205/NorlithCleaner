@@ -281,8 +281,13 @@ public partial class App : Application
         };
 
         // A rail that gives up its strip can retreat where it could not a moment ago, so
-        // what is in front is judged again at once instead of waiting for a change.
-        rail.ModeChanged += (_, _) => watcher.Announce();
+        // what is in front is judged again at once instead of waiting for a change. The
+        // Settings page is told as well, because it may be open and describing the old mode.
+        rail.ModeChanged += (_, _) =>
+        {
+            watcher.Announce();
+            _shell?.AnnounceRailMode();
+        };
 
         _foreground = watcher;
 

@@ -223,6 +223,33 @@ public static class RailGeometry
             ? area.Height
             : Pixels((WindowPaddingDips * 2) + (widgetCount * WidgetHeightDips), area.Scale);
 
+    /// <summary>Reports whether a granted rectangle holds the whole strip.</summary>
+    /// <param name="strip">The rectangle the rail's window occupies.</param>
+    /// <param name="left">Left side of the granted rectangle.</param>
+    /// <param name="top">Top side of the granted rectangle.</param>
+    /// <param name="right">Right side of the granted rectangle.</param>
+    /// <param name="bottom">Bottom side of the granted rectangle.</param>
+    /// <returns>True when the granted rectangle covers the strip.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="strip"/> is null.</exception>
+    /// <remarks>
+    /// The shell answers an appbar position request with the part of the rectangle that is
+    /// still free, and it reports success either way, so this is the only test that tells a
+    /// real reservation from a refused one. A pixel of rounding is allowed on each side
+    /// because a scaled display can land a fraction of a pixel out; anything more, including a
+    /// rectangle that is the right size but shifted, means part of the strip belongs to the
+    /// taskbar or to another reserved area and the rail must not sit there. A grant larger
+    /// than the strip is accepted, because it takes nothing away from anything else.
+    /// </remarks>
+    public static bool Covers(RailLayout strip, int left, int top, int right, int bottom)
+    {
+        ArgumentNullException.ThrowIfNull(strip);
+
+        return left <= strip.X + 1
+            && top <= strip.Y + 1
+            && right >= strip.X + strip.Width - 1
+            && bottom >= strip.Y + strip.Height - 1;
+    }
+
     private static int CentreY(RailMonitorArea area, int height) =>
         area.Y + ((area.Height - height) / 2);
 

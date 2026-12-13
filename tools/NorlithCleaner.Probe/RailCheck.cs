@@ -30,14 +30,49 @@ internal static class RailCheck
     /// <summary>How long the program gets, including the single file's first extraction.</summary>
     private static readonly TimeSpan RunTimeout = TimeSpan.FromMinutes(4);
 
-    /// <summary>Runs the check and returns the number of problems.</summary>
+    /// <summary>Runs the rail check in both modes and returns the number of problems.</summary>
     /// <param name="executable">The published executable to start.</param>
-    /// <param name="folder">Where the self-check writes its pictures and summary.</param>
+    /// <param name="folder">Where the self-check writes its pictures and summaries.</param>
+    /// <remarks>
+    /// The rail is checked twice. The first run floats, which is what the picture and the
+    /// colour count are for. The second asks for a reserved strip, because the reservation is
+    /// the one part of the rail that talks to the shell: it either holds the edge or falls
+    /// back to floating, and both outcomes are worth a run of their own. The floating run's
+    /// work area is the figure the docked run is measured against — a strip that claims to be
+    /// reserved while the desktop is still its full width was not reserved at all.
+    /// </remarks>
     public static async Task<int> RunAsync(string executable, string folder)
     {
+        var floating = await CheckAsync(executable, folder, RailMode.Overlay, 0).ConfigureAwait(false);
+        var before = ReadWorkAreaWidth(Path.Combine(folder, "summary.txt"));
+
+        var docked = await CheckAsync(
+            executable,
+            Path.Combine(folder, "dock"),
+            RailMode.Dock,
+            before).ConfigureAwait(false);
+
+        return floating + docked;
+    }
+
+    /// <summary>Runs one mode of the check and returns the number of problems.</summary>
+    /// <param name="executable">The published executable to start.</param>
+    /// <param name="folder">Where the self-check writes its pictures and summary.</param>
+    /// <param name="mode">The rail mode to run with.</param>
+    /// <param name="floatingAreaWidth">
+    /// The work area width without a reserved strip, or zero when it is not known.
+    /// </param>
+    private static async Task<int> CheckAsync(
+        string executable,
+        string folder,
+        RailMode mode,
+        int floatingAreaWidth)
+    {
+        var label = mode == RailMode.Dock ? "dock" : "floating";
+
         if (!File.Exists(executable))
         {
-            Console.Error.WriteLine("rail: no executable at " + executable);
+            Console.Error.WriteLine(label + ": no executable at " + executable);
             return 2;
         }
 
@@ -48,16 +83,16 @@ internal static class RailCheck
 
         var settingsPath = Path.Combine(settingsFolder, SettingsFileLocation.FileName);
 
-        // The rail is placed on the right edge, floating, with no auto-hide, so the picture is
-        // the strip rather than a six-pixel sliver. Opacity is left at full so the gauges are
-        // not dimmed by the thing this check is measuring.
+        // The rail is placed on the right edge with no auto-hide, so the picture is the strip
+        // rather than a six-pixel sliver. Opacity is left at full so the gauges are not dimmed
+        // by the thing this check is measuring.
         var settings = CleanerSettings.Default with
         {
             Rail = RailSettings.Default with
             {
                 Enabled = true,
                 Edge = RailEdge.Right,
-                Mode = RailMode.Overlay,
+                Mode = mode,
                 AutoHide = false,
                 HideInFullscreen = false,
                 OpacityPercent = 100,
@@ -115,7 +150,7 @@ internal static class RailCheck
 
         foreach (var line in summary.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            Console.WriteLine("rail: " + line);
+            Console.WriteLine("rail[" + label + "]: " + line);
         }
 
         var rail = ReadRailLine(summary);
@@ -195,12 +230,102 @@ internal static class RailCheck
             return 1;
         }
 
+        if (mode == RailMode.Dock)
+        {
+            if (ReadValue(summary, "rail-mode=") is not { } modeName
+                || modeName is not ("dock" or "float"))
+            {
+                Console.Error.WriteLine(
+                    "rail: the dock run did not report which mode the rail is in");
+                return 1;
+            }
+
+            if (modeName == "float")
+            {
+                // A refusal is a valid answer on a machine whose shell will not hold the edge,
+                // and this run still proves the rail drew after the refusal. It is reported
+                // rather than swallowed, so nobody reads a pass as a successful reservation.
+                Console.WriteLine("rail: the shell refused the strip, so the docked run floated");
+            }
+            else
+            {
+                var area = ReadWorkAreaWidth(summaryPath);
+
+                if (floatingAreaWidth > 0 && (area <= 0 || area > floatingAreaWidth - 40))
+                {
+                    Console.Error.WriteLine(
+                        "rail: the rail reports a reserved strip but the work area is "
+                        + area.ToString(CultureInfo.InvariantCulture) + " wide against "
+                        + floatingAreaWidth.ToString(CultureInfo.InvariantCulture)
+                        + " before it, so the strip was not reserved");
+                    return 1;
+                }
+
+                Console.WriteLine(
+                    "rail: the strip is reserved and the work area is "
+                    + area.ToString(CultureInfo.InvariantCulture) + " wide against "
+                    + floatingAreaWidth.ToString(CultureInfo.InvariantCulture) + " before it");
+            }
+        }
+
         Console.WriteLine(
             "rail: appeared at "
             + measured.Width.ToString(CultureInfo.InvariantCulture) + "x"
             + measured.Height.ToString(CultureInfo.InvariantCulture)
             + " with " + measured.Colours.ToString(CultureInfo.InvariantCulture) + " colours, "
             + measured.Dark.ToString(CultureInfo.InvariantCulture) + "% dark");
+
+        return 0;
+    }
+
+    /// <summary>Reads the value after a prefix from the first line that starts with it.</summary>
+    /// <param name="summary">The self-check's summary text.</param>
+    /// <param name="prefix">The line's leading text, including its equals sign.</param>
+    /// <returns>The rest of the line, or null when the line is absent.</returns>
+    private static string? ReadValue(string summary, string prefix)
+    {
+        foreach (var line in summary.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (line.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return line[prefix.Length..];
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Reads the work area width a self-check summary reported.</summary>
+    /// <param name="summaryPath">The summary file.</param>
+    /// <returns>The width in pixels, or zero when it was not reported.</returns>
+    private static int ReadWorkAreaWidth(string summaryPath)
+    {
+        if (!File.Exists(summaryPath))
+        {
+            return 0;
+        }
+
+        var text = File.ReadAllText(summaryPath);
+
+        foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!line.StartsWith("display=", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            foreach (var field in line["display=".Length..].Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var parts = field.Split('x');
+
+                if (parts.Length == 2
+                    && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var width)
+                    && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+                {
+                    return width;
+                }
+            }
+        }
 
         return 0;
     }

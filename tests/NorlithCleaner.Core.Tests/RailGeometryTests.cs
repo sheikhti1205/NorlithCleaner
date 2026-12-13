@@ -143,4 +143,73 @@ public sealed class RailGeometryTests
         Assert.Equal(1920 - 300, card.X);
         Assert.True(card.X + card.Width <= 1920);
     }
+
+    [Fact]
+    public void A_grant_that_matches_the_strip_is_accepted()
+    {
+        var strip = RailGeometry.Collapse(RailEdge.Right, false, WorkArea, 5);
+
+        Assert.True(RailGeometry.Covers(
+            strip,
+            strip.X,
+            strip.Y,
+            strip.X + strip.Width,
+            strip.Y + strip.Height));
+    }
+
+    [Fact]
+    public void A_grant_a_pixel_short_is_still_accepted()
+    {
+        // A scaled display can land a fraction of a pixel out, which is rounding, not a
+        // refusal. Anything bigger is a real shortfall.
+        var strip = RailGeometry.Collapse(RailEdge.Right, false, WorkArea, 5);
+
+        Assert.True(RailGeometry.Covers(
+            strip,
+            strip.X,
+            strip.Y,
+            strip.X + strip.Width - 1,
+            strip.Y + strip.Height - 1));
+    }
+
+    [Fact]
+    public void A_grant_short_of_the_strip_is_refused()
+    {
+        var strip = RailGeometry.Collapse(RailEdge.Right, false, WorkArea, 5);
+
+        Assert.False(RailGeometry.Covers(
+            strip,
+            strip.X,
+            strip.Y,
+            strip.X + strip.Width - 2,
+            strip.Y + strip.Height));
+    }
+
+    [Fact]
+    public void A_grant_shifted_off_the_strip_is_refused()
+    {
+        // The taskbar moving to the rail's own edge shortens the shell's answer, and a strip
+        // of the right size in the wrong place covers something else.
+        var strip = RailGeometry.Collapse(RailEdge.Left, true, WorkArea, 5);
+
+        Assert.False(RailGeometry.Covers(
+            strip,
+            strip.X,
+            strip.Y + 48,
+            strip.X + strip.Width,
+            strip.Y + strip.Height + 48));
+    }
+
+    [Fact]
+    public void A_grant_larger_than_the_strip_is_accepted()
+    {
+        var strip = RailGeometry.Collapse(RailEdge.Top, false, WorkArea, 5);
+
+        Assert.True(RailGeometry.Covers(
+            strip,
+            strip.X - 40,
+            strip.Y - 40,
+            strip.X + strip.Width + 40,
+            strip.Y + strip.Height + 40));
+    }
 }

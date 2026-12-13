@@ -48,6 +48,10 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         LoadRailSection();
         _updating = false;
 
+        // A strip can be refused while this page is open — the taskbar moves, another appbar
+        // takes the edge — and the section would otherwise keep describing the old mode.
+        _state.RailModeChanged += OnRailModeInForceChanged;
+
         VersionText.Text = DescribeVersion();
         SettingsPathText.Text = "Settings file: " + _state.SettingsFilePath;
 
@@ -56,6 +60,33 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         // page's caller, which is where an unhandled one has always ended up.
         Settled = RefreshAutoStartAsync();
         await Settled;
+    }
+
+    /// <inheritdoc />
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        if (_state is not null)
+        {
+            _state.RailModeChanged -= OnRailModeInForceChanged;
+        }
+
+        base.OnNavigatedFrom(e);
+    }
+
+    /// <summary>Updates the rail section when the rail's mode in force changes.</summary>
+    /// <remarks>
+    /// Only the switches and the caption depend on the mode in force, so only those are
+    /// refreshed: the rest of the section, including anything the user is editing, is left
+    /// exactly as it is.
+    /// </remarks>
+    private void OnRailModeInForceChanged(object? sender, EventArgs e)
+    {
+        if (_updating)
+        {
+            return;
+        }
+
+        RefreshRailRetreats();
     }
 
     private static string DescribeVersion() => "Norlith Cleaner " + DiagnosticsEnvironment.AppVersion;

@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using NorlithCleaner.Core.Monitoring;
 using NorlithCleaner.Platform.Monitoring;
 using NorlithCleaner.Views;
 using Windows.Graphics.Imaging;
@@ -237,6 +238,11 @@ internal static partial class SelfCheck
                 }
 
                 summary.AppendLine("rail-tree=" + rail.Describe());
+
+                // The mode in force, not the stored request: a strip Windows refused leaves the
+                // rail floating, and a check that asked for a strip needs to know which happened.
+                summary.AppendLine(
+                    "rail-mode=" + (rail.ModeInForce == RailMode.Dock ? "dock" : "float"));
 
                 var rendered = await CaptureAsync(rail.Handle, Path.Combine(folder, RailImageName));
 

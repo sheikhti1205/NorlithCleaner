@@ -83,6 +83,18 @@ public sealed class ShellState : IDisposable
     /// <summary>Raised after the settings have been saved and replaced.</summary>
     public event EventHandler? SettingsChanged;
 
+    /// <summary>Raised when the rail takes or gives up a reserved strip.</summary>
+    /// <remarks>
+    /// The settings keep the mode the user asked for; this event says the mode in force has
+    /// changed, which happens when Windows refuses the strip while the program is already
+    /// running. A page that shows the rail's state listens for it so it does not keep
+    /// describing a dock that is no longer held.
+    /// </remarks>
+    public event EventHandler? RailModeChanged;
+
+    /// <summary>Tells listeners that the rail's mode in force has changed.</summary>
+    public void AnnounceRailMode() => RailModeChanged?.Invoke(this, EventArgs.Empty);
+
     /// <summary>
     /// Raised whenever a new memory reading has been published.
     /// </summary>
@@ -107,7 +119,7 @@ public sealed class ShellState : IDisposable
     public Action? RequestMemorySample { get; set; }
 
     /// <summary>
-    /// Reads the mode the rail is actually in, or null when no rail is running.
+    /// Reads the mode the rail is actually in, or null when nothing has set it.
     /// </summary>
     /// <remarks>
     /// The settings hold what was asked for; this holds what happened. A request to reserve a
@@ -196,6 +208,7 @@ public sealed class ShellState : IDisposable
         SettingsChanged = null;
         RunRecorded = null;
         MemoryUpdated = null;
+        RailModeChanged = null;
         RequestMemorySample = null;
         RailModeInForce = null;
 
