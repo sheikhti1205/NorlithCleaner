@@ -59,6 +59,9 @@ public sealed partial class PdhQuerySource : IPdhSource
     private const uint PdhFormatDouble = 0x00000200;
     private const int ErrorSuccess = 0;
 
+    /// <summary>A formatted reading that was produced from no previous value.</summary>
+    private const uint PdhCStatusNewData = 0x00000001;
+
     private nint _query;
     private bool _disposed;
 
@@ -209,7 +212,12 @@ public sealed partial class PdhQuerySource : IPdhSource
             var formatted = new FormatValue();
             var status = PdhGetFormattedCounterValue(handle, PdhFormatDouble, out _, ref formatted);
 
-            if (status != ErrorSuccess || formatted.Status != ErrorSuccess)
+            // PDH_CSTATUS_VALID_DATA is a reading; PDH_CSTATUS_NEW_DATA is a reading the
+            // collection has just produced from a counter that had none before (common on the
+            // first sample after Collect). Both carry a usable value. Only a failed call or
+            // any other status means there is nothing to show.
+            if (status != ErrorSuccess
+                || (formatted.Status != ErrorSuccess && formatted.Status != PdhCStatusNewData))
             {
                 value = 0;
                 return false;

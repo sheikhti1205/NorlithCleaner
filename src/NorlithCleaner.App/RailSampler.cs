@@ -89,20 +89,37 @@ public sealed class RailSampler : IDisposable
 
         // The readers are created here rather than in the constructor so that a rail turned
         // off opens no counters, and turning it back on re-reads the adapter list.
-        _cpu = new CpuSampler(_createSource(), _time);
-        _gpu = new GpuSampler(_createSource(), _time);
-        _disk = new DiskSampler(_createSource(), _time);
-        _media = new MediaSessionMonitor();
+        var cpu = new CpuSampler(_createSource(), _time);
+        var gpu = new GpuSampler(_createSource(), _time);
+        var disk = new DiskSampler(_createSource(), _time);
+        var media = new MediaSessionMonitor();
+
+        _cpu = cpu;
+        _gpu = gpu;
+        _disk = disk;
+        _media = media;
 
         // A track ending is a change worth showing at once, not at the next tick. The event
         // wakes the loop; the subscription itself fails quietly on a machine with no player.
-        _media.Changed += OnMediaChanged;
-        _ = _media.ListenAsync();
+        media.Changed += OnMediaChanged;
+        _ = media.ListenAsync();
 
-        _loop = Task.Run(() => LoopAsync(_cancellation.Token));
+        var token = _cancellation.Token;
+
+        // The loop is handed the readers it will use. They are its own until it returns: it
+        // is the only thing reading them, and it closes them on the way out. Nothing else
+        // touches them after Stop, so a reading in flight can finish instead of being pulled
+        // out from under the thread using it.
+        _loop = Task.Run(() => LoopAsync(cpu, gpu, disk, media, token));
     }
 
-    /// <summary>Stops the loop and closes every counter it opened.</summary>
+    /// <summary>Stops the loop. It closes every counter it opened when it returns.</summary>
+    /// <remarks>
+    /// The loop may be inside a native read that cannot be cancelled, so it is given a moment
+    /// to leave. If it has not left by then it still owns the readers and closes them itself,
+    /// which is why nothing here disposes them: closing a counter under a read is a fault, and
+    /// closing them a moment later costs nothing.
+    /// </remarks>
     public void Stop()
     {
         var loop = _loop;
@@ -115,8 +132,6 @@ public sealed class RailSampler : IDisposable
             cancellation.Cancel();
         }
 
-        // The loop may be inside a reading that uses the readers below. It is given a moment
-        // to leave before they are closed, rather than being pulled from under it.
         _wake.TrySetResult(true);
 
         if (loop is not null)
@@ -133,15 +148,8 @@ public sealed class RailSampler : IDisposable
 
         cancellation?.Dispose();
 
-        if (_media is not null)
-        {
-            _media.Changed -= OnMediaChanged;
-        }
-
-        _cpu?.Dispose();
-        _gpu?.Dispose();
-        _disk?.Dispose();
-        _media?.Dispose();
+        // The loop holds its own references from here on, so these are only what a caller
+        // asking for a reading would use, and there is nothing running to serve it.
         _cpu = null;
         _gpu = null;
         _disk = null;
@@ -193,12 +201,12 @@ public sealed class RailSampler : IDisposable
     /// <returns>The reading, or null when the sampler is not running.</returns>
     public RailSample? SampleNow()
     {
-        if (_cpu is null || _gpu is null || _disk is null)
+        if (_cpu is not { } cpu || _gpu is not { } gpu || _disk is not { } disk)
         {
             return null;
         }
 
-        var sample = Compose();
+        var sample = Compose(cpu, gpu, disk);
 
         Publish(sample);
 
@@ -218,47 +226,73 @@ public sealed class RailSampler : IDisposable
         Sampled = null;
     }
 
-    private async Task LoopAsync(CancellationToken token)
+    private async Task LoopAsync(
+        CpuSampler cpu,
+        GpuSampler gpu,
+        DiskSampler disk,
+        MediaSessionMonitor media,
+        CancellationToken token)
     {
-        // The first reading is taken as soon as the rail exists, so the gauges are filled in
-        // before anyone can hover them.
-        await TickAsync(token).ConfigureAwait(false);
-
-        while (!token.IsCancellationRequested)
+        try
         {
-            try
+            // The first reading is taken as soon as the rail exists, so the gauges are filled
+            // in before anyone can hover them.
+            await TickAsync(cpu, gpu, disk, media, token).ConfigureAwait(false);
+
+            while (!token.IsCancellationRequested)
             {
-                var wake = _wake;
-                using var delayCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
-                var delay = Task.Delay(
-                    SamplingCadence.IntervalFor(_attentive),
-                    _time,
-                    delayCancellation.Token);
-
-                // A requested reading interrupts the wait; otherwise the wait is the cadence.
-                await Task.WhenAny(delay, wake.Task).ConfigureAwait(false);
-                delayCancellation.Cancel();
-
-                if (wake.Task.IsCompleted)
+                try
                 {
-                    _wake = NewWake();
+                    var wake = _wake;
+                    using var delayCancellation =
+                        CancellationTokenSource.CreateLinkedTokenSource(token);
+                    var delay = Task.Delay(
+                        SamplingCadence.IntervalFor(_attentive),
+                        _time,
+                        delayCancellation.Token);
+
+                    // A requested reading interrupts the wait; otherwise the wait is the cadence.
+                    await Task.WhenAny(delay, wake.Task).ConfigureAwait(false);
+                    delayCancellation.Cancel();
+
+                    if (wake.Task.IsCompleted)
+                    {
+                        _wake = NewWake();
+                    }
                 }
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
 
-            if (token.IsCancellationRequested)
-            {
-                return;
-            }
+                if (token.IsCancellationRequested)
+                {
+                    return;
+                }
 
-            await TickAsync(token).ConfigureAwait(false);
+                await TickAsync(cpu, gpu, disk, media, token).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            // This loop is the last thing using the readers, so it is what closes them. That
+            // holds whether it stopped promptly or was still inside a native read when the
+            // sampler was told to stop.
+            media.Changed -= OnMediaChanged;
+
+            cpu.Dispose();
+            gpu.Dispose();
+            disk.Dispose();
+            media.Dispose();
         }
     }
 
-    private async Task TickAsync(CancellationToken token)
+    private async Task TickAsync(
+        CpuSampler cpu,
+        GpuSampler gpu,
+        DiskSampler disk,
+        MediaSessionMonitor media,
+        CancellationToken token)
     {
         if (_paused || token.IsCancellationRequested)
         {
@@ -267,11 +301,11 @@ public sealed class RailSampler : IDisposable
 
         // The media session is read first so the sample below carries the current track
         // rather than the one before it; its event wakes this loop when that changes.
-        await ReadMediaAsync(token).ConfigureAwait(false);
+        await ReadMediaAsync(media, token).ConfigureAwait(false);
 
         try
         {
-            var sample = await Task.Run(Compose, token).ConfigureAwait(false);
+            var sample = await Task.Run(() => Compose(cpu, gpu, disk), token).ConfigureAwait(false);
 
             Publish(sample);
         }
@@ -286,12 +320,9 @@ public sealed class RailSampler : IDisposable
         }
     }
 
-    private async Task ReadMediaAsync(CancellationToken token)
+    private async Task ReadMediaAsync(MediaSessionMonitor media, CancellationToken token)
     {
-        // Captured once: the editor thread can clear the field while this is waiting.
-        var media = _media;
-
-        if (media is null || token.IsCancellationRequested)
+        if (token.IsCancellationRequested)
         {
             return;
         }
@@ -314,7 +345,7 @@ public sealed class RailSampler : IDisposable
 
     private void OnMediaChanged(object? sender, EventArgs e) => RequestSample();
 
-    private RailSample Compose()
+    private RailSample Compose(CpuSampler cpu, GpuSampler gpu, DiskSampler disk)
     {
         // AsTask first: a ValueTask may only be awaited once, and this runs inside Task.Run,
         // so blocking here is off the interface thread and safe.
@@ -324,10 +355,10 @@ public sealed class RailSampler : IDisposable
         var battery = BatterySampler.Sample();
 
         return new RailSample(
-            _cpu!.Sample(),
-            _gpu!.Sample(),
+            cpu.Sample(),
+            gpu.Sample(),
             memory,
-            _disk!.Sample(),
+            disk.Sample(),
             battery is { Present: true } ? battery : null,
             _lastMedia,
             capturedAt);

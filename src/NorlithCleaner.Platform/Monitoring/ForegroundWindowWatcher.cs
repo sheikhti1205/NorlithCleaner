@@ -36,23 +36,44 @@ public sealed partial class ForegroundWindowWatcher : IDisposable{
     private const uint WinEventOutOfContext = 0;
     private const uint WinEventSkipOwnProcess = 2;
     private const int EventSystemForeground = 0x0003;
+    private const int EventObjectLocationChange = 0x800B;
+
+    /// <summary>How often a moved window is re-judged, in milliseconds.</summary>
+    /// <remarks>
+    /// Dragging a window raises a location event per frame. Re-reading the foreground on each
+    /// one would cost more than the sampling the rail does, and nothing about the answer can
+    /// change that fast in a way the rail acts on.
+    /// </remarks>
+    private const int LocationThrottleMilliseconds = 200;
 
     private readonly WinEventDelegate _callback;
     private nint _hook;
+    private nint _locationHook;
+    private long _lastLocationTicks;
     private bool _disposed;
 
-    /// <summary>Installs the hook.</summary>
+    /// <summary>Installs the hooks.</summary>
     public ForegroundWindowWatcher()
     {
         // The delegate is a field so it is not collected while Windows still holds it: that
         // would turn the next foreground change into a crash.
         _callback = OnForegroundChanged;
 
+        _hook = Install(EventSystemForeground, EventSystemForeground);
+
+        // A program can go fullscreen without a different window coming to the front: the
+        // same window grows over the screen. Without this second hook the rail stays over a
+        // game that has just taken the display, until something else is clicked.
+        _locationHook = Install(EventObjectLocationChange, EventObjectLocationChange);
+    }
+
+    private nint Install(int first, int last)
+    {
         try
         {
-            _hook = SetWinEventHook(
-                EventSystemForeground,
-                EventSystemForeground,
+            return SetWinEventHook(
+                first,
+                last,
                 0,
                 _callback,
                 0,
@@ -61,11 +82,11 @@ public sealed partial class ForegroundWindowWatcher : IDisposable{
         }
         catch (DllNotFoundException)
         {
-            _hook = 0;
+            return 0;
         }
         catch (EntryPointNotFoundException)
         {
-            _hook = 0;
+            return 0;
         }
     }
 
@@ -108,6 +129,12 @@ public sealed partial class ForegroundWindowWatcher : IDisposable{
             UnhookWinEvent(_hook);
             _hook = 0;
         }
+
+        if (_locationHook != 0)
+        {
+            UnhookWinEvent(_locationHook);
+            _locationHook = 0;
+        }
     }
 
     /// <summary>Raises the event for the window that is in front now.</summary>
@@ -124,6 +151,21 @@ public sealed partial class ForegroundWindowWatcher : IDisposable{
         if (_disposed)
         {
             return;
+        }
+
+        // A location event fires for every window that moves, including ones that are not in
+        // front. It is only here to catch the window already in front going fullscreen, so it
+        // is throttled and only the window that has the foreground is described.
+        if (eventType == EventObjectLocationChange)
+        {
+            var now = Environment.TickCount64;
+
+            if (now - _lastLocationTicks < LocationThrottleMilliseconds)
+            {
+                return;
+            }
+
+            _lastLocationTicks = now;
         }
 
         var described = Describe();
