@@ -49,6 +49,12 @@ internal static partial class SelfCheck
     /// <summary>The file the result is written to inside the folder.</summary>
     public const string SummaryFileName = "summary.txt";
 
+    /// <summary>The file a crash writes, when the process dies before the summary.</summary>
+    public const string CrashFileName = "crash.txt";
+
+    /// <summary>The file that names the step the run was on when it stopped.</summary>
+    public const string StepFileName = "step.txt";
+
     /// <summary>
     /// How long a page has to appear and then to finish what it started doing when it appeared.
     /// </summary>
@@ -115,6 +121,64 @@ internal static partial class SelfCheck
         }
 
         return null;
+    }
+
+    /// <summary>Writes whatever ends the process where the self-check's folder can show it.</summary>
+    /// <param name="folder">The self-check folder, or null when this is not a self-check run.</param>
+    /// <remarks>
+    /// A run that dies leaves no summary, and an exit with no evidence is the same as an
+    /// unexplained failure. These handlers write the exception before the process goes, so
+    /// the next run of the probe can name what happened instead of only that nothing happened.
+    /// They never mark the exception handled: the program still ends the way it would have.
+    /// </remarks>
+    public static void WatchForCrash(string? folder)
+    {
+        if (folder is null)
+        {
+            return;
+        }
+
+        static void Write(string folder, string text)
+        {
+            try
+            {
+                Directory.CreateDirectory(folder);
+                File.AppendAllText(
+                    Path.Combine(folder, CrashFileName),
+                    DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture) + " " + text
+                    + Environment.NewLine);
+            }
+            catch (Exception exception) when (
+                exception is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                // A crash log that cannot be written must not start a second crash.
+            }
+        }
+
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+            Write(folder, "appdomain: " + args.ExceptionObject);
+
+        if (Application.Current is { } application)
+        {
+            application.UnhandledException += (_, args) =>
+                Write(folder, "xaml: " + args.Message + Environment.NewLine + args.Exception);
+        }
+    }
+
+    /// <summary>Records the step a run has reached, so a crash still says where it was.</summary>
+    /// <param name="folder">The self-check folder.</param>
+    /// <param name="step">A short name for the operation about to run.</param>
+    private static void Mark(string folder, string step)
+    {
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, StepFileName), step);
+        }
+        catch (Exception exception) when (
+            exception is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // The marker is evidence for a failure, never the reason for one.
+        }
     }
 
     /// <summary>
@@ -254,6 +318,7 @@ internal static partial class SelfCheck
                 summary.AppendLine(
                     "rail-mode=" + (rail.ModeInForce == RailMode.Dock ? "dock" : "float"));
 
+                Mark(folder, "rail: capture");
                 var rendered = await CaptureAsync(rail.Handle, Path.Combine(folder, RailImageName));
 
                 summary.AppendLine(
@@ -290,6 +355,7 @@ internal static partial class SelfCheck
                 // screen by activation, so a rail that is blank until it is clicked would read
                 // as a drawing bug in the picture above. This is the second half of the answer,
                 // and it costs one more file.
+                Mark(folder, "activate: click path");
                 rail.ActivateForCheck();
                 await Task.Delay(700);
 
@@ -313,6 +379,7 @@ internal static partial class SelfCheck
                 // light panel beside a dark strip is exactly what that number falls on.
                 var theme = rail.ThemeInForce;
 
+                Mark(folder, "card: open");
                 rail.ShowCardForCheck(0);
                 await Task.Delay(700);
 
@@ -336,6 +403,7 @@ internal static partial class SelfCheck
                     failures++;
                 }
 
+                Mark(folder, "sheet: open");
                 rail.ShowSheetForCheck();
                 await Task.Delay(500);
 
@@ -359,10 +427,13 @@ internal static partial class SelfCheck
                     failures++;
                 }
 
+                Mark(folder, "dark: apply theme");
                 rail.ApplyTheme(AppTheme.Dark);
+                Mark(folder, "dark: open card");
                 rail.ShowCardForCheck(0);
                 await Task.Delay(700);
 
+                Mark(folder, "dark: capture");
                 var dark = await CaptureAsync(rail.Handle, Path.Combine(folder, RailDarkImageName));
 
                 summary.AppendLine(

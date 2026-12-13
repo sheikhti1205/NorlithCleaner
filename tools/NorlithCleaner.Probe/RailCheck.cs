@@ -109,6 +109,8 @@ internal static class RailCheck
             {
                 UseShellExecute = false,
                 Arguments = "--self-check \"" + folder + "\"",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
             };
 
             start.Environment[SettingsFileLocation.OverrideVariable] = settingsFolder;
@@ -126,6 +128,12 @@ internal static class RailCheck
 
         using (process)
         {
+            // The program's own words are the only account of a run that ends before the
+            // summary. Both streams are drained while it works, so a long message cannot fill
+            // a pipe and stall the process being watched.
+            var output = process.StandardOutput.ReadToEndAsync();
+            var errors = process.StandardError.ReadToEndAsync();
+
             var exited = await WaitForExitAsync(process, RunTimeout).ConfigureAwait(false);
 
             if (!exited)
@@ -133,7 +141,20 @@ internal static class RailCheck
                 // A program that never exits leaves its rail and icon behind for the rest of
                 // the run, so it is closed here rather than waited on.
                 TryCloseMainWindow(process);
+            }
+
+            var log = (await output.ConfigureAwait(false)) + (await errors.ConfigureAwait(false));
+
+            if (log.Length > 0)
+            {
+                await File.WriteAllTextAsync(Path.Combine(folder, "program.log"), log)
+                    .ConfigureAwait(false);
+            }
+
+            if (!exited)
+            {
                 Console.Error.WriteLine("rail: the program did not finish within " + RunTimeout);
+                PrintDiagnostics(folder);
                 return 1;
             }
         }
@@ -143,6 +164,7 @@ internal static class RailCheck
         if (!File.Exists(summaryPath))
         {
             Console.Error.WriteLine("rail: the program wrote no summary at " + summaryPath);
+            PrintDiagnostics(folder);
             return 1;
         }
 
@@ -495,6 +517,33 @@ internal static class RailCheck
         catch (OperationCanceledException)
         {
             return false;
+        }
+    }
+
+    /// <summary>Prints what a run left behind when it ended without a summary.</summary>
+    /// <param name="folder">The run's folder.</param>
+    /// <remarks>
+    /// A process can end before it writes anything it was asked for, and the exit code alone
+    /// does not say where. The step marker names the operation it was on, the crash file holds
+    /// the exception when one was raised, and the program log holds whatever it printed.
+    /// </remarks>
+    private static void PrintDiagnostics(string folder)
+    {
+        foreach (var name in new[] { "step.txt", "crash.txt", "program.log" })
+        {
+            var path = Path.Combine(folder, name);
+
+            if (!File.Exists(path))
+            {
+                continue;
+            }
+
+            Console.Error.WriteLine("rail: " + name + ":");
+
+            foreach (var line in File.ReadLines(path))
+            {
+                Console.Error.WriteLine("  " + line);
+            }
         }
     }
 

@@ -107,6 +107,7 @@ public partial class App : Application
         }
 
         var selfCheckFolder = SelfCheck.FolderFrom(arguments);
+        SelfCheck.WatchForCrash(selfCheckFolder);
         var window = new MainWindow(state, selfCheckFolder);
         _main = window;
         window.Closed += OnWindowClosed;

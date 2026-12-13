@@ -200,7 +200,7 @@ public sealed partial class RailWindow : Window, IDisposable
 
         StripSurface.Children.Add(_strip);
 
-        Root.ActualThemeChanged += (_, _) => ApplyTheme(_theme);
+        Root.ActualThemeChanged += (_, _) => QueueRestyle();
 
         RebuildStrip();
         Place();
@@ -240,7 +240,22 @@ public sealed partial class RailWindow : Window, IDisposable
             _ = DwmSetWindowAttribute(_handle, DwmaUseImmersiveDarkMode, ref dark, sizeof(int));
         }
 
-        Restyle();
+        QueueRestyle();
+    }
+
+    /// <summary>Repaints after the theme change that is under way has finished.</summary>
+    /// <remarks>
+    /// Changing the theme raises ActualThemeChanged from inside the pass that re-themes the
+    /// tree. The code-built gauges, the chevron and an open card are rebuilt from that pass
+    /// if this is called directly, and rebuilding content while layout is running is a layout
+    /// cycle: the program ends without raising anything this could catch. The repaint is put
+    /// on the queue instead, so it runs once the tree is at rest.
+    /// </remarks>
+    private void QueueRestyle()
+    {
+        // A dispatcher that is shutting down reports false, and then there is nothing left
+        // to repaint.
+        _ = DispatcherQueue.TryEnqueue(Restyle);
     }
 
     /// <summary>Repaints the code-built parts in the theme that is now in force.</summary>
@@ -260,8 +275,8 @@ public sealed partial class RailWindow : Window, IDisposable
             _chevron.BorderBrush = new SolidColorBrush(Colour(SwatchStroke, grey));
         }
 
-        ApplySurface();
-
+        // The strip's orientation, margin and sheet buttons do not depend on the theme, so
+        // they are built when the layout changes and not from a repaint.
         if (_last is not null && CardSurface.Visibility == Visibility.Visible)
         {
             RefreshCard();
