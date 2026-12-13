@@ -122,6 +122,32 @@ public sealed class RailGeometryTests
     }
 
     [Fact]
+    public void A_card_of_its_own_height_takes_the_height_it_was_given()
+    {
+        var expanded = RailGeometry.Expand(RailEdge.Left, false, WorkArea, 5);
+
+        var card = RailGeometry.CardBounds(expanded, WorkArea, 0, 148);
+
+        // The card is a window of its own, so the height is the one its content measured and
+        // not the fixed 200 the shared window used to make room for.
+        Assert.Equal(240, card.Width);
+        Assert.Equal(148, card.Height);
+    }
+
+    [Fact]
+    public void A_tall_card_near_the_bottom_is_pushed_back_inside_the_work_area()
+    {
+        var area = new RailMonitorArea(@"\\.\DISPLAY1", 0, 0, 1920, 400, 1d);
+        var expanded = RailGeometry.Expand(RailEdge.Left, false, area, 5);
+
+        var card = RailGeometry.CardBounds(expanded, area, 3, 260);
+
+        Assert.Equal(400 - 260, card.Y);
+        Assert.True(card.Y >= 0);
+        Assert.True(card.Y + card.Height <= 400);
+    }
+
+    [Fact]
     public void A_card_on_the_top_edge_hangs_below_the_rail()
     {
         var expanded = RailGeometry.Expand(RailEdge.Top, false, WorkArea, 5);

@@ -147,18 +147,6 @@
                     TextWrapping="Wrap"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
 
-                <ComboBox
-                    x:Name="RailOpacityBox"
-                    Header="Background opacity"
-                    MinWidth="220"
-                    SelectionChanged="OnRailOpacityChanged">
-                    <ComboBoxItem Content="100%" />
-                    <ComboBoxItem Content="90%" />
-                    <ComboBoxItem Content="80%" />
-                    <ComboBoxItem Content="70%" />
-                    <ComboBoxItem Content="60%" />
-                </ComboBox>
-
                 <TextBox
                     x:Name="RailExcludedBox"
                     Header="Programs that keep the rail out of the way"

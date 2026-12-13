@@ -5,46 +5,27 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!--
-        One window, three surfaces, nothing else. The strip, the card and the sheet are drawn
-        edge to edge in their own theme colour, and the window's composition surface is
-        transparent, so the space around them is the desktop rather than a panel. The window's
-        region is the union of these three shapes as well, so that space is not part of the
-        window to click either.
+        The strip, and nothing else. The window is exactly as big as this strip, so it never
+        has a rectangle of desktop between two surfaces to cover, and never has empty space to
+        answer a click with.
+
+        A card and the control sheet are windows of their own, created when they are needed and
+        sized to their own content. That is why this window never widens: opening a card adds a
+        window beside the strip rather than growing the strip's window into the space the card
+        will occupy.
 
         The window is placed a little past the screen edge it sits on. Its two corners on that
         edge fall off the screen, which leaves the rail flush against the edge with the same
-        round on every corner the user can see. There is no cove and no hand-cut corner.
-
-        Every surface is an opaque theme colour, so the opacity setting reaches a fully solid
-        rail at 100 per cent. Nothing here asks for a fixed colour: every brush is a theme
-        resource, and the window's requested theme is set from the app's own setting, so a dark
-        rail on a light desktop is dark all the way across.
+        round on every corner the user can see. The round itself belongs to the window manager,
+        which is also where the shadow comes from: the surface here is an opaque theme colour,
+        and nothing asks to be see-through.
     -->
-    <Grid x:Name="Root" Background="Transparent" KeyDown="OnRootKeyDown">
+    <Grid
+        x:Name="Root"
+        Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+        KeyDown="OnRootKeyDown">
         <Canvas x:Name="Stage">
-            <Grid x:Name="StripSurface">
-                <Border
-                    x:Name="StripBackdrop"
-                    CornerRadius="12"
-                    BorderThickness="0"
-                    Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
-            </Grid>
-
-            <Grid x:Name="CardSurface" Visibility="Collapsed">
-                <Border
-                    x:Name="CardBackdrop"
-                    CornerRadius="12"
-                    BorderThickness="0"
-                    Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}" />
-            </Grid>
-
-            <Grid x:Name="SheetSurface" Visibility="Collapsed">
-                <Border
-                    x:Name="SheetBackdrop"
-                    CornerRadius="12"
-                    BorderThickness="0"
-                    Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}" />
-            </Grid>
+            <Grid x:Name="StripSurface" />
         </Canvas>
 
         <!--

@@ -356,7 +356,6 @@ public partial class App : Application
         && left.Mode == right.Mode
         && left.FullEdge == right.FullEdge
         && left.HideInFullscreen == right.HideInFullscreen
-        && left.OpacityPercent == right.OpacityPercent
         && string.Equals(left.DisplayDeviceName, right.DisplayDeviceName, StringComparison.OrdinalIgnoreCase)
         && left.ExcludedApps.SequenceEqual(right.ExcludedApps, StringComparer.OrdinalIgnoreCase);
 

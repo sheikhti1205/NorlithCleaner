@@ -230,7 +230,6 @@ public sealed class JsonSettingsStoreTests : IDisposable
         Assert.False(result.Settings.Rail.Enabled);
         Assert.Equal(RailEdge.Right, result.Settings.Rail.Edge);
         Assert.Equal(RailMode.Overlay, result.Settings.Rail.Mode);
-        Assert.Equal(100, result.Settings.Rail.OpacityPercent);
         Assert.True(result.Settings.Rail.HideInFullscreen);
         Assert.Empty(result.Settings.Rail.ExcludedApps);
         Assert.Null(result.Warning);
@@ -250,7 +249,6 @@ public sealed class JsonSettingsStoreTests : IDisposable
                 Edge = RailEdge.Top,
                 Mode = RailMode.Overlay,
                 FullEdge = true,
-                OpacityPercent = 70,
                 DisplayDeviceName = @"\\.\DISPLAY2",
                 ExcludedApps = ["Code.exe"],
             },
@@ -264,14 +262,13 @@ public sealed class JsonSettingsStoreTests : IDisposable
         Assert.Equal(RailMode.Overlay, result.Settings.Rail.Mode);
         Assert.True(result.Settings.Rail.FullEdge);
         Assert.True(result.Settings.Rail.HideInFullscreen);
-        Assert.Equal(70, result.Settings.Rail.OpacityPercent);
         Assert.Equal(@"\\.\DISPLAY2", result.Settings.Rail.DisplayDeviceName);
         Assert.Equal(["Code.exe"], result.Settings.Rail.ExcludedApps);
         Assert.Null(result.Warning);
     }
 
     [Fact]
-    public async Task An_unknown_rail_edge_and_an_impossible_opacity_are_corrected_on_load()
+    public async Task An_unknown_rail_edge_is_corrected_on_load()
     {
         Directory.CreateDirectory(_directory);
         await File.WriteAllTextAsync(
@@ -279,7 +276,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
             """
             {
               "operations": ["StandbyList"],
-              "rail": { "edge": "bottom", "opacityPercent": 400 }
+              "rail": { "edge": "bottom" }
             }
             """);
 
@@ -287,8 +284,35 @@ public sealed class JsonSettingsStoreTests : IDisposable
         var result = await store.LoadAsync();
 
         Assert.Equal(RailEdge.Right, result.Settings.Rail.Edge);
-        Assert.Equal(100, result.Settings.Rail.OpacityPercent);
         Assert.Null(result.Warning);
+    }
+
+    [Fact]
+    public async Task A_file_that_still_carries_the_old_opacity_setting_loads_and_is_written_without_it()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(
+            _file,
+            """
+            {
+              "operations": ["StandbyList"],
+              "rail": { "enabled": true, "opacityPercent": 70 }
+            }
+            """);
+
+        var store = new JsonSettingsStore(_file);
+        var result = await store.LoadAsync();
+
+        // Nothing is see-through any more, so the setting is gone. A file written by a
+        // version that still had it is a normal file: it loads, and the next save drops it.
+        Assert.True(result.Settings.Rail.Enabled);
+        Assert.Null(result.Warning);
+
+        await store.SaveAsync(result.Settings);
+
+        var written = await File.ReadAllTextAsync(_file);
+
+        Assert.DoesNotContain("opacityPercent", written);
     }
 
     [Fact]

@@ -84,8 +84,8 @@ internal static class RailCheck
         var settingsPath = Path.Combine(settingsFolder, SettingsFileLocation.FileName);
 
         // The rail is placed on the right edge with no auto-hide, so the picture is the strip
-        // rather than a six-pixel sliver. Opacity is left at full so the gauges are not dimmed
-        // by the thing this check is measuring.
+        // rather than a six-pixel sliver. Every surface is opaque, so the picture is the
+        // colour the gauges are drawn on rather than a panel over whatever is behind it.
         var settings = CleanerSettings.Default with
         {
             Rail = RailSettings.Default with
@@ -95,7 +95,6 @@ internal static class RailCheck
                 Mode = mode,
                 AutoHide = false,
                 HideInFullscreen = false,
-                OpacityPercent = 100,
             },
         };
 
@@ -251,8 +250,10 @@ internal static class RailCheck
 
         if (card is null
             || !TryParse(card, "width", out var cardWidth)
+            || !TryParse(card, "height", out var cardHeight)
             || !TryParse(card, "colours", out var cardColours)
             || cardWidth < 100
+            || cardHeight < 80
             || cardColours < 20)
         {
             Console.Error.WriteLine(
@@ -260,16 +261,37 @@ internal static class RailCheck
             return 1;
         }
 
+        // The card is a window of its own, sized to its own content. A card as tall as the
+        // screen is the old shared window with a card's worth of text in it, which is the
+        // whole-screen pale panel this check exists to keep out of a release.
+        if (cardHeight > 400)
+        {
+            Console.Error.WriteLine(
+                "rail: the card is " + cardHeight.ToString(CultureInfo.InvariantCulture)
+                + " pixels tall, so its window is not sized to its content");
+            return 1;
+        }
+
         var sheet = ReadFields(summary, "rail-sheet=");
 
         if (sheet is null
             || !TryParse(sheet, "width", out var sheetWidth)
+            || !TryParse(sheet, "height", out var sheetHeight)
             || !TryParse(sheet, "colours", out var sheetColours)
             || sheetWidth < 100
+            || sheetHeight < 60
             || sheetColours < 16)
         {
             Console.Error.WriteLine(
                 "rail: the control sheet was not pictured as a drawn surface: " + Summarise(sheet));
+            return 1;
+        }
+
+        if (sheetHeight > 400)
+        {
+            Console.Error.WriteLine(
+                "rail: the control sheet is " + sheetHeight.ToString(CultureInfo.InvariantCulture)
+                + " pixels tall, so its window is not sized to its content");
             return 1;
         }
 

@@ -168,8 +168,8 @@ Cannot be proven in CI:
 - The sign-in task actually starting the program at sign-in, elevated and without a prompt.
 - Sleep/resume behaviour.
 - A 72-hour soak with a live UI.
-- Anything specific to Windows 11 rather than Windows Server 2025, including the appearance
-  of the backdrop on a themed desktop.
+- Anything specific to Windows 11 rather than Windows Server 2025, including the window
+  manager's rounding and shadow on a themed desktop.
 
 Those are a manual checklist run once against a release candidate, before the first stable
 release. The window check above proves the program starts, shows a window, draws its pages
@@ -353,18 +353,15 @@ width; a side rail uses part of the edge unless the whole edge is asked for. The
 bottom rail.
 
 The rail is deliberately small. The strip is 56 DIP wide and every reading takes a 62-DIP slot,
-so five of them take about a third of a side edge rather than half of it, and the card behind a
-reading is 240 by 200 DIP. The window is a plain rounded rectangle, grown 16 DIP past the
-screen edge it sits on, so the corners on that edge fall off the screen and the visible rail
-stays flush while the corners that face the desktop stay round. Nothing is cut or coved into
-the edge. The window region follows the same rounded rectangle, so a click on an
-empty part of the window belongs to the desktop and the surface behind the rail does not show
-through a corner. Every surface takes its colour from the theme the app is set to, through the
-framework's own theme brushes: dark on a dark desktop, light on a light one, with the readings
-and their names in the theme's text colours. The translucent layer behind the panel is acrylic
-handed a configuration themed from the rail itself rather than from the system, so a rail set
-to dark is dark from edge to edge instead of showing a light panel beside a dark strip. The
-share asked for in Settings dims only the panel behind the readings.
+so five of them take about a third of a side edge rather than half of it. A reading's card is
+240 DIP wide and as tall as the content in it, floored at 120 DIP, and the control sheet is 240
+DIP wide with its own measured height. Each panel is a window of its own, sized to the panel
+rather than to the largest thing it could ever hold. The strip's window is the strip, grown 16
+DIP past the screen edge it sits on, so the corners on that edge fall off the screen and the
+visible rail stays flush while the corners that face the desktop stay round. A card or the
+sheet sits beside the strip with a 6-DIP gap, and the window manager rounds and shadows all
+three windows. Every surface is an opaque theme brush, so a dark rail on a light desktop is
+dark from edge to edge and nothing is translucent.
 
 Each ring is drawn as a run of short arcs coloured along one green-amber-red ramp rather than
 in a single accent per reading. The coloured part of the ring carries the reading's health at a
@@ -396,11 +393,7 @@ excluded-program retreat moves it, and the Settings switches that ask for them k
 values for when the rail floats again.
 
 Hovering never takes the keyboard, so a pointer crossing the edge of the screen cannot steal a
-keystroke in the middle of typing. The window is also shaped to what it draws: the strip, and
-the card or sheet while one is showing. The rest of the window's rectangle is not part of the
-window at all, so a click beside the card goes to the program behind it instead of landing on
-an invisible surface, and the rail's translucent backdrop is never painted over the desktop
-there. A click still activates the rail, which is what makes Escape
+keystroke in the middle of typing. A click still activates the rail, which is what makes Escape
 and Tab work in the control sheet. This rests on one platform behaviour no compiler can
 confirm — that a window which never activates still receives hover and a deliberate click — so
 the published program runs a spike on the build machine. A window of its own that never
@@ -408,24 +401,34 @@ activates keeps its hover and receives the click. Activating the control window 
 and reported as unprovable on a runner that refuses foreground changes for every window, so
 that part of the real rail's click path is on the manual checklist rather than in CI. The same
 is true of the crossing from a ring into its card: the spike places the card against the hover
-target, while the shipped rail leaves a gap that its window region excludes, and the 400 ms
-close delay is what is meant to carry the pointer across it. The window does not widen to that
-gap while the pointer arrives: it stays strip-sized until the card is actually drawn, because a
-window the size of the card with nothing on it painted a band of backdrop beside the strip. The
-window procedure returns `MA_NOACTIVATE` for hover and `MA_ACTIVATE` for a button down, so the
-two are decided separately rather than assumed to come as one.
+target, while the shipped rail leaves a gap that the 400 ms close delay is meant to carry the
+pointer across. The window procedure returns `MA_NOACTIVATE` for hover and `MA_ACTIVATE` for a
+button down, so the two are decided separately rather than assumed to come as one.
 
-The window paints nothing but its three surfaces. Its composition surface is given a fully
-transparent brush rather than a material, so the strip, the card and the sheet are the only
-pixels it draws and the space around them is the desktop, not a panel. An earlier build used an
-acrylic backdrop: it blurred the whole window rectangle, and because a window region clips the
-click and not that layer, the empty space between the strip and the card read as a pale rounded
-rectangle floating over a coloured wallpaper. That is the shape that was reported. The surfaces
-are opaque theme brushes, so the opacity setting dims the panel while the readings keep full
-strength, and a dark rail on a light desktop is dark all the way across because the window's
-requested theme comes from the app's own setting. The main window is painted the same way: its
-root is the page background brush and its frame follows the theme setting through the DWM dark
-mode attribute, so a dark window on a light system no longer keeps a white title bar.
+The rail is three windows, one per surface, and each is exactly its own size. The strip window
+is the strip: it never widens, so the space between the strip and a panel never belongs to it
+and there is nothing there to paint. A card and the control sheet are windows of their own,
+created with the rail, hidden until there is something to show, sized to the content they were
+just given, owned by the strip so they stay above it and out of the task bar, and always on
+top. That is what removed the pale rectangle. A window holding the strip, the gap and the card
+had to cover the gap with something, and the platform will not make that something
+see-through: WinUI keeps a window's background opaque and paints it behind the content, the
+window region that had been cut to the surfaces did not address that layer, and the whole
+rectangle showed. A window the size of one panel has no gap to cover, and its corners and
+shadow come from the window manager rather than from a painted radius or a cut region. An
+earlier build used an acrylic backdrop, which blurred the whole window rectangle and read as a
+pale rounded panel over a coloured wallpaper; that is the shape that was reported, and no
+version of the window-region path survived it.
+
+Every panel is an opaque theme brush, so a dark rail on a light desktop is dark all the way
+across because each window's requested theme comes from the app's own setting. The card never
+takes the keyboard when it appears: the panel windows carry `WS_EX_NOACTIVATE`, and the
+self-check fails the run when a panel's own window is the one in front after it opens. Because
+nothing is see-through, the Background opacity setting has no meaning and is gone, together with
+the stored value; a settings file that still carries the old field loads without it and is
+written without it. The main window is painted the same way: its root is the page background
+brush and its frame follows the theme setting through the DWM dark mode attribute, so a dark
+window on a light system no longer keeps a white title bar.
 
 Optimize is a gesture rather than a button: the memory ring cleans when clicked, and the middle
 mouse button anywhere on the rail does the same. It runs the saved cleanup selection through
@@ -438,8 +441,7 @@ An excluded program hides the floating rail and stops the sampling while that pr
 front. A reserved strip is part of the desktop, so it stays where it is and the exclusion does
 not move it; the list therefore applies to the floating rail, and Settings says so. Hiding for
 a fullscreen program is a separate switch, and it also lives in floating mode only for the same
-reason. Background opacity dims the backgrounds and never the text, so a rail at 60% is still
-readable.
+reason.
 
 With the rail on, the rail and the notification area are the program: closing the main window
 hides it rather than ending the program, and Exit is the only path that ends everything. At
@@ -465,15 +467,15 @@ rather than zero, that a window which never activates keeps its hover and takes 
 that the published program draws a right-edge rail whose picture is the rail: the strip
 measured inside its own window, with the rings and their labels on it, and enough distinct
 shades to tell a drawn rail from a blank panel. The open card, the control sheet and a card in
-the dark theme are pictured as well, and each is gated: a card or sheet that draws too little,
-and a dark rail whose own share of the window is not dark, fail the run. That last gate is the
-one that catches a light backdrop under a dark strip. The window's composition surface is
-checked directly rather than by colour: the run fails when the rail's surface is not the
-transparent brush, because the build desktop is white and a near-white blur and a see-through
-gap look the same there. The share of an open card or sheet that still shows the desktop behind
-it is measured and reported beside the pictures, but it is evidence rather than a gate for that
-same reason; proving the transparency on a coloured wallpaper is the manual checklist's job. The
-rail's picture also reports the share
+the dark theme are pictured as well, each through the handle of its own window, and each is
+gated: a card or sheet that draws too little, a card whose window is taller than its content
+needs, and a dark rail whose own share of the window is not dark, fail the run. That last gate
+is the one that catches a light panel under a dark strip. Because a panel is a window of its
+own, the picture of the card is the card and nothing else, and the width and height reported
+beside it are that window's: a panel that filled the screen instead of sizing to its text, or a
+window still carrying a rectangle around its content, shows up as those numbers rather than as
+a shade somebody has to judge. What the desktop behind the rail looks like is the manual
+checklist's job. The rail's picture also reports the share
 carrying a ring's colour, but that figure is not a gate: the rail follows the theme, so a
 light-theme rail is a light panel and a low reading can leave very little coloured ink in one
 frame. It cannot prove the top

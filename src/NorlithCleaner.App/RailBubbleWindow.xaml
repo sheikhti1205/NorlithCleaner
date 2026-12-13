@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="NorlithCleaner.RailBubbleWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--
+        A panel beside the rail, in a window of its own.
+
+        The window is sized to this panel and to nothing else, so a card or a sheet is never
+        drawn inside a window that is taller or wider than the thing on it: there is no empty
+        rectangle to paint, no gap between the strip and the panel to fill, and no region to
+        cut the window down to. The panel is an opaque theme brush, fills the window edge to
+        edge, and the rounding and the shadow are the window manager's, which is why the same
+        surface behaves the same way on every build and at every scale.
+
+        The padding and the spacing belong to the rail, which fills this panel in: a card and
+        the control sheet do not want the same ones.
+    -->
+    <Grid x:Name="Root" Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}">
+        <StackPanel x:Name="Body" />
+    </Grid>
+</Window>

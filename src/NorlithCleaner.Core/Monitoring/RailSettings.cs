@@ -28,21 +28,18 @@ public enum RailMode
 /// </summary>
 /// <remarks>
 /// <para>
-/// These settings say where the rail sits, how opaque it is drawn and which programs keep
-/// it out of the way. They are read from the same file as the rest of the program's
-/// settings, so a hand-edited file can hold any value at all.
+/// These settings say where the rail sits and which programs keep it out of the way. They are
+/// read from the same file as the rest of the program's settings, so a hand-edited file can
+/// hold any value at all.
 /// </para>
 /// <para>
 /// A value that came from disk or from the interface is passed through
-/// <see cref="Sanitized"/> before it is used: an opacity below the readable floor, an edge
-/// this version does not draw, or an exclusion list long enough to be a mistake would
-/// otherwise reach the window unchanged.
+/// <see cref="Sanitized"/> before it is used: an edge this version does not draw, or an
+/// exclusion list long enough to be a mistake, would otherwise reach the window unchanged.
 /// </para>
 /// </remarks>
 public sealed record RailSettings
 {
-    private const int MinimumOpacityPercent = 60;
-    private const int MaximumOpacityPercent = 100;
     private const int MaximumExcludedApps = 100;
     private const int MaximumExcludedAppLength = 260;
 
@@ -74,9 +71,6 @@ public sealed record RailSettings
     /// </remarks>
     public bool HideInFullscreen { get; init; } = true;
 
-    /// <summary>How opaque the rail is drawn, as a percentage.</summary>
-    public int OpacityPercent { get; init; } = 100;
-
     /// <summary>
     /// The display the rail was last placed on, or null for the primary display.
     /// </summary>
@@ -95,10 +89,6 @@ public sealed record RailSettings
     /// </summary>
     /// <returns>A copy that differs from this one only where a value had to be corrected.</returns>
     /// <remarks>
-    /// <para>
-    /// Opacity is clamped to 60 to 100 percent: below that the rail stops being readable
-    /// and becomes a smudge over whatever is behind it.
-    /// </para>
     /// <para>
     /// An edge or mode outside the declared values becomes the default, so a file written
     /// by a version that knew more values than this one still opens.
@@ -150,10 +140,6 @@ public sealed record RailSettings
 
         return this with
         {
-            OpacityPercent = Math.Clamp(
-                OpacityPercent,
-                MinimumOpacityPercent,
-                MaximumOpacityPercent),
             Edge = Enum.IsDefined(Edge) ? Edge : RailEdge.Right,
             Mode = mode,
             DisplayDeviceName = string.IsNullOrWhiteSpace(DisplayDeviceName)

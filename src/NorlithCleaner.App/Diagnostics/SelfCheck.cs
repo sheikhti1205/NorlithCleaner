@@ -318,25 +318,8 @@ internal static partial class SelfCheck
                 summary.AppendLine(
                     "rail-mode=" + (rail.ModeInForce == RailMode.Dock ? "dock" : "float"));
 
-                // The pale panel over the desktop came from the window's composition surface,
-                // not from the surfaces the rail draws. That surface has to be transparent, and
-                // this is the one figure a build machine can check on its own: the build desktop
-                // is white, where a near-white blur and a see-through gap cannot be told apart by
-                // colour, so the surface itself is asked rather than a picture of it.
-                if (!rail.BackdropIsTransparent)
-                {
-                    var reason = rail.BackdropError;
-
-                    summary.AppendLine(
-                        "problem=rail backdrop is opaque: the window paints behind its surfaces"
-                        + (string.IsNullOrEmpty(reason) ? string.Empty : " (" + reason + ")"));
-                    failures++;
-                }
-
                 // The collapsed rail is pictured for the record before anything opens over it.
-                // `match` below is reported against this and is evidence only, not a gate, for
-                // the reason above: the white build desktop hides the difference the gate would
-                // need to see.
+                // `match` below is reported against this and is evidence only, not a gate.
                 CaptureBackground();
 
                 Mark(folder, "rail: capture");
@@ -394,17 +377,26 @@ internal static partial class SelfCheck
 
                 // The states the rail spends most of its time in were never photographed, so
                 // the three faults the first preview had — empty space painted beside a card,
-                // an outline around the window, and a light backdrop under a dark theme — could
+                // an outline around the window, and a light panel under a dark theme — could
                 // not be seen by a build. The card, the sheet and a card in the dark theme are
-                // captured here. The figure that matters in the dark one is the dark share: a
-                // light panel beside a dark strip is exactly what that number falls on.
+                // captured here. The card and the sheet are windows of their own now, each sized
+                // to its content, so each is pictured through its own handle.
                 var theme = rail.ThemeInForce;
 
+                // A card opens under the pointer without being asked for, so it must never take
+                // the keyboard. It carries WS_EX_NOACTIVATE; a panel that activated itself shows
+                // up as its own window being the one in front straight afterwards.
                 Mark(folder, "card: open");
                 rail.ShowCardForCheck(0);
                 await Task.Delay(700);
 
-                var card = await CaptureAsync(rail.Handle, Path.Combine(folder, RailCardImageName));
+                if (rail.CardHandle != 0 && GetForegroundWindow() == rail.CardHandle)
+                {
+                    summary.AppendLine("problem=rail card took the keyboard when it opened");
+                    failures++;
+                }
+
+                var card = await CaptureAsync(rail.CardHandle, Path.Combine(folder, RailCardImageName));
 
                 summary.AppendLine(
                     "rail-card=on"
@@ -416,7 +408,7 @@ internal static partial class SelfCheck
                     + " match=" + card.Match.ToString(CultureInfo.InvariantCulture)
                     + " bytes=" + card.Bytes.ToString(CultureInfo.InvariantCulture));
 
-                if (card.Width < 100 || card.Colours < 20)
+                if (card.Width < 100 || card.Height < 80 || card.Colours < 20)
                 {
                     summary.AppendLine(
                         "problem=rail-card rendered " + card.Colours.ToString(CultureInfo.InvariantCulture)
@@ -426,14 +418,19 @@ internal static partial class SelfCheck
                 }
 
                 // `match` above is evidence, not a gate: the white build desktop cannot tell a
-                // near-white blur from a see-through gap, so the surface itself is checked by
-                // `rail.BackdropIsTransparent` instead. A low figure here is recorded for
-                // whoever looks at the summary; it does not fail the run.
+                // near-white panel from a see-through gap, so the shape is proved by the card's
+                // own window size instead.
                 Mark(folder, "sheet: open");
                 rail.ShowSheetForCheck();
                 await Task.Delay(500);
 
-                var sheet = await CaptureAsync(rail.Handle, Path.Combine(folder, RailSheetImageName));
+                if (rail.SheetHandle != 0 && GetForegroundWindow() == rail.SheetHandle)
+                {
+                    summary.AppendLine("problem=rail sheet took the keyboard when it opened");
+                    failures++;
+                }
+
+                var sheet = await CaptureAsync(rail.SheetHandle, Path.Combine(folder, RailSheetImageName));
 
                 summary.AppendLine(
                     "rail-sheet=on"
@@ -445,7 +442,7 @@ internal static partial class SelfCheck
                     + " match=" + sheet.Match.ToString(CultureInfo.InvariantCulture)
                     + " bytes=" + sheet.Bytes.ToString(CultureInfo.InvariantCulture));
 
-                if (sheet.Width < 100 || sheet.Colours < 16)
+                if (sheet.Width < 100 || sheet.Height < 60 || sheet.Colours < 16)
                 {
                     summary.AppendLine(
                         "problem=rail-sheet rendered " + sheet.Colours.ToString(CultureInfo.InvariantCulture)
@@ -461,7 +458,7 @@ internal static partial class SelfCheck
                 await Task.Delay(700);
 
                 Mark(folder, "dark: capture");
-                var dark = await CaptureAsync(rail.Handle, Path.Combine(folder, RailDarkImageName));
+                var dark = await CaptureAsync(rail.CardHandle, Path.Combine(folder, RailDarkImageName));
 
                 summary.AppendLine(
                     "rail-dark=on"
@@ -627,12 +624,12 @@ internal static partial class SelfCheck
     private static int _backgroundWidth;
     private static int _backgroundHeight;
 
-    /// <summary>Remembers what is on screen where the rail is, before it grows over it.</summary>
+    /// <summary>Remembers what is on screen where the rail is, before a panel opens over it.</summary>
     /// <remarks>
-    /// Taken while the rail is collapsed. The area the card and the sheet will later cover is
-    /// still the desktop in this picture, so a later capture of the same rectangle can be told
-    /// apart: the parts the window did not draw must still equal this, and a panel the window
-    /// painted behind its surfaces will not.
+    /// Taken while the rail is collapsed. The area a card or the sheet will later cover is still
+    /// the desktop in this picture, so a later capture of the same rectangle can be told apart:
+    /// a panel that leaves the desktop showing through reads as a high share of this picture,
+    /// and an opaque one does not. It is evidence for whoever reads the summary, not a gate.
     /// </remarks>
     private static void CaptureBackground()
     {
@@ -1034,6 +1031,9 @@ internal static partial class SelfCheck
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool GetWindowRect(nint window, out NativeRect bounds);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetForegroundWindow();
 
     [LibraryImport("dwmapi.dll", SetLastError = true)]
     private static partial int DwmGetWindowAttribute(nint window, uint attribute, out NativeRect value, uint size);

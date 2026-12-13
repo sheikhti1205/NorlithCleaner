@@ -171,7 +171,29 @@ public static class RailGeometry
     public static RailLayout CardBounds(
         RailLayout expanded,
         RailMonitorArea area,
-        int gaugeIndex)
+        int gaugeIndex) =>
+        CardBounds(expanded, area, gaugeIndex, CardHeightDips);
+
+    /// <summary>Works out where one gauge's card sits when the card is its own height.</summary>
+    /// <param name="expanded">The layout <see cref="Expand"/> returned for this rail.</param>
+    /// <param name="area">The monitor's work area and scale.</param>
+    /// <param name="gaugeIndex">Which gauge's card to place, counting from zero.</param>
+    /// <param name="heightDips">How tall the card's content made it, in DIPs.</param>
+    /// <returns>The card's rectangle, in physical pixels, inside the work area.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="expanded"/> or <paramref name="area"/> is null.
+    /// </exception>
+    /// <remarks>
+    /// The card is a window of its own now, so its height is whatever its content measured
+    /// rather than a fixed 200 DIPs. Everything else is placed as before: beside the gauge for
+    /// a side rail, below it for a top rail, and pushed back inside the work area at the bottom.
+    /// A card is never pushed above or left of the work area.
+    /// </remarks>
+    public static RailLayout CardBounds(
+        RailLayout expanded,
+        RailMonitorArea area,
+        int gaugeIndex,
+        int heightDips)
     {
         ArgumentNullException.ThrowIfNull(expanded);
         ArgumentNullException.ThrowIfNull(area);
@@ -183,7 +205,7 @@ public static class RailGeometry
         var onRightEdge = !onTopEdge && expanded.X + expanded.Width >= area.X + area.Width;
 
         var width = Pixels(CardWidthDips, expanded.Scale);
-        var height = Pixels(CardHeightDips, expanded.Scale);
+        var height = Pixels(Math.Max(heightDips, 1), expanded.Scale);
 
         int x;
 

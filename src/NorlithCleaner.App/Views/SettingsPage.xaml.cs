@@ -562,7 +562,6 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         RailFullscreenSwitch.IsOn = rail.HideInFullscreen;
 
         ShowRailRetreats(rail.Enabled, rail.Mode, mode);
-        RailOpacityBox.SelectedIndex = OpacityIndex(rail.OpacityPercent);
         RailExcludedBox.Text = string.Join(Environment.NewLine, rail.ExcludedApps);
 
         RailDisplayBox.Items.Clear();
@@ -621,24 +620,6 @@ public sealed partial class SettingsPage : Page, ISettlingPage
             rail.Mode,
             rail.Enabled ? _state.RailModeInForce?.Invoke() ?? rail.Mode : RailMode.Overlay);
     }
-
-    private static int OpacityIndex(int percent) => percent switch
-    {
-        >= 95 => 0,
-        >= 85 => 1,
-        >= 75 => 2,
-        >= 65 => 3,
-        _ => 4,
-    };
-
-    private static int OpacityValue(int index) => index switch
-    {
-        1 => 90,
-        2 => 80,
-        3 => 70,
-        4 => 60,
-        _ => 100,
-    };
 
     /// <summary>
     /// Applies one rail change and reports a save that failed.
@@ -775,18 +756,6 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         }
 
         await ChangeRailAsync(rail => rail with { HideInFullscreen = RailFullscreenSwitch.IsOn });
-    }
-
-    private async void OnRailOpacityChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_updating)
-        {
-            return;
-        }
-
-        var opacity = OpacityValue(RailOpacityBox.SelectedIndex);
-
-        await ChangeRailAsync(rail => rail with { OpacityPercent = opacity });
     }
 
     private async void OnRailExcludedClick(object sender, RoutedEventArgs e)

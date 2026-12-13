@@ -16,24 +16,8 @@ public sealed class RailSettingsTests
         Assert.Equal(RailMode.Overlay, settings.Mode);
         Assert.False(settings.FullEdge);
         Assert.True(settings.HideInFullscreen);
-        Assert.Equal(100, settings.OpacityPercent);
         Assert.Null(settings.DisplayDeviceName);
         Assert.Empty(settings.ExcludedApps);
-    }
-
-    [Theory]
-    [InlineData(20, 60)]
-    [InlineData(59, 60)]
-    [InlineData(60, 60)]
-    [InlineData(80, 80)]
-    [InlineData(100, 100)]
-    [InlineData(101, 100)]
-    [InlineData(400, 100)]
-    public void Opacity_is_clamped_to_a_readable_range(int given, int expected)
-    {
-        var settings = new RailSettings { OpacityPercent = given };
-
-        Assert.Equal(expected, settings.Sanitized().OpacityPercent);
     }
 
     [Fact]
@@ -133,7 +117,6 @@ public sealed class RailSettingsTests
             Mode = RailMode.Overlay,
             FullEdge = true,
             HideInFullscreen = true,
-            OpacityPercent = 90,
             DisplayDeviceName = "DISPLAY1",
         };
 
@@ -145,7 +128,6 @@ public sealed class RailSettingsTests
         Assert.Equal(RailMode.Overlay, sanitized.Mode);
         Assert.True(sanitized.FullEdge);
         Assert.True(sanitized.HideInFullscreen);
-        Assert.Equal(90, sanitized.OpacityPercent);
         Assert.Equal("DISPLAY1", sanitized.DisplayDeviceName);
     }
 

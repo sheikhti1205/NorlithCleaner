@@ -202,9 +202,8 @@ public sealed class JsonSettingsStore : ISettingsStore
     /// problem: a file written before the rail existed is a normal file.
     /// </summary>
     /// <remarks>
-    /// Nothing here rejects the file. An unknown edge or mode and an impossible opacity are
-    /// corrected by <see cref="RailSettings.Sanitized"/>, and the rest of the settings load
-    /// unchanged.
+    /// Nothing here rejects the file. An unknown edge or mode is corrected by
+    /// <see cref="RailSettings.Sanitized"/>, and the rest of the settings load unchanged.
     /// </remarks>
     private static RailSettings ParseRail(RailDocument? document)
     {
@@ -221,7 +220,6 @@ public sealed class JsonSettingsStore : ISettingsStore
             Mode = ParseMode(document.Mode),
             FullEdge = document.FullEdge,
             HideInFullscreen = document.HideInFullscreen,
-            OpacityPercent = document.OpacityPercent,
             DisplayDeviceName = document.DisplayDeviceName,
             ExcludedApps = document.ExcludedApps ?? [],
         }.Sanitized();
@@ -245,7 +243,6 @@ public sealed class JsonSettingsStore : ISettingsStore
         Mode = Enum.GetName(rail.Mode),
         FullEdge = rail.FullEdge,
         HideInFullscreen = rail.HideInFullscreen,
-        OpacityPercent = rail.OpacityPercent,
         DisplayDeviceName = rail.DisplayDeviceName,
         ExcludedApps = [.. rail.ExcludedApps],
     };
@@ -283,8 +280,6 @@ public sealed class JsonSettingsStore : ISettingsStore
         // field existed, still hides over a fullscreen window; an explicit false still
         // parses as false.
         public bool HideInFullscreen { get; init; } = true;
-
-        public int OpacityPercent { get; init; }
 
         public string? DisplayDeviceName { get; init; }
 

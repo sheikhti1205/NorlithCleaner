@@ -1,0 +1,334 @@
+using System.Runtime.InteropServices;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using NorlithCleaner.Core.Monitoring;
+using NorlithCleaner.Core.Settings;
+using Windows.Foundation;
+using Windows.Graphics;
+using WinRT.Interop;
+
+namespace NorlithCleaner;
+
+/// <summary>
+/// One of the panels beside the rail - a gauge's card or the control sheet - as a window.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Each panel is its own window, sized to its own content. That is the whole point: a panel
+/// that shares a window with the strip forces the window to be the size of everything it can
+/// show at once, and every pixel between the shapes belongs to the window. Those pixels used
+/// to be made see-through, which WinUI does not support: the platform keeps the window's
+/// background opaque and the only way around it was a window region, which the same platform
+/// then draws over with its own rounded corner and shadow.
+/// </para>
+/// <para>
+/// A window that is only as big as its panel has nothing to hide. It paints a theme colour
+/// edge to edge, and the window manager rounds its corners and gives it a shadow the way it
+/// does for any other window, because that is what it is.
+/// </para>
+/// <para>
+/// The panel never takes the keyboard by accident. It carries <c>WS_EX_NOACTIVATE</c>, so
+/// hovering it cannot pull focus away from what the user is typing into, and a click on one of
+/// its buttons still arrives. It also carries <c>WS_EX_TOOLWINDOW</c>, is owned by the rail,
+/// and is kept out of the task switcher, so it behaves like part of the rail rather than like
+/// a program.
+/// </para>
+/// </remarks>
+public sealed partial class RailBubbleWindow : Window
+{
+    private const int GwlExStyle = -20;
+    private const int GwlHwndParent = -8;
+    private const long WsExNoActivate = 0x08000000;
+    private const long WsExToolWindow = 0x00000080;
+
+    private const uint SwpNoMove = 0x0001;
+    private const uint SwpNoSize = 0x0002;
+    private const uint SwpNoZOrder = 0x0004;
+    private const uint SwpNoActivate = 0x0010;
+    private const uint SwpFrameChanged = 0x0020;
+
+    private const int SwHide = 0;
+    private const int SwShowNoActivate = 4;
+
+    private const int DwmaUseImmersiveDarkMode = 20;
+    private const int DwmaWindowCornerPreference = 33;
+    private const int DwmaBorderColor = 34;
+    private const int DwmWindowCornerRound = 2;
+    private const int DwmwaColorNone = unchecked((int)0xFFFFFFFE);
+
+    private nint _handle;
+    private bool _revealed;
+    private bool _placed;
+    private RectInt32 _lastRect;
+
+    /// <summary>Creates a panel window.</summary>
+    /// <param name="title">The window's title, which only the window manager ever sees.</param>
+    public RailBubbleWindow(string title)
+    {
+        Title = title;
+
+        InitializeComponent();
+
+        ConfigureWindow();
+
+        Root.PointerEntered += (_, _) => PointerEntered?.Invoke(this, EventArgs.Empty);
+        Root.PointerExited += (_, _) => PointerExited?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>The panel's content, which the rail fills in.</summary>
+    public StackPanel Panel => Body;
+
+    /// <summary>Whether the panel is on screen for the rail it belongs to.</summary>
+    public bool IsOpen { get; private set; }
+
+    /// <summary>The panel's native handle, for the self-check to picture it.</summary>
+    public nint Handle => _handle;
+
+    /// <summary>Raised when the pointer arrives over the panel.</summary>
+    public event EventHandler? PointerEntered;
+
+    /// <summary>Raised when the pointer leaves the panel.</summary>
+    public event EventHandler? PointerExited;
+
+    /// <summary>Makes the panel a child of the rail in the window manager's order.</summary>
+    /// <param name="owner">The rail's native handle.</param>
+    /// <remarks>
+    /// An owned window stays above its owner, leaves the task bar and the task switcher alone,
+    /// and is destroyed with the rail. Without an owner a panel can end up behind the strip it
+    /// belongs to as soon as anything else is brought forward.
+    /// </remarks>
+    public void Own(nint owner)
+    {
+        if (_handle != 0 && owner != 0)
+        {
+            _ = SetWindowLongPtrW(_handle, GwlHwndParent, owner);
+        }
+    }
+
+    /// <summary>Paints the panel in the theme the rest of the program is using.</summary>
+    /// <param name="theme">The app's theme setting.</param>
+    public void ApplyTheme(AppTheme theme)
+    {
+        var element = theme switch
+        {
+            AppTheme.Light => ElementTheme.Light,
+            AppTheme.Dark => ElementTheme.Dark,
+            _ => ElementTheme.Default,
+        };
+
+        if (Root.RequestedTheme != element)
+        {
+            Root.RequestedTheme = element;
+        }
+
+        if (_handle != 0 && theme != AppTheme.System)
+        {
+            var dark = theme == AppTheme.Dark ? 1 : 0;
+            _ = DwmSetWindowAttribute(_handle, DwmaUseImmersiveDarkMode, ref dark, sizeof(int));
+        }
+    }
+
+    /// <summary>Measures the panel at a given width and returns the height it needs.</summary>
+    /// <param name="widthDips">Width the panel is drawn at, in DIPs.</param>
+    /// <param name="minimumDips">Height to use when the content is shorter than that.</param>
+    /// <param name="maximumDips">Height the content may not exceed.</param>
+    /// <returns>The height the panel takes, in DIPs.</returns>
+    /// <remarks>
+    /// The panel is measured before the window is sized, so the window is created at the size
+    /// of its content rather than resized to it after appearing. Measuring the tree directly
+    /// rather than waiting for a layout pass is what keeps that to one step: the figures only
+    /// arrive twice a second, and a panel that appeared at its old height first would flicker.
+    /// </remarks>
+    public double MeasureContent(double widthDips, double minimumDips, double maximumDips)
+    {
+        var ceiling = Math.Max(minimumDips, maximumDips);
+
+        Root.Width = widthDips;
+        Root.Height = double.NaN;
+        Root.Measure(new Size(widthDips, double.PositiveInfinity));
+
+        var height = Root.DesiredSize.Height;
+
+        if (!(height > 0))
+        {
+            // A tree that has never been laid out can report nothing on the first pass. One
+            // forced layout gives it the figures it was missing, and the reading below is then
+            // the real one rather than a guess.
+            Root.UpdateLayout();
+            Root.Measure(new Size(widthDips, double.PositiveInfinity));
+
+            height = Root.DesiredSize.Height;
+        }
+
+        height = double.IsNaN(height) || height <= 0
+            ? minimumDips
+            : Math.Clamp(Math.Ceiling(height), minimumDips, ceiling);
+
+        Root.Height = height;
+
+        return height;
+    }
+
+    /// <summary>Sizes and places the panel without showing it.</summary>
+    /// <param name="layout">The rectangle the panel takes, in physical pixels.</param>
+    public void Place(RailLayout layout)
+    {
+        ArgumentNullException.ThrowIfNull(layout);
+
+        var scale = layout.Scale <= 0 ? 1 : layout.Scale;
+        var width = layout.Width / scale;
+        var height = layout.Height / scale;
+
+        Root.Width = width;
+        Root.Height = height;
+
+        var rect = new RectInt32(layout.X, layout.Y, layout.Width, layout.Height);
+
+        if (_placed
+            && rect.X == _lastRect.X
+            && rect.Y == _lastRect.Y
+            && rect.Width == _lastRect.Width
+            && rect.Height == _lastRect.Height)
+        {
+            return;
+        }
+
+        _placed = true;
+        _lastRect = rect;
+
+        RailWindowPlacement.PlaceClient(AppWindow, _handle, rect);
+    }
+
+    /// <summary>Shows the panel where it was last placed.</summary>
+    public void Show()
+    {
+        if (IsOpen)
+        {
+            return;
+        }
+
+        IsOpen = true;
+
+        if (_revealed)
+        {
+            _ = ShowWindow(_handle, SwShowNoActivate);
+            return;
+        }
+
+        // The first showing is the one that puts the panel's content on the screen; a window
+        // that has only been hidden and shown again keeps what it drew. The foreground is
+        // asked back straight afterwards, so a panel opened under the pointer cannot take the
+        // keyboard from the program the user is working in.
+        var foreground = GetForegroundWindow();
+
+        AppWindow.Show();
+        Activate();
+
+        if (foreground != 0 && foreground != _handle && GetForegroundWindow() == _handle)
+        {
+            _ = SetForegroundWindow(foreground);
+        }
+
+        _revealed = true;
+    }
+
+    /// <summary>Takes the panel off the screen, keeping it ready to be shown again.</summary>
+    public void Hide()
+    {
+        if (!IsOpen)
+        {
+            return;
+        }
+
+        IsOpen = false;
+
+        if (_handle != 0)
+        {
+            _ = ShowWindow(_handle, SwHide);
+        }
+    }
+
+    private void ConfigureWindow()
+    {
+        AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
+
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.SetBorderAndTitleBar(hasBorder: false, hasTitleBar: false);
+            presenter.IsResizable = false;
+            presenter.IsMaximizable = false;
+            presenter.IsMinimizable = false;
+            presenter.IsAlwaysOnTop = true;
+        }
+
+        // A panel is part of the rail, not a window of its own: it never appears in the task
+        // bar or the task switcher, and it is never the thing the user closes.
+        AppWindow.IsShownInSwitchers = false;
+
+        _handle = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
+
+        var styles = GetWindowLongPtrW(_handle, GwlExStyle);
+
+        _ = SetWindowLongPtrW(
+            _handle,
+            GwlExStyle,
+            (nint)((long)styles | WsExNoActivate | WsExToolWindow));
+
+        _ = SetWindowPos(
+            _handle,
+            0,
+            0,
+            0,
+            0,
+            0,
+            SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
+
+        // The round is the window manager's, not a corner painted by XAML: the panel is opaque
+        // and fills its window, so a painted radius would leave the window's own colour in the
+        // corners. Asking for it explicitly keeps the panel rounded even where a policy or an
+        // older build would otherwise give it a square window.
+        var round = DwmWindowCornerRound;
+        _ = DwmSetWindowAttribute(_handle, DwmaWindowCornerPreference, ref round, sizeof(int));
+
+        // No outline is drawn around the panel; the theme's own surface is the edge.
+        var noBorder = DwmwaColorNone;
+        _ = DwmSetWindowAttribute(_handle, DwmaBorderColor, ref noBorder, sizeof(int));
+
+        // The panel exists before it is needed, so the first hover does not pay for a window.
+        // It is hidden here as well: a window that was created a moment ago is not to be seen
+        // at a default size and place while the rail is still starting.
+        AppWindow.Hide();
+    }
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    private static partial nint GetWindowLongPtrW(nint handle, int index);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    private static partial nint SetWindowLongPtrW(nint handle, int index, nint value);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetWindowPos(
+        nint handle,
+        nint after,
+        int x,
+        int y,
+        int width,
+        int height,
+        uint flags);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ShowWindow(nint handle, int command);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetForegroundWindow();
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetForegroundWindow(nint handle);
+
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmSetWindowAttribute(nint handle, int attribute, ref int value, int size);
+}
