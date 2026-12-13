@@ -1,8 +1,6 @@
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
-using Windows.UI;
 
 namespace NorlithCleaner;
 
@@ -24,11 +22,20 @@ namespace NorlithCleaner;
 /// pixels the window paints, and the space around them is the desktop, clipped out of the window
 /// by its region as well.
 /// </para>
+/// <para>
+/// The brush is a <see cref="Windows.UI.Composition.CompositionBrush"/>, not a
+/// <see cref="Microsoft.UI.Composition.CompositionBrush"/>. The system backdrop is drawn by the
+/// system compositor, and the interface the platform hands this class declares the property in
+/// the <c>Windows.UI.Composition</c> projection, which is a different type from the one the XAML
+/// tree uses. A brush from the XAML compositor does not convert to it.
+/// </para>
 /// </remarks>
 internal sealed class RailBackdrop : SystemBackdrop
 {
+    private static Windows.UI.Composition.Compositor? _compositor;
+
     private ICompositionSupportsSystemBackdrop? _target;
-    private CompositionBrush? _brush;
+    private Windows.UI.Composition.CompositionBrush? _brush;
 
     /// <summary>
     /// Whether the transparent brush is in place on the window's composition surface.
@@ -49,16 +56,12 @@ internal sealed class RailBackdrop : SystemBackdrop
 
         _target = connectedTarget;
 
-        if (xamlRoot?.Content is not { } content)
-        {
-            return;
-        }
-
-        // A transparent colour brush is what tells the composition surface not to paint its own
-        // background. It carries no colour at all, so unlike the acrylic there is nothing here
-        // to follow a theme: the theme is applied by the surfaces the rail draws on top.
-        var compositor = ElementCompositionPreview.GetElementVisual(content).Compositor;
-        _brush = compositor.CreateColorBrush(Color.FromArgb(0, 0, 0, 0));
+        // One compositor is enough for every rail window this process shows, and it is created
+        // on the UI thread, which already owns the dispatcher queue it needs. A colour brush
+        // with zero alpha paints nothing at all, so the transport is there and the pixels are
+        // not: that is the see-through surface, with no blur and no tint to follow a theme.
+        _compositor ??= new Windows.UI.Composition.Compositor();
+        _brush = _compositor.CreateColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
         connectedTarget.SystemBackdrop = _brush;
     }
 
