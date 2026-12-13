@@ -5,6 +5,7 @@ using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using NorlithCleaner.Core.Monitoring;
+using NorlithCleaner.Core.Settings;
 using NorlithCleaner.Platform.Monitoring;
 using NorlithCleaner.Views;
 using Windows.Graphics.Imaging;
@@ -61,6 +62,15 @@ internal static partial class SelfCheck
 
     /// <summary>The rail asked to draw itself, rather than the screen copied where it sits.</summary>
     private const string RailDrawnImageName = "rail-drawn.png";
+
+    /// <summary>The rail with one gauge's card open.</summary>
+    private const string RailCardImageName = "rail-card.png";
+
+    /// <summary>The rail with the control sheet open.</summary>
+    private const string RailSheetImageName = "rail-sheet.png";
+
+    /// <summary>The rail's card in the dark theme.</summary>
+    private const string RailDarkImageName = "rail-dark.png";
 
     /// <summary>The whole desktop, in the folder.</summary>
     private const string DesktopImageName = "desktop.png";
@@ -294,6 +304,91 @@ internal static partial class SelfCheck
                     + " vivid=" + activated.Vivid.ToString(CultureInfo.InvariantCulture)
                     + " bytes=" + activated.Bytes.ToString(CultureInfo.InvariantCulture));
                 summary.AppendLine("rail-tree-after=" + rail.Describe());
+
+                // The states the rail spends most of its time in were never photographed, so
+                // the three faults the first preview had — empty space painted beside a card,
+                // an outline around the window, and a light backdrop under a dark theme — could
+                // not be seen by a build. The card, the sheet and a card in the dark theme are
+                // captured here. The figure that matters in the dark one is the dark share: a
+                // light panel beside a dark strip is exactly what that number falls on.
+                var theme = rail.ThemeInForce;
+
+                rail.ShowCardForCheck(0);
+                await Task.Delay(700);
+
+                var card = await CaptureAsync(rail.Handle, Path.Combine(folder, RailCardImageName));
+
+                summary.AppendLine(
+                    "rail-card=on"
+                    + " width=" + card.Width.ToString(CultureInfo.InvariantCulture)
+                    + " height=" + card.Height.ToString(CultureInfo.InvariantCulture)
+                    + " colours=" + card.Colours.ToString(CultureInfo.InvariantCulture)
+                    + " dark=" + card.Dark.ToString(CultureInfo.InvariantCulture)
+                    + " vivid=" + card.Vivid.ToString(CultureInfo.InvariantCulture)
+                    + " bytes=" + card.Bytes.ToString(CultureInfo.InvariantCulture));
+
+                if (card.Width < 100 || card.Colours < 20)
+                {
+                    summary.AppendLine(
+                        "problem=rail-card rendered " + card.Colours.ToString(CultureInfo.InvariantCulture)
+                        + " colours at " + card.Width.ToString(CultureInfo.InvariantCulture) + "x"
+                        + card.Height.ToString(CultureInfo.InvariantCulture));
+                    failures++;
+                }
+
+                rail.ShowSheetForCheck();
+                await Task.Delay(500);
+
+                var sheet = await CaptureAsync(rail.Handle, Path.Combine(folder, RailSheetImageName));
+
+                summary.AppendLine(
+                    "rail-sheet=on"
+                    + " width=" + sheet.Width.ToString(CultureInfo.InvariantCulture)
+                    + " height=" + sheet.Height.ToString(CultureInfo.InvariantCulture)
+                    + " colours=" + sheet.Colours.ToString(CultureInfo.InvariantCulture)
+                    + " dark=" + sheet.Dark.ToString(CultureInfo.InvariantCulture)
+                    + " vivid=" + sheet.Vivid.ToString(CultureInfo.InvariantCulture)
+                    + " bytes=" + sheet.Bytes.ToString(CultureInfo.InvariantCulture));
+
+                if (sheet.Width < 100 || sheet.Colours < 16)
+                {
+                    summary.AppendLine(
+                        "problem=rail-sheet rendered " + sheet.Colours.ToString(CultureInfo.InvariantCulture)
+                        + " colours at " + sheet.Width.ToString(CultureInfo.InvariantCulture) + "x"
+                        + sheet.Height.ToString(CultureInfo.InvariantCulture));
+                    failures++;
+                }
+
+                rail.ApplyTheme(AppTheme.Dark);
+                rail.ShowCardForCheck(0);
+                await Task.Delay(700);
+
+                var dark = await CaptureAsync(rail.Handle, Path.Combine(folder, RailDarkImageName));
+
+                summary.AppendLine(
+                    "rail-dark=on"
+                    + " width=" + dark.Width.ToString(CultureInfo.InvariantCulture)
+                    + " height=" + dark.Height.ToString(CultureInfo.InvariantCulture)
+                    + " colours=" + dark.Colours.ToString(CultureInfo.InvariantCulture)
+                    + " dark=" + dark.Dark.ToString(CultureInfo.InvariantCulture)
+                    + " vivid=" + dark.Vivid.ToString(CultureInfo.InvariantCulture)
+                    + " bytes=" + dark.Bytes.ToString(CultureInfo.InvariantCulture));
+
+                // A dark rail on a light desktop was the reported fault: a white panel beside
+                // the black strip. The window's own dark share is what tells a properly dark
+                // rail from that one, and the threshold sits well below what a dark rail
+                // measures and well above what the light panel measured.
+                if (dark.Dark < 35)
+                {
+                    summary.AppendLine(
+                        "problem=rail-dark only " + dark.Dark.ToString(CultureInfo.InvariantCulture)
+                        + "% of the window is dark, so the rail did not follow the dark theme");
+                    failures++;
+                }
+
+                rail.ApplyTheme(theme);
+                rail.CollapseForCheck();
+                await Task.Delay(300);
 
                 // Two more pictures, and neither is a gate. The desktop says whether the rail
                 // is on screen at all, and the window asked to draw itself says whether its

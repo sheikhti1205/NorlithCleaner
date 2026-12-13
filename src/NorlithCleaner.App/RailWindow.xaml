@@ -5,53 +5,59 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!--
-        One window, three layers: the rail strip, the card beside it and the control sheet.
-        Nothing here is an invisible hit area: the window is shaped to the surfaces that are
-        showing, so the empty part of its rectangle belongs to the desktop and not to the rail.
-        All three are placed in the canvas by the code behind, because their position depends
-        on the edge, the scale and which gauge is open.
+        One window, three surfaces, nothing else. The strip, the card and the sheet are drawn
+        edge to edge in their own theme colour, and the empty space between them is taken out of
+        the window by its region, so the desktop shows through untouched instead of the window
+        painting a panel around a floating card.
+
+        The window is placed a little past the screen edge it sits on. Its two corners on that
+        edge fall off the screen, which leaves the rail flush against the edge with the same
+        round on every corner the user can see. There is no cove and no hand-cut corner.
+
+        Nothing here asks for a fixed colour: every brush is a theme resource, and the window's
+        requested theme is set from the app's own setting, so a dark rail on a light desktop is
+        dark all the way across.
     -->
     <Grid x:Name="Root" Background="Transparent" KeyDown="OnRootKeyDown">
         <Canvas x:Name="Stage">
             <Grid x:Name="StripSurface">
-                <Path
+                <Border
                     x:Name="StripBackdrop"
-                    Stretch="None"
-                    HorizontalAlignment="Left"
-                    VerticalAlignment="Top"
-                    Fill="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+                    CornerRadius="12"
+                    BorderThickness="0"
+                    Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
             </Grid>
 
             <Grid x:Name="CardSurface" Visibility="Collapsed">
                 <Border
                     x:Name="CardBackdrop"
                     CornerRadius="12"
-                    BorderThickness="1"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" />
+                    BorderThickness="0"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
             </Grid>
 
             <Grid x:Name="SheetSurface" Visibility="Collapsed">
                 <Border
                     x:Name="SheetBackdrop"
                     CornerRadius="12"
-                    BorderThickness="1"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" />
+                    BorderThickness="0"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
             </Grid>
         </Canvas>
 
         <!--
-            Zero-sized copies of the theme's own brushes. The gauge rings are built in code, and
-            a brush read from the application's resources follows the application's theme rather
-            than this window's, which is wrong as soon as the two differ. A brush named here is
-            resolved against this window, so reading its colour back is the one way to paint the
-            code-built parts in the theme the rail is actually in.
+            Zero-sized copies of the theme's own brushes. The gauge rings and the chevron are
+            built in code, and a brush read from the application's resources follows the
+            application's theme rather than this window's, which is wrong as soon as the two
+            differ. A brush named here is resolved against this window, so reading its colour
+            back is the one way to paint the code-built parts in the theme the rail is in.
         -->
         <Grid Width="0" Height="0" Opacity="0" IsHitTestVisible="False">
             <Border x:Name="SwatchInk" Background="{ThemeResource TextFillColorPrimaryBrush}" />
             <Border x:Name="SwatchQuiet" Background="{ThemeResource TextFillColorSecondaryBrush}" />
             <Border x:Name="SwatchTrack" Background="{ThemeResource ControlStrongFillColorDefaultBrush}" />
+            <Border x:Name="SwatchControl" Background="{ThemeResource ControlFillColorDefaultBrush}" />
+            <Border x:Name="SwatchStroke" Background="{ThemeResource ControlStrokeColorDefaultBrush}" />
         </Grid>
     </Grid>
 </Window>

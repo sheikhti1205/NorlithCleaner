@@ -354,15 +354,23 @@ bottom rail.
 
 The rail is deliberately small. The strip is 56 DIP wide and every reading takes a 62-DIP slot,
 so five of them take about a third of a side edge rather than half of it, and the card behind a
-reading is 240 by 180 DIP. The corners that face the desktop are round and the corners on the
-screen edge are cut into a shallow cove, so the strip reads as part of the edge rather than as
-a floating pill beside it. The window is clipped to those outlines, so the cove and a card's
-round corners are real edges and the surface behind the rail does not show through them.
-Every surface takes its colour from the theme the app is set to, through the
+reading is 240 by 200 DIP. The window is a plain rounded rectangle, grown 16 DIP past the
+screen edge it sits on, so the corners on that edge fall off the screen and the visible rail
+stays flush while the corners that face the desktop stay round. Nothing is cut or coved into
+the edge. The window region follows the same rounded rectangle, so a click on an
+empty part of the window belongs to the desktop and the surface behind the rail does not show
+through a corner. Every surface takes its colour from the theme the app is set to, through the
 framework's own theme brushes: dark on a dark desktop, light on a light one, with the readings
-and their names in the theme's text colours. The share asked for in Settings dims only the
-panel behind them. The rings keep the colours that separate one reading from another in both
-themes.
+and their names in the theme's text colours. The translucent layer behind the panel is acrylic
+told the rail's own theme rather than the system's, so a rail set to dark is dark from edge to
+edge instead of showing a light panel beside a dark strip. The share asked for in Settings dims
+only the panel behind the readings.
+
+Each ring is drawn as a run of short arcs coloured along one green-amber-red ramp rather than
+in a single accent per reading. The coloured part of the ring carries the reading's health at a
+glance: green while it is ordinary, amber as it climbs, red when it is high, with the battery
+ring running the same ramp the other way because a low charge is the bad end. The ramp is the
+same in both themes; the label and the figure stay in the theme's text colour.
 
 It floats above other windows by default. A reserved strip is offered as an alternative. The
 strip is registered with the shell as an appbar, which offers the rectangle around other reserved
@@ -401,9 +409,11 @@ and reported as unprovable on a runner that refuses foreground changes for every
 that part of the real rail's click path is on the manual checklist rather than in CI. The same
 is true of the crossing from a ring into its card: the spike places the card against the hover
 target, while the shipped rail leaves a gap that its window region excludes, and the 400 ms
-close delay is what is meant to carry the pointer across it. The window procedure returns
-`MA_NOACTIVATE` for hover and `MA_ACTIVATE` for a button down, so the two are decided
-separately rather than assumed to come as one.
+close delay is what is meant to carry the pointer across it. The window does not widen to that
+gap while the pointer arrives: it stays strip-sized until the card is actually drawn, because a
+window the size of the card with nothing on it painted a band of backdrop beside the strip. The
+window procedure returns `MA_NOACTIVATE` for hover and `MA_ACTIVATE` for a button down, so the
+two are decided separately rather than assumed to come as one.
 
 Optimize is a gesture rather than a button: the memory ring cleans when clicked, and the middle
 mouse button anywhere on the rail does the same. It runs the saved cleanup selection through
@@ -442,10 +452,13 @@ the sampler aggregates engines and adapters and reports an unavailable counter a
 rather than zero, that a window which never activates keeps its hover and takes a click, and
 that the published program draws a right-edge rail whose picture is the rail: the strip
 measured inside its own window, with the rings and their labels on it, and enough distinct
-shades to tell a drawn rail from a blank panel. The picture also reports the share carrying a
-ring's colour, but that figure is not a gate: the rail follows the theme, so a light-theme rail
-is a light panel and a low reading can leave very little coloured ink in one frame. It cannot
-prove the top
+shades to tell a drawn rail from a blank panel. The open card, the control sheet and a card in
+the dark theme are pictured as well, and each is gated: a card or sheet that draws too little,
+and a dark rail whose own share of the window is not dark, fail the run. That last gate is the
+one that catches a light backdrop under a dark strip. The rail's picture also reports the share
+carrying a ring's colour, but that figure is not a gate: the rail follows the theme, so a
+light-theme rail is a light panel and a low reading can leave very little coloured ink in one
+frame. It cannot prove the top
 and left edges on a screen, that the figures match what the person sees, keyboard activation
 on the runner, or how the rail feels to use; those are the manual checklist's job.
 

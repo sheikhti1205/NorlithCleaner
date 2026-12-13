@@ -222,6 +222,40 @@ internal static class RailCheck
             return 1;
         }
 
+        // The open states are photographed as well. A strip that draws is not a card that draws:
+        // the card, the sheet and the dark theme were the three states nobody had pictured when
+        // the first preview shipped with empty space and a light panel in the dark theme.
+        if (ReadFields(summary, "rail-card=") is not { } card
+            || !TryParse(card, "width", out var cardWidth)
+            || !TryParse(card, "colours", out var cardColours)
+            || cardWidth < 100
+            || cardColours < 20)
+        {
+            Console.Error.WriteLine(
+                "rail: the card was not pictured as a drawn surface: " + Summarise(card));
+            return 1;
+        }
+
+        if (ReadFields(summary, "rail-sheet=") is not { } sheet
+            || !TryParse(sheet, "width", out var sheetWidth)
+            || !TryParse(sheet, "colours", out var sheetColours)
+            || sheetWidth < 100
+            || sheetColours < 16)
+        {
+            Console.Error.WriteLine(
+                "rail: the control sheet was not pictured as a drawn surface: " + Summarise(sheet));
+            return 1;
+        }
+
+        if (ReadFields(summary, "rail-dark=") is not { } dark
+            || !TryParse(dark, "dark", out var darkShare)
+            || darkShare < 35)
+        {
+            Console.Error.WriteLine(
+                "rail: the dark theme did not paint the rail dark: " + Summarise(dark));
+            return 1;
+        }
+
         if (mode == RailMode.Dock)
         {
             if (ReadValue(summary, "rail-mode=") is not { } modeName
@@ -352,6 +386,14 @@ internal static class RailCheck
 
         return null;
     }
+
+    /// <summary>Renders a measured line for an error message.</summary>
+    /// <param name="values">The fields of the line, or null when it was absent.</param>
+    /// <returns>The fields as text.</returns>
+    private static string Summarise(Dictionary<string, string>? values) =>
+        values is null
+            ? "the summary has no such line"
+            : string.Join(" ", values.Select(pair => pair.Key + "=" + pair.Value));
 
     private static bool TryParseRatio(string text, out int first, out int second)
     {
