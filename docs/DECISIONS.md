@@ -354,7 +354,7 @@ bottom rail.
 
 The rail is deliberately small. The strip is 56 DIP wide and every reading takes a 62-DIP slot,
 so five of them take about a third of a side edge rather than half of it. A reading's card is
-240 DIP wide and as tall as the content in it, floored at 120 DIP, and the control sheet is 240
+240 DIP wide and as tall as the content in it, floored at 120 DIP, and the control sheet is 200
 DIP wide with its own measured height. Each panel is a window of its own, sized to the panel
 rather than to the largest thing it could ever hold. The strip's window is the strip, grown 16
 DIP past the screen edge it sits on, so the corners on that edge fall off the screen and the

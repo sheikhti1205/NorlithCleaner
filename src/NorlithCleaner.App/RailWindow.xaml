@@ -9,10 +9,10 @@
         has a rectangle of desktop between two surfaces to cover, and never has empty space to
         answer a click with.
 
-        A card and the control sheet are windows of their own, created when they are needed and
-        sized to their own content. That is why this window never widens: opening a card adds a
-        window beside the strip rather than growing the strip's window into the space the card
-        will occupy.
+        A card and the control sheet are windows of their own, made with the rail and sized to
+        their own content. That is why this window never widens: opening a card adds a window
+        beside the strip rather than growing the strip's window into the space the card will
+        occupy.
 
         The window is placed a little past the screen edge it sits on. Its two corners on that
         edge fall off the screen, which leaves the rail flush against the edge with the same
