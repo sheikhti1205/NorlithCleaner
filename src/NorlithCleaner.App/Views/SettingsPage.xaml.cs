@@ -506,11 +506,10 @@ public sealed partial class SettingsPage : Page, ISettlingPage
 
         var rail = _state.Settings.Rail.Sanitized();
 
-        // A reserve request Windows would not grant leaves the rail floating, so the page
-        // shows the mode in force. Otherwise it would disable the retreat switches for a rail
-        // that is not actually holding the strip.
-        var mode = _state.RailModeInForce?.Invoke() ?? rail.Mode;
-        var retreats = mode == RailMode.Overlay;
+        // With the rail off nothing is reserved, so there is no docked mode to report.
+        var mode = rail.Enabled
+            ? _state.RailModeInForce?.Invoke() ?? rail.Mode
+            : RailMode.Overlay;
 
         RailSwitch.IsOn = rail.Enabled;
 
@@ -521,17 +520,17 @@ public sealed partial class SettingsPage : Page, ISettlingPage
             _ => 2,
         };
 
-        RailModeBox.SelectedIndex = mode == RailMode.Dock ? 1 : 0;
+        // The box holds the setting, so it shows what is stored and stays usable: a rail that
+        // is floating because Windows refused the strip must still be able to clear the
+        // request. The switches and the caption below report the mode in force.
+        RailModeBox.SelectedIndex = rail.Mode == RailMode.Dock ? 1 : 0;
 
         RailFullEdgeSwitch.IsOn = rail.FullEdge;
         RailFullEdgeSwitch.IsEnabled = rail.Edge != RailEdge.Top;
         RailAutoHideSwitch.IsOn = rail.AutoHide;
-        RailAutoHideSwitch.IsEnabled = retreats;
         RailFullscreenSwitch.IsOn = rail.HideInFullscreen;
-        RailFullscreenSwitch.IsEnabled = retreats;
-        RailFullscreenCaption.Visibility = retreats
-            ? Visibility.Collapsed
-            : Visibility.Visible;
+
+        ShowRailRetreats(rail.Enabled, rail.Mode, mode);
         RailOpacityBox.SelectedIndex = OpacityIndex(rail.OpacityPercent);
         RailExcludedBox.Text = string.Join(Environment.NewLine, rail.ExcludedApps);
 
@@ -551,6 +550,45 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         RailDisplayBox.SelectedIndex = displays.Count == 0
             ? -1
             : RailDisplaySelection.SelectIndex(displays, rail.DisplayDeviceName);
+    }
+
+    /// <summary>
+    /// Reports the mode in force against the stored request.
+    /// </summary>
+    /// <param name="enabled">Whether the rail is running.</param>
+    /// <param name="stored">The mode the settings ask for.</param>
+    /// <param name="effective">The mode the running rail is in.</param>
+    private void ShowRailRetreats(bool enabled, RailMode stored, RailMode effective)
+    {
+        var retreats = !enabled || effective == RailMode.Overlay;
+
+        RailAutoHideSwitch.IsEnabled = retreats;
+        RailFullscreenSwitch.IsEnabled = retreats;
+        RailFullscreenCaption.Visibility = retreats
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+
+        // Saying only "where Windows will not reserve it, the rail floats" would leave the
+        // mode box holding a request the rail is not honouring, with nothing to explain it.
+        RailModeCaption.Text = enabled && stored == RailMode.Dock && effective == RailMode.Overlay
+            ? "Windows would not reserve a strip here, so the rail is floating and the two retreat switches apply. Choose Float above other windows to clear the request."
+            : "A reserved strip keeps other windows clear of the rail. Where Windows will not reserve it, the rail floats instead.";
+    }
+
+    /// <summary>Reads the mode in force again after a rail setting has been saved.</summary>
+    private void RefreshRailRetreats()
+    {
+        if (_state is null)
+        {
+            return;
+        }
+
+        var rail = _state.Settings.Rail.Sanitized();
+
+        ShowRailRetreats(
+            rail.Enabled,
+            rail.Mode,
+            rail.Enabled ? _state.RailModeInForce?.Invoke() ?? rail.Mode : RailMode.Overlay);
     }
 
     private static int OpacityIndex(int percent) => percent switch
@@ -587,6 +625,10 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         {
             await _state.UpdateAsync(
                 settings => settings with { Rail = change(settings.Rail).Sanitized() });
+
+            // The rail may have been rebuilt by this save and lost its strip, so the switches
+            // and the caption are read again rather than left as they were before the change.
+            RefreshRailRetreats();
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)

@@ -35,6 +35,9 @@ public sealed partial class RailDock : IDisposable
     /// </remarks>
     public const uint NotifyMessage = 0x8000 + 0x101;
 
+    /// <summary>The notification code for a change that may have moved the strip.</summary>
+    public const int PositionChanged = 1;
+
     private nint _window;
     private RailLayout? _requested;
     private RailEdge _requestedEdge;
@@ -73,10 +76,9 @@ public sealed partial class RailDock : IDisposable
     /// <returns>True when the reservation is in force.</returns>
     /// <remarks>
     /// The rectangle is offered to the shell, which answers with the part of it that is still
-    /// free. The strip is then pinned to the edge it belongs to, while its extent along that
-    /// edge follows the shell's answer: a taskbar or another reserved strip already there is
-    /// kept clear of, and the rail is flush with the screen edge instead of floating a few
-    /// pixels in from it.
+    /// free. The strip counts as reserved only when that answer covers the whole strip the
+    /// window occupies: the rail does not shrink itself to a shorter answer, so a rectangle
+    /// shortened by a taskbar or another reserved strip is a refusal and the rail floats.
     /// </remarks>
     public bool Reserve(RailLayout layout, RailEdge edge, RailMonitorArea workArea)
     {
@@ -149,7 +151,9 @@ public sealed partial class RailDock : IDisposable
 
         _ = SHAppBarMessage(AppBarQueryPos, ref data);
 
-        // The shell may have narrowed either side; the reserved strip follows its answer.
+        // The shell may have narrowed either side. That answer is what gets asked for, but
+        // the strip only counts as reserved if the grant covers the strip the window actually
+        // occupies, because the window is not resized to a shorter answer.
         var answer = data.Rectangle;
 
         if (edge == RailEdge.Left)
@@ -172,10 +176,10 @@ public sealed partial class RailDock : IDisposable
         var granted = data.Rectangle;
 
         // A pixel of rounding is not a refusal; a strip that is visibly shorter is.
-        return granted.Left <= answer.Left + 1
-            && granted.Top <= answer.Top + 1
-            && granted.Right >= answer.Right - 1
-            && granted.Bottom >= answer.Bottom - 1;
+        return granted.Left <= layout.X + 1
+            && granted.Top <= layout.Y + 1
+            && granted.Right >= layout.X + layout.Width - 1
+            && granted.Bottom >= layout.Y + layout.Height - 1;
     }
 
     /// <summary>Gives the reserved strip back.</summary>

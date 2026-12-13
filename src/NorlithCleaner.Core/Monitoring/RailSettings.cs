@@ -113,7 +113,8 @@ public sealed record RailSettings
     /// <para>
     /// A reserved rail keeps its strip, but that rule is applied where the rail is used, not
     /// here: the stored retreat switches are kept as the user set them so switching back to
-    /// floating restores them. <see cref="RetreatsAllowed"/> is the answer for the caller.
+    /// floating restores them. Whether the rail may retreat is a question about the mode in
+    /// force, which only the running rail can answer.
     /// </para>
     /// </remarks>
     public RailSettings Sanitized()

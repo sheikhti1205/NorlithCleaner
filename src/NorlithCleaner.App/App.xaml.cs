@@ -280,6 +280,10 @@ public partial class App : Application
             rail.SetObscured(hide);
         };
 
+        // A rail that gives up its strip can retreat where it could not a moment ago, so
+        // what is in front is judged again at once instead of waiting for a change.
+        rail.ModeChanged += (_, _) => watcher.Announce();
+
         _foreground = watcher;
 
         // The state at launch matters as much as later changes: starting under a fullscreen

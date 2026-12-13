@@ -114,6 +114,7 @@
                     <ComboBoxItem Content="Reserve a strip of the desktop" />
                 </ComboBox>
                 <TextBlock
+                    x:Name="RailModeCaption"
                     Text="A reserved strip keeps other windows clear of the rail. Where Windows will not reserve it, the rail floats instead."
                     Style="{StaticResource CaptionTextBlockStyle}"
                     TextWrapping="Wrap"

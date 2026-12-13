@@ -353,21 +353,22 @@ width; a side rail uses part of the edge unless the whole edge is asked for. The
 bottom rail.
 
 It floats above other windows by default. A reserved strip is offered as an alternative. The
-strip is registered with the shell as an appbar, which offers the rectangle around other
-reserved areas and lets the shell keep whatever has to stay clear; the strip itself is then
-pinned to its screen edge so it sits flush rather than a few pixels in. The reservation counts
-only when the shell grants the whole strip: the appbar calls report success either way, so the
-rail reads back the rectangle it was actually granted, and one that comes back shorter or empty
-is a refusal, not a success. Where Windows refuses the registration or the reservation, the rail
-floats instead of leaving a strip reserved for a window that is not keeping it there, and
-Settings shows the mode in force so it never offers a docked mode the rail is not in. The shell
-also tells an appbar when the taskbar or another appbar on that edge changes; the rail answers
-by asking for the same strip again, and gives the reservation back and floats if the whole of it
-is no longer free. A
-reserved strip reserves only the rail's own thickness; the cards over the desktop that float
-beside it are never reserved. While the strip is held the rail places itself from the work area
-it read before the reservation, because the shell's work area afterwards excludes the rail's own
-strip and would otherwise push it inward by its own width. A reserved rail never hides or
+strip is registered with the shell as an appbar, which offers the rectangle around other reserved
+areas and lets the shell keep whatever has to stay clear; the strip itself is then pinned to its
+screen edge so it sits flush rather than a few pixels in. The reservation counts only when the
+shell grants all of it: the appbar calls report success either way, so the rail reads back the
+rectangle it was actually given, and one that comes back shorter than the strip the window
+occupies is a refusal, not a success. Where Windows refuses the registration or the reservation,
+the rail floats instead of leaving a strip reserved for a window that is not keeping it there.
+Settings reports the mode in force beside the stored request: a rail that is floating because the
+strip was refused says so, the two retreat switches follow the mode in force, and the stored
+request can still be cleared from the same box. The shell also tells an appbar when the taskbar
+or another appbar on that edge changes; on that position-change notification the rail asks for
+the same strip again, and gives the reservation back and floats if the whole of it is no longer
+free. A reserved strip reserves only the rail's own thickness; the cards over the desktop that
+float beside it are never reserved. While the strip is held the rail places itself from the work
+area it read before the reservation, because the shell's work area afterwards excludes the rail's
+own strip and would otherwise push it inward by its own width. A reserved rail never hides or
 shrinks, because that would reflow the desktop around a window nobody can see: while it is
 reserved, neither the thin-strip retreat nor the fullscreen retreat nor the excluded-program
 retreat moves it, and the Settings switches that ask for them keep their stored values for when

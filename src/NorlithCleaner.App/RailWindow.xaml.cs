@@ -189,6 +189,14 @@ public sealed partial class RailWindow : Window, IDisposable
     /// </remarks>
     public RailMode ModeInForce => _dockMode ? RailMode.Dock : RailMode.Overlay;
 
+    /// <summary>Raised when the rail gives up a reserved strip and floats.</summary>
+    /// <remarks>
+    /// The rail now retreats where it did not a moment ago, so the decision about what is in
+    /// front has to be taken again; without this the rail would stay over an excluded or
+    /// fullscreen program until the next foreground change.
+    /// </remarks>
+    public event EventHandler? ModeChanged;
+
     /// <summary>Whether the rail may step out of the way at all.</summary>
     /// <remarks>
     /// Read from the mode in force rather than the stored request: a reservation the shell
@@ -292,6 +300,7 @@ public sealed partial class RailWindow : Window, IDisposable
             // launch and the choice is still theirs; this window is floating until then.
             _dockMode = false;
             _dock.Release();
+            ModeChanged?.Invoke(this, EventArgs.Empty);
         }
 
         var foreground = GetForegroundWindow();
@@ -492,10 +501,13 @@ public sealed partial class RailWindow : Window, IDisposable
         // A gauge appearing or disappearing changes how much of the edge the strip needs,
         // so the reservation has to grow or shrink with it. A refused change means part of
         // the edge has gone to something else, and the rail floats rather than covering it.
+        var fellBack = false;
+
         if (_dockMode && _showing && !_dock.Reserve(_collapsed, _settings.Edge, _area))
         {
             _dockMode = false;
             _dock.Release();
+            fellBack = true;
         }
 
         ApplySurface();
@@ -510,6 +522,11 @@ public sealed partial class RailWindow : Window, IDisposable
         else
         {
             ShowExpanded();
+        }
+
+        if (fellBack)
+        {
+            ModeChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -763,6 +780,7 @@ public sealed partial class RailWindow : Window, IDisposable
         }
 
         var any = false;
+        var failed = false;
 
         // The region is measured from the window's own corner, which sits a few pixels outside
         // the client area the surfaces are laid out in. The inset is that difference.
@@ -789,10 +807,15 @@ public sealed partial class RailWindow : Window, IDisposable
 
             if (piece == 0)
             {
+                failed = true;
                 return;
             }
 
-            if (CombineRgn(region, region, piece, RgnOr) != 0)
+            if (CombineRgn(region, region, piece, RgnOr) == 0)
+            {
+                failed = true;
+            }
+            else
             {
                 any = true;
             }
@@ -812,10 +835,11 @@ public sealed partial class RailWindow : Window, IDisposable
             Include(SheetSurface);
         }
 
-        if (!any)
+        if (!any || failed)
         {
-            // Nothing has been laid out yet. A window with an empty region would be invisible
-            // and impossible to hit, so this puts the whole window back instead.
+            // Nothing has been laid out yet, or a surface would be missing from the union. A
+            // window with an empty or clipped region would be invisible or partly impossible
+            // to hit, so this puts the whole window back instead.
             _ = DeleteObject(region);
             _ = SetWindowRgn(_handle, 0, 1);
 
@@ -1596,8 +1620,12 @@ public sealed partial class RailWindow : Window, IDisposable
         {
             // The taskbar moved, or another appbar took part of the edge. Ask for the strip
             // again; if the whole of it is no longer free, give the reservation back and
-            // float, because the rail must not cover whatever took the space.
-            if (_dockMode && _showing && !_dock.Reapply())
+            // float, because the rail must not cover whatever took the space. The other
+            // notification codes are not about this strip's position.
+            if ((int)wParam == RailDock.PositionChanged
+                && _dockMode
+                && _showing
+                && !_dock.Reapply())
             {
                 _dockMode = false;
                 _dock.Release();
@@ -1606,6 +1634,8 @@ public sealed partial class RailWindow : Window, IDisposable
                 {
                     Place();
                 }
+
+                ModeChanged?.Invoke(this, EventArgs.Empty);
             }
 
             return 0;

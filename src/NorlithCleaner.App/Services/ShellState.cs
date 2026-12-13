@@ -111,8 +111,8 @@ public sealed class ShellState : IDisposable
     /// </summary>
     /// <remarks>
     /// The settings hold what was asked for; this holds what happened. A request to reserve a
-    /// strip that Windows would not grant leaves the rail floating, and the Settings page shows
-    /// the mode in force instead of a docked mode that is not in force.
+    /// strip that Windows would not grant leaves the rail floating, and the Settings page reports
+    /// the mode in force beside the stored request so the two are never confused.
     /// </remarks>
     public Func<RailMode>? RailModeInForce { get; set; }
 
