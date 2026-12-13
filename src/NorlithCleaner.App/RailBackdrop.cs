@@ -22,7 +22,7 @@ namespace NorlithCleaner;
 /// its own theme-coloured base instead, and the rail still looks right.
 /// </para>
 /// </remarks>
-internal sealed class RailBackdrop : SystemBackdrop
+internal sealed class RailBackdrop : SystemBackdrop, IDisposable
 {
     private DesktopAcrylicController? _controller;
     private SystemBackdropConfiguration? _configuration;
@@ -74,6 +74,23 @@ internal sealed class RailBackdrop : SystemBackdrop
         base.OnTargetDisconnected(disconnectedTarget);
 
         _controller?.RemoveSystemBackdropTarget(disconnectedTarget);
+        ReleaseController();
+    }
+
+    /// <summary>Releases the acrylic controller.</summary>
+    /// <remarks>
+    /// The window's own disconnect releases it, and this is here as well because a controller is
+    /// disposable and a type that owns one says so. Releasing twice is safe: the field is
+    /// cleared after the first call.
+    /// </remarks>
+    public void Dispose()
+    {
+        ReleaseController();
+        GC.SuppressFinalize(this);
+    }
+
+    private void ReleaseController()
+    {
         _controller?.Dispose();
         _controller = null;
         _configuration = null;
