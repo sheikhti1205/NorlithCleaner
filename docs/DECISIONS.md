@@ -362,9 +362,10 @@ empty part of the window belongs to the desktop and the surface behind the rail 
 through a corner. Every surface takes its colour from the theme the app is set to, through the
 framework's own theme brushes: dark on a dark desktop, light on a light one, with the readings
 and their names in the theme's text colours. The translucent layer behind the panel is acrylic
-told the rail's own theme rather than the system's, so a rail set to dark is dark from edge to
-edge instead of showing a light panel beside a dark strip. The share asked for in Settings dims
-only the panel behind the readings.
+handed the rail's own default backdrop configuration, whose theme comes from the rail's element
+theme rather than the system's, so a rail set to dark is dark from edge to edge instead of
+showing a light panel beside a dark strip. The share asked for in Settings dims only the panel
+behind the readings.
 
 Each ring is drawn as a run of short arcs coloured along one green-amber-red ramp rather than
 in a single accent per reading. The coloured part of the ring carries the reading's health at a

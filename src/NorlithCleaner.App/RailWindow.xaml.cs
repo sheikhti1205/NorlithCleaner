@@ -230,8 +230,6 @@ public sealed partial class RailWindow : Window, IDisposable
             Root.RequestedTheme = element;
         }
 
-        _backdrop?.SetTheme(theme);
-
         // The window manager's own idea of the theme follows the rail's, so a rail told to be
         // dark is dark in every layer the system draws behind it as well as the panel itself.
         if (_handle != 0 && theme != AppTheme.System)
@@ -636,11 +634,11 @@ public sealed partial class RailWindow : Window, IDisposable
         try
         {
             // The rail sits over the desktop, so the surface behind the strip has to be
-            // translucent rather than an opaque card. The backdrop is tinted from the rail's
-            // own theme, not the system's: a rail set to dark on a light desktop used to keep
-            // a light backdrop and show a white panel beside its black strip. Where the
+            // translucent rather than an opaque card. The backdrop follows the rail's own
+            // element theme, not the system's: a rail set to dark on a light desktop used to
+            // keep a light backdrop and show a white panel beside its black strip. Where the
             // backdrop is unavailable the rail still draws; only the blur is lost.
-            _backdrop = new RailBackdrop(_theme);
+            _backdrop = new RailBackdrop();
             SystemBackdrop = _backdrop;
         }
         catch (Exception exception) when (
