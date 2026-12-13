@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -341,7 +342,54 @@ public sealed partial class MainWindow : Window, IDisposable
             AppTheme.Dark => ElementTheme.Dark,
             _ => ElementTheme.Default,
         };
+
+        // The element tree follows the app's setting, but the window frame and title bar are
+        // drawn by the window manager from the system theme. Left alone, a dark window on a
+        // light system keeps a white title bar, and a light window on a dark system keeps a
+        // black one, with the caption buttons in the wrong colour for what is behind them.
+        ApplyFrameTheme(theme);
     }
+
+    /// <summary>Makes the window frame and title bar follow the app's theme.</summary>
+    /// <param name="theme">The app's theme setting.</param>
+    /// <remarks>
+    /// On <see cref="AppTheme.System"/> the frame is set to whatever the system is now rather
+    /// than left alone. Skipping the call would leave a frame that had been forced light or
+    /// dark by an earlier choice stuck there after the user chose "system" again, because the
+    /// platform has no "follow the system" value to restore: only light or dark.
+    /// </remarks>
+    private void ApplyFrameTheme(AppTheme theme)
+    {
+        if (_handle == 0)
+        {
+            _handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        }
+
+        if (_handle == 0)
+        {
+            return;
+        }
+
+        var dark = theme switch
+        {
+            AppTheme.Light => 0,
+            AppTheme.Dark => 1,
+            _ => Application.Current?.RequestedTheme == ApplicationTheme.Dark ? 1 : 0,
+        };
+
+        _ = DwmSetWindowAttribute(_handle, DwmaUseImmersiveDarkMode, ref dark, sizeof(int));
+    }
+
+    private const uint DwmaUseImmersiveDarkMode = 20;
+
+    private nint _handle;
+
+    [LibraryImport("dwmapi.dll", SetLastError = true)]
+    private static partial int DwmSetWindowAttribute(
+        nint handle,
+        uint attribute,
+        ref int value,
+        int size);
 
     private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {

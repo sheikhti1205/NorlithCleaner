@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Microsoft.UI;
@@ -75,6 +76,8 @@ public sealed partial class RailWindow : Window, IDisposable
 
     private const int WmNcHitTest = 0x0084;
     private const int WmMouseActivate = 0x0021;
+    private const int WmDisplayChange = 0x007E;
+    private const int WmDpiChanged = 0x02E0;
     private const int WmLeftButtonDown = 0x0201;
     private const int WmRightButtonDown = 0x0204;
     private const int WmMiddleButtonDown = 0x0207;
@@ -121,7 +124,7 @@ public sealed partial class RailWindow : Window, IDisposable
     private RailLayout _expanded = new(0, 0, 0, 0, true, 1);
     private RailSample? _last;
     private nint _handle;
-    private RailBackdrop? _backdrop;
+    private string? _cardSignature;
     private Button? _chevron;
     private bool _dockMode;
     private bool _pointerInside;
@@ -230,8 +233,6 @@ public sealed partial class RailWindow : Window, IDisposable
             Root.RequestedTheme = element;
         }
 
-        _backdrop?.SetTheme(theme);
-
         // The window manager's own idea of the theme follows the rail's, so a rail told to be
         // dark is dark in every layer the system draws behind it as well as the panel itself.
         if (_handle != 0 && theme != AppTheme.System)
@@ -338,6 +339,17 @@ public sealed partial class RailWindow : Window, IDisposable
     private bool RetreatsAllowed => !_dockMode;
 
     /// <summary>
+    /// Whether the window's composition surface is transparent, so only the surfaces paint.
+    /// </summary>
+    /// <remarks>
+    /// This is the property the fix for the pale panel rests on: with an acrylic or the
+    /// platform's own background the space around the strip and card is painted, and with a
+    /// transparent surface it is the desktop. The self-check reads it directly, because a
+    /// white build desktop cannot tell a near-white blur from a see-through gap by colour.
+    /// </remarks>
+    public bool BackdropIsTransparent => SystemBackdrop is RailBackdrop { IsTransparent: true };
+
+    /// <summary>
     /// What the window and the strip have been laid out as, for the self-check to report.
     /// </summary>
     /// <remarks>
@@ -370,6 +382,7 @@ public sealed partial class RailWindow : Window, IDisposable
             + " sheet=" + (SheetSurface.Visibility == Visibility.Visible ? "yes" : "no")
             + " showing=" + (_showing ? "yes" : "no")
             + " activatable=" + (_activatable ? "yes" : "no")
+            + " backdrop=" + (BackdropIsTransparent ? "transparent" : "opaque")
             + " visible=" + (IsWindowVisible(_handle) ? "yes" : "no")
             + " cloaked=" + (IsCloaked(_handle) ? "yes" : "no")
             + " style=" + ((long)GetWindowLongPtrW(_handle, GwlStyle)).ToString("X8", CultureInfo.InvariantCulture)
@@ -480,6 +493,14 @@ public sealed partial class RailWindow : Window, IDisposable
         {
             _ = SetForegroundWindow(foreground);
         }
+
+        // The rail is shown collapsed, not after a collapse. With auto-hide on, the idle timer
+        // has to start here as well, or the strip only shrinks after the pointer has visited it
+        // and left, which on a machine nobody touches means never.
+        if (_settings.AutoHide && RetreatsAllowed)
+        {
+            _autoHideTimer.Start();
+        }
     }
 
     /// <summary>Registers the rail with the shell and reserves its strip.</summary>
@@ -566,7 +587,16 @@ public sealed partial class RailWindow : Window, IDisposable
             return;
         }
 
-        _ = DispatcherQueue.TryEnqueue(() => UpdateCore(sample));
+        _ = DispatcherQueue.TryEnqueue(() =>
+        {
+            // A reading can arrive after the window was replaced or closed: the sampler is
+            // stopped, but the queue may already hold this call. There is no window to draw
+            // on by then.
+            if (!_disposed)
+            {
+                UpdateCore(sample);
+            }
+        });
     }
 
     /// <inheritdoc />
@@ -631,26 +661,23 @@ public sealed partial class RailWindow : Window, IDisposable
         var noBorder = DwmwaColorNone;
         _ = DwmSetWindowAttribute(_handle, DwmaBorderColor, ref noBorder, sizeof(int));
 
-        _ = SetWindowSubclass(_handle, _subclass, 1, 0);
-
         try
         {
-            // The rail sits over the desktop, so the surface behind the strip has to be
-            // translucent rather than an opaque card. The backdrop is tinted from the rail's
-            // own theme, not the system's: a rail set to dark on a light desktop used to keep
-            // a light backdrop and show a white panel beside its black strip. Where the
-            // backdrop is unavailable the rail still draws; only the blur is lost.
-            _backdrop = new RailBackdrop(_theme);
-            SystemBackdrop = _backdrop;
+            // The composition surface is made transparent rather than given a blur. The blur
+            // was what painted a pale rounded panel over the desktop in every pixel the rail's
+            // surfaces did not cover; a transparent surface paints nothing there instead.
+            SystemBackdrop = new RailBackdrop();
         }
         catch (Exception exception) when (
             exception is not OutOfMemoryException and not StackOverflowException)
         {
-            _backdrop = null;
-
-            // An acrylic backdrop is decoration. Without it the solid fill in the XAML is
-            // what the strip is drawn on, and the rail is still readable.
+            // Without the transparent surface the window falls back to its own opaque themed
+            // background, which is the pale rectangle the rail was reported for. It is logged
+            // rather than hidden, because the self-check's background comparison fails on it.
+            Debug.WriteLine("rail: transparent surface unavailable: " + exception.Message);
         }
+
+        _ = SetWindowSubclass(_handle, _subclass, 1, 0);
     }
 
     private void Place()
@@ -766,8 +793,6 @@ public sealed partial class RailWindow : Window, IDisposable
 
     private void ShowCollapsed()
     {
-        _pointerInside = false;
-
         Show(_collapsed);
 
         _autoHidden = false;
@@ -791,12 +816,61 @@ public sealed partial class RailWindow : Window, IDisposable
 
     /// <summary>The window sides that run past the screen edge, in DIPs.</summary>
     /// <returns>Left, right and top bleed; the bottom edge never bleeds.</returns>
-    private (double Left, double Right, double Top) Bleed() => _settings.Edge switch
+    /// <remarks>
+    /// The bleed is there so the corners on the screen edge fall outside it. It is kept only
+    /// where the work area reaches the monitor edge. Where the work area is inset, a taskbar or
+    /// another appbar owns the strip between them, and growing the rail into it would draw the
+    /// rail over that. There is no off-screen to reach there, so the bleed is dropped on that
+    /// side and the corners stay rounded against whatever is beside the rail instead.
+    /// </remarks>
+    private (double Left, double Right, double Top) Bleed()
     {
-        RailEdge.Left => (EdgeBleedDips, 0, 0),
-        RailEdge.Right => (0, EdgeBleedDips, 0),
-        _ => (EdgeBleedDips, EdgeBleedDips, EdgeBleedDips),
-    };
+        var (left, right, top) = _settings.Edge switch
+        {
+            RailEdge.Left => ((double)EdgeBleedDips, 0d, 0d),
+            RailEdge.Right => (0d, (double)EdgeBleedDips, 0d),
+            _ => ((double)EdgeBleedDips, (double)EdgeBleedDips, (double)EdgeBleedDips),
+        };
+
+        var inset = BleedInset();
+
+        // A fraction of a DIP is rounding, not a taskbar: only a real inset drops the bleed.
+        const double Occupied = 0.5;
+
+        return (
+            inset.Left > Occupied ? 0 : left,
+            inset.Right > Occupied ? 0 : right,
+            inset.Top > Occupied ? 0 : top);
+    }
+
+    /// <summary>How far the work area is inset from the monitor edge, in DIPs.</summary>
+    private (double Left, double Right, double Top) BleedInset()
+    {
+        var scale = _area.Scale <= 0 ? 1 : _area.Scale;
+
+        try
+        {
+            var display = DisplayArea.GetFromRect(
+                new RectInt32(_area.X, _area.Y, Math.Max(_area.Width, 1), Math.Max(_area.Height, 1)),
+                DisplayAreaFallback.Nearest);
+
+            var monitor = display.OuterBounds;
+
+            return (
+                Math.Max(0, (_area.X - monitor.X) / scale),
+                Math.Max(0, ((monitor.X + monitor.Width) - (_area.X + _area.Width)) / scale),
+                Math.Max(0, (_area.Y - monitor.Y) / scale));
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Without the monitor's own rectangle the inset is unknown. Treating it as zero
+            // keeps the bleed the rail always had; the only cost is drawing over a taskbar on
+            // the same edge, which is the rarer case, and this is logged rather than hidden.
+            Debug.WriteLine("rail: monitor bounds unavailable: " + exception.Message);
+
+            return (0, 0, 0);
+        }
+    }
 
     /// <summary>Grows a layout by the part of it that is meant to be off the screen.</summary>
     /// <param name="layout">The visible rectangle the layout describes.</param>
@@ -1102,7 +1176,10 @@ public sealed partial class RailWindow : Window, IDisposable
         {
             // Nothing has been laid out yet, or a surface would be missing from the union. A
             // window with an empty or clipped region would be invisible or partly impossible
-            // to hit, so this puts the whole window back instead.
+            // to hit, so this puts the whole window back instead. That is a visible fallback:
+            // the window then paints its client area, which is why it is recorded rather than
+            // passed over.
+            Debug.WriteLine("rail: window region kept whole (any=" + any + " failed=" + failed + ")");
             _ = DeleteObject(region);
             _ = SetWindowRgn(_handle, 0, 1);
 
@@ -1112,6 +1189,7 @@ public sealed partial class RailWindow : Window, IDisposable
         // The system owns the region once it accepts it; only a refused one is deleted here.
         if (SetWindowRgn(_handle, region, 1) == 0)
         {
+            Debug.WriteLine("rail: the window region was refused (error " + Marshal.GetLastWin32Error() + ")");
             _ = DeleteObject(region);
         }
     }
@@ -1347,6 +1425,14 @@ public sealed partial class RailWindow : Window, IDisposable
             SurfaceRect(_expanded);
             RefreshCard();
             CardSurface.Visibility = Visibility.Visible;
+        }
+        else if (_interaction.Surface == RailSurface.Collapsed)
+        {
+            // The sheet was opened from the strip and nothing is underneath it. Waiting for
+            // the pointer to leave would leave the window at its expanded size with nothing
+            // drawn in it, holding the keyboard the sheet took: the height and the focus both
+            // have to go back now, not on the next pointer event.
+            Collapse();
         }
         else
         {
@@ -1674,38 +1760,59 @@ public sealed partial class RailWindow : Window, IDisposable
 
     private void RefreshCard()
     {
-        _cardBody.Children.Clear();
-        _cardBody.Padding = new Thickness(14, 12, 14, 12);
-        _cardBody.Spacing = 6;
-
         if (_last is not { } sample || _interaction.HoveredGauge is not { } index)
         {
+            ClearCard();
             return;
         }
 
         if (index < 0 || index >= _gauges.Count)
         {
+            ClearCard();
             return;
         }
 
         var key = _gauges[index].Key;
+        var title = TitleFor(key);
+        var headline = HeadlineFor(key, sample);
+        var lines = LinesFor(key, sample);
+
+        // A card is redrawn from every reading, twice a second while it is open. Clearing it
+        // each time takes the controls out from under the pointer and drops the focus the
+        // sheet handed them; the same text is not a reason to draw it again.
+        var signature = key + "\u001f" + title + "\u001f" + headline;
+
+        foreach (var line in lines)
+        {
+            signature += "\u001f" + line;
+        }
+
+        if (signature == _cardSignature && _cardBody.Children.Count > 0)
+        {
+            return;
+        }
+
+        _cardSignature = signature;
+        _cardBody.Children.Clear();
+        _cardBody.Padding = new Thickness(14, 12, 14, 12);
+        _cardBody.Spacing = 6;
 
         _cardBody.Children.Add(new TextBlock
         {
-            Text = TitleFor(key),
+            Text = title,
             FontSize = 14,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
         });
 
         _cardBody.Children.Add(new TextBlock
         {
-            Text = HeadlineFor(key, sample),
+            Text = headline,
             FontSize = 22,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Margin = new Thickness(0, 0, 0, 2),
         });
 
-        foreach (var line in LinesFor(key, sample))
+        foreach (var line in lines)
         {
             _cardBody.Children.Add(new TextBlock
             {
@@ -1719,6 +1826,16 @@ public sealed partial class RailWindow : Window, IDisposable
         if (key == Gauge.Media)
         {
             AddMediaControls();
+        }
+    }
+
+    private void ClearCard()
+    {
+        _cardSignature = null;
+
+        if (_cardBody.Children.Count > 0)
+        {
+            _cardBody.Children.Clear();
         }
     }
 
@@ -1952,6 +2069,23 @@ public sealed partial class RailWindow : Window, IDisposable
             MakeActivatable();
 
             return MaActivate;
+        }
+
+        if (message == WmDisplayChange || message == WmDpiChanged)
+        {
+            // A monitor was added, removed, rearranged or given a new scale. The work area,
+            // the scale and the edge the rail hugs can all change at once, and the geometry
+            // worked out at launch is now for a display that is no longer there. The answer is
+            // read again and the window placed from it, after the window manager has finished
+            // its own handling of the message: re-placing inside the handler would work from
+            // the old scale, and the platform may move the window again afterwards.
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_disposed)
+                {
+                    Place();
+                }
+            });
         }
 
         return DefSubclassProc(handle, message, wParam, lParam);

@@ -6,17 +6,19 @@
 
     <!--
         One window, three surfaces, nothing else. The strip, the card and the sheet are drawn
-        edge to edge in their own theme colour, and the empty space between them is taken out of
-        the window by its region, so the desktop shows through untouched instead of the window
-        painting a panel around a floating card.
+        edge to edge in their own theme colour, and the window's composition surface is
+        transparent, so the space around them is the desktop rather than a panel. The window's
+        region is the union of these three shapes as well, so that space is not part of the
+        window to click either.
 
         The window is placed a little past the screen edge it sits on. Its two corners on that
         edge fall off the screen, which leaves the rail flush against the edge with the same
         round on every corner the user can see. There is no cove and no hand-cut corner.
 
-        Nothing here asks for a fixed colour: every brush is a theme resource, and the window's
-        requested theme is set from the app's own setting, so a dark rail on a light desktop is
-        dark all the way across.
+        Every surface is an opaque theme colour, so the opacity setting reaches a fully solid
+        rail at 100 per cent. Nothing here asks for a fixed colour: every brush is a theme
+        resource, and the window's requested theme is set from the app's own setting, so a dark
+        rail on a light desktop is dark all the way across.
     -->
     <Grid x:Name="Root" Background="Transparent" KeyDown="OnRootKeyDown">
         <Canvas x:Name="Stage">
@@ -33,7 +35,7 @@
                     x:Name="CardBackdrop"
                     CornerRadius="12"
                     BorderThickness="0"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                    Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}" />
             </Grid>
 
             <Grid x:Name="SheetSurface" Visibility="Collapsed">
@@ -41,7 +43,7 @@
                     x:Name="SheetBackdrop"
                     CornerRadius="12"
                     BorderThickness="0"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                    Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}" />
             </Grid>
         </Canvas>
 

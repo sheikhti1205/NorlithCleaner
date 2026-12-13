@@ -1,57 +1,44 @@
 using Microsoft.UI.Composition;
-using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
-using NorlithCleaner.Core.Settings;
+using Windows.UI;
 
 namespace NorlithCleaner;
 
 /// <summary>
-/// The rail's translucent layer, tinted for the theme the rail is actually in.
+/// Makes the rail's composition surface transparent, so only what the rail draws is painted and
+/// the desktop shows through everywhere else.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The built-in <see cref="DesktopAcrylicBackdrop"/> follows the system theme. The rail is a
-/// window of its own, told separately whether to be light or dark, so a rail set to dark on a
-/// light desktop kept a white backdrop and painted a white panel beside its black strip. The
-/// controller here is given a configuration whose theme comes from the rail instead.
+/// WinUI puts an opaque, theme-coloured background on every window's composition surface. An
+/// acrylic backdrop replaced it with a translucent blur, but the blur covers the whole window
+/// rectangle, so the empty space between the strip and the card read as a pale panel floating
+/// over the desktop. That panel is the shape the rail was reported for: it follows the theme of
+/// the blur, never the surfaces, and no amount of opacity on the surfaces removed it.
 /// </para>
 /// <para>
-/// The configuration is this class's own rather than the one the framework maintains, and the
-/// framework's configuration-changed callback is left unhandled. Its base implementation raises
-/// an argument error when the element theme changes, which ends the program: the target it is
-/// handed can be null while the theme is being re-applied. Nothing is lost by not calling it,
-/// because the default configuration is not used here.
-/// </para>
-/// <para>
-/// The panel in front of this layer is a theme brush, so at full opacity this only supplies
-/// the blur that the opacity setting uncovers. Where acrylic is not available the window shows
-/// its own theme-coloured base instead, and the rail still looks right.
+/// A fully transparent colour brush removes the surface background without adding a material.
+/// What is left is the rail and nothing else: the strip, the card and the sheet are the only
+/// pixels the window paints, and the space around them is the desktop, clipped out of the window
+/// by its region as well.
 /// </para>
 /// </remarks>
-internal sealed class RailBackdrop : SystemBackdrop, IDisposable
+internal sealed class RailBackdrop : SystemBackdrop
 {
-    private readonly SystemBackdropConfiguration _configuration = new()
-    {
-        // The rail never takes the keyboard on hover, and a window drawn as an inactive one
-        // would show the material's duller state. The strip is meant to look the same whether
-        // or not something else has the keyboard.
-        IsInputActive = true,
-    };
+    private ICompositionSupportsSystemBackdrop? _target;
+    private CompositionBrush? _brush;
 
-    private DesktopAcrylicController? _controller;
-
-    /// <summary>Creates the backdrop for a theme.</summary>
-    /// <param name="theme">The theme the rail is in.</param>
-    public RailBackdrop(AppTheme theme) => _configuration.Theme = ThemeFor(theme);
-
-    /// <summary>Changes the theme the backdrop is tinted with.</summary>
-    /// <param name="theme">The new theme.</param>
+    /// <summary>
+    /// Whether the transparent brush is in place on the window's composition surface.
+    /// </summary>
     /// <remarks>
-    /// The controller reads this configuration on every repaint, so the theme takes effect
-    /// without rebuilding the window.
+    /// False either before the target connects or when the surface could not be given a
+    /// compositor, in which case the window keeps its own opaque background. The self-check
+    /// reads this so a build whose surface is not transparent is caught rather than shipped.
     /// </remarks>
-    public void SetTheme(AppTheme theme) => _configuration.Theme = ThemeFor(theme);
+    public bool IsTransparent => _brush is not null;
 
     /// <inheritdoc />
     protected override void OnTargetConnected(
@@ -60,14 +47,19 @@ internal sealed class RailBackdrop : SystemBackdrop, IDisposable
     {
         base.OnTargetConnected(connectedTarget, xamlRoot);
 
-        if (!DesktopAcrylicController.IsSupported())
+        _target = connectedTarget;
+
+        if (xamlRoot?.Content is not { } content)
         {
             return;
         }
 
-        _controller = new DesktopAcrylicController();
-        _controller.SetSystemBackdropConfiguration(_configuration);
-        _ = _controller.AddSystemBackdropTarget(connectedTarget);
+        // A transparent colour brush is what tells the composition surface not to paint its own
+        // background. It carries no colour at all, so unlike the acrylic there is nothing here
+        // to follow a theme: the theme is applied by the surfaces the rail draws on top.
+        var compositor = ElementCompositionPreview.GetElementVisual(content).Compositor;
+        _brush = compositor.CreateColorBrush(Color.FromArgb(0, 0, 0, 0));
+        connectedTarget.SystemBackdrop = _brush;
     }
 
     /// <inheritdoc />
@@ -75,42 +67,13 @@ internal sealed class RailBackdrop : SystemBackdrop, IDisposable
     {
         base.OnTargetDisconnected(disconnectedTarget);
 
-        _controller?.RemoveSystemBackdropTarget(disconnectedTarget);
-        ReleaseController();
-    }
+        if (_target is not null && ReferenceEquals(_target, disconnectedTarget))
+        {
+            _target.SystemBackdrop = null;
+            _target = null;
+        }
 
-    /// <inheritdoc />
-    protected override void OnDefaultSystemBackdropConfigurationChanged(
-        ICompositionSupportsSystemBackdrop target,
-        XamlRoot xamlRoot)
-    {
-        // Deliberately not calling the base method. It raises "the parameter is incorrect"
-        // from the framework when the element theme changes, which ends the program, and this
-        // class does not use the default configuration it would have updated.
-    }
-
-    /// <summary>Releases the acrylic controller.</summary>
-    /// <remarks>
-    /// The window's own disconnect releases it, and this is here as well because a controller is
-    /// disposable and a type that owns one says so. Releasing twice is safe: the field is
-    /// cleared after the first call.
-    /// </remarks>
-    public void Dispose()
-    {
-        ReleaseController();
-        GC.SuppressFinalize(this);
-    }
-
-    private static SystemBackdropTheme ThemeFor(AppTheme theme) => theme switch
-    {
-        AppTheme.Light => SystemBackdropTheme.Light,
-        AppTheme.Dark => SystemBackdropTheme.Dark,
-        _ => SystemBackdropTheme.Default,
-    };
-
-    private void ReleaseController()
-    {
-        _controller?.Dispose();
-        _controller = null;
+        _brush?.Dispose();
+        _brush = null;
     }
 }
