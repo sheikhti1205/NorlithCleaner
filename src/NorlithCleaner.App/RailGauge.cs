@@ -42,9 +42,9 @@ internal sealed class RailGauge
 
     /// <summary>The colours the rail draws in, which follow the app's theme.</summary>
     /// <param name="Track">The unfilled part of every ring.</param>
-    /// <param name="Ink">The reading inside the ring.</param>
+    /// <param name="Text">The reading inside the ring.</param>
     /// <param name="Quiet">The name under the ring.</param>
-    public readonly record struct Ink(Windows.UI.Color Track, Windows.UI.Color Ink, Windows.UI.Color Quiet);
+    public readonly record struct Ink(Windows.UI.Color Track, Windows.UI.Color Text, Windows.UI.Color Quiet);
 
     private readonly SolidColorBrush _track = new();
     private readonly SolidColorBrush _ink = new();
@@ -150,7 +150,7 @@ internal sealed class RailGauge
     public void ApplyTheme(Ink ink)
     {
         _track.Color = ink.Track;
-        _ink.Color = ink.Ink;
+        _ink.Color = ink.Text;
         _quiet.Color = ink.Quiet;
     }
 
