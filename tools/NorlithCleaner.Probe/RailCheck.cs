@@ -179,14 +179,6 @@ internal static class RailCheck
             return 1;
         }
 
-        if (measured.Dark < 25)
-        {
-            Console.Error.WriteLine(
-                "rail: only " + measured.Dark.ToString(CultureInfo.InvariantCulture)
-                + "% of the window is dark, so its content was not drawn");
-            return 1;
-        }
-
         if (summary.Contains("problem=", StringComparison.Ordinal))
         {
             Console.Error.WriteLine("rail: the summary reports a problem");
@@ -273,7 +265,7 @@ internal static class RailCheck
             + measured.Width.ToString(CultureInfo.InvariantCulture) + "x"
             + measured.Height.ToString(CultureInfo.InvariantCulture)
             + " with " + measured.Colours.ToString(CultureInfo.InvariantCulture) + " colours, "
-            + measured.Dark.ToString(CultureInfo.InvariantCulture) + "% dark");
+            + measured.Vivid.ToString(CultureInfo.InvariantCulture) + "% in colour");
 
         return 0;
     }
@@ -421,14 +413,15 @@ internal static class RailCheck
             if (!TryParse(values, "width", out var width)
                 || !TryParse(values, "height", out var height)
                 || !TryParse(values, "colours", out var colours)
-                || !TryParse(values, "dark", out var dark))
+                || !TryParse(values, "dark", out var dark)
+                || !TryParse(values, "vivid", out var vivid))
             {
                 return null;
             }
 
             var shaped = width >= 8 && height >= 200 || height >= 8 && width >= 200;
 
-            return new RailRender(width, height, colours, dark, shaped);
+            return new RailRender(width, height, colours, dark, vivid, shaped);
         }
 
         return null;
@@ -471,5 +464,11 @@ internal static class RailCheck
     }
 
     /// <summary>One captured rail window.</summary>
-    private readonly record struct RailRender(int Width, int Height, int Colours, int Dark, bool Shaped);
+    private readonly record struct RailRender(
+        int Width,
+        int Height,
+        int Colours,
+        int Dark,
+        int Vivid,
+        bool Shaped);
 }

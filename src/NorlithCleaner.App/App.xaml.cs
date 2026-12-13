@@ -244,6 +244,7 @@ public partial class App : Application
 
         sampler.Start();
         UpdateAttention();
+        rail.ApplyTheme(state.Settings.Theme);
         rail.ShowRail();
         StartForegroundWatch(rail, sampler);
     }
@@ -327,10 +328,14 @@ public partial class App : Application
         }
 
         var rails = _shell.Settings.Rail.Sanitized();
+        var theme = _shell.Settings.Theme;
         var active = rails.Enabled;
 
         if (active == _railEnabled && _rail is not null && SameRail(rails, _rail.Settings))
         {
+            // Only the theme can have changed, and rebuilding the rail for that would take the
+            // strip away and put it back for a colour.
+            _rail.ApplyTheme(theme);
             return;
         }
 

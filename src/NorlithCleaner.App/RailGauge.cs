@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using NorlithCleaner.Core.Monitoring;
 using Windows.Foundation;
 
 namespace NorlithCleaner;
@@ -28,16 +29,26 @@ namespace NorlithCleaner;
 /// </remarks>
 internal sealed class RailGauge
 {
-    private const double SideRingSize = 52;
-    private const double SideRingThickness = 5;
-    private const double TopRingSize = 42;
-    private const double TopRingThickness = 4;
+    private const double SideRingSize = 38;
+    private const double SideRingThickness = 4;
+    private const double TopRingSize = 30;
+    private const double TopRingThickness = 3;
 
-    private static readonly SolidColorBrush TrackBrush = new(Windows.UI.Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush AmberBrush = new(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xC2, 0x4D));
-    private static readonly SolidColorBrush AlertBrush = new(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0x6B, 0x62));
-    private static readonly SolidColorBrush InkBrush = new(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush QuietBrush = new(Windows.UI.Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush AmberBrush =
+        new(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xC2, 0x4D));
+
+    private static readonly SolidColorBrush AlertBrush =
+        new(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0x6B, 0x62));
+
+    /// <summary>The colours the rail draws in, which follow the app's theme.</summary>
+    /// <param name="Track">The unfilled part of every ring.</param>
+    /// <param name="Ink">The reading inside the ring.</param>
+    /// <param name="Quiet">The name under the ring.</param>
+    public readonly record struct Ink(Windows.UI.Color Track, Windows.UI.Color Ink, Windows.UI.Color Quiet);
+
+    private readonly SolidColorBrush _track = new();
+    private readonly SolidColorBrush _ink = new();
+    private readonly SolidColorBrush _quiet = new();
 
     /// <summary>How a gauge's arc is coloured between the quiet and the urgent ends.</summary>
     private readonly Windows.UI.Color _accent;
@@ -76,17 +87,17 @@ internal sealed class RailGauge
 
         _value = new TextBlock
         {
-            FontSize = compact ? 11 : 12,
+            FontSize = compact ? 10 : 11,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Foreground = InkBrush,
+            Foreground = _ink,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
 
         _label = new TextBlock
         {
-            FontSize = 10,
-            Foreground = QuietBrush,
+            FontSize = 9,
+            Foreground = _quiet,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
 
@@ -103,7 +114,7 @@ internal sealed class RailGauge
         {
             Width = _ringSize,
             Height = _ringSize,
-            Stroke = TrackBrush,
+            Stroke = _track,
             StrokeThickness = compact ? TopRingThickness : SideRingThickness,
             Fill = null,
         });
@@ -112,7 +123,7 @@ internal sealed class RailGauge
 
         var stack = new StackPanel
         {
-            Spacing = compact ? 2 : 4,
+            Spacing = 2,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -122,8 +133,8 @@ internal sealed class RailGauge
 
         Root = new Grid
         {
-            Width = compact ? 88 : 76,
-            Height = compact ? 60 : 84,
+            Width = compact ? RailGeometry.TopWidgetWidthDips : RailGeometry.CollapsedWidthDips,
+            Height = compact ? RailGeometry.TopHeightDips : RailGeometry.WidgetHeightDips,
             Background = new SolidColorBrush(Colors.Transparent),
             Children = { stack },
         };
@@ -133,6 +144,15 @@ internal sealed class RailGauge
 
     /// <summary>The element to put on the rail.</summary>
     public FrameworkElement Root { get; }
+
+    /// <summary>Paints the gauge in the colours of the theme now in force.</summary>
+    /// <param name="ink">The three colours the gauge draws with.</param>
+    public void ApplyTheme(Ink ink)
+    {
+        _track.Color = ink.Track;
+        _ink.Color = ink.Ink;
+        _quiet.Color = ink.Quiet;
+    }
 
     /// <summary>
     /// Shows a reading, or the dash that means there is none.

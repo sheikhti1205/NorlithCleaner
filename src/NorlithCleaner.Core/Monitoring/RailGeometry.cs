@@ -36,28 +36,28 @@ public sealed record RailLayout(
 public static class RailGeometry
 {
     /// <summary>Width of the rail when it is collapsed, in DIPs.</summary>
-    public const int CollapsedWidthDips = 76;
+    public const int CollapsedWidthDips = 56;
 
     /// <summary>Height of a collapsed top rail, in DIPs.</summary>
-    public const int TopHeightDips = 60;
+    public const int TopHeightDips = 52;
 
     /// <summary>Width of one card, in DIPs.</summary>
-    public const int CardWidthDips = 300;
+    public const int CardWidthDips = 240;
 
     /// <summary>Height of one card, in DIPs.</summary>
-    public const int CardHeightDips = 240;
+    public const int CardHeightDips = 180;
 
     /// <summary>The gap between the rail and a card beside it, in DIPs.</summary>
-    public const int CardGapDips = 8;
+    public const int CardGapDips = 6;
 
     /// <summary>Height of one widget slot in a side rail, in DIPs.</summary>
-    public const int WidgetHeightDips = 84;
+    public const int WidgetHeightDips = 62;
 
     /// <summary>Width of one widget slot in a top rail, in DIPs.</summary>
-    public const int TopWidgetWidthDips = 88;
+    public const int TopWidgetWidthDips = 72;
 
     /// <summary>Padding above the first widget and below the last one, in DIPs.</summary>
-    public const int WindowPaddingDips = 8;
+    public const int WindowPaddingDips = 6;
 
     /// <summary>Works out the collapsed strip.</summary>
     /// <param name="edge">The edge the rail is attached to.</param>
@@ -142,6 +142,48 @@ public static class RailGeometry
 
         var height = SideHeight(fullEdge, area, widgetCount);
         var width = Pixels(CollapsedWidthDips + CardGapDips + CardWidthDips, area.Scale);
+        var x = edge == RailEdge.Left ? area.X : area.X + area.Width - width;
+
+        return new RailLayout(x, CentreY(area, height), width, height, Expanded: true, area.Scale);
+    }
+
+    /// <summary>Works out the rail while a card is expected but has not been drawn yet.</summary>
+    /// <param name="edge">The edge the rail is attached to.</param>
+    /// <param name="fullEdge">
+    /// Whether a side rail runs the full height of the screen instead of hugging its gauges.
+    /// </param>
+    /// <param name="area">The monitor's work area and scale.</param>
+    /// <param name="widgetCount">How many gauges the rail shows.</param>
+    /// <returns>The rectangle, in physical pixels.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="area"/> is null.</exception>
+    /// <remarks>
+    /// The strip is the only thing drawn while the pointer is on a gauge and the card it opens
+    /// has not appeared yet. The window is one gap wider than the strip so the card, when it
+    /// arrives, lands in space the window already covers and the strip does not move under the
+    /// pointer. A card's width belongs to the window only while the card is on it, which is what
+    /// keeps the open space from painting a surface that has nothing on it.
+    /// </remarks>
+    public static RailLayout Hover(
+        RailEdge edge,
+        bool fullEdge,
+        RailMonitorArea area,
+        int widgetCount)
+    {
+        ArgumentNullException.ThrowIfNull(area);
+
+        if (edge == RailEdge.Top)
+        {
+            return new RailLayout(
+                area.X,
+                area.Y,
+                area.Width,
+                Pixels(TopHeightDips + CardGapDips, area.Scale),
+                Expanded: true,
+                area.Scale);
+        }
+
+        var height = SideHeight(fullEdge, area, widgetCount);
+        var width = Pixels(CollapsedWidthDips + CardGapDips, area.Scale);
         var x = edge == RailEdge.Left ? area.X : area.X + area.Width - width;
 
         return new RailLayout(x, CentreY(area, height), width, height, Expanded: true, area.Scale);

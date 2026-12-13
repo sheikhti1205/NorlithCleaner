@@ -14,9 +14,9 @@ public sealed class RailGeometryTests
         var layout = RailGeometry.Collapse(RailEdge.Left, false, WorkArea, 5);
 
         Assert.Equal(0, layout.X);
-        Assert.Equal(76, layout.Width);
-        Assert.Equal(436, layout.Height);
-        Assert.Equal(302, layout.Y);
+        Assert.Equal(56, layout.Width);
+        Assert.Equal(322, layout.Height);
+        Assert.Equal(359, layout.Y);
         Assert.False(layout.Expanded);
         Assert.Equal(1d, layout.Scale);
     }
@@ -27,10 +27,23 @@ public sealed class RailGeometryTests
         var collapsed = RailGeometry.Collapse(RailEdge.Right, false, WorkArea, 5);
         var expanded = RailGeometry.Expand(RailEdge.Right, false, WorkArea, 5);
 
-        Assert.Equal(1920 - 76, collapsed.X);
-        Assert.Equal(1920 - 384, expanded.X);
-        Assert.Equal(384, expanded.Width);
+        Assert.Equal(1920 - 56, collapsed.X);
+        Assert.Equal(1920 - 302, expanded.X);
+        Assert.Equal(302, expanded.Width);
         Assert.True(expanded.Expanded);
+    }
+
+    [Fact]
+    public void A_hovering_rail_is_the_strip_plus_the_gap_and_no_card()
+    {
+        var hover = RailGeometry.Hover(RailEdge.Right, false, WorkArea, 5);
+        var expanded = RailGeometry.Expand(RailEdge.Right, false, WorkArea, 5);
+
+        Assert.Equal(56 + 6, hover.Width);
+        Assert.Equal(hover.Width, expanded.Width - 240);
+        Assert.Equal(expanded.X + 240, hover.X);
+        Assert.Equal(expanded.Y, hover.Y);
+        Assert.Equal(expanded.Height, hover.Height);
     }
 
     [Fact]
@@ -42,8 +55,8 @@ public sealed class RailGeometryTests
         Assert.Equal(0, collapsed.X);
         Assert.Equal(0, collapsed.Y);
         Assert.Equal(1920, collapsed.Width);
-        Assert.Equal(60, collapsed.Height);
-        Assert.Equal(308, expanded.Height);
+        Assert.Equal(52, collapsed.Height);
+        Assert.Equal(238, expanded.Height);
         Assert.Equal(1920, expanded.Width);
         Assert.Equal(0, expanded.Y);
     }
@@ -76,10 +89,10 @@ public sealed class RailGeometryTests
         var first = RailGeometry.CardBounds(expanded, area, 0);
         var second = RailGeometry.CardBounds(expanded, area, 1);
 
-        Assert.Equal(152, collapsed.Width);
-        Assert.Equal(200, collapsed.Height);
-        Assert.Equal(768, expanded.Width);
-        Assert.Equal(168, second.Y - first.Y);
+        Assert.Equal(112, collapsed.Width);
+        Assert.Equal(148, collapsed.Height);
+        Assert.Equal(604, expanded.Width);
+        Assert.Equal(124, second.Y - first.Y);
     }
 
     [Fact]
@@ -88,10 +101,10 @@ public sealed class RailGeometryTests
         var expanded = RailGeometry.Expand(RailEdge.Left, false, WorkArea, 5);
         var card = RailGeometry.CardBounds(expanded, WorkArea, 0);
 
-        Assert.Equal(expanded.X + 84, card.X);
-        Assert.Equal(expanded.Y + 8, card.Y);
-        Assert.Equal(300, card.Width);
-        Assert.Equal(240, card.Height);
+        Assert.Equal(expanded.X + 62, card.X);
+        Assert.Equal(expanded.Y + 6, card.Y);
+        Assert.Equal(240, card.Width);
+        Assert.Equal(180, card.Height);
         Assert.False(card.Expanded);
         Assert.Equal(1d, card.Scale);
     }
@@ -102,21 +115,22 @@ public sealed class RailGeometryTests
         var expanded = RailGeometry.Expand(RailEdge.Right, false, WorkArea, 5);
         var card = RailGeometry.CardBounds(expanded, WorkArea, 0);
 
-        // The strip is the last 76 of the expanded window, and the card ends one gap before it.
+        // The strip is the last 56 of the expanded window, and the card ends one gap before it.
         Assert.Equal(expanded.X, card.X);
-        Assert.Equal(expanded.X + expanded.Width - 84, card.X + card.Width);
-        Assert.True(card.X + card.Width <= expanded.X + expanded.Width - 84);
+        Assert.Equal(expanded.X + expanded.Width - 62, card.X + card.Width);
+        Assert.True(card.X + card.Width <= expanded.X + expanded.Width - 62);
     }
 
     [Fact]
     public void A_card_below_the_last_gauge_is_pushed_back_inside_the_work_area()
     {
-        var expanded = RailGeometry.Expand(RailEdge.Left, false, WorkArea, 12);
+        var area = new RailMonitorArea(@"\\.\DISPLAY1", 0, 0, 1920, 400, 1d);
+        var expanded = RailGeometry.Expand(RailEdge.Left, false, area, 5);
 
-        var card = RailGeometry.CardBounds(expanded, WorkArea, 11);
+        var card = RailGeometry.CardBounds(expanded, area, 3);
 
-        Assert.Equal(1040 - 240, card.Y);
-        Assert.True(card.Y + card.Height <= 1040);
+        Assert.Equal(400 - 180, card.Y);
+        Assert.True(card.Y + card.Height <= 400);
         Assert.True(card.Y >= 0);
     }
 
@@ -127,10 +141,10 @@ public sealed class RailGeometryTests
 
         var card = RailGeometry.CardBounds(expanded, WorkArea, 0);
 
-        Assert.Equal(8, card.X);
-        Assert.Equal(60 + 8, card.Y);
-        Assert.Equal(300, card.Width);
-        Assert.Equal(240, card.Height);
+        Assert.Equal(6, card.X);
+        Assert.Equal(52 + 6, card.Y);
+        Assert.Equal(240, card.Width);
+        Assert.Equal(180, card.Height);
     }
 
     [Fact]
@@ -138,9 +152,9 @@ public sealed class RailGeometryTests
     {
         var expanded = RailGeometry.Expand(RailEdge.Top, false, WorkArea, 5);
 
-        var card = RailGeometry.CardBounds(expanded, WorkArea, 22);
+        var card = RailGeometry.CardBounds(expanded, WorkArea, 24);
 
-        Assert.Equal(1920 - 300, card.X);
+        Assert.Equal(1920 - 240, card.X);
         Assert.True(card.X + card.Width <= 1920);
     }
 

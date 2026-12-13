@@ -352,6 +352,18 @@ card is the detail behind the same reading, not a second screen. A top rail uses
 width; a side rail uses part of the edge unless the whole edge is asked for. There is no
 bottom rail.
 
+The rail is deliberately small. The strip is 56 DIP wide and every reading takes a 62-DIP slot,
+so five of them take about a third of a side edge rather than half of it, and the card behind a
+reading is 240 by 180 DIP. The corners that face the desktop are round and the corners on the
+screen edge are cut into a shallow cove, so the strip reads as part of the edge rather than as
+a floating pill beside it. The window is clipped to those outlines, so the cove and a card's
+round corners are real edges and the surface behind the rail does not show through them.
+Every surface takes its colour from the theme the app is set to, through the
+framework's own theme brushes: dark on a dark desktop, light on a light one, with the readings
+and their names in the theme's text colours. The share asked for in Settings dims only the
+panel behind them. The rings keep the colours that separate one reading from another in both
+themes.
+
 It floats above other windows by default. A reserved strip is offered as an alternative. The
 strip is registered with the shell as an appbar, which offers the rectangle around other reserved
 areas and lets the shell keep whatever has to stay clear; the strip itself is then pinned to its
@@ -429,7 +441,11 @@ rail at the edge it was asked for and puts a card beside the strip rather than o
 the sampler aggregates engines and adapters and reports an unavailable counter as unavailable
 rather than zero, that a window which never activates keeps its hover and takes a click, and
 that the published program draws a right-edge rail whose picture is the rail: the strip
-measured inside its own window, with the rings and their labels on it. It cannot prove the top
+measured inside its own window, with the rings and their labels on it, and enough distinct
+shades to tell a drawn rail from a blank panel. The picture also reports the share carrying a
+ring's colour, but that figure is not a gate: the rail follows the theme, so a light-theme rail
+is a light panel and a low reading can leave very little coloured ink in one frame. It cannot
+prove the top
 and left edges on a screen, that the figures match what the person sees, keyboard activation
 on the runner, or how the rail feels to use; those are the manual checklist's job.
 

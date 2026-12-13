@@ -252,23 +252,25 @@ internal static partial class SelfCheck
                     + " height=" + rendered.Height.ToString(CultureInfo.InvariantCulture)
                     + " colours=" + rendered.Colours.ToString(CultureInfo.InvariantCulture)
                     + " dark=" + rendered.Dark.ToString(CultureInfo.InvariantCulture)
+                    + " vivid=" + rendered.Vivid.ToString(CultureInfo.InvariantCulture)
                     + " left=" + rendered.Left.ToString(CultureInfo.InvariantCulture)
                     + " top=" + rendered.Top.ToString(CultureInfo.InvariantCulture)
                     + " bytes=" + rendered.Bytes.ToString(CultureInfo.InvariantCulture));
 
                 // A side rail is tall and narrow; a top rail is the reverse. Anything smaller
                 // than that is not the rail, and a figure with fewer than four shades is the
-                // background without the gauges drawn on it. The dark share is the check that
-                // the window's own content was drawn: a frame without content is light.
+                // background without the gauges drawn on it. The coloured share is reported
+                // beside it for the record rather than used as a gate: the rail follows the
+                // theme, and a light-theme rail can legitimately carry very little coloured ink
+                // in a single frame.
                 var shaped = rendered.Width >= 8 && rendered.Height >= 200
                     || rendered.Height >= 8 && rendered.Width >= 200;
 
-                if (!shaped || rendered.Colours < 12 || rendered.Dark < 25)
+                if (!shaped || rendered.Colours < 12)
                 {
                     summary.AppendLine(
                         "problem=rail rendered " + rendered.Colours.ToString(CultureInfo.InvariantCulture)
-                        + " colours, " + rendered.Dark.ToString(CultureInfo.InvariantCulture)
-                        + "% dark at " + rendered.Width.ToString(CultureInfo.InvariantCulture) + "x"
+                        + " colours at " + rendered.Width.ToString(CultureInfo.InvariantCulture) + "x"
                         + rendered.Height.ToString(CultureInfo.InvariantCulture));
                     failures++;
                 }
@@ -289,6 +291,7 @@ internal static partial class SelfCheck
                     "rail-activated=on"
                     + " colours=" + activated.Colours.ToString(CultureInfo.InvariantCulture)
                     + " dark=" + activated.Dark.ToString(CultureInfo.InvariantCulture)
+                    + " vivid=" + activated.Vivid.ToString(CultureInfo.InvariantCulture)
                     + " bytes=" + activated.Bytes.ToString(CultureInfo.InvariantCulture));
                 summary.AppendLine("rail-tree-after=" + rail.Describe());
 
@@ -314,6 +317,7 @@ internal static partial class SelfCheck
                     "rail-drawn=on"
                     + " colours=" + drawn.Colours.ToString(CultureInfo.InvariantCulture)
                     + " dark=" + drawn.Dark.ToString(CultureInfo.InvariantCulture)
+                    + " vivid=" + drawn.Vivid.ToString(CultureInfo.InvariantCulture)
                     + " bytes=" + drawn.Bytes.ToString(CultureInfo.InvariantCulture));
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -419,6 +423,7 @@ internal static partial class SelfCheck
             height,
             CountColours(pixels),
             CountDark(pixels),
+            CountVivid(pixels),
             bytes.LongLength,
             bounds.Left,
             bounds.Top);
@@ -477,7 +482,7 @@ internal static partial class SelfCheck
 
         await File.WriteAllBytesAsync(Path.Combine(folder, DesktopImageName), bytes);
 
-        return new Rendered(width, height, CountColours(pixels), CountDark(pixels), bytes.LongLength, 0, 0);
+        return new Rendered(width, height, CountColours(pixels), CountDark(pixels), CountVivid(pixels), bytes.LongLength, 0, 0);
     }
 
     /// <summary>Copies a rectangle of the screen into a top-down BGRA buffer.</summary>
@@ -673,12 +678,44 @@ internal static partial class SelfCheck
         return sampled == 0 ? 0 : (int)Math.Round(dark * 100.0 / sampled, MidpointRounding.AwayFromZero);
     }
 
+    /// <summary>The share of sampled pixels that carry a colour rather than a shade.</summary>
+    /// <remarks>
+    /// Every gauge's arc is drawn in a colour of its own, and nothing else on the rail is
+    /// saturated: the surface, the value and the name are shades of the theme. This is
+    /// reported beside the picture so a reader can see that rings were drawn; it is not a
+    /// gate, because the rail follows the theme and a low reading can leave very little
+    /// coloured ink in a single frame.
+    /// </remarks>
+    private static int CountVivid(byte[] pixels)
+    {
+        var sampled = 0;
+        var vivid = 0;
+
+        for (var offset = 0; offset + 3 < pixels.Length; offset += 4 * 16)
+        {
+            sampled++;
+
+            var blue = pixels[offset];
+            var green = pixels[offset + 1];
+            var red = pixels[offset + 2];
+            var spread = Math.Max(red, Math.Max(green, blue)) - Math.Min(red, Math.Min(green, blue));
+
+            if (spread >= 48)
+            {
+                vivid++;
+            }
+        }
+
+        return sampled == 0 ? 0 : (int)Math.Round(vivid * 100.0 / sampled, MidpointRounding.AwayFromZero);
+    }
+
     /// <summary>What one captured page measured.</summary>
     private readonly record struct Rendered(
         int Width,
         int Height,
         int Colours,
         int Dark,
+        int Vivid,
         long Bytes,
         int Left,
         int Top);

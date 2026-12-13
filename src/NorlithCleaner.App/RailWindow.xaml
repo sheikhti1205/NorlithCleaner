@@ -13,26 +13,45 @@
     -->
     <Grid x:Name="Root" Background="Transparent" KeyDown="OnRootKeyDown">
         <Canvas x:Name="Stage">
-            <Border
-                x:Name="StripSurface"
-                CornerRadius="14"
-                Background="#E6101418" />
+            <Grid x:Name="StripSurface">
+                <Path
+                    x:Name="StripBackdrop"
+                    Stretch="None"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Top"
+                    Fill="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+            </Grid>
 
-            <Border
-                x:Name="CardSurface"
-                CornerRadius="12"
-                Background="#F2101418"
-                BorderThickness="1"
-                BorderBrush="#33FFFFFF"
-                Visibility="Collapsed" />
+            <Grid x:Name="CardSurface" Visibility="Collapsed">
+                <Border
+                    x:Name="CardBackdrop"
+                    CornerRadius="12"
+                    BorderThickness="1"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" />
+            </Grid>
 
-            <Border
-                x:Name="SheetSurface"
-                CornerRadius="12"
-                Background="#F2101418"
-                BorderThickness="1"
-                BorderBrush="#33FFFFFF"
-                Visibility="Collapsed" />
+            <Grid x:Name="SheetSurface" Visibility="Collapsed">
+                <Border
+                    x:Name="SheetBackdrop"
+                    CornerRadius="12"
+                    BorderThickness="1"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" />
+            </Grid>
         </Canvas>
+
+        <!--
+            Zero-sized copies of the theme's own brushes. The gauge rings are built in code, and
+            a brush read from the application's resources follows the application's theme rather
+            than this window's, which is wrong as soon as the two differ. A brush named here is
+            resolved against this window, so reading its colour back is the one way to paint the
+            code-built parts in the theme the rail is actually in.
+        -->
+        <Grid Width="0" Height="0" Opacity="0" IsHitTestVisible="False">
+            <Border x:Name="SwatchInk" Background="{ThemeResource TextFillColorPrimaryBrush}" />
+            <Border x:Name="SwatchQuiet" Background="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Border x:Name="SwatchTrack" Background="{ThemeResource ControlStrongFillColorDefaultBrush}" />
+        </Grid>
     </Grid>
 </Window>
