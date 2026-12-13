@@ -225,7 +225,9 @@ internal static class RailCheck
         // The open states are photographed as well. A strip that draws is not a card that draws:
         // the card, the sheet and the dark theme were the three states nobody had pictured when
         // the first preview shipped with empty space and a light panel in the dark theme.
-        if (ReadFields(summary, "rail-card=") is not { } card
+        var card = ReadFields(summary, "rail-card=");
+
+        if (card is null
             || !TryParse(card, "width", out var cardWidth)
             || !TryParse(card, "colours", out var cardColours)
             || cardWidth < 100
@@ -236,7 +238,9 @@ internal static class RailCheck
             return 1;
         }
 
-        if (ReadFields(summary, "rail-sheet=") is not { } sheet
+        var sheet = ReadFields(summary, "rail-sheet=");
+
+        if (sheet is null
             || !TryParse(sheet, "width", out var sheetWidth)
             || !TryParse(sheet, "colours", out var sheetColours)
             || sheetWidth < 100
@@ -247,7 +251,9 @@ internal static class RailCheck
             return 1;
         }
 
-        if (ReadFields(summary, "rail-dark=") is not { } dark
+        var dark = ReadFields(summary, "rail-dark=");
+
+        if (dark is null
             || !TryParse(dark, "dark", out var darkShare)
             || darkShare < 35)
         {

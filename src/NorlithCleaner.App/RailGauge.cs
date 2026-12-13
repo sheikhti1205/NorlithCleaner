@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using NorlithCleaner.Core.Monitoring;
 using Windows.Foundation;
+using XamlPath = Microsoft.UI.Xaml.Shapes.Path;
 
 namespace NorlithCleaner;
 
@@ -131,7 +132,7 @@ internal sealed class RailGauge
             var share = (double)index / Segments;
             var brush = new SolidColorBrush(Ramp(share + (0.5 / Segments)));
 
-            var path = new Path
+            var path = new XamlPath
             {
                 Stroke = brush,
                 StrokeThickness = _thickness,
@@ -275,5 +276,5 @@ internal sealed class RailGauge
     /// <param name="Start">Where the piece starts, as a share of a full turn.</param>
     /// <param name="Length">How much of the turn the piece covers.</param>
     /// <param name="Path">The element that draws it.</param>
-    private readonly record struct Segment(double Start, double Length, Path Path);
+    private readonly record struct Segment(double Start, double Length, XamlPath Path);
 }
