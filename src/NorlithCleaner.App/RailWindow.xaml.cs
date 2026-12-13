@@ -181,6 +181,14 @@ public sealed partial class RailWindow : Window, IDisposable
     /// <summary>The settings the rail was built from.</summary>
     public RailSettings Settings => _settings;
 
+    /// <summary>The mode the rail is actually in.</summary>
+    /// <remarks>
+    /// A stored request to reserve a strip that Windows would not grant leaves the rail
+    /// floating. The page that shows the setting reads this, so it never offers to turn off a
+    /// retreat that is already off because the rail is not really docked.
+    /// </remarks>
+    public RailMode ModeInForce => _dockMode ? RailMode.Dock : RailMode.Overlay;
+
     /// <summary>Whether the rail may step out of the way at all.</summary>
     /// <remarks>
     /// Read from the mode in force rather than the stored request: a reservation the shell
@@ -279,11 +287,11 @@ public sealed partial class RailWindow : Window, IDisposable
         {
             // The shell will not hold the edge for this window. A rail that cannot reserve
             // its strip floats instead: reserving desktop space for a window that is not
-            // keeping it there is worse than not reserving at all. The fallback is kept
-            // here, not written back into the settings, so the next save does not rebuild a
-            // rail that would only try the same reservation again.
-            _dock.Release();
+            // keeping it there is worse than not reserving at all. The request stays in the
+            // settings as the user made it, because Windows may hold the edge on the next
+            // launch and the choice is still theirs; this window is floating until then.
             _dockMode = false;
+            _dock.Release();
         }
 
         var foreground = GetForegroundWindow();
@@ -461,18 +469,34 @@ public sealed partial class RailWindow : Window, IDisposable
 
     private void Place()
     {
-        var displays = RailDisplays.Read();
-        var index = RailDisplaySelection.SelectIndex(displays, _settings.DisplayDeviceName);
-
-        if (displays.Count > 0)
+        // While a strip is reserved, the shell's work area no longer includes this rail, so
+        // reading it again would move the strip inward by its own width and shorten it by its
+        // own height. The area captured before the reservation is kept for as long as the
+        // strip is held; a floating rail reads the area afresh every time.
+        if (!(_dockMode && _showing))
         {
-            _area = displays[Math.Clamp(index, 0, displays.Count - 1)];
+            var displays = RailDisplays.Read();
+            var index = RailDisplaySelection.SelectIndex(displays, _settings.DisplayDeviceName);
+
+            if (displays.Count > 0)
+            {
+                _area = displays[Math.Clamp(index, 0, displays.Count - 1)];
+            }
         }
 
         var count = Math.Max(_gauges.Count, 4) + 1;
 
         _collapsed = RailGeometry.Collapse(_settings.Edge, _settings.FullEdge, _area, count);
         _expanded = RailGeometry.Expand(_settings.Edge, _settings.FullEdge, _area, count);
+
+        // A gauge appearing or disappearing changes how much of the edge the strip needs,
+        // so the reservation has to grow or shrink with it. A refused change means part of
+        // the edge has gone to something else, and the rail floats rather than covering it.
+        if (_dockMode && _showing && !_dock.Reserve(_collapsed, _settings.Edge, _area))
+        {
+            _dockMode = false;
+            _dock.Release();
+        }
 
         ApplySurface();
 
@@ -768,9 +792,12 @@ public sealed partial class RailWindow : Window, IDisposable
                 return;
             }
 
-            _ = CombineRgn(region, region, piece, RgnOr);
+            if (CombineRgn(region, region, piece, RgnOr) != 0)
+            {
+                any = true;
+            }
+
             _ = DeleteObject(piece);
-            any = true;
         }
 
         Include(StripSurface);
@@ -1565,6 +1592,25 @@ public sealed partial class RailWindow : Window, IDisposable
 
     private nint OnWindowMessage(nint handle, uint message, nint wParam, nint lParam, nuint id, nint data)
     {
+        if (message == RailDock.NotifyMessage)
+        {
+            // The taskbar moved, or another appbar took part of the edge. Ask for the strip
+            // again; if the whole of it is no longer free, give the reservation back and
+            // float, because the rail must not cover whatever took the space.
+            if (_dockMode && _showing && !_dock.Reapply())
+            {
+                _dockMode = false;
+                _dock.Release();
+
+                if (!_disposed)
+                {
+                    Place();
+                }
+            }
+
+            return 0;
+        }
+
         if (message == WmMouseActivate)
         {
             var hitTest = (int)(lParam & 0xFFFF);

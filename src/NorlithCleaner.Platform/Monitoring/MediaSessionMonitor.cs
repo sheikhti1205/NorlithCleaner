@@ -27,6 +27,7 @@ public sealed class MediaSessionMonitor : IDisposable
     private const int MaximumArtworkBytes = 512 * 1024;
 
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
+    private readonly Lock _gate = new();
     private bool _activationFailed;
     private bool _disposed;
 
@@ -107,25 +108,33 @@ public sealed class MediaSessionMonitor : IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
-        if (_disposed)
+        GlobalSystemMediaTransportControlsSessionManager? manager;
+
+        // Claiming the manager and the disposed flag under one lock means a listen that is
+        // already past its own check cannot subscribe after this point, which used to leave a
+        // handler on the process-wide manager with nothing left to remove it.
+        lock (_gate)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            manager = _manager;
+            _manager = null;
         }
 
-        _disposed = true;
-
-        if (_manager is not null)
+        if (manager is not null)
         {
             try
             {
-                _manager.CurrentSessionChanged -= OnCurrentSessionChanged;
+                manager.CurrentSessionChanged -= OnCurrentSessionChanged;
             }
             catch (Exception exception) when (IsOrdinary(exception))
             {
                 // A manager that is already gone cannot be unsubscribed from twice.
             }
-
-            _manager = null;
         }
 
         Changed = null;
@@ -137,21 +146,29 @@ public sealed class MediaSessionMonitor : IDisposable
     {
         var manager = await GetManagerAsync().ConfigureAwait(false);
 
-        // The sampler can be stopped while the manager is being fetched. Subscribing after
-        // that would leave a handler on a process-wide object with nothing left to remove it,
-        // and every settings change would add one more.
-        if (manager is null || _disposed)
+        if (manager is null)
         {
             return;
         }
 
-        try
+        // The check and the subscription happen under one lock, so a stop cannot slip between
+        // them. Subscribing after the stop would leave a handler on a process-wide object with
+        // nothing left to remove it, and every settings change would add one more.
+        lock (_gate)
         {
-            manager.CurrentSessionChanged += OnCurrentSessionChanged;
-        }
-        catch (Exception exception) when (IsOrdinary(exception))
-        {
-            // Without the event the rail still reads the session on its own cadence.
+            if (_disposed)
+            {
+                return;
+            }
+
+            try
+            {
+                manager.CurrentSessionChanged += OnCurrentSessionChanged;
+            }
+            catch (Exception exception) when (IsOrdinary(exception))
+            {
+                // Without the event the rail still reads the session on its own cadence.
+            }
         }
     }
 

@@ -355,11 +355,20 @@ bottom rail.
 It floats above other windows by default. A reserved strip is offered as an alternative. The
 strip is registered with the shell as an appbar, which offers the rectangle around other
 reserved areas and lets the shell keep whatever has to stay clear; the strip itself is then
-pinned to its screen edge so it sits flush rather than a few pixels in. Where Windows refuses
-the registration or the reservation, the rail floats instead of leaving a strip reserved for a
-window that is not keeping it there. A reserved strip reserves only the rail's own thickness;
-the cards over the desktop that float beside it are never reserved. A reserved rail never hides
-or shrinks, because that would reflow the desktop around a window nobody can see: while it is
+pinned to its screen edge so it sits flush rather than a few pixels in. The reservation counts
+only when the shell grants the whole strip: the appbar calls report success either way, so the
+rail reads back the rectangle it was actually granted, and one that comes back shorter or empty
+is a refusal, not a success. Where Windows refuses the registration or the reservation, the rail
+floats instead of leaving a strip reserved for a window that is not keeping it there, and
+Settings shows the mode in force so it never offers a docked mode the rail is not in. The shell
+also tells an appbar when the taskbar or another appbar on that edge changes; the rail answers
+by asking for the same strip again, and gives the reservation back and floats if the whole of it
+is no longer free. A
+reserved strip reserves only the rail's own thickness; the cards over the desktop that float
+beside it are never reserved. While the strip is held the rail places itself from the work area
+it read before the reservation, because the shell's work area afterwards excludes the rail's own
+strip and would otherwise push it inward by its own width. A reserved rail never hides or
+shrinks, because that would reflow the desktop around a window nobody can see: while it is
 reserved, neither the thin-strip retreat nor the fullscreen retreat nor the excluded-program
 retreat moves it, and the Settings switches that ask for them keep their stored values for when
 the rail floats again.
@@ -373,10 +382,12 @@ there. A click still activates the rail, which is what makes Escape
 and Tab work in the control sheet. This rests on one platform behaviour no compiler can
 confirm — that a window which never activates still receives hover and a deliberate click — so
 the published program runs a spike on the build machine. A window of its own that never
-activates keeps its hover, receives the click and keeps its card open across the crossing from
-the ring into the card. Activating the control window is attempted and reported as unprovable
-on a runner that refuses foreground changes for every window, so that part of the real rail's
-click path is on the manual checklist rather than in CI. The window procedure returns
+activates keeps its hover and receives the click. Activating the control window is attempted
+and reported as unprovable on a runner that refuses foreground changes for every window, so
+that part of the real rail's click path is on the manual checklist rather than in CI. The same
+is true of the crossing from a ring into its card: the spike places the card against the hover
+target, while the shipped rail leaves a gap that its window region excludes, and the 400 ms
+close delay is what is meant to carry the pointer across it. The window procedure returns
 `MA_NOACTIVATE` for hover and `MA_ACTIVATE` for a button down, so the two are decided
 separately rather than assumed to come as one.
 

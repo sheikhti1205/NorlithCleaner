@@ -91,18 +91,6 @@ public sealed record RailSettings
     public static RailSettings Default { get; } = new() { HideInFullscreen = true };
 
     /// <summary>
-    /// Whether the rail may step out of the way at all.
-    /// </summary>
-    /// <remarks>
-    /// A reserved strip is part of the desktop: hiding it while another program is in front
-    /// would leave the desktop reflowed around a window nobody can see, so dock mode allows
-    /// neither the shrink to a thin strip nor the fullscreen retreat. The stored switches are
-    /// left as the user set them, so returning to floating restores their choice instead of
-    /// silently clearing it.
-    /// </remarks>
-    public bool RetreatsAllowed => Mode == RailMode.Overlay;
-
-    /// <summary>
     /// Returns a copy in which every value is usable.
     /// </summary>
     /// <returns>A copy that differs from this one only where a value had to be corrected.</returns>

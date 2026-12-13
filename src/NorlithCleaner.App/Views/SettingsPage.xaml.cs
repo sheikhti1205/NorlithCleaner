@@ -506,6 +506,12 @@ public sealed partial class SettingsPage : Page, ISettlingPage
 
         var rail = _state.Settings.Rail.Sanitized();
 
+        // A reserve request Windows would not grant leaves the rail floating, so the page
+        // shows the mode in force. Otherwise it would disable the retreat switches for a rail
+        // that is not actually holding the strip.
+        var mode = _state.RailModeInForce?.Invoke() ?? rail.Mode;
+        var retreats = mode == RailMode.Overlay;
+
         RailSwitch.IsOn = rail.Enabled;
 
         RailEdgeBox.SelectedIndex = rail.Edge switch
@@ -515,15 +521,15 @@ public sealed partial class SettingsPage : Page, ISettlingPage
             _ => 2,
         };
 
-        RailModeBox.SelectedIndex = rail.Mode == RailMode.Dock ? 1 : 0;
+        RailModeBox.SelectedIndex = mode == RailMode.Dock ? 1 : 0;
 
         RailFullEdgeSwitch.IsOn = rail.FullEdge;
         RailFullEdgeSwitch.IsEnabled = rail.Edge != RailEdge.Top;
         RailAutoHideSwitch.IsOn = rail.AutoHide;
-        RailAutoHideSwitch.IsEnabled = rail.RetreatsAllowed;
+        RailAutoHideSwitch.IsEnabled = retreats;
         RailFullscreenSwitch.IsOn = rail.HideInFullscreen;
-        RailFullscreenSwitch.IsEnabled = rail.RetreatsAllowed;
-        RailFullscreenCaption.Visibility = rail.RetreatsAllowed
+        RailFullscreenSwitch.IsEnabled = retreats;
+        RailFullscreenCaption.Visibility = retreats
             ? Visibility.Collapsed
             : Visibility.Visible;
         RailOpacityBox.SelectedIndex = OpacityIndex(rail.OpacityPercent);

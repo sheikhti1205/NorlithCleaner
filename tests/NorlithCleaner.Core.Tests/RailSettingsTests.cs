@@ -168,13 +168,5 @@ public sealed class RailSettingsTests
         // floating rail must bring both switches back as they were.
         Assert.True(sanitized.AutoHide);
         Assert.True(sanitized.HideInFullscreen);
-        Assert.False(sanitized.RetreatsAllowed);
-    }
-
-    [Fact]
-    public void A_floating_rail_may_step_out_of_the_way()
-    {
-        Assert.True(new RailSettings { Mode = RailMode.Overlay }.RetreatsAllowed);
-        Assert.True(new RailSettings().RetreatsAllowed);
     }
 }

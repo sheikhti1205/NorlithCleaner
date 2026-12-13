@@ -240,6 +240,7 @@ public partial class App : Application
         _railAttentive = false;
         _mainVisible = _main?.IsDisplayed == true;
         state.RequestMemorySample = sampler.RequestSample;
+        state.RailModeInForce = () => _rail?.ModeInForce ?? state.Settings.Rail.Sanitized().Mode;
 
         sampler.Start();
         UpdateAttention();

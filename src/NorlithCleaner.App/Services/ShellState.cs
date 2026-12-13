@@ -1,5 +1,6 @@
 using NorlithCleaner.Core.Import;
 using NorlithCleaner.Core.Memory;
+using NorlithCleaner.Core.Monitoring;
 using NorlithCleaner.Core.Operations;
 using NorlithCleaner.Core.Settings;
 using NorlithCleaner.Core.Startup;
@@ -105,6 +106,16 @@ public sealed class ShellState : IDisposable
     /// </remarks>
     public Action? RequestMemorySample { get; set; }
 
+    /// <summary>
+    /// Reads the mode the rail is actually in, or null when no rail is running.
+    /// </summary>
+    /// <remarks>
+    /// The settings hold what was asked for; this holds what happened. A request to reserve a
+    /// strip that Windows would not grant leaves the rail floating, and the Settings page shows
+    /// the mode in force instead of a docked mode that is not in force.
+    /// </remarks>
+    public Func<RailMode>? RailModeInForce { get; set; }
+
     /// <summary>Publishes a reading that the window has just shown.</summary>
     /// <param name="snapshot">The reading.</param>
     public void PublishMemory(MemorySnapshot snapshot)
@@ -186,6 +197,7 @@ public sealed class ShellState : IDisposable
         RunRecorded = null;
         MemoryUpdated = null;
         RequestMemorySample = null;
+        RailModeInForce = null;
 
         SettingsSession.Dispose();
         GC.SuppressFinalize(this);

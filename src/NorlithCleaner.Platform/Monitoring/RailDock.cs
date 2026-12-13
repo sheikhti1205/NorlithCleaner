@@ -26,19 +26,26 @@ public sealed partial class RailDock : IDisposable
     private const int AppBarQueryPos = 2;
     private const int AppBarSetPos = 3;
 
+    /// <summary>The message the shell sends when the reserved space may have moved.</summary>
+    /// <remarks>
+    /// The shell tells an appbar when the taskbar changes, or when another appbar on the same
+    /// edge appears, disappears or is resized, because any of those can take part of the strip
+    /// away. The rail answers it by asking for the strip again rather than assuming its
+    /// reservation still stands.
+    /// </remarks>
+    public const uint NotifyMessage = 0x8000 + 0x101;
+
     private nint _window;
+    private RailLayout? _requested;
+    private RailEdge _requestedEdge;
+    private RailMonitorArea? _requestedArea;
+    private bool _applying;
     private bool _registered;
     private bool _disposed;
 
     /// <summary>Registers a window as an appbar.</summary>
     /// <param name="window">The rail's window handle.</param>
     /// <returns>True when the shell accepted the registration.</returns>
-    /// <remarks>
-    /// The callback message is zero on purpose: this is a fixed strip, not one that docks and
-    /// undocks with the pointer, so the shell has nothing to tell it. The shell moves other
-    /// windows and keeps their work areas clear of the reservation itself; a strip that asked
-    /// to be told about every change would only have to answer that nothing had changed.
-    /// </remarks>
     public bool Register(nint window)
     {
         if (_registered || _disposed || window == 0)
@@ -50,7 +57,7 @@ public sealed partial class RailDock : IDisposable
         {
             Size = Marshal.SizeOf<AppBarData>(),
             Window = window,
-            CallbackMessage = 0,
+            CallbackMessage = NotifyMessage,
         };
 
         _window = window;
@@ -73,16 +80,63 @@ public sealed partial class RailDock : IDisposable
     /// </remarks>
     public bool Reserve(RailLayout layout, RailEdge edge, RailMonitorArea workArea)
     {
-        if (!_registered || _disposed)
+        if (!_registered || _disposed || layout is null || workArea is null)
         {
             return false;
         }
 
+        _requested = layout;
+        _requestedEdge = edge;
+        _requestedArea = workArea;
+
+        return Apply(layout, edge, workArea);
+    }
+
+    /// <summary>Asks for the same strip again after the shell reports a change.</summary>
+    /// <returns>True when the strip is still reserved.</returns>
+    public bool Reapply() =>
+        _registered
+        && !_disposed
+        && _requested is { } layout
+        && _requestedArea is { } area
+        && Apply(layout, _requestedEdge, area);
+
+    /// <summary>Offers the rectangle and reports whether the whole of it was granted.</summary>
+    /// <remarks>
+    /// <c>ABM_SETPOS</c> answers TRUE whether or not it granted the rectangle asked for, so its
+    /// return value says nothing. The approved rectangle it leaves behind is the answer that
+    /// matters: anything short of the strip means part of the reserved space belongs to the
+    /// taskbar or to another appbar, and a rail that sat there would cover it.
+    /// </remarks>
+    private bool Apply(RailLayout layout, RailEdge edge, RailMonitorArea workArea)
+    {
+        if (_applying)
+        {
+            // The shell can notify appbars in the middle of setting a position. Answering
+            // that notification with another set would keep the two of them talking, so the
+            // request is left to the call already in progress.
+            return true;
+        }
+
+        _applying = true;
+
+        try
+        {
+            return ApplyCore(layout, edge, workArea);
+        }
+        finally
+        {
+            _applying = false;
+        }
+    }
+
+    private bool ApplyCore(RailLayout layout, RailEdge edge, RailMonitorArea workArea)
+    {
         var data = new AppBarData
         {
             Size = Marshal.SizeOf<AppBarData>(),
             Window = _window,
-            CallbackMessage = 0,
+            CallbackMessage = NotifyMessage,
             Edge = EdgeNumber(edge),
             Rectangle = new Rect
             {
@@ -113,7 +167,15 @@ public sealed partial class RailDock : IDisposable
 
         data.Rectangle = answer;
 
-        return SHAppBarMessage(AppBarSetPos, ref data) != 0;
+        _ = SHAppBarMessage(AppBarSetPos, ref data);
+
+        var granted = data.Rectangle;
+
+        // A pixel of rounding is not a refusal; a strip that is visibly shorter is.
+        return granted.Left <= answer.Left + 1
+            && granted.Top <= answer.Top + 1
+            && granted.Right >= answer.Right - 1
+            && granted.Bottom >= answer.Bottom - 1;
     }
 
     /// <summary>Gives the reserved strip back.</summary>
@@ -132,6 +194,8 @@ public sealed partial class RailDock : IDisposable
 
         _ = SHAppBarMessage(AppBarRemove, ref data);
         _registered = false;
+        _requested = null;
+        _requestedArea = null;
     }
 
     /// <inheritdoc />
