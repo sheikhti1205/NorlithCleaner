@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
 using NorlithCleaner.Core.Memory;
 
@@ -168,11 +169,11 @@ public static class RailDetailText
         _ => sample.Battery?.Percent,
     };
 
-    private static IReadOnlyList<RailDetailTile> BuildTiles(CpuSample cpu)
+    private static ReadOnlyCollection<RailDetailTile> BuildTiles(CpuSample cpu)
     {
         if (cpu.Cores.Count == 0)
         {
-            return [];
+            return Array.AsReadOnly(Array.Empty<RailDetailTile>());
         }
 
         var tiles = new List<RailDetailTile>(cpu.Cores.Count);
