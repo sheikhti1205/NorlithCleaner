@@ -210,7 +210,14 @@ public sealed record RailCompactSettings
     }
 
     /// <summary>Whether a reading keeps the rail on a machine that has no battery.</summary>
-    private static bool IsRequired(RailItem item) =>
+    /// <param name="item">The reading.</param>
+    /// <returns>True for every reading a desktop can show.</returns>
+    /// <remarks>
+    /// A strip of one battery reading has nothing to say on a machine without one, so at least
+    /// one of these has to stay on. The settings page refuses to turn the last one off, and
+    /// <see cref="Sanitized"/> repairs a file that already did.
+    /// </remarks>
+    public static bool IsRequired(RailItem item) =>
         item is RailItem.Cpu or RailItem.Gpu or RailItem.Memory or RailItem.Disk;
 
     private static RailItem[] NormalizeOrder(IReadOnlyList<RailItem>? items)

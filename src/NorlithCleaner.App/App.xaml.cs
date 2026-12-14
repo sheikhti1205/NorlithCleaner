@@ -243,6 +243,7 @@ public partial class App : Application
         _mainVisible = _main?.IsDisplayed == true;
         state.RequestMemorySample = sampler.RequestSample;
         state.RailModeInForce = () => _rail?.ModeInForce ?? state.Settings.Rail.Sanitized().Mode;
+        state.OpenRailControls = () => _rail?.OpenControlsFromSettings() == true;
 
         sampler.Start();
         UpdateAttention();
@@ -305,6 +306,7 @@ public partial class App : Application
         if (_shell is { } state)
         {
             state.RequestMemorySample = null;
+            state.OpenRailControls = null;
         }
 
         _foreground?.Dispose();

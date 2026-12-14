@@ -75,6 +75,9 @@ internal static partial class SelfCheck
     /// <summary>The compact card for the disk reading, so the one-line detail is pictured.</summary>
     private const string RailCardDiskImageName = "rail-card-disk.png";
 
+    /// <summary>The Settings page on its rail category, which is one of four.</summary>
+    private const string RailSettingsImageName = "settings-rail.png";
+
     /// <summary>The rail with the control sheet open.</summary>
     private const string RailSheetImageName = "rail-sheet.png";
 
@@ -289,6 +292,44 @@ internal static partial class SelfCheck
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
                 summary.AppendLine("problem=" + name + " " + exception.GetType().Name + ": " + exception.Message);
+                failures++;
+            }
+        }
+
+        // The rail's settings are one category of four now, so a picture of the page as it
+        // opens would never show the controls the rail depends on. It is opened the way a
+        // person opens it and pictured the same way.
+        if (navigation.Content is Frame settingsFrame && settingsFrame.Content is SettingsPage settingsPage)
+        {
+            try
+            {
+                Mark(folder, "settings: rail category");
+                settingsPage.ShowRailCategoryForCheck();
+                await Task.Delay(400);
+
+                var railSettings = await CaptureAsync(window, Path.Combine(folder, RailSettingsImageName));
+
+                summary.AppendLine(
+                    "page=settings-rail"
+                    + " width=" + railSettings.Width.ToString(CultureInfo.InvariantCulture)
+                    + " height=" + railSettings.Height.ToString(CultureInfo.InvariantCulture)
+                    + " colours=" + railSettings.Colours.ToString(CultureInfo.InvariantCulture)
+                    + " bytes=" + railSettings.Bytes.ToString(CultureInfo.InvariantCulture));
+
+                if (railSettings.Width < 600 || railSettings.Height < 400 || railSettings.Colours < 8)
+                {
+                    summary.AppendLine(
+                        "problem=settings-rail rendered only "
+                        + railSettings.Colours.ToString(CultureInfo.InvariantCulture)
+                        + " colours at " + railSettings.Width.ToString(CultureInfo.InvariantCulture) + "x"
+                        + railSettings.Height.ToString(CultureInfo.InvariantCulture));
+                    failures++;
+                }
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                summary.AppendLine(
+                    "problem=settings-rail " + exception.GetType().Name + ": " + exception.Message);
                 failures++;
             }
         }

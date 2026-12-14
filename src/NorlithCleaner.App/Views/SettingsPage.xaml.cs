@@ -1,5 +1,9 @@
+using System.Globalization;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
 using NorlithCleaner.Core.Diagnostics;
 using NorlithCleaner.Core.Import;
@@ -12,17 +16,54 @@ using NorlithCleaner.Platform.Diagnostics;
 using NorlithCleaner.Platform.Monitoring;
 using NorlithCleaner.Services;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
 
 namespace NorlithCleaner.Views;
 
 public sealed partial class SettingsPage : Page, ISettlingPage
 {
+    /// <summary>How long a slider may stay untouched before the value is saved.</summary>
+    /// <remarks>
+    /// A slider reports a value for every pixel of a drag. Writing each one would fill the
+    /// settings file with intermediate positions and rebuild the rail for every one of them,
+    /// so a value is written once the edit has stopped moving.
+    /// </remarks>
+    private const int SliderCommitDelayMs = 250;
+
     private ShellState? _state;
     private bool _updating;
+    private bool _syncingCategory;
+    private double _categoryBarNeeded;
+    private Slider? _railSliderPending;
+
+    /// <summary>The order controls the scope switch turns off when they do not apply.</summary>
+    private readonly List<Control> _railOrderControls = new();
+
+    private readonly DispatcherTimer _railCommitTimer = new()
+    {
+        Interval = TimeSpan.FromMilliseconds(SliderCommitDelayMs),
+    };
+
+    /// <summary>The categories the page is split into.</summary>
+    private enum SettingsCategory
+    {
+        General,
+        Rail,
+        Diagnostics,
+        About,
+    }
 
     public SettingsPage()
     {
         InitializeComponent();
+
+        _railCommitTimer.Tick += OnRailCommitTick;
+
+        // The selector bar is the shape this page wants, and it only stops fitting when the
+        // window is narrow or the text is enlarged. The picker is the same selection in a
+        // form that always fits; neither one is a second copy of the page.
+        SizeChanged += OnPageSizeChanged;
+        ShowCategory(SettingsCategory.General);
     }
 
     /// <summary>
@@ -30,6 +71,14 @@ public sealed partial class SettingsPage : Page, ISettlingPage
     /// its picture and closes the window.
     /// </summary>
     public Task Settled { get; private set; } = Task.CompletedTask;
+
+    /// <summary>Brings the rail's category forward for the self-check.</summary>
+    /// <remarks>
+    /// This exists only for the self-check: the rail's settings are one category of four, and
+    /// a build machine that only pictures the first one never sees the controls this phase
+    /// added.
+    /// </remarks>
+    public void ShowRailCategoryForCheck() => ShowCategory(SettingsCategory.Rail);
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
@@ -70,12 +119,18 @@ public sealed partial class SettingsPage : Page, ISettlingPage
             _state.RailModeChanged -= OnRailModeInForceChanged;
         }
 
+        // An edit that has not been written is dropped rather than saved by leaving the page:
+        // a value nobody confirmed is not a setting. A write that has already started is not
+        // cancelled, because it is no longer the page's to abandon.
+        _railCommitTimer.Stop();
+        _railSliderPending = null;
+
         base.OnNavigatedFrom(e);
     }
 
     /// <summary>Updates the rail section when the rail's mode in force changes.</summary>
     /// <remarks>
-    /// Only the switches and the caption depend on the mode in force, so only those are
+    /// Only the switches and the captions depend on the mode in force, so only those are
     /// refreshed: the rest of the section, including anything the user is editing, is left
     /// exactly as it is.
     /// </remarks>
@@ -90,6 +145,107 @@ public sealed partial class SettingsPage : Page, ISettlingPage
     }
 
     private static string DescribeVersion() => "Norlith Cleaner " + DiagnosticsEnvironment.AppVersion;
+
+    private void OnRailCommitTick(object? sender, object e)
+    {
+        _railCommitTimer.Stop();
+        _ = CommitRailSliderAsync();
+    }
+
+    /// <summary>Swaps the symbol bar for a picker when the bar no longer fits.</summary>
+    private void OnPageSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_categoryBarNeeded <= 0 && CategoryBar.Visibility == Visibility.Visible)
+        {
+            // Measured once, while the bar is really on screen: a hidden bar measures as
+            // nothing, and asking every resize would put a layout pass in the middle of one.
+            CategoryBar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            _categoryBarNeeded = CategoryBar.DesiredSize.Width;
+        }
+
+        var available = e.NewSize.Width - 48;
+
+        if (available <= 0 || _categoryBarNeeded <= 0)
+        {
+            return;
+        }
+
+        var narrow = available < 420 || _categoryBarNeeded > available;
+
+        CategoryBar.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        CategoryBox.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnCategoryChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (_syncingCategory)
+        {
+            return;
+        }
+
+        ShowCategory(sender.SelectedItem switch
+        {
+            _ when ReferenceEquals(sender.SelectedItem, RailCategory) => SettingsCategory.Rail,
+            _ when ReferenceEquals(sender.SelectedItem, DiagnosticsCategory) => SettingsCategory.Diagnostics,
+            _ when ReferenceEquals(sender.SelectedItem, AboutCategory) => SettingsCategory.About,
+            _ => SettingsCategory.General,
+        });
+    }
+
+    private void OnCategoryBoxChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingCategory)
+        {
+            return;
+        }
+
+        ShowCategory(CategoryBox.SelectedIndex switch
+        {
+            1 => SettingsCategory.Rail,
+            2 => SettingsCategory.Diagnostics,
+            3 => SettingsCategory.About,
+            _ => SettingsCategory.General,
+        });
+    }
+
+    /// <summary>Shows one category and hides the rest, without writing anything.</summary>
+    /// <param name="category">The category to show.</param>
+    private void ShowCategory(SettingsCategory category)
+    {
+        _syncingCategory = true;
+
+        GeneralPanel.Visibility = category == SettingsCategory.General
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        RailPanel.Visibility = category == SettingsCategory.Rail
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        DiagnosticsPanel.Visibility = category == SettingsCategory.Diagnostics
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        AboutPanel.Visibility = category == SettingsCategory.About
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        CategoryBar.SelectedItem = category switch
+        {
+            SettingsCategory.Rail => RailCategory,
+            SettingsCategory.Diagnostics => DiagnosticsCategory,
+            SettingsCategory.About => AboutCategory,
+            _ => GeneralCategory,
+        };
+
+        CategoryBox.SelectedIndex = (int)category;
+
+        // A category is read from its first line; keeping the old offset would open it half
+        // way down as if it continued the one before it.
+        if (CategoryScroll.IsLoaded)
+        {
+            CategoryScroll.ChangeView(null, 0, null, disableAnimation: true);
+        }
+
+        _syncingCategory = false;
+    }
 
     private async Task RefreshAutoStartAsync()
     {
@@ -536,6 +692,7 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         }
 
         var rail = _state.Settings.Rail.Sanitized();
+        var compact = rail.Compact;
 
         // With the rail off nothing is reserved, so there is no docked mode to report.
         var mode = rail.Enabled
@@ -544,12 +701,7 @@ public sealed partial class SettingsPage : Page, ISettlingPage
 
         RailSwitch.IsOn = rail.Enabled;
 
-        RailEdgeBox.SelectedIndex = rail.Edge switch
-        {
-            RailEdge.Left => 0,
-            RailEdge.Top => 1,
-            _ => 2,
-        };
+        LoadRailEdge(rail.Edge);
 
         // The box holds the setting, so it shows what is stored and stays usable: a rail that
         // is floating because Windows refused the strip must still be able to clear the
@@ -557,11 +709,31 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         RailModeBox.SelectedIndex = rail.Mode == RailMode.Dock ? 1 : 0;
 
         RailFullEdgeSwitch.IsOn = rail.FullEdge;
-        RailFullEdgeSwitch.IsEnabled = rail.Edge != RailEdge.Top;
         RailAutoHideSwitch.IsOn = rail.AutoHide;
         RailFullscreenSwitch.IsOn = rail.HideInFullscreen;
+        RailShowHideSwitch.IsOn = compact.ShowHideButton;
+
+        RailPositionSlider.Value = compact.PositionPercent;
+        RailDensityBox.SelectedIndex = compact.Density switch
+        {
+            RailDensity.Comfortable => 1,
+            RailDensity.Large => 2,
+            _ => 0,
+        };
+        RailVisibleCountBox.SelectedIndex = compact.VisibleItemCount
+            - RailCompactSettings.MinimumVisibleItemCount;
+        RailHandleWidthSlider.Value = compact.HandleWidthDips;
+        RailHandleHeightSlider.Value = compact.HandleHeightDips;
+        RailRevealSlider.Value = compact.RevealDelayMs / 1000.0;
+        RailAutoHideDelaySlider.Value = compact.AutoHideDelayMs / 1000.0;
+        RailCardGraceSlider.Value = compact.CardCloseDelayMs / 1000.0;
+
+        RebuildRailOrder(compact);
+        RailOrderHint.Text = string.Empty;
+        UpdateRailSliderLabels();
 
         ShowRailRetreats(rail.Enabled, rail.Mode, mode);
+        ShowRailScope(rail, mode);
         RailExcludedBox.Text = string.Join(Environment.NewLine, rail.ExcludedApps);
 
         RailDisplayBox.Items.Clear();
@@ -583,6 +755,94 @@ public sealed partial class SettingsPage : Page, ISettlingPage
     }
 
     /// <summary>
+    /// Fills the edge box, keeping a saved top rail as the value it currently is.
+    /// </summary>
+    /// <remarks>
+    /// A strip at the top edge still renders the way it always did, and this version offers
+    /// no way to choose it again. It therefore appears as the current value while it is
+    /// saved, and the two side edges appear beside it so choosing one is a single step.
+    /// </remarks>
+    private void LoadRailEdge(RailEdge edge)
+    {
+        RailEdgeBox.Items.Clear();
+
+        if (edge == RailEdge.Top)
+        {
+            RailEdgeBox.Items.Add(new ComboBoxItem
+            {
+                Content = "Top (saved from an earlier version)",
+            });
+        }
+
+        RailEdgeBox.Items.Add(new ComboBoxItem { Content = "Left" });
+        RailEdgeBox.Items.Add(new ComboBoxItem { Content = "Right" });
+
+        var leftIndex = edge == RailEdge.Top ? 1 : 0;
+
+        RailEdgeBox.SelectedIndex = edge switch
+        {
+            RailEdge.Top => 0,
+            RailEdge.Left => leftIndex,
+            _ => leftIndex + 1,
+        };
+    }
+
+    /// <summary>Shows which controls this version can honour and which it keeps for later.</summary>
+    /// <param name="rail">The settings in force.</param>
+    /// <param name="mode">The mode the running rail is in.</param>
+    private void ShowRailScope(RailSettings rail, RailMode mode)
+    {
+        var side = rail.Edge != RailEdge.Top;
+
+        // A reserved strip has no handle to reach and hides nothing, so its activation
+        // settings are kept but cannot be used until the rail floats again.
+        var reserved = rail.Enabled && mode == RailMode.Dock;
+
+        // A panel has no enabled state of its own, so each control inside it is turned off
+        // and the panel is dimmed: the reason is beside them, and a control that cannot act
+        // must not look as though it can.
+        RailStripPanel.Opacity = side ? 1 : 0.55;
+        RailStripPanel.IsHitTestVisible = side;
+        RailActivationPanel.Opacity = side ? 1 : 0.55;
+        RailActivationPanel.IsHitTestVisible = side;
+
+        RailPositionSlider.IsEnabled = side;
+        RailDensityBox.IsEnabled = side;
+        RailVisibleCountBox.IsEnabled = side;
+
+        foreach (var control in _railOrderControls)
+        {
+            control.IsEnabled = side;
+        }
+
+        RailStripCaption.Visibility = side ? Visibility.Collapsed : Visibility.Visible;
+        RailStripCaption.Text = side
+            ? string.Empty
+            : "A saved top rail keeps its older shape, so these controls do not apply to it. Choose a side edge to use them.";
+
+        RailFullEdgeSwitch.IsEnabled = side;
+
+        RailActivationCaption.Visibility = side && reserved ? Visibility.Visible : Visibility.Collapsed;
+        RailActivationCaption.Text = "A reserved strip keeps its place, so the handle, the reveal wait, auto-hide and the hide button do not apply while it is reserved. Their saved values return when the rail floats.";
+
+        RailShowHideSwitch.IsEnabled = !reserved;
+        RailHandleWidthSlider.IsEnabled = !reserved;
+        RailHandleHeightSlider.IsEnabled = !reserved;
+        RailRevealSlider.IsEnabled = !reserved;
+        RailAutoHideSwitch.IsEnabled = !reserved;
+        RailAutoHideDelaySlider.IsEnabled = !reserved && rail.AutoHide;
+
+        var canOpen = rail.Enabled && side;
+
+        OpenRailControlsButton.IsEnabled = canOpen;
+        RailControlsCaption.Text = !rail.Enabled
+            ? "The rail is off, so it has no controls to open."
+            : side
+                ? "Opens the rail's own controls with the keyboard, without a pointer and without changing any setting. Escape closes them."
+                : "The rail's own controls belong to a side rail. Choose a side edge to reach them from here.";
+    }
+
+    /// <summary>
     /// Reports the mode in force against the stored request.
     /// </summary>
     /// <param name="enabled">Whether the rail is running.</param>
@@ -592,7 +852,6 @@ public sealed partial class SettingsPage : Page, ISettlingPage
     {
         var retreats = !enabled || effective == RailMode.Overlay;
 
-        RailAutoHideSwitch.IsEnabled = retreats;
         RailFullscreenSwitch.IsEnabled = retreats;
         RailFullscreenCaption.Visibility = retreats
             ? Visibility.Collapsed
@@ -601,7 +860,7 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         // Saying only "where Windows will not reserve it, the rail floats" would leave the
         // mode box holding a request the rail is not honouring, with nothing to explain it.
         RailModeCaption.Text = enabled && stored == RailMode.Dock && effective == RailMode.Overlay
-            ? "Windows would not reserve a strip here, so the rail is floating and the two retreat switches apply. Choose Float above other windows to clear the request."
+            ? "Windows would not reserve a strip here, so the rail is floating and the retreat switches apply. Choose Float above other windows to clear the request."
             : "A reserved strip keeps other windows clear of the rail. Where Windows will not reserve it, the rail floats instead.";
     }
 
@@ -614,11 +873,317 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         }
 
         var rail = _state.Settings.Rail.Sanitized();
+        var mode = rail.Enabled ? _state.RailModeInForce?.Invoke() ?? rail.Mode : RailMode.Overlay;
 
-        ShowRailRetreats(
-            rail.Enabled,
-            rail.Mode,
-            rail.Enabled ? _state.RailModeInForce?.Invoke() ?? rail.Mode : RailMode.Overlay);
+        ShowRailRetreats(rail.Enabled, rail.Mode, mode);
+        ShowRailScope(rail, mode);
+    }
+
+    /// <summary>Writes the new position of the values shown under the sliders.</summary>
+    private void UpdateRailSliderLabels()
+    {
+        var position = (int)Math.Round(RailPositionSlider.Value, MidpointRounding.AwayFromZero);
+
+        RailPositionValue.Text = position == 50
+            ? "50% (the middle of the edge)"
+            : position.ToString(CultureInfo.CurrentCulture) + "% from the top";
+
+        RailHandleWidthValue.Text = Dips(RailHandleWidthSlider.Value);
+        RailHandleHeightValue.Text = Dips(RailHandleHeightSlider.Value);
+
+        // Drawn at twice its saved size so a 14 by 36 DIP handle is visible without being
+        // mistaken for the strip it belongs to.
+        RailHandleSample.Width = RailHandleWidthSlider.Value * 2;
+        RailHandleSample.Height = RailHandleHeightSlider.Value * 2;
+
+        RailRevealValue.Text = Seconds(RailRevealSlider.Value);
+        RailAutoHideDelayValue.Text = RailAutoHideDelaySlider.Value <= 0
+            ? "0.0 s (hides as soon as the pointer leaves)"
+            : Seconds(RailAutoHideDelaySlider.Value);
+        RailCardGraceValue.Text = Seconds(RailCardGraceSlider.Value);
+    }
+
+    private static string Dips(double value) =>
+        ((int)Math.Round(value, MidpointRounding.AwayFromZero)).ToString(CultureInfo.CurrentCulture)
+        + " DIP";
+
+    private static string Seconds(double value) =>
+        value.ToString("0.00", CultureInfo.CurrentCulture) + " s";
+
+    /// <summary>
+    /// Rebuilds the ordered list of readings with its on/off checkboxes and move buttons.
+    /// </summary>
+    /// <param name="compact">The compact settings in force.</param>
+    private void RebuildRailOrder(RailCompactSettings compact)
+    {
+        RailOrderPanel.Children.Clear();
+        _railOrderControls.Clear();
+
+        for (var index = 0; index < compact.Order.Count; index++)
+        {
+            var item = compact.Order[index];
+
+            var row = new Grid
+            {
+                ColumnSpacing = 8,
+                Tag = item,
+            };
+
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var toggle = new CheckBox
+            {
+                Content = RailItemText.Name(item),
+                IsChecked = compact.EnabledItems.Contains(item),
+                Tag = item,
+                MinWidth = 0,
+            };
+
+            AutomationProperties.SetName(toggle, RailItemText.Name(item) + " reading is shown");
+            toggle.Checked += OnRailItemToggled;
+            toggle.Unchecked += OnRailItemToggled;
+            Grid.SetColumn(toggle, 0);
+            row.Children.Add(toggle);
+            _railOrderControls.Add(toggle);
+
+            var up = new Button
+            {
+                Content = "↑",
+                Name = "MoveUp",
+                Tag = item,
+                IsEnabled = index > 0,
+            };
+
+            AutomationProperties.SetName(up, "Move " + RailItemText.Name(item) + " up");
+            ToolTipService.SetToolTip(up, "Move " + RailItemText.Name(item) + " up");
+            up.Click += async (_, _) => await MoveRailItemAsync(item, -1);
+            Grid.SetColumn(up, 1);
+            row.Children.Add(up);
+            _railOrderControls.Add(up);
+
+            var down = new Button
+            {
+                Content = "↓",
+                Name = "MoveDown",
+                Tag = item,
+                IsEnabled = index < compact.Order.Count - 1,
+            };
+
+            AutomationProperties.SetName(down, "Move " + RailItemText.Name(item) + " down");
+            ToolTipService.SetToolTip(down, "Move " + RailItemText.Name(item) + " down");
+            down.Click += async (_, _) => await MoveRailItemAsync(item, 1);
+            Grid.SetColumn(down, 2);
+            row.Children.Add(down);
+            _railOrderControls.Add(down);
+
+            RailOrderPanel.Children.Add(row);
+        }
+    }
+
+    /// <summary>Turns one reading on or off, refusing to leave nothing to show.</summary>
+    private async void OnRailItemToggled(object sender, RoutedEventArgs e)
+    {
+        if (_updating || _state is null || sender is not CheckBox box || box.Tag is not RailItem item)
+        {
+            return;
+        }
+
+        var compact = _state.Settings.Rail.Compact.Sanitized();
+        var enabled = compact.EnabledItems.ToList();
+        var on = box.IsChecked == true;
+
+        if (on)
+        {
+            if (!enabled.Contains(item))
+            {
+                enabled.Add(item);
+            }
+        }
+        else
+        {
+            enabled.Remove(item);
+
+            // A strip whose only reading is a battery has nothing to say on a machine without
+            // one, so the last reading a desktop can show stays on and the list says why.
+            if (!enabled.Exists(RailCompactSettings.IsRequired))
+            {
+                _updating = true;
+                box.IsChecked = true;
+                _updating = false;
+                RailOrderHint.Text =
+                    "One of Processor, Graphics, Memory or Disk has to stay on: a strip of only "
+                    + "a battery has nothing to show on a machine without one.";
+                return;
+            }
+        }
+
+        RailOrderHint.Text = string.Empty;
+
+        if (!await ChangeRailAsync(rail => rail with
+            {
+                Compact = rail.Compact with { EnabledItems = enabled },
+            }))
+        {
+            RebuildRailOrder(_state.Settings.Rail.Compact.Sanitized());
+            RefreshRailRetreats();
+        }
+    }
+
+    /// <summary>Moves one reading up or down the saved order.</summary>
+    /// <param name="item">The reading to move.</param>
+    /// <param name="delta">Negative to move up, positive to move down.</param>
+    private async Task MoveRailItemAsync(RailItem item, int delta)
+    {
+        if (_updating || _state is null)
+        {
+            return;
+        }
+
+        var compact = _state.Settings.Rail.Compact.Sanitized();
+        var order = compact.Order.ToList();
+        var index = order.IndexOf(item);
+        var target = index + delta;
+
+        if (index < 0 || target < 0 || target >= order.Count)
+        {
+            return;
+        }
+
+        (order[index], order[target]) = (order[target], order[index]);
+
+        if (await ChangeRailAsync(rail => rail with
+            {
+                Compact = rail.Compact with { Order = order },
+            }))
+        {
+            RebuildRailOrder(_state.Settings.Rail.Compact.Sanitized());
+            RefreshRailRetreats();
+            FocusRailMoveButton(item, delta);
+        }
+    }
+
+    /// <summary>Puts the keyboard back on the button that moved a reading.</summary>
+    /// <remarks>
+    /// The rows are rebuilt so their order matches the saved one, which leaves the focused
+    /// button behind. Someone reordering with the keyboard would otherwise be moved back to
+    /// the top of the page after every step.
+    /// </remarks>
+    private void FocusRailMoveButton(RailItem item, int delta)
+    {
+        var wanted = delta < 0 ? "MoveUp" : "MoveDown";
+
+        foreach (var row in RailOrderPanel.Children.OfType<Grid>())
+        {
+            if (row.Tag is not RailItem rowItem || rowItem != item)
+            {
+                continue;
+            }
+
+            foreach (var button in row.Children.OfType<Button>())
+            {
+                if (string.Equals(button.Name, wanted, StringComparison.Ordinal))
+                {
+                    button.Focus(FocusState.Programmatic);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// <summary>Previews a slider's value and schedules the one write it will make.</summary>
+    private void OnRailSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        UpdateRailSliderLabels();
+
+        if (_updating || _state is null || sender is not Slider slider)
+        {
+            return;
+        }
+
+        _railSliderPending = slider;
+        _railCommitTimer.Stop();
+        _railCommitTimer.Start();
+    }
+
+    /// <summary>Writes the slider a pointer has just released.</summary>
+    private void OnRailSliderCommitted(object sender, PointerRoutedEventArgs e)
+    {
+        if (_updating || _state is null)
+        {
+            return;
+        }
+
+        _railCommitTimer.Stop();
+        _ = CommitRailSliderAsync();
+    }
+
+    /// <summary>Writes the one slider value that was edited.</summary>
+    /// <remarks>
+    /// Only the edited slider is written. Writing all of them would round a value loaded from
+    /// the file — a reveal wait of 3.7 seconds is shown on a slider that steps by half a
+    /// second — and store that rounded figure as if the user had asked for it.
+    /// </remarks>
+    private async Task CommitRailSliderAsync()
+    {
+        if (_updating || _state is null || _railSliderPending is not { } slider)
+        {
+            return;
+        }
+
+        _railSliderPending = null;
+
+        Func<RailCompactSettings, RailCompactSettings> change;
+
+        if (ReferenceEquals(slider, RailPositionSlider))
+        {
+            change = compact => compact with
+            {
+                PositionPercent = (int)Math.Round(RailPositionSlider.Value, MidpointRounding.AwayFromZero),
+            };
+        }
+        else if (ReferenceEquals(slider, RailHandleWidthSlider))
+        {
+            change = compact => compact with
+            {
+                HandleWidthDips = (int)Math.Round(RailHandleWidthSlider.Value, MidpointRounding.AwayFromZero),
+            };
+        }
+        else if (ReferenceEquals(slider, RailHandleHeightSlider))
+        {
+            change = compact => compact with
+            {
+                HandleHeightDips = (int)Math.Round(RailHandleHeightSlider.Value, MidpointRounding.AwayFromZero),
+            };
+        }
+        else if (ReferenceEquals(slider, RailRevealSlider))
+        {
+            change = compact => compact with
+            {
+                RevealDelayMs = (int)Math.Round(RailRevealSlider.Value * 1000, MidpointRounding.AwayFromZero),
+            };
+        }
+        else if (ReferenceEquals(slider, RailAutoHideDelaySlider))
+        {
+            change = compact => compact with
+            {
+                AutoHideDelayMs = (int)Math.Round(RailAutoHideDelaySlider.Value * 1000, MidpointRounding.AwayFromZero),
+            };
+        }
+        else if (ReferenceEquals(slider, RailCardGraceSlider))
+        {
+            change = compact => compact with
+            {
+                CardCloseDelayMs = (int)Math.Round(RailCardGraceSlider.Value * 1000, MidpointRounding.AwayFromZero),
+            };
+        }
+        else
+        {
+            return;
+        }
+
+        await ChangeRailAsync(rail => rail with { Compact = change(rail.Compact) });
     }
 
     /// <summary>
@@ -674,22 +1239,28 @@ public sealed partial class SettingsPage : Page, ISettlingPage
 
     private async void OnRailEdgeChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_updating)
+        if (_updating || _state is null)
         {
             return;
         }
 
-        var edge = RailEdgeBox.SelectedIndex switch
+        var storedTop = _state.Settings.Rail.Sanitized().Edge == RailEdge.Top;
+
+        // The saved top rail is shown as the value it is. Choosing it again is not a change.
+        if (storedTop && RailEdgeBox.SelectedIndex == 0)
         {
-            0 => RailEdge.Left,
-            1 => RailEdge.Top,
-            _ => RailEdge.Right,
-        };
+            return;
+        }
+
+        var leftIndex = storedTop ? 1 : 0;
+        var edge = RailEdgeBox.SelectedIndex == leftIndex ? RailEdge.Left : RailEdge.Right;
 
         if (await ChangeRailAsync(rail => rail with { Edge = edge }))
         {
             // A top rail spans the screen already, so there is no side edge left to fill.
-            RailFullEdgeSwitch.IsEnabled = edge != RailEdge.Top;
+            _updating = true;
+            LoadRailSection();
+            _updating = false;
         }
     }
 
@@ -738,6 +1309,41 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         await ChangeRailAsync(rail => rail with { FullEdge = RailFullEdgeSwitch.IsOn });
     }
 
+    private async void OnRailDensityChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updating)
+        {
+            return;
+        }
+
+        var density = RailDensityBox.SelectedIndex switch
+        {
+            1 => RailDensity.Comfortable,
+            2 => RailDensity.Large,
+            _ => RailDensity.Compact,
+        };
+
+        await ChangeRailAsync(rail => rail with
+        {
+            Compact = rail.Compact with { Density = density },
+        });
+    }
+
+    private async void OnRailVisibleCountChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updating)
+        {
+            return;
+        }
+
+        var count = RailVisibleCountBox.SelectedIndex + RailCompactSettings.MinimumVisibleItemCount;
+
+        await ChangeRailAsync(rail => rail with
+        {
+            Compact = rail.Compact with { VisibleItemCount = count },
+        });
+    }
+
     private async void OnRailAutoHideToggled(object sender, RoutedEventArgs e)
     {
         if (_updating)
@@ -745,7 +1351,10 @@ public sealed partial class SettingsPage : Page, ISettlingPage
             return;
         }
 
-        await ChangeRailAsync(rail => rail with { AutoHide = RailAutoHideSwitch.IsOn });
+        if (await ChangeRailAsync(rail => rail with { AutoHide = RailAutoHideSwitch.IsOn }))
+        {
+            RailAutoHideDelaySlider.IsEnabled = RailAutoHideSwitch.IsOn;
+        }
     }
 
     private async void OnRailFullscreenToggled(object sender, RoutedEventArgs e)
@@ -756,6 +1365,33 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         }
 
         await ChangeRailAsync(rail => rail with { HideInFullscreen = RailFullscreenSwitch.IsOn });
+    }
+
+    private async void OnRailShowHideToggled(object sender, RoutedEventArgs e)
+    {
+        if (_updating)
+        {
+            return;
+        }
+
+        await ChangeRailAsync(rail => rail with
+        {
+            Compact = rail.Compact with { ShowHideButton = RailShowHideSwitch.IsOn },
+        });
+    }
+
+    /// <summary>Opens the rail's own controls, which is how a keyboard reaches it.</summary>
+    private void OnOpenRailControlsClick(object sender, RoutedEventArgs e)
+    {
+        if (_state?.OpenRailControls is not { } open)
+        {
+            StatusText.Text = "The rail is not running, so it has no controls to open.";
+            return;
+        }
+
+        StatusText.Text = open()
+            ? "The rail's controls are open. Escape closes them."
+            : "The rail could not open its controls. It may be hidden behind a fullscreen program.";
     }
 
     private async void OnRailExcludedClick(object sender, RoutedEventArgs e)

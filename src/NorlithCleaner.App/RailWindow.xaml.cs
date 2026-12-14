@@ -751,6 +751,27 @@ public sealed partial class RailWindow : Window, IDisposable
         _card.Show();
     }
 
+    /// <summary>Opens the rail's own controls for the keyboard path out of Settings.</summary>
+    /// <returns>True when the actions panel is the panel now open.</returns>
+    /// <remarks>
+    /// A person without a pointer needs one way to reach the rail: this reveals a hidden
+    /// handle and opens its actions with the keyboard, without saving any setting. A rail
+    /// that is obscured, or a saved top rail whose controls are in its own card, answers
+    /// false so the page can say why nothing opened rather than appearing to do nothing.
+    /// </remarks>
+    public bool OpenControlsFromSettings()
+    {
+        if (!IsSide || _disposed)
+        {
+            return false;
+        }
+
+        _side.Reveal(Now);
+        OpenSideActions(keyboard: true);
+
+        return _side.Panel == RailPanel.Actions;
+    }
+
     /// <summary>Opens the control sheet so the self-check can photograph it.</summary>
     public void ShowSheetForCheck()
     {
@@ -2272,12 +2293,18 @@ public sealed partial class RailWindow : Window, IDisposable
 
     private static string TitleFor(Gauge key) => key switch
     {
-        Gauge.Cpu => "Processor",
-        Gauge.Gpu => "Graphics",
-        Gauge.Memory => "Memory",
-        Gauge.Disk => "Disk",
-        Gauge.Battery => "Battery",
-        _ => "Now playing",
+        Gauge.Media => "Now playing",
+        _ => RailItemText.Name(ItemFor(key)),
+    };
+
+    /// <summary>The reading a gauge belongs to.</summary>
+    private static RailItem ItemFor(Gauge key) => key switch
+    {
+        Gauge.Cpu => RailItem.Cpu,
+        Gauge.Gpu => RailItem.Gpu,
+        Gauge.Memory => RailItem.Memory,
+        Gauge.Disk => RailItem.Disk,
+        _ => RailItem.Battery,
     };
 
     private static string HeadlineFor(Gauge key, RailSample sample) => key switch

@@ -128,6 +128,16 @@ public sealed class ShellState : IDisposable
     /// </remarks>
     public Func<RailMode>? RailModeInForce { get; set; }
 
+    /// <summary>
+    /// Opens the rail's own controls, or null when no rail is running.
+    /// </summary>
+    /// <remarks>
+    /// The keyboard path from Settings needs to reach the rail without a pointer. The call
+    /// answers whether the controls actually opened, so a page can report a rail that could
+    /// not be shown instead of leaving a button that looks like it did nothing.
+    /// </remarks>
+    public Func<bool>? OpenRailControls { get; set; }
+
     /// <summary>Publishes a reading that the window has just shown.</summary>
     /// <param name="snapshot">The reading.</param>
     public void PublishMemory(MemorySnapshot snapshot)
@@ -211,6 +221,7 @@ public sealed class ShellState : IDisposable
         RailModeChanged = null;
         RequestMemorySample = null;
         RailModeInForce = null;
+        OpenRailControls = null;
 
         SettingsSession.Dispose();
         GC.SuppressFinalize(this);
