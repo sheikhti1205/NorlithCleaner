@@ -404,6 +404,32 @@ internal static class RailCheck
             return 1;
         }
 
+        var tiles = ReadFields(summary, "rail-details-tiles=");
+
+        if (tiles is null
+            || ReadValue(summary, "rail-details-tiles=") is not { } tileVerdict
+            || !tileVerdict.StartsWith("ok", StringComparison.Ordinal)
+            || !TryParse(tiles, "count", out var tileCount)
+            || tileCount != 128
+            || !TryParse(tiles, "laidout", out var tileLaidOut)
+            || tileLaidOut != 128
+            || !TryParse(tiles, "rows", out var tileRows)
+            || tileRows < 2
+            || !TryParse(tiles, "clipped", out var tileClipped)
+            || tileClipped != 0
+            || !TryParse(tiles, "overlaps", out var tileOverlaps)
+            || tileOverlaps != 0
+            || !tiles.TryGetValue("scrollable", out var tileScrollable)
+            || tileScrollable != "yes"
+            || !tiles.TryGetValue("last", out var tileLast)
+            || tileLast != "yes")
+        {
+            Console.Error.WriteLine(
+                "rail: the processor tiles did not all land in distinct bounds with the last row reachable: "
+                + Summarise(tiles));
+            return 1;
+        }
+
         var closed = ReadValue(summary, "rail-details-closed=");
 
         if (closed is null

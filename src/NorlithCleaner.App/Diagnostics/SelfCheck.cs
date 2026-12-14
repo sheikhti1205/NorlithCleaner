@@ -656,6 +656,21 @@ internal static partial class SelfCheck
                         failures++;
                     }
 
+                    // Every tile has to land in its own cell and the last row has to be
+                    // reachable by scrolling; a grid with no row definitions lays the last
+                    // 124 tiles on top of the first four and still counts 128 inputs.
+                    Mark(folder, "details: 128 processor tiles");
+                    rail.ScrollDetailsToEndForCheck();
+                    await Task.Delay(400);
+                    var tilesLine = rail.CpuDetailsTilesForCheck();
+                    summary.AppendLine(tilesLine);
+
+                    if (!tilesLine.StartsWith("rail-details-tiles=ok", StringComparison.Ordinal))
+                    {
+                        summary.AppendLine("problem=the processor tiles overlap, clip or cannot reach the last row");
+                        failures++;
+                    }
+
                     // The panel's own Close button is a detail control too: pressing it closes
                     // the panel and leaves a fresh dwell, without starting a cleanup.
                     Mark(folder, "details: close button");

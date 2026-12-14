@@ -106,6 +106,36 @@ public sealed partial class RailBubbleWindow : Window
     /// <summary>Whether the panel is on screen for the rail it belongs to.</summary>
     public bool IsOpen { get; private set; }
 
+    /// <summary>The scrollable height of a sectioned panel's body, in DIPs.</summary>
+    public double BodyScrollableHeightForCheck
+    {
+        get
+        {
+            Scroller.UpdateLayout();
+            return Scroller.ScrollableHeight;
+        }
+    }
+
+    /// <summary>The visible height of a sectioned panel's body, in DIPs.</summary>
+    public double BodyViewportHeightForCheck
+    {
+        get
+        {
+            Scroller.UpdateLayout();
+            return Scroller.ViewportHeight;
+        }
+    }
+
+    /// <summary>The vertical scroll offset of a sectioned panel's body, in DIPs.</summary>
+    public double BodyVerticalOffsetForCheck => Scroller.VerticalOffset;
+
+    /// <summary>Scrolls a sectioned panel's body to its last row for the self-check.</summary>
+    public void ScrollBodyToEndForCheck()
+    {
+        Scroller.UpdateLayout();
+        _ = Scroller.ChangeView(null, Scroller.ScrollableHeight, null, true);
+    }
+
     /// <summary>The panel's native handle, for the self-check to picture it.</summary>
     public nint Handle => _handle;
 

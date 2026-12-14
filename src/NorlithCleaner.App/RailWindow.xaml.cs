@@ -1064,6 +1064,48 @@ public sealed partial class RailWindow : Window, IDisposable
     /// <returns>One line the probe reads as its processor details verdict.</returns>
     public string CpuDetailsForCheck() => "rail-details-cpu=" + DetailsBody();
 
+    /// <summary>Scrolls the larger panel to its last row for the self-check.</summary>
+    public void ScrollDetailsToEndForCheck() => _details.ScrollBodyToEndForCheck();
+
+    /// <summary>Reports the measured processor tile grid and whether its last row is reachable.</summary>
+    /// <returns>One line the probe reads as its tile-grid verdict.</returns>
+    public string CpuDetailsTilesForCheck()
+    {
+        if (_side.Panel != RailPanel.Details || !_details.IsOpen)
+        {
+            return "rail-details-tiles=open=no";
+        }
+
+        var report = _detailView.CheckTileLayout();
+        var scrollable = _details.BodyScrollableHeightForCheck;
+        var viewport = _details.BodyViewportHeightForCheck;
+        var offset = _details.BodyVerticalOffsetForCheck;
+        var lastVisible = report.Count > 0
+            && report.LastTop >= offset - 2
+            && report.LastBottom <= offset + viewport + 2;
+
+        var ok = report.Count == 128
+            && report.LaidOut == 128
+            && report.Rows > 1
+            && report.Clipped == 0
+            && report.Overlaps == 0
+            && scrollable > 0
+            && offset > 0
+            && lastVisible;
+
+        return "rail-details-tiles=" + (ok ? "ok" : "fail")
+            + " count=" + report.Count.ToString(CultureInfo.InvariantCulture)
+            + " laidout=" + report.LaidOut.ToString(CultureInfo.InvariantCulture)
+            + " rows=" + report.Rows.ToString(CultureInfo.InvariantCulture)
+            + " cols=" + report.Columns.ToString(CultureInfo.InvariantCulture)
+            + " clipped=" + report.Clipped.ToString(CultureInfo.InvariantCulture)
+            + " overlaps=" + report.Overlaps.ToString(CultureInfo.InvariantCulture)
+            + " scrollable=" + (scrollable > 0 ? "yes" : "no")
+            + " offset=" + offset.ToString("0", CultureInfo.InvariantCulture)
+            + " viewport=" + viewport.ToString("0", CultureInfo.InvariantCulture)
+            + " last=" + (lastVisible ? "yes" : "no");
+    }
+
     /// <summary>Records that the pointer left every rail surface, for the self-check.</summary>
     /// <remarks>
     /// A details panel stays open until it is dismissed; a pointer that wanders off it is not
@@ -3324,6 +3366,7 @@ public sealed partial class RailWindow : Window, IDisposable
         var draw = _detailOverride ?? sample;
         var ink = Ink().Text;
         var colour = _palette.Card(item) ?? _palette.NeutralSeries ?? ink;
+        _detailView.SetContentWidth(SideDetailWidthDips - (2 * SideDetailPaddingDips));
 
         _detailView.Show(
             RailDetailText.Build(item, draw),

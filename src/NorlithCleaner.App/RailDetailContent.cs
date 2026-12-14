@@ -288,15 +288,12 @@ internal sealed class RailDetailView
     };
 
     private readonly List<(Border Tile, TextBlock Label, TextBlock Value, TextBlock Class)> _tileViews = [];
+    private int _tileColumns = TileColumns;
 
     /// <summary>Creates the panel's elements once, empty.</summary>
     internal RailDetailView()
     {
-        for (var column = 0; column < TileColumns; column++)
-        {
-            _tiles.ColumnDefinitions.Add(
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        }
+        SetTileColumns(TileColumns);
 
         Body.Children.Add(_headline);
         Body.Children.Add(_status);
@@ -316,6 +313,114 @@ internal sealed class RailDetailView
 
     /// <summary>How many per-processor tiles are shown.</summary>
     internal int ShownTiles { get; private set; }
+
+    /// <summary>The tile grid's column count for the width it is drawn at.</summary>
+    internal int TileColumnCount => _tileColumns;
+
+    /// <summary>The tile grid's row count for the shown tiles.</summary>
+    internal int TileRowCount => ShownTiles == 0 ? 0 : (ShownTiles + _tileColumns - 1) / _tileColumns;
+
+    /// <summary>The last shown tile, for checking that it can be scrolled to.</summary>
+    internal FrameworkElement? LastVisibleTile =>
+        ShownTiles > 0 && ShownTiles <= _tileViews.Count ? _tileViews[ShownTiles - 1].Tile : null;
+
+    /// <summary>Sets the width the detail content is laid out at, and reflows the tile grid.</summary>
+    /// <param name="widthDips">The content width inside the panel padding, in DIPs.</param>
+    internal void SetContentWidth(double widthDips)
+    {
+        if (!(widthDips > 0) || !double.IsFinite(widthDips))
+        {
+            return;
+        }
+
+        var columns = Math.Max(
+            1,
+            (int)Math.Floor((widthDips + TileSpacingDips) / (TileMinimumWidthDips + TileSpacingDips)));
+
+        if (columns == _tileColumns)
+        {
+            return;
+        }
+
+        _tileColumns = columns;
+        ArrangeTiles();
+    }
+
+    /// <summary>Measures the laid-out tiles for the self-check.</summary>
+    /// <returns>Where every tile actually landed and whether any of them is clipped.</returns>
+    internal TileLayoutReport CheckTileLayout()
+    {
+        Body.UpdateLayout();
+        _tiles.UpdateLayout();
+
+        var width = _tiles.ActualWidth;
+        var height = _tiles.ActualHeight;
+        var rects = new List<Rect>(ShownTiles);
+
+        for (var index = 0; index < ShownTiles && index < _tileViews.Count; index++)
+        {
+            var tile = _tileViews[index].Tile;
+            var origin = tile.TransformToVisual(_tiles).TransformPoint(new Point(0, 0));
+            rects.Add(new Rect(origin.X, origin.Y, tile.ActualWidth, tile.ActualHeight));
+        }
+
+        var laidOut = 0;
+        var clipped = 0;
+        var overlaps = 0;
+
+        foreach (var rect in rects)
+        {
+            if (rect.Width > 0 && rect.Height > 0)
+            {
+                laidOut++;
+            }
+
+            if (rect.X < -0.5 || rect.Y < -0.5 || rect.X + rect.Width > width + 1 || rect.Y + rect.Height > height + 1)
+            {
+                clipped++;
+            }
+        }
+
+        for (var first = 0; first < rects.Count; first++)
+        {
+            for (var second = first + 1; second < rects.Count; second++)
+            {
+                var left = rects[first];
+                var right = rects[second];
+
+                if (left.X < right.X + right.Width - 0.5
+                    && right.X < left.X + left.Width - 0.5
+                    && left.Y < right.Y + right.Height - 0.5
+                    && right.Y < left.Y + left.Height - 0.5)
+                {
+                    overlaps++;
+                }
+            }
+        }
+
+        var lastBottom = 0d;
+        var lastTop = 0d;
+
+        if (LastVisibleTile is { } last)
+        {
+            var tileOrigin = last.TransformToVisual(_tiles).TransformPoint(new Point(0, 0));
+            var gridOrigin = _tiles.TransformToVisual(Body).TransformPoint(new Point(0, 0));
+            lastTop = tileOrigin.Y + gridOrigin.Y;
+            lastBottom = lastTop + last.ActualHeight;
+        }
+
+        return new TileLayoutReport(
+            ShownTiles,
+            TileRowCount,
+            _tileColumns,
+            laidOut,
+            clipped,
+            overlaps,
+            width,
+            height,
+            lastTop,
+            lastBottom);
+    }
 
     /// <summary>Shows one reading's content, replacing whatever the panel held.</summary>
     /// <param name="detail">The rows and sentences for the reading.</param>
@@ -446,6 +551,48 @@ internal sealed class RailDetailView
             kind.Text = tiles[index].Class ?? string.Empty;
             kind.Visibility = tiles[index].Class is null ? Visibility.Collapsed : Visibility.Visible;
         }
+
+        ArrangeTiles();
+    }
+
+    private void SetTileColumns(int columns)
+    {
+        var wanted = Math.Max(1, columns);
+
+        while (_tiles.ColumnDefinitions.Count < wanted)
+        {
+            _tiles.ColumnDefinitions.Add(
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        }
+
+        while (_tiles.ColumnDefinitions.Count > wanted)
+        {
+            _tiles.ColumnDefinitions.RemoveAt(_tiles.ColumnDefinitions.Count - 1);
+        }
+    }
+
+    private void ArrangeTiles()
+    {
+        SetTileColumns(_tileColumns);
+
+        var rows = TileRowCount;
+
+        while (_tiles.RowDefinitions.Count < rows)
+        {
+            _tiles.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        }
+
+        while (_tiles.RowDefinitions.Count > rows)
+        {
+            _tiles.RowDefinitions.RemoveAt(_tiles.RowDefinitions.Count - 1);
+        }
+
+        for (var index = 0; index < ShownTiles && index < _tileViews.Count; index++)
+        {
+            var tile = _tileViews[index].Tile;
+            Grid.SetRow(tile, index / _tileColumns);
+            Grid.SetColumn(tile, index % _tileColumns);
+        }
     }
 
     private void BuildTile(int index)
@@ -482,10 +629,30 @@ internal sealed class RailDetailView
             Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x18, 0x80, 0x80, 0x80)),
         };
 
-        Grid.SetRow(tile, index / TileColumns);
-        Grid.SetColumn(tile, index % TileColumns);
-
         _tiles.Children.Add(tile);
         _tileViews.Add((tile, label, value, kind));
     }
 }
+
+/// <summary>The measured tile grid, reported to the self-check.</summary>
+/// <param name="Count">How many tiles the view was asked to show.</param>
+/// <param name="Rows">How many rows the grid was given.</param>
+/// <param name="Columns">How many columns the grid was given.</param>
+/// <param name="LaidOut">How many tiles actually received a non-zero layout rectangle.</param>
+/// <param name="Clipped">How many tile rectangles fall outside the grid.</param>
+/// <param name="Overlaps">How many pairs of tile rectangles overlap.</param>
+/// <param name="Width">The grid's laid-out width, in DIPs.</param>
+/// <param name="Height">The grid's laid-out height, in DIPs.</param>
+/// <param name="LastTop">The last shown tile's top edge relative to the panel body.</param>
+/// <param name="LastBottom">The last shown tile's bottom edge relative to the panel body.</param>
+internal readonly record struct TileLayoutReport(
+    int Count,
+    int Rows,
+    int Columns,
+    int LaidOut,
+    int Clipped,
+    int Overlaps,
+    double Width,
+    double Height,
+    double LastTop,
+    double LastBottom);
