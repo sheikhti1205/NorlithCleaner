@@ -475,25 +475,25 @@ internal static class RailCheck
 
         // Settings from the rail's own actions opens the hidden main window on its Settings
         // page, in the rail's category, even after the page was moved to General.
-        var settings = ReadFields(summary, "rail-settings=");
+        var settingsLine = ReadFields(summary, "rail-settings=");
 
-        if (settings is null
-            || !settings.TryGetValue("open", out var settingsOpen)
+        if (settingsLine is null
+            || !settingsLine.TryGetValue("open", out var settingsOpen)
             || settingsOpen != "yes"
-            || !settings.TryGetValue("hidden", out var settingsHidden)
+            || !settingsLine.TryGetValue("hidden", out var settingsHidden)
             || settingsHidden != "yes"
-            || !settings.TryGetValue("page", out var settingsPage)
+            || !settingsLine.TryGetValue("page", out var settingsPage)
             || settingsPage != "yes"
-            || !settings.TryGetValue("general", out var settingsGeneral)
+            || !settingsLine.TryGetValue("general", out var settingsGeneral)
             || settingsGeneral != "yes"
-            || !settings.TryGetValue("category", out var settingsCategory)
+            || !settingsLine.TryGetValue("category", out var settingsCategory)
             || settingsCategory != "yes"
-            || !settings.TryGetValue("pressed", out var settingsPressed)
+            || !settingsLine.TryGetValue("pressed", out var settingsPressed)
             || settingsPressed != "yes")
         {
             Console.Error.WriteLine(
                 "rail: selecting Settings did not open the main window on its rail category: "
-                + Summarise(settings));
+                + Summarise(settingsLine));
             return 1;
         }
 
