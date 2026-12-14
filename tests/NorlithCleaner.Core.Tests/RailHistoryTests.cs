@@ -175,6 +175,7 @@ public sealed class RailHistoryTests
         var history = new RailHistory();
 
         history.Add(Sample(At.AddSeconds(100), cpu: 40, sequence: 7));
+        Assert.False(history.ObserveWallClock(At.AddSeconds(100), captureWatermark: 7));
         Assert.True(history.ObserveWallClock(At.AddSeconds(80), captureWatermark: 7));
         Assert.Equal(0, history.Count);
 
