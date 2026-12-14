@@ -99,6 +99,9 @@ public sealed partial class RailWindow : Window, IDisposable
     private const double MinimumCardHeightDips = 120;
     private const double MinimumSheetHeightDips = 96;
 
+    /// <summary>How long a scroll has to be still before it counts as settled, in milliseconds.</summary>
+    private const int ScrollSettleMs = 150;
+
     private readonly Action _openSettings;
     private readonly Action _cleanNow;
     private readonly Action _exit;
@@ -116,7 +119,7 @@ public sealed partial class RailWindow : Window, IDisposable
     private readonly DispatcherTimer _autoHideTimer;
     private readonly DispatcherTimer _sideTimer;
     private readonly StackPanel _strip = new();
-    private readonly Grid _viewport = new();
+    private readonly ScrollView _scroller = new();
     private readonly Grid _handleView = new();
     private readonly Border _handleBar = new();
     private readonly RailBubbleWindow _card;
@@ -137,6 +140,16 @@ public sealed partial class RailWindow : Window, IDisposable
     private bool _pressNeutral;
     private bool _positionSaving;
     private int _sideStart;
+    private int _pagingTarget;
+    private bool _userScrolling;
+    private double? _snapTarget;
+    private long _snapStartedAt;
+    private int? _pendingStart;
+    private bool _pendingQueued;
+    private long _scrollIdleAt;
+    private RailItem? _pressItem;
+    private double _pressOffset;
+    private RailSample? _pendingSideSample;
     private int _previewPercent;
     private int _dragStartY;
     private int _pressScreenY;
@@ -151,6 +164,9 @@ public sealed partial class RailWindow : Window, IDisposable
     private nint _handle;
     private string? _cardSignature;
     private Button? _chevron;
+    private Button? _pagePrevious;
+    private Button? _pageNext;
+    private TextBlock? _pageLabel;
     private bool _dockMode;
     private bool _pointerInside;
     private bool _autoHidden;
@@ -545,6 +561,9 @@ public sealed partial class RailWindow : Window, IDisposable
             })
             + " rows=" + (_sideLayout?.VisibleRows ?? 0).ToString(CultureInfo.InvariantCulture)
             + "/" + _sideEligible.Count.ToString(CultureInfo.InvariantCulture)
+            + " scroll=" + _sideStart.ToString(CultureInfo.InvariantCulture)
+            + "/" + _pagingTarget.ToString(CultureInfo.InvariantCulture)
+            + " pitch=" + SidePitch.ToString("0", CultureInfo.InvariantCulture)
             + " strip-dips=" + (strip is null ? "none" : Size(strip.Width / scale, strip.Height / scale))
             + " handle-dips=" + (handle is null ? "none" : Size(handle.Width / scale, handle.Height / scale))
             + " tab-dips=" + (_sideLayout is null
@@ -554,6 +573,51 @@ public sealed partial class RailWindow : Window, IDisposable
 
     /// <summary>The card window's native handle, for the self-check to picture it.</summary>
     public nint CardHandle => _card.Handle;
+
+    /// <summary>Drives the strip's paging for the self-check and reports where it landed.</summary>
+    /// <returns>One line the probe reads as its paging verdict.</returns>
+    /// <remarks>
+    /// A build machine has no pointer to wheel over the strip, so this asks the same paging
+    /// path the actions bubble uses and reads the row it settled on. It is a control-path
+    /// check: real wheel input is the spike's job, and neither stands in for a touchpad.
+    /// </remarks>
+    public string SideScrollForCheck()
+    {
+        if (!IsSide || _sideEligible.Count == 0)
+        {
+            return "side-scroll=skipped";
+        }
+
+        var max = SideMaxStart;
+
+        ScrollToRow(max, animate: false);
+        var atEnd = _sideStart;
+
+        ScrollToRow(0, animate: false);
+        var atStart = _sideStart;
+        var offset = _scroller.VerticalOffset;
+
+        // The scroll view applies a move on a layout pass of its own, so a check that left
+        // moving would leave the strip half way for the pictures taken after it. The state is
+        // put back to the top row synchronously; the deferred move to zero agrees with it.
+        _pendingStart = null;
+        _snapTarget = null;
+        _userScrolling = false;
+        _scrollIdleAt = 0;
+        _side.ScrollSettled();
+        _sideStart = 0;
+        _pagingTarget = 0;
+        UpdatePagingControls();
+
+        var ok = max == 0 || (atEnd == max && atStart == 0);
+
+        return "side-scroll=" + (ok ? "ok" : "fail")
+            + " max=" + max.ToString(CultureInfo.InvariantCulture)
+            + " end=" + atEnd.ToString(CultureInfo.InvariantCulture)
+            + " back=" + atStart.ToString(CultureInfo.InvariantCulture)
+            + " offset=" + offset.ToString("0", CultureInfo.InvariantCulture)
+            + " rows=" + SideVisibleRows.ToString(CultureInfo.InvariantCulture);
+    }
 
     /// <summary>The sheet window's native handle, for the self-check to picture it.</summary>
     public nint SheetHandle => _sheet.Handle;
@@ -1730,8 +1794,18 @@ public sealed partial class RailWindow : Window, IDisposable
 
     private void OnRootPointerReleased(object sender, PointerRoutedEventArgs args)
     {
-        if (!IsSide || !_pressNeutral)
+        if (!IsSide)
         {
+            return;
+        }
+
+        _pressItem = null;
+        FlushPendingSideSample();
+
+        if (!_pressNeutral)
+        {
+            // The scroll view owned this gesture. A pan, a scrollbar drag or a wheel between
+            // press and release is not a clean and not a rail move.
             return;
         }
 
@@ -1755,7 +1829,15 @@ public sealed partial class RailWindow : Window, IDisposable
 
     private void OnRootPointerCaptureLost(object sender, PointerRoutedEventArgs args)
     {
-        if (!IsSide || !_pressNeutral)
+        if (!IsSide)
+        {
+            return;
+        }
+
+        _pressItem = null;
+        FlushPendingSideSample();
+
+        if (!_pressNeutral)
         {
             return;
         }
@@ -2212,6 +2294,7 @@ public sealed partial class RailWindow : Window, IDisposable
 
         ApplySideOptions();
         var previousEligible = _sideEligible;
+        var previousStart = _sideStart;
         RefreshSideEligible();
         _previewPercent = _settings.Compact.PositionPercent;
 
@@ -2220,7 +2303,7 @@ public sealed partial class RailWindow : Window, IDisposable
         if (!SameSideContent(previous, _settings.Compact)
             || !previousEligible.SequenceEqual(_sideEligible))
         {
-            BuildSideStrip();
+            BuildSideStrip(previousEligible, previousStart);
         }
 
         Place();
@@ -2242,9 +2325,17 @@ public sealed partial class RailWindow : Window, IDisposable
         _strip.Orientation = Orientation.Vertical;
         _strip.Spacing = 0;
 
-        _viewport.HorizontalAlignment = HorizontalAlignment.Left;
-        _viewport.VerticalAlignment = VerticalAlignment.Top;
-        _viewport.Children.Add(_strip);
+        _scroller.Content = _strip;
+        _scroller.HorizontalScrollMode = ScrollingScrollMode.Disabled;
+        _scroller.HorizontalScrollBarVisibility = ScrollingScrollBarVisibility.Disabled;
+        _scroller.VerticalScrollMode = ScrollingScrollMode.Enabled;
+        _scroller.VerticalScrollBarVisibility = ScrollingScrollBarVisibility.Hidden;
+        _scroller.ZoomMode = ScrollingZoomMode.Disabled;
+        _scroller.IsTabStop = false;
+        _scroller.HorizontalAlignment = HorizontalAlignment.Left;
+        _scroller.VerticalAlignment = VerticalAlignment.Top;
+        _scroller.ViewChanged += (_, _) => OnSideViewChanged();
+        _scroller.LayoutUpdated += (_, _) => ApplyPendingStart();
 
         _handleBar.CornerRadius = new CornerRadius(7);
         _handleBar.BorderThickness = new Thickness(1);
@@ -2259,12 +2350,20 @@ public sealed partial class RailWindow : Window, IDisposable
         _handleView.Children.Add(_handleBar);
 
         StripSurface.Children.Add(_handleView);
-        StripSurface.Children.Add(_viewport);
+        StripSurface.Children.Add(_scroller);
     }
 
     /// <summary>Builds one gauge per eligible reading, in the saved order.</summary>
-    private void BuildSideStrip()
+    /// <param name="previous">The readings before a change, when there was a change.</param>
+    /// <param name="previousStart">The index that was at the top before the change.</param>
+    private void BuildSideStrip(IReadOnlyList<RailItem>? previous = null, int previousStart = -1)
     {
+        var before = previous ?? _sideEligible;
+        var start = previous is null ? _sideStart : previousStart;
+        var anchor = start >= 0 && start < before.Count
+            ? before[start]
+            : before.Count > 0 ? before[0] : (RailItem?)null;
+
         _strip.Children.Clear();
         _sideGauges.Clear();
 
@@ -2288,16 +2387,56 @@ public sealed partial class RailWindow : Window, IDisposable
             view.PointerEntered += (_, _) => EnterSideGauge(key);
             view.PointerExited += (_, _) => LeaveSideGauge();
             view.PointerPressed += (_, args) => SideGaugePressed(key, args);
+            view.PointerReleased += (_, args) => SideGaugeReleased(key, args);
 
             _strip.Children.Add(view);
             _sideGauges.Add((key, gauge));
         }
 
-        // Scrolling keeps its offset while the rail is on screen, but a rebuilt strip has a
-        // new set of rows: the offset that was right for the old list can point past its end.
-        _sideStart = 0;
+        // The strip keeps the reading that was at the top of the viewport. A reading that has
+        // gone takes the next surviving one in the old order with it, so a battery appearing
+        // or going away does not scroll the rail somewhere the user did not ask for.
+        var next = ResolveSideStart(before, start, anchor);
+
+        _sideStart = next;
+        _pagingTarget = next;
+        _pendingStart = next;
         _sideBuilt = true;
         _cardLayout = null;
+        ApplyPendingStart();
+    }
+
+    /// <summary>Works out which reading sits at the top after the list changed.</summary>
+    /// <param name="previous">The readings the strip held before the change.</param>
+    /// <param name="previousStart">The index that was at the top.</param>
+    /// <param name="anchor">The reading that was at the top, when there was one.</param>
+    /// <returns>The index that should be at the top now.</returns>
+    private int ResolveSideStart(
+        IReadOnlyList<RailItem> previous,
+        int previousStart,
+        RailItem? anchor)
+    {
+        var index = anchor is { } item ? IndexOfRow(item) : -1;
+
+        if (index < 0)
+        {
+            for (var at = previousStart + 1; at < previous.Count && index < 0; at++)
+            {
+                index = IndexOfRow(previous[at]);
+            }
+
+            for (var at = previousStart - 1; at >= 0 && index < 0; at--)
+            {
+                index = IndexOfRow(previous[at]);
+            }
+        }
+
+        if (index < 0)
+        {
+            index = 0;
+        }
+
+        return Math.Clamp(index, 0, SideMaxStart);
     }
 
     /// <summary>The gauge labels a side strip uses.</summary>
@@ -2350,8 +2489,25 @@ public sealed partial class RailWindow : Window, IDisposable
 
         if (!eligible.SequenceEqual(_sideEligible))
         {
+            // A list that changes while the strip is being scrolled or dragged would move the
+            // rows out from under the pointer holding one. The values still refresh, and the
+            // tree waits for the gesture to end; the last reading is kept so nothing is lost.
+            if (_side.Scrolling || _userScrolling || _side.Dragging)
+            {
+                foreach (var (item, view) in _sideGauges)
+                {
+                    view.Show(PercentFor(item, sample));
+                }
+
+                _pendingSideSample = sample;
+                return;
+            }
+
+            var previous = _sideEligible;
+            var previousStart = _sideStart;
+
             _sideEligible = eligible;
-            BuildSideStrip();
+            BuildSideStrip(previous, previousStart);
             Place();
             return;
         }
@@ -2481,6 +2637,40 @@ public sealed partial class RailWindow : Window, IDisposable
         _sheet.Panel.Children.Clear();
         _sheet.Panel.Padding = new Thickness(10);
         _sheet.Panel.Spacing = 4;
+        _pagePrevious = null;
+        _pageNext = null;
+        _pageLabel = null;
+
+        if (SideMaxStart > 0)
+        {
+            var pager = new Grid { ColumnSpacing = 4 };
+            pager.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            pager.ColumnDefinitions.Add(
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            pager.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _pagePrevious = SideControl("\uE70E", "Previous readings");
+            _pagePrevious.Click += (_, _) => PageSide(-1);
+
+            _pageNext = SideControl("\uE70D", "Next readings");
+            _pageNext.Click += (_, _) => PageSide(1);
+
+            _pageLabel = new TextBlock
+            {
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+            };
+
+            Grid.SetColumn(_pagePrevious, 0);
+            Grid.SetColumn(_pageLabel, 1);
+            Grid.SetColumn(_pageNext, 2);
+
+            pager.Children.Add(_pagePrevious);
+            pager.Children.Add(_pageLabel);
+            pager.Children.Add(_pageNext);
+            _sheet.Panel.Children.Add(pager);
+        }
 
         _sheet.Panel.Children.Add(SheetButton("Settings", () =>
         {
@@ -2505,6 +2695,30 @@ public sealed partial class RailWindow : Window, IDisposable
             CloseSideActions();
             _exit();
         }));
+
+        UpdatePagingControls();
+    }
+
+    /// <summary>Shows which readings the viewport is on and which way it can move.</summary>
+    private void UpdatePagingControls()
+    {
+        if (_pageLabel is null || _pagePrevious is null || _pageNext is null)
+        {
+            return;
+        }
+
+        var first = _sideStart + 1;
+        var last = _sideStart + RailSideScroll.ShownFrom(
+            _sideStart,
+            _sideEligible.Count,
+            SideVisibleRows);
+
+        _pageLabel.Text = first.ToString(CultureInfo.InvariantCulture)
+            + "\u2013" + last.ToString(CultureInfo.InvariantCulture)
+            + " of " + _sideEligible.Count.ToString(CultureInfo.InvariantCulture);
+
+        _pagePrevious.IsEnabled = _sideStart > 0;
+        _pageNext.IsEnabled = _sideStart < SideMaxStart;
     }
 
     /// <summary>Records that the pointer entered one of the strip's readings.</summary>
@@ -2531,7 +2745,7 @@ public sealed partial class RailWindow : Window, IDisposable
         if (point.Properties.IsMiddleButtonPressed)
         {
             args.Handled = true;
-            TriggerClean();
+            SideClean();
             return;
         }
 
@@ -2540,13 +2754,44 @@ public sealed partial class RailWindow : Window, IDisposable
             return;
         }
 
-        // A press on a reading is the reading's own gesture and never the start of a drag.
-        args.Handled = true;
+        // The press is recorded rather than consumed: the strip's own scroll view still needs
+        // it to start a pan. A clean is decided on the release, from a press that matches.
+        _snapTarget = null;
+        _pressItem = item;
+        _pressOffset = _scroller.VerticalOffset;
+    }
 
-        if (item == RailItem.Memory && _side.Visibility == RailVisibility.Visible)
+    /// <summary>Decides whether a release on a reading is a click or the end of a pan.</summary>
+    /// <param name="item">The reading.</param>
+    /// <param name="args">The pointer event.</param>
+    private void SideGaugeReleased(RailItem item, PointerRoutedEventArgs args)
+    {
+        var matched = _pressItem == item;
+        var quiet = Math.Abs(_scroller.VerticalOffset - _pressOffset) < 0.5;
+        var visible = IsSideRowFullyVisible(item);
+
+        _pressItem = null;
+
+        if (!matched || !quiet || !visible || item != RailItem.Memory)
         {
-            TriggerClean();
+            return;
         }
+
+        SideClean();
+    }
+
+    /// <summary>Runs the rail's cleanup, unless the strip is moving under the pointer.</summary>
+    private void SideClean()
+    {
+        if (_side.Visibility != RailVisibility.Visible
+            || _side.Scrolling
+            || _side.Dragging
+            || _userScrolling)
+        {
+            return;
+        }
+
+        TriggerClean();
     }
 
     /// <summary>Records the pointer entering the tab or the Hide button.</summary>
@@ -2590,17 +2835,19 @@ public sealed partial class RailWindow : Window, IDisposable
     /// <summary>Records a left press that may become a drag.</summary>
     private void SidePointerPressed(PointerRoutedEventArgs args)
     {
+        // A press that landed on a reading belongs to that reading and to the strip's own
+        // scrolling. The rail's drag starts only from the strip's padding or its handle.
+        if (_pressItem is not null)
+        {
+            return;
+        }
+
         var point = args.GetCurrentPoint(Root);
 
         if (point.Properties.IsMiddleButtonPressed)
         {
             args.Handled = true;
-
-            if (_side.Visibility == RailVisibility.Visible)
-            {
-                TriggerClean();
-            }
-
+            SideClean();
             return;
         }
 
@@ -2612,6 +2859,7 @@ public sealed partial class RailWindow : Window, IDisposable
             return;
         }
 
+        _snapTarget = null;
         var fromHandle = _side.Visibility == RailVisibility.Handle;
         var cursor = CursorPosition();
 
@@ -2827,6 +3075,17 @@ public sealed partial class RailWindow : Window, IDisposable
             return;
         }
 
+        // A smaller viewport (a lower visible count, a shorter work area) can leave the top
+        // row past the end of the list. The viewport moves back to the last full row instead
+        // of showing a strip with blank space under its readings.
+        if (_sideStart > SideMaxStart)
+        {
+            _sideStart = SideMaxStart;
+            _pagingTarget = _sideStart;
+            _pendingStart = _sideStart;
+            UpdatePagingControls();
+        }
+
         var visibility = _side.Visibility;
         var stripVisible = visibility == RailVisibility.Visible;
         var rect = visibility == RailVisibility.Handle ? layout.Handle : layout.Strip;
@@ -2937,7 +3196,7 @@ public sealed partial class RailWindow : Window, IDisposable
 
         if (handle)
         {
-            _viewport.Visibility = Visibility.Collapsed;
+            _scroller.Visibility = Visibility.Collapsed;
             _handleView.Visibility = Visibility.Visible;
 
             _handleView.Width = visible.Width / scale;
@@ -2947,25 +3206,282 @@ public sealed partial class RailWindow : Window, IDisposable
         }
 
         _handleView.Visibility = Visibility.Collapsed;
-        _viewport.Visibility = Visibility.Visible;
+        _scroller.Visibility = Visibility.Visible;
 
         var padDips = RailGeometry.StripPaddingDips;
         var viewportWidth = visible.Width / scale;
         var viewportHeight = Math.Max((visible.Height / scale) - (2 * padDips), 0);
 
-        _viewport.Width = viewportWidth;
-        _viewport.Height = viewportHeight;
-        _viewport.Margin = new Thickness(left, top + padDips, 0, 0);
-        _viewport.Clip = new RectangleGeometry
-        {
-            Rect = new Windows.Foundation.Rect(0, 0, viewportWidth, viewportHeight),
-        };
+        _scroller.Width = viewportWidth;
+        _scroller.Height = viewportHeight;
+        _scroller.Margin = new Thickness(left, top + padDips, 0, 0);
 
-        _strip.Margin = new Thickness(
+        // The scroll view owns the offset; the strip sits at the top of its content and never
+        // carries a negative margin of its own.
+        _strip.Margin = new Thickness(0);
+
+        ApplyPendingStart();
+    }
+
+    /// <summary>The distance one row of the strip moves, in DIPs.</summary>
+    private double SidePitch => Math.Max(1, RailGeometry.RowPitchDips(_settings.Compact.Density));
+
+    /// <summary>How many readings the viewport shows at once.</summary>
+    private int SideVisibleRows =>
+        Math.Max(1, _sideLayout?.VisibleRows ?? _settings.Compact.VisibleItemCount);
+
+    /// <summary>The last index at which the viewport can be full.</summary>
+    private int SideMaxStart => RailSideScroll.MaxStart(_sideEligible.Count, SideVisibleRows);
+
+    /// <summary>The offset that puts a reading at the top of the viewport.</summary>
+    /// <param name="index">The reading's place in the saved order.</param>
+    private double SideOffset(int index) =>
+        RailSideScroll.Offset(index, SidePitch, _sideEligible.Count, SideVisibleRows);
+
+    /// <summary>Moves the viewport to the row a rebuild or a settings change settled on.</summary>
+    private void ApplyPendingStart()
+    {
+        if (_pendingStart is not { } start
+            || !IsSide
+            || _scroller.Visibility != Visibility.Visible
+            || _pendingQueued)
+        {
+            return;
+        }
+
+        var target = SideOffset(start);
+
+        if (Math.Abs(_scroller.VerticalOffset - target) < 0.5)
+        {
+            _pendingStart = null;
+            return;
+        }
+
+        // A scroll asked for from inside a layout pass runs in the next one, so the rows have
+        // been measured and the offset has somewhere to go. A queue that refuses the work
+        // leaves the move pending rather than pretending it was made.
+        _pendingQueued = DispatcherQueue.TryEnqueue(ScrollToPendingStart);
+    }
+
+    /// <summary>Applies the move the last rebuild asked for.</summary>
+    private void ScrollToPendingStart()
+    {
+        _pendingQueued = false;
+
+        if (_pendingStart is not { } start)
+        {
+            return;
+        }
+
+        var target = SideOffset(start);
+
+        // The content is measured by the pass that runs after the rows are added. A scroll
+        // asked for before that has nowhere to go; the next layout pass tries again.
+        if (_strip.ActualHeight < target + _scroller.ActualHeight - 0.5)
+        {
+            return;
+        }
+
+        _pendingStart = null;
+        _snapTarget = target;
+        _snapStartedAt = Now;
+
+        _scroller.ScrollTo(
             0,
-            -(_sideStart * RailGeometry.RowPitchDips(_settings.Compact.Density)),
+            target,
+            new ScrollingScrollOptions(ScrollingAnimationMode.Disabled));
+    }
+
+    /// <summary>Follows the viewport as it moves under the pointer, the wheel or inertia.</summary>
+    private void OnSideViewChanged()
+    {
+        var offset = _scroller.VerticalOffset;
+
+        // A rebuild that kept a reading at the top owns the viewport until it gets there. The
+        // initial layout of new rows reports an offset of zero, and reading that as the user's
+        // scroll would throw the kept row away.
+        if (_pendingStart is { } pending)
+        {
+            var pendingTarget = SideOffset(pending);
+
+            if (Math.Abs(offset - pendingTarget) < 0.5)
+            {
+                _pendingStart = null;
+                SettleAt(pending);
+            }
+            else
+            {
+                ApplyPendingStart();
+            }
+
+            return;
+        }
+
+        if (_snapTarget is { } snap)
+        {
+            // A move this window asked for is not the user's gesture. Settle only when the
+            // view has actually arrived; a replaced target simply moves the one to reach.
+            if (Math.Abs(offset - snap) < 0.5)
+            {
+                _snapTarget = null;
+                SettleAt(RailSideScroll.Settle(
+                    snap,
+                    SidePitch,
+                    _sideEligible.Count,
+                    SideVisibleRows));
+            }
+
+            return;
+        }
+
+        if (Math.Abs(offset - (_sideStart * SidePitch)) < 0.5)
+        {
+            return;
+        }
+
+        _pendingStart = null;
+        _pressItem = null;
+
+        if (!_userScrolling)
+        {
+            _userScrolling = true;
+            _side.ScrollStarted(Now);
+        }
+
+        _scrollIdleAt = Now + ScrollSettleMs;
+        SyncSide();
+    }
+
+    /// <summary>Settles the strip on a row once the gesture and its inertia have stopped.</summary>
+    private void SettleSideScroll()
+    {
+        _userScrolling = false;
+        _scrollIdleAt = 0;
+
+        var index = RailSideScroll.Settle(
+            _scroller.VerticalOffset,
+            SidePitch,
+            _sideEligible.Count,
+            SideVisibleRows);
+
+        if (Math.Abs(_scroller.VerticalOffset - SideOffset(index)) > 0.5)
+        {
+            ScrollToRow(index, animate: true);
+            return;
+        }
+
+        SettleAt(index);
+    }
+
+    /// <summary>Takes a row as the top of the viewport and restores the pointer's dwell.</summary>
+    /// <param name="index">The row now at the top.</param>
+    private void SettleAt(int index)
+    {
+        _sideStart = Math.Clamp(index, 0, SideMaxStart);
+        _pagingTarget = _sideStart;
+        _pendingStart = null;
+
+        _side.ScrollSettled();
+        FlushPendingSideSample();
+        UpdatePagingControls();
+        HitTestSideRow();
+        SyncSide();
+    }
+
+    /// <summary>Moves the viewport to a row, by request rather than by gesture.</summary>
+    /// <param name="index">The row to put at the top.</param>
+    /// <param name="animate">Whether the move may be animated.</param>
+    private void ScrollToRow(int index, bool animate)
+    {
+        _sideStart = Math.Clamp(index, 0, SideMaxStart);
+        _pagingTarget = _sideStart;
+        _snapTarget = SideOffset(_sideStart);
+        _snapStartedAt = Now;
+        _userScrolling = false;
+        _scrollIdleAt = 0;
+
+        // The state is told a scroll is under way for the same reason a gesture tells it: a
+        // card belongs to a row that is moving, and no card opens until the row has settled.
+        _side.ScrollStarted(Now);
+        UpdatePagingControls();
+
+        _scroller.ScrollTo(
             0,
-            0);
+            _snapTarget.Value,
+            new ScrollingScrollOptions(
+                animate ? ScrollingAnimationMode.Auto : ScrollingAnimationMode.Disabled));
+
+        SyncSide();
+    }
+
+    /// <summary>Moves the viewport one row towards the start or the end of the list.</summary>
+    /// <param name="delta">-1 for the previous reading, 1 for the next.</param>
+    private void PageSide(int delta)
+    {
+        var next = RailSideScroll.Page(
+            _pagingTarget,
+            delta,
+            _sideEligible.Count,
+            SideVisibleRows);
+
+        if (next == _pagingTarget)
+        {
+            return;
+        }
+
+        ScrollToRow(next, animate: true);
+    }
+
+    /// <summary>Whether a reading is entirely inside the viewport.</summary>
+    /// <param name="item">The reading.</param>
+    private bool IsSideRowFullyVisible(RailItem item)
+    {
+        var index = IndexOfRow(item);
+
+        return index >= _sideStart
+            && index < _sideStart + RailSideScroll.ShownFrom(
+                _sideStart,
+                _sideEligible.Count,
+                SideVisibleRows);
+    }
+
+    /// <summary>Puts a fresh dwell on whatever row the pointer is resting on after a scroll.</summary>
+    private void HitTestSideRow()
+    {
+        if (_sideLayout is not { } layout || _side.Visibility != RailVisibility.Visible)
+        {
+            return;
+        }
+
+        var cursor = CursorPosition();
+        var top = layout.Viewport.Y;
+        var height = layout.Viewport.Height;
+
+        if (cursor.Y < top || cursor.Y >= top + height)
+        {
+            return;
+        }
+
+        var row = _sideStart + (int)((cursor.Y - top) / Math.Max(1, layout.RowPitch));
+
+        if (row < 0 || row >= _sideEligible.Count)
+        {
+            return;
+        }
+
+        _side.EnterGauge(Now, _sideEligible[row]);
+    }
+
+    /// <summary>Applies a reading that arrived while the strip was being scrolled or dragged.</summary>
+    private void FlushPendingSideSample()
+    {
+        if (_pendingSideSample is not { } sample)
+        {
+            return;
+        }
+
+        _pendingSideSample = null;
+        UpdateSide(sample);
     }
 
     /// <summary>Shows the strip window without taking the keyboard.</summary>
@@ -3129,6 +3645,24 @@ public sealed partial class RailWindow : Window, IDisposable
         if (_disposed || !IsSide)
         {
             return;
+        }
+
+        if (_userScrolling && _scrollIdleAt != 0 && Now >= _scrollIdleAt)
+        {
+            SettleSideScroll();
+        }
+
+        // A move the scroll view never reported back from is not a move. The rows are taken
+        // from where the view really is, so the state and the picture agree even if the
+        // scroll view dropped the request instead of refusing it.
+        if (_snapTarget is not null && !_userScrolling && Now - _snapStartedAt > 750)
+        {
+            _snapTarget = null;
+            SettleAt(RailSideScroll.Settle(
+                _scroller.VerticalOffset,
+                SidePitch,
+                _sideEligible.Count,
+                SideVisibleRows));
         }
 
         if (_side.Advance(Now))

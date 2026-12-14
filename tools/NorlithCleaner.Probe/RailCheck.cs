@@ -243,6 +243,21 @@ internal static class RailCheck
             return 1;
         }
 
+        // Paging is the only way to reach readings past the third. A strip whose viewport
+        // never moves reports the row it could not reach, and this line says where it stopped.
+        if (ReadValue(summary, "side-scroll=") is not { } scroll)
+        {
+            Console.Error.WriteLine("rail: the summary does not report whether the strip can page");
+            return 1;
+        }
+
+        if (!scroll.StartsWith("ok", StringComparison.Ordinal))
+        {
+            Console.Error.WriteLine(
+                "rail: the strip could not page to its last reading: " + scroll);
+            return 1;
+        }
+
         // The open states are photographed as well. A strip that draws is not a card that draws:
         // the card, the sheet and the dark theme were the three states nobody had pictured when
         // the first preview shipped with empty space and a light panel in the dark theme.

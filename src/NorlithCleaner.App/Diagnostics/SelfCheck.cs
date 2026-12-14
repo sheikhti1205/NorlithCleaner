@@ -313,6 +313,14 @@ internal static partial class SelfCheck
 
                 summary.AppendLine("rail-tree=" + rail.Describe());
 
+                // Paging is driven through the same path the actions bubble uses. A strip that
+                // cannot reach its last reading is broken even when the visible rows look
+                // right, and the probe turns this line into a failure.
+                if (rail.Settings.Edge != RailEdge.Top)
+                {
+                    summary.AppendLine(rail.SideScrollForCheck());
+                }
+
                 // The mode in force, not the stored request: a strip Windows refused leaves the
                 // rail floating, and a check that asked for a strip needs to know which happened.
                 summary.AppendLine(

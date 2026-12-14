@@ -45,6 +45,7 @@ internal static partial class RailInputSpike
     private const uint MouseEventMove = 0x0001;
     private const uint MouseEventLeftDown = 0x0002;
     private const uint MouseEventLeftUp = 0x0004;
+    private const uint MouseEventWheel = 0x0800;
     private const uint MouseEventAbsolute = 0x8000;
 
     private const uint KeyEventKeyUp = 0x0002;
@@ -63,6 +64,14 @@ internal static partial class RailInputSpike
 
     private static readonly Dictionary<string, bool> Verdicts = [];
     private static SubclassProc? _subclass;
+
+    /// <summary>Whether a deliberate click may take the style off and activate the window.</summary>
+    /// <remarks>
+    /// Only the step that proves keyboard entry wants activation. Later clicks in the same
+    /// spike are paging clicks, and a paging click that activated the rail would be a
+    /// different, wrong behaviour.
+    /// </remarks>
+    private static bool _allowActivation;
 
     /// <summary>Finds the log path when the process was started for the spike.</summary>
     /// <param name="arguments">The process command line, as the runtime reports it.</param>
@@ -216,6 +225,7 @@ internal static partial class RailInputSpike
         Append(logPath, "hover-exit=" + (hoverExited ? "ok" : "fail"));
 
         // 2. Deliberate click: received, and it does take the foreground.
+        _allowActivation = true;
         MoveTo(ScreenX(250), ScreenY(36));
         await Task.Delay(200);
         Click();
@@ -298,6 +308,10 @@ internal static partial class RailInputSpike
         surface.HideSheet();
         await Task.Delay(100);
 
+        // Paging clicks must not activate, so the style comes back on and the subclass stops
+        // taking it off for the rest of the run.
+        _allowActivation = false;
+
         // 4. A pointer crossing from a gauge into its card, then leaving both. The count is
         // read before the crossing: the earlier hover check already closed the card once, and
         // this check is about what happens from here.
@@ -330,6 +344,102 @@ internal static partial class RailInputSpike
             + " visible=" + (surface.CardVisible ? "yes" : "no")
             + " closed=" + (surface.CardClosedCount - closedBeforeCard)
                 .ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        // 5. Wheel and click paging over a window that must not activate. The wheel belongs to
+        // whatever Windows routes it to, so it is reported rather than required; only a
+        // pointer our own window swallowed without scrolling is a failure. Click paging has
+        // to work either way, because it is the path a user has when the wheel goes elsewhere.
+        var stylesNow = GetWindowLongPtrW(handle, GwlExStyle);
+        _ = SetWindowLongPtrW(handle, GwlExStyle, (nint)((long)stylesNow | WsExNoActivate));
+        _ = SetWindowPos(
+            handle,
+            0,
+            0,
+            0,
+            0,
+            0,
+            SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
+
+        surface.WireScroll();
+        other.Activate();
+        await Task.Delay(300);
+
+        var wheelBefore = surface.ScrollOffset;
+
+        MoveTo(ScreenX(250), ScreenY(120));
+        await Task.Delay(200);
+        Wheel(-120);
+        Wheel(-120);
+        await Task.Delay(500);
+
+        var wheelAfter = surface.ScrollOffset;
+        var wheelScrolled = wheelAfter > wheelBefore + 1;
+        var wheelForeground = GetForegroundWindow();
+
+        // The log says what Windows did with the input, not just the answer: a wheel routed to
+        // the program in front cannot have moved our view, and a runner that routes it that way
+        // must not read as a broken strip.
+        await Task.Delay(400);
+        var wheelSettled = surface.ScrollOffset;
+
+        Append(
+            logPath,
+            "wheel=" + (wheelScrolled ? "scrolled" : "not-scrolled")
+            + " detents=2"
+            + " before=" + wheelBefore.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+            + " after=" + wheelAfter.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+            + " settled=" + wheelSettled.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+            + " route=" + (wheelForeground == handle ? "window" : "foreground-app")
+            + " foreground=" + (wheelForeground == handle ? "spike" : "other"));
+
+        if (!wheelScrolled && wheelForeground == handle)
+        {
+            // The pointer was over our window and our window had the keyboard, so nothing could
+            // have rerouted the wheel: the scroll view did not take it.
+            Verdicts["wheel"] = false;
+        }
+
+        var pageForeground = GetForegroundWindow();
+        var pageBefore = surface.ScrollOffset;
+
+        MoveTo(ScreenX(143), ScreenY(25));
+        await Task.Delay(200);
+        Click();
+        await Task.Delay(500);
+
+        var pageAfter = surface.ScrollOffset;
+        var pageMoved = surface.PageClicks > 0 && pageAfter > pageBefore + 1;
+        var pageForegroundUnchanged = pageForeground != 0
+            && pageForeground != handle
+            && GetForegroundWindow() == pageForeground;
+
+        Verdicts["paging"] = pageMoved;
+
+        // If the reference window could not be brought forward, "the rail kept the foreground"
+        // is not a fact this machine can establish either way. It is reported as unprovable
+        // rather than failed, exactly as the keyboard checks are.
+        if (pageForeground != 0 && pageForeground != handle)
+        {
+            Verdicts["paging-foreground"] = pageForegroundUnchanged;
+        }
+
+        Append(
+            logPath,
+            "paging=" + (pageMoved ? "moved" : "stuck")
+            + " before=" + pageBefore.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+            + " after=" + pageAfter.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+            + " clicks=" + surface.PageClicks.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        Append(
+            logPath,
+            "paging-foreground="
+            + (pageForeground == 0 || pageForeground == handle
+                ? "unprovable"
+                : pageForegroundUnchanged ? "unchanged" : "changed"));
+
+        // A wheel injection is a mouse path. A touchpad's inertia cannot be produced here, so
+        // the spike says so rather than inferring it from two detents.
+        Append(logPath, "touchpad=not-exercised");
     }
 
     private static Surface CreateSurface()
@@ -380,11 +490,47 @@ internal static partial class RailInputSpike
         sheetButtons.Children.Add(surface.SheetSecond);
         surface.Sheet.Children.Add(sheetButtons);
 
+        var rows = new StackPanel { Spacing = 0 };
+
+        for (var index = 0; index < 12; index++)
+        {
+            rows.Children.Add(new Border
+            {
+                Height = 40,
+                Background = new SolidColorBrush(index % 2 == 0 ? Colors.LightGray : Colors.Gainsboro),
+                Child = new TextBlock
+                {
+                    Text = "Row " + index.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(6, 0, 0, 0),
+                },
+            });
+        }
+
+        surface.Scroll.Width = 100;
+        surface.Scroll.Height = 100;
+        surface.Scroll.Margin = new Thickness(200, 70, 0, 0);
+        surface.Scroll.HorizontalAlignment = HorizontalAlignment.Left;
+        surface.Scroll.VerticalAlignment = VerticalAlignment.Top;
+        surface.Scroll.HorizontalScrollMode = ScrollingScrollMode.Disabled;
+        surface.Scroll.VerticalScrollBarVisibility = ScrollingScrollBarVisibility.Hidden;
+        surface.Scroll.ZoomMode = ScrollingZoomMode.Disabled;
+        surface.Scroll.Content = rows;
+
+        surface.Pager.Content = "Next";
+        surface.Pager.Width = 90;
+        surface.Pager.Height = 34;
+        surface.Pager.Margin = new Thickness(98, 8, 0, 0);
+        surface.Pager.HorizontalAlignment = HorizontalAlignment.Left;
+        surface.Pager.VerticalAlignment = VerticalAlignment.Top;
+
         surface.Root.Children.Add(surface.Hover);
         surface.Root.Children.Add(surface.Card);
         surface.Root.Children.Add(surface.Button);
         surface.Root.Children.Add(surface.TextBox);
         surface.Root.Children.Add(surface.Sheet);
+        surface.Root.Children.Add(surface.Scroll);
+        surface.Root.Children.Add(surface.Pager);
 
         return surface;
     }
@@ -408,6 +554,9 @@ internal static partial class RailInputSpike
         mouse_event(MouseEventLeftUp, 0, 0, 0, 0);
     }
 
+    private static void Wheel(int delta) =>
+        mouse_event(MouseEventWheel, 0, 0, unchecked((uint)delta), 0);
+
     private static void Key(VirtualKey key)
     {
         keybd_event((byte)key, 0, 0, 0);
@@ -426,7 +575,8 @@ internal static partial class RailInputSpike
         {
             var hitTest = (int)(lParam & 0xFFFF);
             var mouseMessage = (int)((lParam >> 16) & 0xFFFF);
-            var deliberate = hitTest == HtClient
+            var deliberate = _allowActivation
+                && hitTest == HtClient
                 && (mouseMessage == WmLeftButtonDown || mouseMessage == WmRightButtonDown);
 
             if (!deliberate)
@@ -494,6 +644,14 @@ internal static partial class RailInputSpike
 
         public Button SheetSecond { get; } = new();
 
+        public ScrollView Scroll { get; } = new();
+
+        public Button Pager { get; } = new();
+
+        public double ScrollOffset => Scroll.VerticalOffset;
+
+        public int PageClicks { get; private set; }
+
         public bool Hovered { get; private set; }
 
         public bool HoverExited { get; private set; }
@@ -558,6 +716,17 @@ internal static partial class RailInputSpike
 
         public void WireClick() =>
             Button.Click += (_, _) => Clicked = true;
+
+        /// <summary>Wires the paging click the wheel check falls back to.</summary>
+        public void WireScroll() =>
+            Pager.Click += (_, _) =>
+            {
+                PageClicks++;
+                Scroll.ScrollTo(
+                    0,
+                    Scroll.VerticalOffset + 40,
+                    new ScrollingScrollOptions(ScrollingAnimationMode.Disabled));
+            };
 
         public void WireSheet()
         {
