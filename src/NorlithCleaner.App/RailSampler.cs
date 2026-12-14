@@ -43,6 +43,7 @@ public sealed class RailSampler : IDisposable
     private volatile bool _attentive;
     private volatile bool _paused;
     private bool _disposed;
+    private long _captureSequence;
     private TaskCompletionSource<bool> _wake = NewWake();
 
     private static TaskCompletionSource<bool> NewWake() =>
@@ -76,6 +77,12 @@ public sealed class RailSampler : IDisposable
 
     /// <summary>Whether the loop is running.</summary>
     public bool IsRunning => _cancellation is not null;
+
+    /// <summary>
+    /// The last capture sequence handed out, which a history reset records so samples
+    /// started on the old timeline can be told apart from samples captured after it.
+    /// </summary>
+    public long CaptureWatermark => Volatile.Read(ref _captureSequence);
 
     /// <summary>Starts the loop, or does nothing when it is already running.</summary>
     public void Start()
@@ -350,6 +357,10 @@ public sealed class RailSampler : IDisposable
         // AsTask first: a ValueTask may only be awaited once, and this runs inside Task.Run,
         // so blocking here is off the interface thread and safe.
         var memory = _memory.GetSnapshotAsync().AsTask().GetAwaiter().GetResult();
+
+        // The sequence is taken immediately before the clock so every sample captured
+        // before a history reset carries a number the reset's watermark already covers.
+        var sequence = Interlocked.Increment(ref _captureSequence);
         var capturedAt = _time.GetUtcNow();
 
         var battery = BatterySampler.Sample();
@@ -361,7 +372,8 @@ public sealed class RailSampler : IDisposable
             disk.Sample(),
             battery is { Present: true } ? battery : null,
             _lastMedia,
-            capturedAt);
+            capturedAt,
+            sequence);
     }
 
     private void Publish(RailSample sample)

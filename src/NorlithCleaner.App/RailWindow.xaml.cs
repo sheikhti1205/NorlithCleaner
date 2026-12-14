@@ -137,6 +137,7 @@ public sealed partial class RailWindow : Window, IDisposable
     private readonly Func<int, Task> _changePosition;
     private readonly Action<bool> _setAttentive;
     private readonly Action _sampleNow;
+    private readonly Func<long> _captureWatermark;
     private readonly RailInteraction _interaction = new();
     private readonly RailSideState _side = new();
     private readonly RailDock _dock = new();
@@ -293,6 +294,10 @@ public sealed partial class RailWindow : Window, IDisposable
     /// <param name="changePosition">Saves a new position along the edge.</param>
     /// <param name="setAttentive">Tells the sampler how often to read.</param>
     /// <param name="sampleNow">Asks the sampler for a reading immediately.</param>
+    /// <param name="captureWatermark">
+    /// Reads the sampler's last capture number, recorded when a backward clock step resets
+    /// the history so delayed samples from the old timeline cannot enter the new one.
+    /// </param>
     public RailWindow(
         RailSettings settings,
         Action openSettings,
@@ -301,7 +306,8 @@ public sealed partial class RailWindow : Window, IDisposable
         Func<RailEdge, Task> changeEdge,
         Func<int, Task> changePosition,
         Action<bool> setAttentive,
-        Action sampleNow)
+        Action sampleNow,
+        Func<long> captureWatermark)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(openSettings);
@@ -311,6 +317,7 @@ public sealed partial class RailWindow : Window, IDisposable
         ArgumentNullException.ThrowIfNull(changePosition);
         ArgumentNullException.ThrowIfNull(setAttentive);
         ArgumentNullException.ThrowIfNull(sampleNow);
+        ArgumentNullException.ThrowIfNull(captureWatermark);
 
         _settings = settings.Sanitized();
         _dockMode = _settings.Mode == RailMode.Dock;
@@ -321,6 +328,7 @@ public sealed partial class RailWindow : Window, IDisposable
         _changePosition = changePosition;
         _setAttentive = setAttentive;
         _sampleNow = sampleNow;
+        _captureWatermark = captureWatermark;
         _sideEligible = _settings.Compact.GetEligibleItems(batteryPresent: false);
         _previewPercent = _settings.Compact.PositionPercent;
         ApplySideOptions();
@@ -2411,7 +2419,7 @@ public sealed partial class RailWindow : Window, IDisposable
         // that stepped backward is seen even when no sample is due. History is written from
         // this one thread and only while the rail is enabled. A reset discards the history and
         // asks for a reading on the new timeline rather than waiting for the next cadence.
-        var reset = _history.ObserveWallClock(DateTimeOffset.Now);
+        var reset = _history.ObserveWallClock(DateTimeOffset.Now, _captureWatermark());
         _history.Add(sample);
 
         _last = sample;
@@ -4541,7 +4549,7 @@ public sealed partial class RailWindow : Window, IDisposable
             return;
         }
 
-        if (_history.ObserveWallClock(DateTimeOffset.Now))
+        if (_history.ObserveWallClock(DateTimeOffset.Now, _captureWatermark()))
         {
             // The history was on a timeline that no longer exists. A reading now starts the
             // new one rather than waiting for the next idle tick.

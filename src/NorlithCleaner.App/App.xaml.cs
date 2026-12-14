@@ -217,7 +217,8 @@ public partial class App : Application
                 ChangeEdgeAsync,
                 ChangePositionAsync,
                 SetRailAttentive,
-                sampler.RequestSample);
+                sampler.RequestSample,
+                () => sampler.CaptureWatermark);
         }
         catch (Exception exception) when (
             exception is not OutOfMemoryException and not StackOverflowException)

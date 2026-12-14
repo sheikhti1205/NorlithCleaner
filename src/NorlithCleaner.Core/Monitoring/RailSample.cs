@@ -17,6 +17,10 @@ namespace NorlithCleaner.Core.Monitoring;
 /// <param name="Battery">Battery state, or null when the machine has none.</param>
 /// <param name="Media">The current media session, or null when nothing is playing.</param>
 /// <param name="CapturedAt">When the readings were taken.</param>
+/// <param name="CaptureSequence">
+/// The sampler's monotonic capture number, taken at the same moment as
+/// <paramref name="CapturedAt"/>; zero when the caller does not track capture order.
+/// </param>
 public sealed record RailSample(
     CpuSample Cpu,
     GpuSample Gpu,
@@ -24,4 +28,5 @@ public sealed record RailSample(
     DiskSample Disk,
     BatterySample? Battery,
     MediaSample? Media,
-    DateTimeOffset CapturedAt);
+    DateTimeOffset CapturedAt,
+    long CaptureSequence = 0);

@@ -142,31 +142,66 @@ public sealed class RailHistoryTests
     {
         var history = new RailHistory();
 
-        history.Add(Sample(At.AddSeconds(100), cpu: 40));
-        Assert.False(history.ObserveWallClock(At.AddSeconds(100)));
-        Assert.False(history.ObserveWallClock(At.AddSeconds(99)));
+        history.Add(Sample(At.AddSeconds(100), cpu: 40, sequence: 7));
+        Assert.False(history.ObserveWallClock(At.AddSeconds(100), captureWatermark: 7));
+        Assert.False(history.ObserveWallClock(At.AddSeconds(99), captureWatermark: 7));
         Assert.Equal(1, history.Count);
 
-        Assert.True(history.ObserveWallClock(At.AddSeconds(90)));
+        Assert.True(history.ObserveWallClock(At.AddSeconds(90), captureWatermark: 7));
         Assert.Equal(0, history.Count);
         Assert.Empty(history.GetSeries(RailItem.Cpu, At.AddSeconds(90)));
 
         // A sample published on the old timeline before the step and delivered after it must
         // not become the first point of the new line, and must not block the current sample.
-        history.Add(Sample(At.AddSeconds(99), cpu: 90));
+        history.Add(Sample(At.AddSeconds(99), cpu: 90, sequence: 7));
         Assert.Equal(0, history.Count);
 
         // A sample older than the reset is not the next current sample either.
-        history.Add(Sample(At.AddSeconds(89), cpu: 80));
+        history.Add(Sample(At.AddSeconds(89), cpu: 80, sequence: 7));
         Assert.Equal(0, history.Count);
 
-        Assert.False(history.ObserveWallClock(At.AddSeconds(91)));
-        history.Add(Sample(At.AddSeconds(91), cpu: 15));
+        Assert.False(history.ObserveWallClock(At.AddSeconds(91), captureWatermark: 7));
+        history.Add(Sample(At.AddSeconds(91), cpu: 15, sequence: 8));
         var restarted = history.GetSeries(RailItem.Cpu, At.AddSeconds(91));
 
         var point = Assert.Single(restarted);
         Assert.Equal(At.AddSeconds(91), point.Timestamp);
         Assert.Equal<double?>(15, point.Percent);
+    }
+
+    [Fact]
+    public void A_delayed_pre_reset_sample_does_not_enter_the_new_timeline_in_overlapping_time()
+    {
+        var history = new RailHistory();
+
+        history.Add(Sample(At.AddSeconds(100), cpu: 40, sequence: 7));
+        Assert.True(history.ObserveWallClock(At.AddSeconds(80), captureWatermark: 7));
+        Assert.Equal(0, history.Count);
+
+        // The new clock has moved on past the stale sample's timestamp, so it is neither
+        // ahead of the wall clock nor before the reset floor. Only its capture timeline
+        // shows that it predates the reset.
+        Assert.False(history.ObserveWallClock(At.AddSeconds(100), captureWatermark: 7));
+        history.Add(Sample(At.AddSeconds(100), cpu: 90, sequence: 7));
+        Assert.Equal(0, history.Count);
+
+        // A post-reset capture, even for the same second, starts the new series.
+        history.Add(Sample(At.AddSeconds(100), cpu: 15, sequence: 8));
+        var point = Assert.Single(history.GetSeries(RailItem.Cpu, At.AddSeconds(100)));
+        Assert.Equal<double?>(15, point.Percent);
+    }
+
+    [Fact]
+    public void An_older_capture_sequence_in_the_same_timeline_is_ignored()
+    {
+        var history = new RailHistory();
+
+        history.Add(Sample(At.AddMilliseconds(900), cpu: 70, sequence: 5));
+        history.Add(Sample(At.AddMilliseconds(950), cpu: 20, sequence: 4));
+
+        var point = Assert.Single(history.GetSeries(RailItem.Cpu, At.AddSeconds(1)));
+        Assert.Equal<double?>(70, point.Percent);
+        Assert.Equal(At.AddMilliseconds(900), point.Timestamp);
     }
 
     [Fact]
@@ -240,7 +275,8 @@ public sealed class RailHistoryTests
         double? gpu = 10,
         double? memory = 50,
         double? disk = 5,
-        int? battery = 80) => new(
+        int? battery = 80,
+        long sequence = 0) => new(
             new CpuSample(Reading(cpu), [], at),
             new GpuSample(Reading(gpu), [], null, null, at),
             memory is { } used
@@ -253,7 +289,8 @@ public sealed class RailHistoryTests
                 Charging: false,
                 Remaining: null),
             null,
-            at);
+            at,
+            sequence);
 
     private static MetricReading Reading(double? percent) => percent is { } value
         ? MetricReading.Of(value)

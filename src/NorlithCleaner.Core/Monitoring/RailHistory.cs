@@ -51,6 +51,8 @@ public sealed class RailHistory
     private DateTimeOffset? _lastCapturedAt;
     private DateTimeOffset? _lastWallClock;
     private DateTimeOffset? _restartFrom;
+    private long _captureFloor;
+    private long _lastCaptureSequence;
     private bool _pendingBreak;
 
     /// <summary>How many buckets are currently retained.</summary>
@@ -66,6 +68,23 @@ public sealed class RailHistory
     public void Add(RailSample sample)
     {
         ArgumentNullException.ThrowIfNull(sample);
+
+        // A capture-number floor is the reset's memory of which samples were started on the
+        // old timeline. A stale sample delayed until its timestamp overlaps the new clock
+        // still carries an older number, while a timestamp alone cannot tell them apart.
+        if (sample.CaptureSequence < _captureFloor)
+        {
+            return;
+        }
+
+        // Samples that carry a capture number also keep that order even inside one timeline,
+        // so a delayed older capture cannot supersede a newer one in the same second.
+        if (sample.CaptureSequence > 0
+            && _lastCaptureSequence > 0
+            && sample.CaptureSequence < _lastCaptureSequence)
+        {
+            return;
+        }
 
         // After a backward clock step the next line must start from a sample captured on the
         // new timeline. A sample published before the step can still be in the dispatcher
@@ -89,6 +108,11 @@ public sealed class RailHistory
 
         _lastCapturedAt = sample.CapturedAt;
         _restartFrom = null;
+
+        if (sample.CaptureSequence > _lastCaptureSequence)
+        {
+            _lastCaptureSequence = sample.CaptureSequence;
+        }
 
         var second = sample.CapturedAt.ToUnixTimeSeconds();
         var oldest = second - WindowSeconds;
@@ -180,13 +204,19 @@ public sealed class RailHistory
 
     /// <summary>Records one wall-clock observation taken on the rail's dispatcher.</summary>
     /// <param name="wallClock">The wall-clock time the dispatcher observed.</param>
+    /// <param name="captureWatermark">
+    /// The sampler's last capture sequence at the moment of this observation; zero when the
+    /// caller does not track capture order. A reset accepts only samples numbered above it.
+    /// </param>
     /// <returns>True when the clock moved backward far enough to discard the history.</returns>
     /// <remarks>
     /// This is separate from publication on purpose: a clock set backward between two
     /// samples is a new timeline, not a late sample, and must not leave older points joined
-    /// to newer ones. The next accepted sample starts the new history.
+    /// to newer ones. The next accepted sample starts the new history. The watermark is
+    /// what separates a sample captured after the reset from one captured before it and
+    /// delayed in the queue until the timestamps overlap.
     /// </remarks>
-    public bool ObserveWallClock(DateTimeOffset wallClock)
+    public bool ObserveWallClock(DateTimeOffset wallClock, long captureWatermark = 0)
     {
         if (_lastWallClock is { } last
             && last - wallClock > TimeSpan.FromSeconds(ClockRegressionSeconds))
@@ -194,6 +224,9 @@ public sealed class RailHistory
             Clear();
             _lastWallClock = wallClock;
             _restartFrom = wallClock;
+            _captureFloor = captureWatermark == long.MaxValue
+                ? long.MaxValue
+                : captureWatermark + 1;
             return true;
         }
 
@@ -208,6 +241,8 @@ public sealed class RailHistory
         _lastCapturedAt = null;
         _lastWallClock = null;
         _restartFrom = null;
+        _captureFloor = 0;
+        _lastCaptureSequence = 0;
         _pendingBreak = false;
     }
 
