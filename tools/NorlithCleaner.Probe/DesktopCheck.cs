@@ -29,7 +29,8 @@ internal static partial class DesktopCheck
     private const uint SendMessageBlock = 0x0001;
     private const uint SendMessageAbortIfHung = 0x0002;
 
-    private static readonly string[] ExpectedPages = ["overview", "cleanup", "settings"];
+    private static readonly string[] ExpectedPages =
+        ["overview", "cleanup", "settings", "settings-appearance"];
 
     /// <summary>How long a first launch gets, including the single file's extraction.</summary>
     private static readonly TimeSpan WindowTimeout = TimeSpan.FromSeconds(120);

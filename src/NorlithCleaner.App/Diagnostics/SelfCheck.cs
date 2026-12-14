@@ -78,6 +78,9 @@ internal static partial class SelfCheck
     /// <summary>The Settings page on its rail category, which is one of four.</summary>
     private const string RailSettingsImageName = "settings-rail.png";
 
+    /// <summary>The Settings page on the rail's appearance controls.</summary>
+    private const string RailAppearanceImageName = "settings-appearance.png";
+
     /// <summary>The rail with the control sheet open.</summary>
     private const string RailSheetImageName = "rail-sheet.png";
 
@@ -333,6 +336,31 @@ internal static partial class SelfCheck
                         + railSettings.Height.ToString(CultureInfo.InvariantCulture));
                     failures++;
                 }
+
+                // The colours live below the activation controls, so the category picture is
+                // of the top of the page. This second picture is of the controls themselves:
+                // a swatch row and the light-and-dark preview are what the gate has to see.
+                Mark(folder, "settings: rail appearance");
+                settingsPage.ShowAppearanceForCheck();
+                await Task.Delay(400);
+
+                var appearance = await CaptureAsync(window, Path.Combine(folder, RailAppearanceImageName));
+
+                summary.AppendLine(
+                    "page=settings-appearance"
+                    + " width=" + appearance.Width.ToString(CultureInfo.InvariantCulture)
+                    + " height=" + appearance.Height.ToString(CultureInfo.InvariantCulture)
+                    + " colours=" + appearance.Colours.ToString(CultureInfo.InvariantCulture)
+                    + " bytes=" + appearance.Bytes.ToString(CultureInfo.InvariantCulture));
+
+                if (appearance.Colours < 20)
+                {
+                    summary.AppendLine(
+                        "problem=settings-appearance rendered only "
+                        + appearance.Colours.ToString(CultureInfo.InvariantCulture)
+                        + " colours, so the swatches or the preview were not drawn");
+                    failures++;
+                }
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
@@ -364,6 +392,14 @@ internal static partial class SelfCheck
                 }
 
                 summary.AppendLine("rail-tree=" + rail.Describe());
+
+                // The colours are a rule, not a picture: a palette that fails its contrast
+                // floor looks fine in a screenshot of one reading and is unreadable on the
+                // next, so the arithmetic is checked directly and the probe reads the line.
+                var colours = CheckRailColours();
+
+                summary.AppendLine(colours.Line);
+                failures += colours.Failures;
 
                 // Paging is driven through the same path the actions bubble uses. A strip that
                 // cannot reach its last reading is broken even when the visible rows look
@@ -1068,6 +1104,105 @@ internal static partial class SelfCheck
         }
 
         return sampled == 0 ? 0 : (int)Math.Round(vivid * 100.0 / sampled, MidpointRounding.AwayFromZero);
+    }
+
+    /// <summary>Checks the colour rule the rail paints with, without a window.</summary>
+    /// <returns>The line to report, and how many checks failed.</returns>
+    /// <remarks>
+    /// The gate is the arithmetic, not a picture: a colour that is unreadable on one theme is
+    /// still a colour, and looks fine in a single capture. Black, white and a colour that
+    /// matches the panel are the three cases that are hardest to tell apart by eye, so they
+    /// are resolved against both opaque themes here, and high contrast is checked to paint
+    /// nothing at all rather than a saved colour the system would overrule.
+    /// </remarks>
+    private static (string Line, int Failures) CheckRailColours()
+    {
+        var failures = 0;
+        var checks = 0;
+
+        var light = new RailColor(0xF3, 0xF3, 0xF3);
+        var dark = new RailColor(0x20, 0x20, 0x20);
+        var lightCard = new RailColor(0xFB, 0xFB, 0xFB);
+        var darkCard = new RailColor(0x2C, 0x2C, 0x2C);
+        var lightInk = new RailColor(0x1A, 0x1A, 0x1A);
+        var darkInk = new RailColor(0xF0, 0xF0, 0xF0);
+
+        var black = new RailColor(0x00, 0x00, 0x00);
+        var white = new RailColor(0xFF, 0xFF, 0xFF);
+        var blue = new RailColor(0x3B, 0x82, 0xF6);
+
+        foreach (var (surface, card, ink) in new[]
+        {
+            (light, lightCard, lightInk),
+            (dark, darkCard, darkInk),
+        })
+        {
+            var matching = new RailColor(surface.Red, surface.Green, surface.Blue);
+
+            var appearance = new RailAppearanceSettings { Preset = RailColorPreset.Distinct }
+                .WithColor(RailItem.Cpu, black)
+                .WithColor(RailItem.Gpu, white)
+                .WithColor(RailItem.Memory, matching)
+                .WithColor(RailItem.Disk, blue);
+
+            var palette = RailPalette.Resolve(
+                appearance,
+                RailPalette.ToWindows(surface),
+                RailPalette.ToWindows(card),
+                RailPalette.ToWindows(ink),
+                RailPalette.ToWindows(blue),
+                highContrast: false);
+
+            foreach (var item in RailCompactSettings.Default.Order)
+            {
+                checks += 2;
+                failures += CheckAccent(palette.Strip(item), surface);
+                failures += CheckAccent(palette.Card(item), card);
+            }
+
+            var windows = RailPalette.Resolve(
+                RailAppearanceSettings.Default,
+                RailPalette.ToWindows(surface),
+                RailPalette.ToWindows(card),
+                RailPalette.ToWindows(ink),
+                RailPalette.ToWindows(blue),
+                highContrast: false);
+
+            checks++;
+            failures += CheckAccent(windows.NeutralSeries, surface);
+        }
+
+        var contrasted = RailPalette.Resolve(
+            new RailAppearanceSettings { Preset = RailColorPreset.Distinct },
+            RailPalette.ToWindows(light),
+            RailPalette.ToWindows(lightCard),
+            RailPalette.ToWindows(lightInk),
+            RailPalette.ToWindows(blue),
+            highContrast: true);
+
+        checks++;
+
+        if (!contrasted.HighContrast || contrasted.Strip(RailItem.Cpu) is not null)
+        {
+            failures++;
+        }
+
+        int CheckAccent(Windows.UI.Color? color, RailColor background) =>
+            color is { } painted
+                && RailColor.Contrast(RailPalette.FromWindows(painted), background)
+                    >= RailColor.StrokeContrastFloor
+                ? 0
+                : 1;
+
+        return failures == 0
+            ? (
+                "rail-colours=ok checks=" + checks.ToString(CultureInfo.InvariantCulture)
+                + " floor=" + RailColor.StrokeContrastFloor.ToString("0.0", CultureInfo.InvariantCulture)
+                + " high-contrast=none",
+                failures)
+            : ("problem=rail-colours " + failures.ToString(CultureInfo.InvariantCulture)
+                + " of " + checks.ToString(CultureInfo.InvariantCulture)
+                + " resolved colours missed the contrast floor", failures);
     }
 
     /// <summary>What one captured page measured.</summary>

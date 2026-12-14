@@ -86,6 +86,8 @@ internal static class RailCheck
         // The rail is placed on the right edge with no auto-hide, so the picture is the strip
         // rather than a six-pixel sliver. Every surface is opaque, so the picture is the
         // colour the gauges are drawn on rather than a panel over whatever is behind it.
+        // A colour set is seeded as well, so the pictures show the picked colours painted on
+        // the strip and the card instead of only the theme's own.
         var settings = CleanerSettings.Default with
         {
             Rail = RailSettings.Default with
@@ -95,6 +97,7 @@ internal static class RailCheck
                 Mode = mode,
                 AutoHide = false,
                 HideInFullscreen = false,
+                Appearance = new RailAppearanceSettings { Preset = RailColorPreset.Distinct },
             },
         };
 
@@ -240,6 +243,18 @@ internal static class RailCheck
                 + " inside a " + rootWidth.ToString(CultureInfo.InvariantCulture) + "x"
                 + rootHeight.ToString(CultureInfo.InvariantCulture)
                 + " window, so part of it is outside the surface it is drawn on");
+            return 1;
+        }
+
+        // A rail that paints its readings in colours nobody can see is not readable however
+        // well it is laid out. The app resolves black, white and a panel-matching colour
+        // against both themes and reports the arithmetic here; the picture cannot show it.
+        if (ReadValue(summary, "rail-colours=") is not { } colours
+            || !colours.StartsWith("ok", StringComparison.Ordinal))
+        {
+            Console.Error.WriteLine(
+                "rail: the saved colours do not meet the contrast floor: "
+                + (colours ?? "not reported"));
             return 1;
         }
 

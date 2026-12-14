@@ -382,7 +382,8 @@ public partial class App : Application
         && left.HideInFullscreen == right.HideInFullscreen
         && string.Equals(left.DisplayDeviceName, right.DisplayDeviceName, StringComparison.OrdinalIgnoreCase)
         && left.ExcludedApps.SequenceEqual(right.ExcludedApps, StringComparer.OrdinalIgnoreCase)
-        && SameCompact(left.Compact, right.Compact);
+        && SameCompact(left.Compact, right.Compact)
+        && SameAppearance(left.Appearance, right.Appearance);
 
     /// <summary>Compares the settings that decide whether the rail has to be rebuilt.</summary>
     /// <remarks>
@@ -416,6 +417,25 @@ public partial class App : Application
             && first.AutoHideDelayMs == second.AutoHideDelayMs
             && first.CardCloseDelayMs == second.CardCloseDelayMs
             && first.ShowHideButton == second.ShowHideButton;
+    }
+
+    /// <summary>Compares two appearance blocks by value, as the rail paints them.</summary>
+    /// <remarks>
+    /// Colours are compared after sanitizing, so a file that wrote a colour in lowercase does
+    /// not count as a change when it is written again in capitals, and an unreadable colour
+    /// that both blocks drop does not keep repainting the rail.
+    /// </remarks>
+    private static bool SameAppearance(RailAppearanceSettings? left, RailAppearanceSettings? right)
+    {
+        var first = (left ?? RailAppearanceSettings.Default).Sanitized();
+        var second = (right ?? RailAppearanceSettings.Default).Sanitized();
+
+        return first.Preset == second.Preset
+            && string.Equals(first.Cpu, second.Cpu, StringComparison.Ordinal)
+            && string.Equals(first.Gpu, second.Gpu, StringComparison.Ordinal)
+            && string.Equals(first.Memory, second.Memory, StringComparison.Ordinal)
+            && string.Equals(first.Disk, second.Disk, StringComparison.Ordinal)
+            && string.Equals(first.Battery, second.Battery, StringComparison.Ordinal);
     }
 
     private Task ChangeEdgeAsync(RailEdge edge) =>

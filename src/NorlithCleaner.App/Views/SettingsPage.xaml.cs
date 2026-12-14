@@ -4,7 +4,9 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using Microsoft.UI.Xaml.Shapes;
 using NorlithCleaner.Core.Diagnostics;
 using NorlithCleaner.Core.Import;
 using NorlithCleaner.Core.Memory;
@@ -34,6 +36,7 @@ public sealed partial class SettingsPage : Page, ISettlingPage
     private bool _updating;
     private bool _syncingCategory;
     private double _categoryBarNeeded;
+    private Flyout? _openRailPicker;
 
     /// <summary>The rail sliders whose values are waiting to be written.</summary>
     private readonly HashSet<Slider> _railDirty = new();
@@ -77,7 +80,44 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         // window is narrow or the text is enlarged. The picker is the same selection in a
         // form that always fits; neither one is a second copy of the page.
         SizeChanged += OnPageSizeChanged;
+
+        // The colour samples are judged against the theme that is in force, so a theme change
+        // while the page is open redraws them. The repaint is queued rather than run from the
+        // theme pass itself, which is the same rule the rail follows: building content while
+        // layout is running is a layout cycle. This writes nothing.
+        ActualThemeChanged += (_, _) =>
+            _ = DispatcherQueue.TryEnqueue(RepaintAppearanceForTheme);
+
         ShowCategory(SettingsCategory.General);
+    }
+
+    /// <summary>Redraws the colour swatches and samples on the theme now in force.</summary>
+    /// <remarks>
+    /// A picker that is open keeps its draft: only the page's preview goes back to the saved
+    /// colours until the pointer moves in the picker again. Nothing is written.
+    /// </remarks>
+    private void RepaintAppearanceForTheme()
+    {
+        if (_updating || _state is null)
+        {
+            return;
+        }
+
+        if (_openRailPicker is not null)
+        {
+            // The open picker is anchored to a swatch button. Rebuilding the swatch rows
+            // would detach that button under the open flyout, so while it is open only the
+            // preview is redrawn in the new theme; the full refresh waits for it to close.
+            var rail = _state.Settings.Rail.Sanitized();
+
+            RebuildRailPreview(
+                (rail.Appearance ?? RailAppearanceSettings.Default).Sanitized(),
+                rail.Edge != RailEdge.Top,
+                RailPalette.HighContrastInForce());
+            return;
+        }
+
+        RefreshRailAppearance(_state.Settings.Rail.Sanitized());
     }
 
     /// <summary>Gives one rail slider its range and then starts listening to it.</summary>
@@ -108,6 +148,18 @@ public sealed partial class SettingsPage : Page, ISettlingPage
     /// controls from the rail is not looking for the theme and the sign-in task.
     /// </remarks>
     public void ShowRailCategory() => ShowCategory(SettingsCategory.Rail);
+
+    /// <summary>Brings the appearance section into view for the self-check's picture.</summary>
+    /// <remarks>
+    /// The appearance controls are below the activation ones, so the page as it opens shows
+    /// the top of the category and not the colour controls. This scrolls to them and does not
+    /// touch a setting, which is what keeps the picture free of a write.
+    /// </remarks>
+    public void ShowAppearanceForCheck()
+    {
+        ShowCategory(SettingsCategory.Rail);
+        RailAppearancePanel.StartBringIntoView();
+    }
 
     /// <summary>Whether the rail's category is the one on screen.</summary>
     public bool ShowsRailCategory => RailPanel.Visibility == Visibility.Visible;
@@ -768,6 +820,10 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         ShowRailScope(rail, mode);
         RailExcludedBox.Text = string.Join(Environment.NewLine, rail.ExcludedApps);
 
+        // Colours are read after the scope, because the appearance controls are side-only and
+        // their own caption says so when a saved top rail is in force.
+        RefreshRailAppearance(rail);
+
         RailDisplayBox.Items.Clear();
 
         var displays = RailDisplays.Read();
@@ -1426,5 +1482,754 @@ public sealed partial class SettingsPage : Page, ISettlingPage
                 ? "No programs keep the rail out of the way."
                 : names.Count + " program(s) keep the rail out of the way.";
         }
+    }
+
+    /// <summary>The light surface the preview and the swatches are judged against.</summary>
+    private static readonly Windows.UI.Color PreviewLightSurface =
+        Windows.UI.Color.FromArgb(0xFF, 0xF3, 0xF3, 0xF3);
+
+    /// <summary>The dark surface the preview and the swatches are judged against.</summary>
+    private static readonly Windows.UI.Color PreviewDarkSurface =
+        Windows.UI.Color.FromArgb(0xFF, 0x20, 0x20, 0x20);
+
+    /// <summary>The light card surface.</summary>
+    private static readonly Windows.UI.Color PreviewLightCard =
+        Windows.UI.Color.FromArgb(0xFF, 0xFB, 0xFB, 0xFB);
+
+    /// <summary>The dark card surface.</summary>
+    private static readonly Windows.UI.Color PreviewDarkCard =
+        Windows.UI.Color.FromArgb(0xFF, 0x2C, 0x2C, 0x2C);
+
+    /// <summary>The ink a light preview is written in.</summary>
+    private static readonly Windows.UI.Color PreviewLightInk =
+        Windows.UI.Color.FromArgb(0xFF, 0x1A, 0x1A, 0x1A);
+
+    /// <summary>The ink a dark preview is written in.</summary>
+    private static readonly Windows.UI.Color PreviewDarkInk =
+        Windows.UI.Color.FromArgb(0xFF, 0xF0, 0xF0, 0xF0);
+
+    /// <summary>How many readings a strip sample shows.</summary>
+    private static readonly RailItem[] SampleItems =
+        [RailItem.Cpu, RailItem.Gpu, RailItem.Memory];
+
+    /// <summary>Reads the appearance controls from the stored settings.</summary>
+    /// <param name="rail">The rail settings in force.</param>
+    /// <remarks>
+    /// The preset is written as soon as it is chosen, because it is a choice and not an edit
+    /// in progress. A colour is different: the picker previews locally and only Apply writes,
+    /// so a cancelled pick leaves the file exactly as it was.
+    /// </remarks>
+    private void RefreshRailAppearance(RailSettings rail)
+    {
+        var appearance = (rail.Appearance ?? RailAppearanceSettings.Default).Sanitized();
+        var side = rail.Edge != RailEdge.Top;
+        var highContrast = RailPalette.HighContrastInForce();
+        var wasUpdating = _updating;
+
+        _updating = true;
+
+        RailPresetBox.SelectedIndex = appearance.Preset == RailColorPreset.Distinct ? 1 : 0;
+        RailPresetBox.IsEnabled = side && !highContrast;
+
+        RebuildRailColors(appearance, side, highContrast);
+        RebuildRailPreview(appearance, side, highContrast);
+
+        ResetRailColorsButton.IsEnabled = side
+            && !highContrast
+            && (appearance.HasOverrides || appearance.Preset != RailColorPreset.Windows);
+
+        // A saved top rail cannot use these controls, so they are not interactive and the
+        // caption says why. The text itself stays at full strength: dimming it would take the
+        // one explanation of the disabled state below the contrast a reader needs.
+        RailAppearancePanel.IsHitTestVisible = side;
+
+        RailAppearanceCaption.Text = !side
+            ? "A saved top rail keeps the theme's own colours, so these controls do not apply to it. Choose a side edge to use them."
+            : highContrast
+                ? "Windows high contrast is on, so the rail uses the system's own colours. The colours saved here return when high contrast is off."
+                : "The rail uses the theme's colours until one is picked here. A picked colour marks one reading on the strip and on its card, and is blended towards the text colour when the panel would make it too faint to see. The reading's number and the ring's urgency colours never change.";
+
+        _updating = wasUpdating;
+    }
+
+    /// <summary>Builds one swatch per reading, in the rail's own order.</summary>
+    /// <param name="appearance">The appearance in force.</param>
+    /// <param name="side">Whether side-rail colours apply at all.</param>
+    /// <param name="highContrast">Whether the system is in high contrast.</param>
+    private void RebuildRailColors(
+        RailAppearanceSettings appearance,
+        bool side,
+        bool highContrast)
+    {
+        RailColorRows.Children.Clear();
+
+        var surface = ActualTheme == ElementTheme.Dark ? PreviewDarkSurface : PreviewLightSurface;
+        var ink = ActualTheme == ElementTheme.Dark ? PreviewDarkInk : PreviewLightInk;
+
+        var palette = RailPalette.Resolve(
+            appearance,
+            surface,
+            surface,
+            ink,
+            RailPalette.SystemAccent(),
+            highContrast);
+
+        foreach (var item in RailCompactSettings.Default.Order)
+        {
+            var row = new Grid { ColumnSpacing = 10 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var swatch = new Border
+            {
+                Width = 36,
+                Height = 24,
+                CornerRadius = new CornerRadius(4),
+                BorderThickness = new Thickness(1),
+                BorderBrush = new SolidColorBrush(
+                    Windows.UI.Color.FromArgb(0x60, 0x80, 0x80, 0x80)),
+                Background = palette.Strip(item) is { } color
+                    ? new SolidColorBrush(color)
+                    : null,
+            };
+
+            var pick = new Button
+            {
+                Content = swatch,
+                Tag = item,
+                IsEnabled = side && !highContrast,
+                Padding = new Thickness(2),
+            };
+
+            var name = RailItemText.Name(item);
+
+            AutomationProperties.SetName(pick, name + " colour");
+            ToolTipService.SetToolTip(pick, "Choose the colour for " + name);
+            pick.Click += OnRailColorClick;
+            Grid.SetColumn(pick, 0);
+            row.Children.Add(pick);
+
+            var label = new TextBlock
+            {
+                Text = name,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            Grid.SetColumn(label, 1);
+            row.Children.Add(label);
+
+            // "Custom" is the difference between a colour the user picked and one the preset
+            // supplied. It is a word rather than a second colour, so it survives a palette the
+            // user cannot tell apart from the swatch beside it.
+            var state = new TextBlock
+            {
+                Text = appearance.Override(item) is not null
+                    ? "Custom"
+                    : appearance.SeedOf(item) is null ? "Theme" : "Colour set",
+                Opacity = 0.75,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            Grid.SetColumn(state, 2);
+            row.Children.Add(state);
+
+            RailColorRows.Children.Add(row);
+        }
+    }
+
+    /// <summary>Builds the strip-and-card preview in both themes.</summary>
+    /// <param name="appearance">The appearance to show, including any local draft.</param>
+    /// <param name="side">Whether side-rail colours apply at all.</param>
+    /// <param name="highContrast">Whether the system is in high contrast.</param>
+    private void RebuildRailPreview(
+        RailAppearanceSettings appearance,
+        bool side,
+        bool highContrast)
+    {
+        RailColorPreview.Children.Clear();
+
+        AddPreview("Light", PreviewLightSurface, PreviewLightCard, PreviewLightInk, note: null);
+        AddPreview("Dark", PreviewDarkSurface, PreviewDarkCard, PreviewDarkInk, note: null);
+
+        // The third sample is painted with the pair the system itself reports, which is the
+        // pair high contrast uses. CI cannot switch high contrast on, so this is how the same
+        // card is shown in it: the palette is resolved as high contrast resolves it, which
+        // means no saved colour and the system's own text.
+        var system = RailPalette.SystemColours();
+
+        AddPreview(
+            "High contrast (system colours)",
+            system.Background,
+            system.Background,
+            system.Foreground,
+            note: "Drawn with the system's own background and text, which is what high contrast uses. Saved colours are not painted in it.");
+
+        void AddPreview(
+            string name,
+            Windows.UI.Color surface,
+            Windows.UI.Color card,
+            Windows.UI.Color ink,
+            string? note)
+        {
+            var palette = RailPalette.Resolve(
+                appearance,
+                surface,
+                card,
+                ink,
+                RailPalette.SystemAccent(),
+                highContrast || !side || note is not null);
+
+            var body = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 14,
+            };
+
+            body.Children.Add(BuildStripSample(palette, ink));
+            body.Children.Add(BuildCardSample(palette, ink));
+
+            var frame = new Border
+            {
+                Background = new SolidColorBrush(surface),
+                Padding = new Thickness(10),
+                CornerRadius = new CornerRadius(6),
+                Child = body,
+            };
+
+            var panel = new StackPanel { Spacing = 4 };
+            panel.Children.Add(new TextBlock
+            {
+                Text = name,
+                FontSize = 12,
+                Opacity = 0.75,
+            });
+            panel.Children.Add(frame);
+
+            if (note is not null)
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = note,
+                    FontSize = 11,
+                    Opacity = 0.75,
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxWidth = 320,
+                });
+            }
+
+            RailColorPreview.Children.Add(panel);
+        }
+    }
+
+    /// <summary>Draws three rows of a strip the way the rail draws them.</summary>
+    private static FrameworkElement BuildStripSample(RailPalette palette, Windows.UI.Color ink)
+    {
+        var strip = new StackPanel
+        {
+            Width = 44,
+            Spacing = 4,
+            Padding = new Thickness(4),
+        };
+
+        foreach (var item in SampleItems)
+        {
+            var row = new Grid { Width = 36, Height = 34 };
+
+            row.Children.Add(new Ellipse
+            {
+                Width = 26,
+                Height = 26,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Top,
+                Stroke = new SolidColorBrush(
+                    Windows.UI.Color.FromArgb(0x50, ink.R, ink.G, ink.B)),
+                StrokeThickness = 3,
+            });
+
+            if (palette.Strip(item) is { } accent)
+            {
+                row.Children.Add(new Ellipse
+                {
+                    Width = 5,
+                    Height = 5,
+                    Fill = new SolidColorBrush(accent),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(2),
+                });
+            }
+
+            row.Children.Add(new TextBlock
+            {
+                Text = RailItemText.Name(item),
+                FontSize = 8,
+                Foreground = new SolidColorBrush(ink),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Bottom,
+            });
+
+            strip.Children.Add(row);
+        }
+
+        return new Border
+        {
+            BorderBrush = new SolidColorBrush(
+                Windows.UI.Color.FromArgb(0x30, ink.R, ink.G, ink.B)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Child = strip,
+        };
+    }
+
+    /// <summary>Draws the card the side rail opens, in one palette.</summary>
+    private static FrameworkElement BuildCardSample(RailPalette palette, Windows.UI.Color ink)
+    {
+        var title = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+        };
+
+        if (palette.Card(RailItem.Gpu) is { } mark)
+        {
+            title.Children.Add(new Border
+            {
+                Width = 6,
+                Height = 6,
+                CornerRadius = new CornerRadius(3),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = new SolidColorBrush(mark),
+            });
+        }
+
+        title.Children.Add(new TextBlock
+        {
+            Text = "Graphics",
+            FontSize = 13,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(ink),
+        });
+
+        var panel = new StackPanel { Spacing = 4 };
+        panel.Children.Add(title);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "42%",
+            FontSize = 20,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(ink),
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Intel Arc Graphics",
+            FontSize = 12,
+            Opacity = 0.85,
+            Foreground = new SolidColorBrush(ink),
+        });
+
+        return new Border
+        {
+            Width = 168,
+            Padding = new Thickness(10),
+            CornerRadius = new CornerRadius(6),
+            BorderBrush = new SolidColorBrush(
+                Windows.UI.Color.FromArgb(0x30, ink.R, ink.G, ink.B)),
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = panel,
+        };
+    }
+
+    /// <summary>Saves the colour set the user picked, keeping any colours already chosen.</summary>
+    private async void OnRailPresetChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updating || _state is null)
+        {
+            return;
+        }
+
+        var preset = RailPresetBox.SelectedIndex == 1
+            ? RailColorPreset.Distinct
+            : RailColorPreset.Windows;
+
+        var saved = await ChangeRailAsync(rail => rail with
+        {
+            Appearance = (rail.Appearance ?? RailAppearanceSettings.Default).Sanitized()
+                with { Preset = preset },
+        });
+
+        if (!saved)
+        {
+            return;
+        }
+
+        RefreshRailAppearance(_state.Settings.Rail.Sanitized());
+        StatusText.Text = preset == RailColorPreset.Distinct
+            ? "Each reading now starts from its own colour. Colours picked by hand are kept."
+            : "The rail now uses the Windows colours. Colours picked by hand are kept.";
+    }
+
+    /// <summary>Puts every reading back on the Windows colours and clears every pick.</summary>
+    private async void OnResetRailColorsClick(object sender, RoutedEventArgs e)
+    {
+        if (_updating || _state is null)
+        {
+            return;
+        }
+
+        if (!await ChangeRailAsync(rail => rail with { Appearance = RailAppearanceSettings.Default }))
+        {
+            return;
+        }
+
+        RefreshRailAppearance(_state.Settings.Rail.Sanitized());
+        StatusText.Text = "The rail uses the Windows colours again and no reading has a colour of its own.";
+    }
+
+    /// <summary>Opens the visual picker for one reading's colour.</summary>
+    private void OnRailColorClick(object sender, RoutedEventArgs e)
+    {
+        if (_updating || _state is null || sender is not Button { Tag: RailItem item } button)
+        {
+            return;
+        }
+
+        var appearance = (_state.Settings.Rail.Appearance ?? RailAppearanceSettings.Default)
+            .Sanitized();
+
+        var seed = appearance.SeedOf(item)
+            ?? RailColorPalette.Seed(RailColorPreset.Distinct, item)
+            ?? new RailColor(0x80, 0x80, 0x80);
+
+        var side = _state.Settings.Rail.Sanitized().Edge != RailEdge.Top;
+        var highContrast = RailPalette.HighContrastInForce();
+
+        Action<RailColor?> preview = draft =>
+        {
+            var shown = appearance.WithColor(item, draft);
+            RebuildRailPreview(shown, side, highContrast);
+        };
+
+        var flyout = BuildColourPicker(item, seed, appearance, preview);
+        _openRailPicker = flyout;
+        flyout.ShowAt(button);
+    }
+
+    /// <summary>Builds the visual picker: a hue and brightness field, and Apply, Cancel, Reset.</summary>
+    /// <param name="item">The reading being painted.</param>
+    /// <param name="start">The colour the picker opens on.</param>
+    /// <param name="appearance">The appearance in force, which Reset and Apply change.</param>
+    /// <param name="preview">Shows a draft colour in the page's own preview.</param>
+    /// <returns>The flyout, which is shown by the caller.</returns>
+    /// <remarks>
+    /// There is no hex, RGB or opacity entry anywhere: the field and its strength slider are
+    /// the whole input, and the chip is the only spelling of the colour the user sees. A value
+    /// is not saved while the pointer moves; Apply is the single write, and closing the flyout
+    /// any other way discards the draft.
+    /// </remarks>
+    private Flyout BuildColourPicker(
+        RailItem item,
+        RailColor start,
+        RailAppearanceSettings appearance,
+        Action<RailColor?> preview)
+    {
+        const double fieldWidth = 220;
+        const double fieldHeight = 116;
+
+        var flyout = new Flyout();
+        var draft = start;
+        var field = new Canvas
+        {
+            Width = fieldWidth,
+            Height = fieldHeight,
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x00, 0x00, 0x00)),
+        };
+
+        var hue = new Rectangle
+        {
+            Width = fieldWidth,
+            Height = fieldHeight,
+            IsHitTestVisible = false,
+            Fill = HueBrush(),
+        };
+
+        var shade = new Rectangle
+        {
+            Width = fieldWidth,
+            Height = fieldHeight,
+            IsHitTestVisible = false,
+            Fill = ShadeBrush(),
+        };
+
+        var marker = new Ellipse
+        {
+            Width = 14,
+            Height = 14,
+            Stroke = new SolidColorBrush(Microsoft.UI.Colors.White),
+            StrokeThickness = 2,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+        };
+
+        field.Children.Add(hue);
+        field.Children.Add(shade);
+        field.Children.Add(marker);
+
+        var chip = new Border
+        {
+            Width = 44,
+            Height = 22,
+            CornerRadius = new CornerRadius(4),
+            Background = new SolidColorBrush(RailPalette.ToWindows(draft)),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(
+                Windows.UI.Color.FromArgb(0x60, 0x80, 0x80, 0x80)),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        var chipText = new TextBlock
+        {
+            Text = "The colour you picked. The preview below shows how the rail paints it on a light panel and a dark one.",
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 150,
+            FontSize = 12,
+        };
+
+        var strength = new Slider
+        {
+            Header = "Strength",
+            Minimum = 0,
+            Maximum = 100,
+            Value = 100,
+            StepFrequency = 1,
+            SmallChange = 1,
+            LargeChange = 10,
+            Width = fieldWidth,
+        };
+
+        void Draw(double x, double y)
+        {
+            var hueValue = Math.Clamp(x / fieldWidth, 0, 1) * 360;
+            var brightness = 1 - Math.Clamp(y / fieldHeight, 0, 1);
+
+            draft = FromHsv(hueValue, strength.Value / 100, Math.Max(brightness, 0.04));
+
+            chip.Background = new SolidColorBrush(RailPalette.ToWindows(draft));
+            marker.Visibility = Visibility.Visible;
+            Canvas.SetLeft(marker, x - 7);
+            Canvas.SetTop(marker, y - 7);
+            preview(draft);
+        }
+
+        field.PointerPressed += (_, args) =>
+        {
+            _ = field.CapturePointer(args.Pointer);
+            var at = args.GetCurrentPoint(field).Position;
+            Draw(at.X, at.Y);
+            args.Handled = true;
+        };
+
+        field.PointerMoved += (_, args) =>
+        {
+            if (!args.Pointer.IsInContact)
+            {
+                return;
+            }
+
+            var at = args.GetCurrentPoint(field).Position;
+            Draw(at.X, at.Y);
+        };
+
+        field.PointerReleased += (_, args) =>
+        {
+            field.ReleasePointerCapture(args.Pointer);
+            args.Handled = true;
+        };
+
+        strength.ValueChanged += (_, _) =>
+        {
+            if (marker.Visibility != Visibility.Visible)
+            {
+                return;
+            }
+
+            var x = Canvas.GetLeft(marker) + 7;
+            var y = Canvas.GetTop(marker) + 7;
+            Draw(x, y);
+        };
+
+        var chipRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+        };
+
+        chipRow.Children.Add(chip);
+        chipRow.Children.Add(chipText);
+
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+        };
+
+        var apply = new Button { Content = "Apply" };
+        var cancel = new Button { Content = "Cancel" };
+        var reset = new Button { Content = "Reset colour" };
+
+        apply.Click += async (_, _) =>
+        {
+            flyout.Hide();
+            await SaveRailColorAsync(item, draft);
+        };
+
+        cancel.Click += (_, _) => flyout.Hide();
+
+        reset.Click += async (_, _) =>
+        {
+            flyout.Hide();
+            await SaveRailColorAsync(item, null);
+        };
+
+        buttons.Children.Add(apply);
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(reset);
+
+        var content = new StackPanel
+        {
+            Spacing = 10,
+            Width = fieldWidth,
+        };
+
+        content.Children.Add(new TextBlock
+        {
+            Text = RailItemText.Name(item) + " colour",
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        });
+        content.Children.Add(field);
+        content.Children.Add(strength);
+        content.Children.Add(chipRow);
+        content.Children.Add(buttons);
+
+        flyout.Content = content;
+        flyout.Closed += (_, _) =>
+        {
+            preview(null);
+
+            if (ReferenceEquals(_openRailPicker, flyout))
+            {
+                _openRailPicker = null;
+            }
+
+            // A theme change while the picker was open only redrew the preview; the swatches
+            // and caption catch up now that the button is no longer anchoring a flyout.
+            RepaintAppearanceForTheme();
+        };
+
+        return flyout;
+    }
+
+    /// <summary>Saves or clears one reading's colour.</summary>
+    /// <param name="item">The reading.</param>
+    /// <param name="color">The colour, or null to follow the colour set again.</param>
+    private async Task SaveRailColorAsync(RailItem item, RailColor? color)
+    {
+        if (_state is null)
+        {
+            return;
+        }
+
+        var saved = await ChangeRailAsync(rail => rail with
+        {
+            Appearance = (rail.Appearance ?? RailAppearanceSettings.Default).Sanitized()
+                .WithColor(item, color),
+        });
+
+        if (!saved || _state is null)
+        {
+            return;
+        }
+
+        RefreshRailAppearance(_state.Settings.Rail.Sanitized());
+        StatusText.Text = color is null
+            ? RailItemText.Name(item) + " follows the colour set again."
+            : RailItemText.Name(item) + " now has its own colour.";
+    }
+
+    /// <summary>Turns a draft colour into words the panel can draw.</summary>
+    private static RailColor FromHsv(double hue, double saturation, double value)
+    {
+        var h = ((((hue % 360) + 360) % 360) / 60);
+        var c = Math.Clamp(value, 0, 1) * Math.Clamp(saturation, 0, 1);
+        var x = c * (1 - Math.Abs((h % 2) - 1));
+        var m = Math.Clamp(value, 0, 1) - c;
+
+        var (red, green, blue) = h switch
+        {
+            < 1 => (c, x, 0),
+            < 2 => (x, c, 0),
+            < 3 => (0, c, x),
+            < 4 => (0, x, c),
+            < 5 => (x, 0, c),
+            _ => (c, 0, x),
+        };
+
+        return new RailColor(Part(red + m), Part(green + m), Part(blue + m));
+    }
+
+    private static byte Part(double share) =>
+        (byte)Math.Round(Math.Clamp(share, 0, 1) * 255, MidpointRounding.AwayFromZero);
+
+    /// <summary>The hue strip the picker's field is drawn on.</summary>
+    private static LinearGradientBrush HueBrush()
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(1, 0),
+        };
+
+        Add(0.000, new RailColor(0xFF, 0x00, 0x00));
+        Add(0.167, new RailColor(0xFF, 0xFF, 0x00));
+        Add(0.333, new RailColor(0x00, 0xFF, 0x00));
+        Add(0.500, new RailColor(0x00, 0xFF, 0xFF));
+        Add(0.667, new RailColor(0x00, 0x00, 0xFF));
+        Add(0.833, new RailColor(0xFF, 0x00, 0xFF));
+        Add(1.000, new RailColor(0xFF, 0x00, 0x00));
+
+        return brush;
+
+        void Add(double offset, RailColor color) =>
+            brush.GradientStops.Add(new GradientStop
+            {
+                Offset = offset,
+                Color = RailPalette.ToWindows(color),
+            });
+    }
+
+    /// <summary>The darkening over the picker's field, which carries brightness.</summary>
+    private static LinearGradientBrush ShadeBrush()
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(0, 1),
+        };
+
+        brush.GradientStops.Add(new GradientStop
+        {
+            Offset = 0,
+            Color = Windows.UI.Color.FromArgb(0x00, 0x00, 0x00, 0x00),
+        });
+        brush.GradientStops.Add(new GradientStop
+        {
+            Offset = 1,
+            Color = Windows.UI.Color.FromArgb(0xFF, 0x00, 0x00, 0x00),
+        });
+
+        return brush;
     }
 }

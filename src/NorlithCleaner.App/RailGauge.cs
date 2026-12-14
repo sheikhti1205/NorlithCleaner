@@ -113,6 +113,14 @@ internal sealed class RailGauge
     private readonly SolidColorBrush _track = new();
     private readonly SolidColorBrush _ink = new();
     private readonly SolidColorBrush _quiet = new();
+    private readonly SolidColorBrush _accent = new();
+    private readonly Ellipse _accentMark;
+
+    /// <summary>Side of the square that carries a reading's own colour, in DIPs.</summary>
+    private const double AccentMarkSize = 5;
+
+    /// <summary>How far the colour mark sits from the slot's corner, in DIPs.</summary>
+    private const double AccentMarkInset = 2;
 
     private readonly double _ringSize;
     private readonly double _radius;
@@ -223,13 +231,31 @@ internal sealed class RailGauge
         stack.Children.Add(ring);
         stack.Children.Add(_label);
 
+        // The reading's own colour, when it has one, is a small mark in the corner of the
+        // slot. It sits inside the corner the ring leaves free, so a ring and its name are
+        // the same size and in the same place whether a palette is in force or not, and a
+        // rail that is scrolled cannot shift because a colour arrived.
+        var accentMark = new Ellipse
+        {
+            Width = AccentMarkSize,
+            Height = AccentMarkSize,
+            Fill = _accent,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(AccentMarkInset),
+            Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false,
+        };
+
         Root = new Grid
         {
             Width = metrics.SlotWidth,
             Height = metrics.SlotHeight,
             Background = new SolidColorBrush(Colors.Transparent),
-            Children = { stack },
+            Children = { stack, accentMark },
         };
+
+        _accentMark = accentMark;
 
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Root, accessibleName);
     }
@@ -244,6 +270,27 @@ internal sealed class RailGauge
         _track.Color = ink.Track;
         _ink.Color = ink.Text;
         _quiet.Color = ink.Quiet;
+    }
+
+    /// <summary>Shows the colour this reading is painted in, or hides the mark.</summary>
+    /// <param name="color">
+    /// The resolved colour, or null when the theme's own colours are the answer.
+    /// </param>
+    /// <remarks>
+    /// The ring keeps its utilisation gradient and the value keeps the theme's ink: colour
+    /// identifies a reading, and a reading that is urgent has to look urgent in every palette.
+    /// </remarks>
+    public void ShowAccent(Windows.UI.Color? color)
+    {
+        if (color is { } value)
+        {
+            _accent.Color = value;
+            _accentMark.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _accentMark.Visibility = Visibility.Collapsed;
+        }
     }
 
     /// <summary>

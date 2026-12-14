@@ -77,6 +77,8 @@ public sealed partial class RailWindow : Window, IDisposable
 
     private const int WmNcHitTest = 0x0084;
     private const int WmMouseActivate = 0x0021;
+    private const int WmSettingChange = 0x001A;
+    private const int WmColourisationChanged = 0x0320;
     private const int WmDisplayChange = 0x007E;
     private const int WmDpiChanged = 0x02E0;
     private const int WmLeftButtonDown = 0x0201;
@@ -137,6 +139,21 @@ public sealed partial class RailWindow : Window, IDisposable
     private readonly RailBubbleWindow _tab;
     private readonly RailBubbleWindow _hideButton;
     private readonly SubclassProc _subclass;
+    private readonly SolidColorBrush _sideCardMarkBrush = new();
+    private readonly Border _sideCardMark = new()
+    {
+        Width = 6,
+        Height = 6,
+        CornerRadius = new CornerRadius(3),
+        VerticalAlignment = VerticalAlignment.Center,
+        Visibility = Visibility.Collapsed,
+    };
+
+    private readonly StackPanel _sideCardTitleRow = new()
+    {
+        Orientation = Orientation.Horizontal,
+        Spacing = 6,
+    };
 
     private IReadOnlyList<RailItem> _sideEligible = [];
     private RailSideLayout? _sideLayout;
@@ -167,6 +184,7 @@ public sealed partial class RailWindow : Window, IDisposable
 
     private RailSettings _settings;
     private AppTheme _theme = AppTheme.System;
+    private RailPalette _palette = RailPalette.Empty;
     private RailMonitorArea _area = new(string.Empty, 0, 0, 1920, 1040, 1);
     private RailLayout _collapsed = new(0, 0, 0, 0, false, 1);
     private RailLayout _expanded = new(0, 0, 0, 0, true, 1);
@@ -432,14 +450,21 @@ public sealed partial class RailWindow : Window, IDisposable
     {
         var ink = Ink();
 
+        // The saved colours are resolved against the surface the rail is actually painted
+        // on, which is why this is part of the repaint and not of loading the settings: the
+        // same pick has to be lifted differently on a light panel and a dark one.
+        _palette = ResolvePalette();
+
         foreach (var entry in _gauges)
         {
             entry.View.ApplyTheme(ink);
+            entry.View.ShowAccent(null);
         }
 
         foreach (var entry in _sideGauges)
         {
             entry.View.ApplyTheme(ink);
+            entry.View.ShowAccent(_palette.Strip(entry.Item));
         }
 
         if (_chevron is not null)
@@ -490,6 +515,23 @@ public sealed partial class RailWindow : Window, IDisposable
     /// <summary>The colour of a theme brush named in the window's own XAML.</summary>
     private static Windows.UI.Color Colour(Border swatch, Windows.UI.Color fallback) =>
         swatch.Background is SolidColorBrush brush ? brush.Color : fallback;
+
+    /// <summary>The colour the strip is painted on, read from its own surface.</summary>
+    private Windows.UI.Color Surface() =>
+        Root.Background is SolidColorBrush brush
+            ? brush.Color
+            : Windows.UI.Color.FromArgb(0xFF, 0x20, 0x20, 0x20);
+
+    /// <summary>Resolves the saved colours against the surfaces the rail paints on.</summary>
+    /// <returns>The palette the strip and its cards draw with.</returns>
+    private RailPalette ResolvePalette() =>
+        RailPalette.Resolve(
+            _settings.Appearance ?? RailAppearanceSettings.Default,
+            Surface(),
+            _card.Surface,
+            Colour(SwatchInk, Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)),
+            RailPalette.SystemAccent(),
+            RailPalette.HighContrastInForce());
 
     /// <summary>Whether the rail window is on screen.</summary>
     public bool IsShowing => _showing;
@@ -2203,13 +2245,33 @@ public sealed partial class RailWindow : Window, IDisposable
                 SideCardPaddingDips);
             _card.Panel.Spacing = SideCardSpacingDips;
 
-            _card.Panel.Children.Add(_sideCardTitle);
+            if (_sideCardTitleRow.Children.Count == 0)
+            {
+                _sideCardMark.Background = _sideCardMarkBrush;
+                _sideCardTitleRow.Children.Add(_sideCardMark);
+                _sideCardTitleRow.Children.Add(_sideCardTitle);
+            }
+
+            _card.Panel.Children.Add(_sideCardTitleRow);
             _card.Panel.Children.Add(_sideCardHeadline);
             _card.Panel.Children.Add(_sideCardLine);
         }
 
         SetText(_sideCardTitle, title);
         SetText(_sideCardHeadline, headline);
+
+        // The marker is the reading's own colour on this card's surface, or nothing when the
+        // theme's colours are the answer. It is repainted on every refresh so a palette change
+        // reaches a card that is already open.
+        if (_palette.Card(item) is { } mark)
+        {
+            _sideCardMarkBrush.Color = mark;
+            _sideCardMark.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _sideCardMark.Visibility = Visibility.Collapsed;
+        }
 
         var shown = line is { Length: > 0 };
 
@@ -2486,6 +2548,10 @@ public sealed partial class RailWindow : Window, IDisposable
             return;
         }
 
+        // A colour change is not a reason to rebuild the strip: the rows and their order are
+        // the same, and the only thing that moved is the paint they carry.
+        ApplySideColors();
+
         ApplySideOptions();
         var previousEligible = _sideEligible;
         var previousStart = _sideStart;
@@ -2501,6 +2567,30 @@ public sealed partial class RailWindow : Window, IDisposable
         }
 
         Place();
+    }
+
+    /// <summary>Repaints the strip and any open side card after a colour change.</summary>
+    /// <remarks>
+    /// The palette is resolved against the surfaces again because a theme and a colour can
+    /// change together: a pick that passed on the dark panel has to be lifted afresh on the
+    /// light one, and a rail that reused the old resolved colour would draw it too faint.
+    /// </remarks>
+    private void ApplySideColors()
+    {
+        _palette = ResolvePalette();
+
+        var ink = Ink();
+
+        foreach (var entry in _sideGauges)
+        {
+            entry.View.ApplyTheme(ink);
+            entry.View.ShowAccent(_palette.Strip(entry.Item));
+        }
+
+        if (_last is not null && _side.Panel == RailPanel.HoverCard)
+        {
+            RefreshSideCard();
+        }
     }
 
     /// <summary>Whether two compact blocks draw the same rows in the same order.</summary>
@@ -2574,6 +2664,7 @@ public sealed partial class RailWindow : Window, IDisposable
                 item == RailItem.Battery);
 
             gauge.ApplyTheme(Ink());
+            gauge.ShowAccent(_palette.Strip(item));
 
             var view = gauge.Root;
             var key = item;
@@ -3992,6 +4083,23 @@ public sealed partial class RailWindow : Window, IDisposable
             MakeActivatable();
 
             return MaActivate;
+        }
+
+        if (message == WmColourisationChanged || message == WmSettingChange)
+        {
+            // The accent and the system theme are read rather than stored, and Windows tells a
+            // top-level window when either moves. A repaint here keeps a neutral chart line and
+            // the high contrast answer current without a settings write or a rail restart.
+            var relevant = message == WmColourisationChanged
+                || (lParam != 0 && string.Equals(
+                    Marshal.PtrToStringUni(lParam),
+                    "ImmersiveColorSet",
+                    StringComparison.Ordinal));
+
+            if (relevant)
+            {
+                _ = DispatcherQueue.TryEnqueue(Restyle);
+            }
         }
 
         if (message == WmDisplayChange || message == WmDpiChanged)

@@ -90,6 +90,14 @@ public sealed record RailSettings
     /// </remarks>
     public RailCompactSettings Compact { get; init; } = RailCompactSettings.Default;
 
+    /// <summary>The colours the rail paints its readings in.</summary>
+    /// <remarks>
+    /// Kept apart from the rest for the same reason as <see cref="Compact"/>: a colour is not a
+    /// place on the screen, and a rail that is on an edge it does not draw still remembers the
+    /// colours it will use when it is moved to one.
+    /// </remarks>
+    public RailAppearanceSettings Appearance { get; init; } = RailAppearanceSettings.Default;
+
     /// <summary>The settings a rail starts with, which is off.</summary>
     public static RailSettings Default { get; } = new() { HideInFullscreen = true };
 
@@ -118,6 +126,11 @@ public sealed record RailSettings
     /// <para>
     /// The compact block is normalized by its own method, so a value stored there cannot
     /// reach a window outside the limits that method enforces.
+    /// </para>
+    /// <para>
+    /// The appearance block is normalized the same way, and each colour is judged on its own:
+    /// a reading this version cannot paint keeps the theme's colour while the others keep the
+    /// ones that were picked for them.
     /// </para>
     /// </remarks>
     public RailSettings Sanitized()
@@ -160,6 +173,7 @@ public sealed record RailSettings
                 : DisplayDeviceName.Trim(),
             ExcludedApps = exclusions,
             Compact = (Compact ?? RailCompactSettings.Default).Sanitized(),
+            Appearance = (Appearance ?? RailAppearanceSettings.Default).Sanitized(),
         };
     }
 }

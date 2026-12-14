@@ -245,6 +245,45 @@
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
 
+                    <StackPanel x:Name="RailAppearancePanel" Spacing="8">
+                        <TextBlock Text="Appearance" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock
+                            x:Name="RailAppearanceCaption"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            TextWrapping="Wrap"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                        <ComboBox
+                            x:Name="RailPresetBox"
+                            Header="Colour set"
+                            MinWidth="260"
+                            SelectionChanged="OnRailPresetChanged">
+                            <ComboBoxItem Content="Windows colours (the theme's own)" />
+                            <ComboBoxItem Content="One colour per reading" />
+                        </ComboBox>
+
+                        <TextBlock
+                            Text="Each reading's colour"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Margin="0,8,0,0" />
+                        <TextBlock
+                            Text="A colour identifies a reading and is checked against the panel it is drawn on, so it stays visible in a light or a dark theme. The reading's number and the ring's urgency colours are never changed by it."
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            TextWrapping="Wrap"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <StackPanel x:Name="RailColorRows" Spacing="4" />
+                        <Button
+                            x:Name="ResetRailColorsButton"
+                            Content="Reset rail colours"
+                            Click="OnResetRailColorsClick" />
+
+                        <TextBlock
+                            Text="Preview"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Margin="0,8,0,0" />
+                        <StackPanel x:Name="RailColorPreview" Spacing="8" />
+                    </StackPanel>
+
                     <StackPanel x:Name="RailActivationPanel" Spacing="8">
                         <TextBlock Text="Activation" Style="{StaticResource BodyStrongTextBlockStyle}" />
                         <TextBlock

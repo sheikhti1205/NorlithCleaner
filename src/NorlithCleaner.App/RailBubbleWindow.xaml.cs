@@ -4,6 +4,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using NorlithCleaner.Core.Monitoring;
 using NorlithCleaner.Core.Settings;
 using Windows.Foundation;
@@ -201,6 +202,11 @@ public sealed partial class RailBubbleWindow : Window
             _ = DwmSetWindowAttribute(_handle, DwmaUseImmersiveDarkMode, ref dark, sizeof(int));
         }
     }
+
+    /// <summary>The colour the panel is painted with, for measuring contrast against it.</summary>
+    public Windows.UI.Color Surface => Root.Background is SolidColorBrush brush
+        ? brush.Color
+        : Windows.UI.Color.FromArgb(0xFF, 0x20, 0x20, 0x20);
 
     /// <summary>Measures the panel at a given width and returns the height it needs.</summary>
     /// <param name="widthDips">Width the panel is drawn at, in DIPs.</param>

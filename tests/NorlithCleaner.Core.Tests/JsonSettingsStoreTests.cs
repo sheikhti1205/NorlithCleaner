@@ -527,4 +527,79 @@ public sealed class JsonSettingsStoreTests : IDisposable
 
         Assert.Equal(RailDensity.Compact, result.Settings.Rail.Compact.Density);
     }
+
+    [Fact]
+    public async Task The_rail_colours_survive_a_save_and_a_load()
+    {
+        var store = new JsonSettingsStore(_file);
+
+        await store.SaveAsync(CleanerSettings.Default with
+        {
+            Rail = new RailSettings
+            {
+                Appearance = new RailAppearanceSettings
+                {
+                    Preset = RailColorPreset.Distinct,
+                    Gpu = "#A855F7",
+                    Battery = "#15803D",
+                },
+            },
+        });
+
+        var result = await store.LoadAsync();
+
+        Assert.Equal(RailColorPreset.Distinct, result.Settings.Rail.Appearance.Preset);
+        Assert.Equal("#A855F7", result.Settings.Rail.Appearance.Gpu);
+        Assert.Equal("#15803D", result.Settings.Rail.Appearance.Battery);
+        Assert.Null(result.Settings.Rail.Appearance.Cpu);
+        Assert.Null(result.Warning);
+    }
+
+    [Fact]
+    public async Task A_malformed_rail_colour_is_dropped_and_the_others_are_kept()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(
+            _file,
+            """
+            {
+              "operations": ["StandbyList"],
+              "rail": {
+                "appearance": {
+                  "preset": "Distinct",
+                  "cpu": "blue",
+                  "memory": "#0d9488",
+                  "disk": "#B45309FF"
+                }
+              }
+            }
+            """);
+
+        var result = await new JsonSettingsStore(_file).LoadAsync();
+
+        Assert.Equal(RailColorPreset.Distinct, result.Settings.Rail.Appearance.Preset);
+        Assert.Null(result.Settings.Rail.Appearance.Cpu);
+        Assert.Equal("#0D9488", result.Settings.Rail.Appearance.Memory);
+        Assert.Null(result.Settings.Rail.Appearance.Disk);
+        Assert.Null(result.Warning);
+    }
+
+    [Fact]
+    public async Task A_colour_block_that_is_not_an_object_is_the_default_appearance()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(
+            _file,
+            """
+            {
+              "operations": ["StandbyList"],
+              "rail": { "appearance": "distinct" }
+            }
+            """);
+
+        var result = await new JsonSettingsStore(_file).LoadAsync();
+
+        Assert.Equal(RailAppearanceSettings.Default, result.Settings.Rail.Appearance);
+        Assert.Null(result.Warning);
+    }
 }

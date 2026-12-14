@@ -223,6 +223,7 @@ public sealed class JsonSettingsStore : ISettingsStore
             DisplayDeviceName = document.DisplayDeviceName,
             ExcludedApps = document.ExcludedApps ?? [],
             Compact = ParseCompact(document.Compact),
+            Appearance = ParseAppearance(document.Appearance),
         }.Sanitized();
     }
 
@@ -251,6 +252,9 @@ public sealed class JsonSettingsStore : ISettingsStore
         // compact block keeps its camelCase members without a second serialization path.
         Compact = JsonSerializer.SerializeToElement(
             DescribeCompact((rail.Compact ?? RailCompactSettings.Default).Sanitized()),
+            Options),
+        Appearance = JsonSerializer.SerializeToElement(
+            DescribeAppearance((rail.Appearance ?? RailAppearanceSettings.Default).Sanitized()),
             Options),
     };
 
@@ -297,6 +301,56 @@ public sealed class JsonSettingsStore : ISettingsStore
         }
 
         return TryParseName<RailDensity>(value.GetString(), out var density) ? density : fallback;
+    }
+
+    /// <summary>
+    /// Reads the appearance block, judging each colour on its own.
+    /// </summary>
+    /// <remarks>
+    /// A block that is missing, or that is not an object, is the default appearance: a file
+    /// written before colours existed is a normal file. One unreadable colour costs that
+    /// colour, not the block, which is why the members are read one at a time.
+    /// </remarks>
+    private static RailAppearanceSettings ParseAppearance(JsonElement? element)
+    {
+        if (element is not JsonElement block || block.ValueKind != JsonValueKind.Object)
+        {
+            return RailAppearanceSettings.Default;
+        }
+
+        return new RailAppearanceSettings
+        {
+            Preset = ReadPreset(block),
+            Cpu = ReadColor(block, "cpu"),
+            Gpu = ReadColor(block, "gpu"),
+            Memory = ReadColor(block, "memory"),
+            Disk = ReadColor(block, "disk"),
+            Battery = ReadColor(block, "battery"),
+        }.Sanitized();
+    }
+
+    private static RailColorPreset ReadPreset(JsonElement block)
+    {
+        if (!TryGetMember(block, "preset", out var value) || value.ValueKind != JsonValueKind.String)
+        {
+            return RailAppearanceSettings.Default.Preset;
+        }
+
+        return TryParseName<RailColorPreset>(value.GetString(), out var preset)
+            ? preset
+            : RailAppearanceSettings.Default.Preset;
+    }
+
+    private static string? ReadColor(JsonElement block, string name)
+    {
+        if (!TryGetMember(block, name, out var value) || value.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        // Kept as written when it is a colour: Sanitized decides the canonical spelling, so a
+        // lowercase colour is the same colour here and in the file after the next save.
+        return value.GetString();
     }
 
     private static int ReadInteger(JsonElement block, string name, int fallback)
@@ -410,6 +464,16 @@ public sealed class JsonSettingsStore : ISettingsStore
         ShowHideButton = compact.ShowHideButton,
     };
 
+    private static AppearanceDocument DescribeAppearance(RailAppearanceSettings appearance) => new()
+    {
+        Preset = Enum.GetName(appearance.Preset),
+        Cpu = appearance.Cpu,
+        Gpu = appearance.Gpu,
+        Memory = appearance.Memory,
+        Disk = appearance.Disk,
+        Battery = appearance.Battery,
+    };
+
     /// <summary>The shape of the file on disk.</summary>
     private sealed record SettingsDocument
     {
@@ -451,6 +515,30 @@ public sealed class JsonSettingsStore : ISettingsStore
         // Read by hand rather than deserialized into a typed block: one wrong member inside
         // it must cost that member, not every setting in the file.
         public JsonElement? Compact { get; init; }
+
+        /// <summary>The colours, read the same way and for the same reason.</summary>
+        public JsonElement? Appearance { get; init; }
+    }
+
+    /// <summary>The appearance block of the file on disk.</summary>
+    /// <remarks>
+    /// Colours are written in the canonical uppercase form, so a file saved after a pick reads
+    /// the same way as one written by hand, and an absent reading is an absent member rather
+    /// than a null.
+    /// </remarks>
+    private sealed record AppearanceDocument
+    {
+        public string? Preset { get; init; }
+
+        public string? Cpu { get; init; }
+
+        public string? Gpu { get; init; }
+
+        public string? Memory { get; init; }
+
+        public string? Disk { get; init; }
+
+        public string? Battery { get; init; }
     }
 
     /// <summary>The compact block of the file on disk.</summary>
