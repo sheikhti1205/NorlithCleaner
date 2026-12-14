@@ -376,9 +376,10 @@ internal static partial class RailInputSpike
         var wheelScrolled = wheelAfter > wheelBefore + 1;
         var wheelForeground = GetForegroundWindow();
 
-        // The log says what Windows did with the input, not just the answer: a wheel routed to
-        // the program in front cannot have moved our view, and a runner that routes it that way
-        // must not read as a broken strip.
+        // The log says what Windows did with the input, not only the verdict. A wheel is
+        // delivered to the window under the pointer rather than to the window in front, so
+        // the strip is expected to scroll while the other program keeps the keyboard; the
+        // foreground is reported to make that expectation checkable.
         await Task.Delay(400);
         var wheelSettled = surface.ScrollOffset;
 
@@ -389,7 +390,6 @@ internal static partial class RailInputSpike
             + " before=" + wheelBefore.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
             + " after=" + wheelAfter.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
             + " settled=" + wheelSettled.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
-            + " route=" + (wheelForeground == handle ? "window" : "foreground-app")
             + " foreground=" + (wheelForeground == handle ? "spike" : "other"));
 
         if (!wheelScrolled && wheelForeground == handle)

@@ -94,7 +94,17 @@ public sealed partial class RailWindow : Window, IDisposable
     private const double TopWidgetWidthDips = RailGeometry.TopWidgetWidthDips;
     private const double WindowPaddingDips = RailGeometry.WindowPaddingDips;
     private const double SheetWidthDips = 200;
-    private const double SideCardWidthDips = RailGeometry.CardWidthDips;
+
+    /// <summary>How wide a side card is drawn, in DIPs.</summary>
+    /// <remarks>
+    /// Narrower than the top rail's card because a side card carries one figure and one
+    /// detail line. The width is fixed so a reading that grows from <c>9%</c> to <c>100%</c>
+    /// does not resize the window under the pointer.
+    /// </remarks>
+    private const double SideCardWidthDips = 180;
+    private const double SideCardPaddingDips = 10;
+    private const double SideCardSpacingDips = 4;
+    private const double MinimumSideCardHeightDips = 48;
     private const double StripDips = 6;
     private const double MinimumCardHeightDips = 120;
     private const double MinimumSheetHeightDips = 96;
@@ -163,6 +173,33 @@ public sealed partial class RailWindow : Window, IDisposable
     private RailSample? _last;
     private nint _handle;
     private string? _cardSignature;
+
+    // The side card keeps its three blocks for as long as it is showing the same reading,
+    // so a new sample changes text instead of taking the tree down under the pointer.
+    private readonly TextBlock _sideCardTitle = new()
+    {
+        FontSize = 13,
+        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+    };
+
+    private readonly TextBlock _sideCardHeadline = new()
+    {
+        FontSize = 20,
+        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+    };
+
+    private readonly TextBlock _sideCardLine = new()
+    {
+        FontSize = 13,
+        Opacity = 0.85,
+        TextWrapping = TextWrapping.NoWrap,
+        TextTrimming = TextTrimming.CharacterEllipsis,
+    };
+
+    private RailItem? _sideCardItem;
+    private bool _sideCardBuilt;
+    private bool _sideCardLineShown;
+
     private Button? _chevron;
     private Button? _pagePrevious;
     private Button? _pageNext;
@@ -561,8 +598,8 @@ public sealed partial class RailWindow : Window, IDisposable
             })
             + " rows=" + (_sideLayout?.VisibleRows ?? 0).ToString(CultureInfo.InvariantCulture)
             + "/" + _sideEligible.Count.ToString(CultureInfo.InvariantCulture)
-            + " scroll=" + _sideStart.ToString(CultureInfo.InvariantCulture)
-            + "/" + _pagingTarget.ToString(CultureInfo.InvariantCulture)
+            + " start=" + _sideStart.ToString(CultureInfo.InvariantCulture)
+            + " target=" + _pagingTarget.ToString(CultureInfo.InvariantCulture)
             + " pitch=" + SidePitch.ToString("0", CultureInfo.InvariantCulture)
             + " strip-dips=" + (strip is null ? "none" : Size(strip.Width / scale, strip.Height / scale))
             + " handle-dips=" + (handle is null ? "none" : Size(handle.Width / scale, handle.Height / scale))
@@ -617,6 +654,56 @@ public sealed partial class RailWindow : Window, IDisposable
             + " back=" + atStart.ToString(CultureInfo.InvariantCulture)
             + " offset=" + offset.ToString("0", CultureInfo.InvariantCulture)
             + " rows=" + SideVisibleRows.ToString(CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Reports the compact card's own size and where it sits beside the strip.</summary>
+    /// <returns>One line the probe reads as its card-shape verdict.</returns>
+    /// <remarks>
+    /// A picture shows that the card has ink in it; this says what shape the ink is in. A
+    /// card that covers the strip it describes, or that grew back to the size of a shared
+    /// window, still reads as a card in a screenshot, so the rectangle is measured against
+    /// the strip and against the work area it has to stay inside.
+    /// </remarks>
+    public string SideCardForCheck()
+    {
+        if (!IsSide || _cardLayout is not { } card || _sideLayout is not { } layout)
+        {
+            return "side-card=skipped";
+        }
+
+        var scale = Math.Max(1, Scale());
+        var width = card.Width / scale;
+        var height = card.Height / scale;
+
+        var overlaps = card.X < layout.Strip.X + layout.Strip.Width
+            && layout.Strip.X < card.X + card.Width
+            && card.Y < layout.Strip.Y + layout.Strip.Height
+            && layout.Strip.Y < card.Y + card.Height;
+
+        var inside = card.X >= _area.X
+            && card.Y >= _area.Y
+            && card.X + card.Width <= _area.X + _area.Width
+            && card.Y + card.Height <= _area.Y + _area.Height;
+
+        var ok = !overlaps && inside && width <= 200 && height <= 140;
+
+        return "side-card=" + (ok ? "ok" : "fail")
+            + " width=" + width.ToString("0", CultureInfo.InvariantCulture)
+            + " height=" + height.ToString("0", CultureInfo.InvariantCulture)
+            + " overlap=" + (overlaps ? "yes" : "no")
+            + " inside=" + (inside ? "yes" : "no");
+    }
+
+    /// <summary>Opens the card for one reading, when the strip holds it, for the self-check.</summary>
+    /// <param name="item">The reading to show.</param>
+    public void ShowCardForItemForCheck(RailItem item)
+    {
+        var index = IndexOfRow(item);
+
+        if (index >= 0)
+        {
+            ShowCardForCheck(index);
+        }
     }
 
     /// <summary>The sheet window's native handle, for the self-check to picture it.</summary>
@@ -2005,6 +2092,8 @@ public sealed partial class RailWindow : Window, IDisposable
         }
 
         _cardSignature = signature;
+        _sideCardBuilt = false;
+        _sideCardItem = null;
         _card.Panel.Children.Clear();
         _card.Panel.Padding = new Thickness(14, 12, 14, 12);
         _card.Panel.Spacing = 6;
@@ -2046,10 +2135,84 @@ public sealed partial class RailWindow : Window, IDisposable
     private void ClearCard()
     {
         _cardSignature = null;
+        _sideCardBuilt = false;
+        _sideCardItem = null;
 
         if (_card.Panel.Children.Count > 0)
         {
             _card.Panel.Children.Clear();
+        }
+    }
+
+    /// <summary>Fills the compact card that belongs to one side-strip reading.</summary>
+    /// <param name="item">The reading the card describes.</param>
+    /// <param name="sample">The observation to draw from.</param>
+    /// <returns>True when the card's size may have changed and needs measuring again.</returns>
+    /// <remarks>
+    /// The three blocks are created once per reading and then only have their text replaced,
+    /// which is what keeps a control under the pointer attached while samples arrive. The
+    /// figure and its supporting line come from the core formatter, so both are decided by a
+    /// tested rule rather than by this method.
+    /// </remarks>
+    private bool FillSideCard(RailItem item, RailSample sample)
+    {
+        var title = TitleFor(KeyFor(item));
+        var headline = RailCardText.Headline(item, sample);
+        var line = RailCardText.Line(item, sample);
+        var rebuilt = !_sideCardBuilt || _sideCardItem != item;
+
+        if (rebuilt)
+        {
+            _sideCardBuilt = true;
+            _sideCardItem = item;
+
+            // The signature belongs to the top card's content; a side card replacing it
+            // means the next top card must be drawn again rather than trusted.
+            _cardSignature = null;
+
+            _card.Panel.Children.Clear();
+            _card.Panel.Padding = new Thickness(
+                SideCardPaddingDips,
+                SideCardPaddingDips,
+                SideCardPaddingDips,
+                SideCardPaddingDips);
+            _card.Panel.Spacing = SideCardSpacingDips;
+
+            _card.Panel.Children.Add(_sideCardTitle);
+            _card.Panel.Children.Add(_sideCardHeadline);
+            _card.Panel.Children.Add(_sideCardLine);
+        }
+
+        SetText(_sideCardTitle, title);
+        SetText(_sideCardHeadline, headline);
+
+        var shown = line is { Length: > 0 };
+
+        if (!shown)
+        {
+            _card.Panel.Children.Remove(_sideCardLine);
+        }
+        else if (!_card.Panel.Children.Contains(_sideCardLine))
+        {
+            _card.Panel.Children.Add(_sideCardLine);
+        }
+
+        SetText(_sideCardLine, shown ? line! : string.Empty);
+        _sideCardLine.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+
+        var sizeChanged = rebuilt || shown != _sideCardLineShown;
+
+        _sideCardLineShown = shown;
+
+        return sizeChanged;
+    }
+
+    /// <summary>Replaces a block's text only when it has actually changed.</summary>
+    private static void SetText(TextBlock block, string text)
+    {
+        if (!string.Equals(block.Text, text, StringComparison.Ordinal))
+        {
+            block.Text = text;
         }
     }
 
@@ -3539,7 +3702,7 @@ public sealed partial class RailWindow : Window, IDisposable
             return;
         }
 
-        var changed = FillCard(KeyFor(item), sample);
+        var changed = FillSideCard(item, sample);
 
         if (changed || !ReferenceEquals(_cardLayout, layout))
         {
@@ -3579,7 +3742,10 @@ public sealed partial class RailWindow : Window, IDisposable
 
         var scale = Scale();
         var room = (_area.Height / scale) - (2 * WindowPaddingDips);
-        var height = _card.MeasureContent(SideCardWidthDips, MinimumCardHeightDips, room);
+        var height = _card.MeasureContent(
+            SideCardWidthDips,
+            MinimumSideCardHeightDips,
+            room);
         var widthPixels = Pixels(SideCardWidthDips, scale);
         var heightPixels = Pixels(height, scale);
         var gap = Pixels(RailGeometry.CardGapDips, scale);
