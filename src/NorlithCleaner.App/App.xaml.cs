@@ -443,18 +443,38 @@ public partial class App : Application
         _shell?.UpdateAsync(settings => settings with { Rail = settings.Rail with { Edge = edge } })
         ?? Task.CompletedTask;
 
-    /// <summary>Saves where the rail sits along its edge, as a percentage of its travel.</summary>
+    /// <summary>
+    /// Saves where the rail sits along its edge, if the drag still owns the placement.
+    /// </summary>
     /// <param name="percent">The new position, from 0 at the top to 100 at the bottom.</param>
-    private Task ChangePositionAsync(int percent) =>
-        _shell?.UpdateAsync(settings => settings with
-        {
-            Rail = settings.Rail with
+    /// <param name="expectedPercent">The committed position the drag started from.</param>
+    /// <param name="expectedEdge">The edge the drag was measured on.</param>
+    /// <param name="stillCurrent">Whether no newer placement has superseded the drag.</param>
+    /// <returns>True when the position was stored; false when a newer placement won.</returns>
+    /// <remarks>
+    /// A drag is computed from what was committed when the pointer went down. If another
+    /// placement lands before this write reaches the settings gate, the drag is stale and
+    /// must leave the newer position alone rather than overwriting it.
+    /// </remarks>
+    private Task<bool> ChangePositionAsync(
+        int percent,
+        int expectedPercent,
+        RailEdge expectedEdge,
+        Func<bool> stillCurrent) =>
+        _shell?.TryUpdateAsync(
+            settings => stillCurrent()
+                && settings.Rail.Edge == expectedEdge
+                && (settings.Rail.Compact ?? RailCompactSettings.Default).PositionPercent
+                    == expectedPercent,
+            settings => settings with
             {
-                Compact = (settings.Rail.Compact ?? RailCompactSettings.Default)
-                    with { PositionPercent = percent },
-            },
-        })
-        ?? Task.CompletedTask;
+                Rail = settings.Rail with
+                {
+                    Compact = (settings.Rail.Compact ?? RailCompactSettings.Default)
+                        with { PositionPercent = percent },
+                },
+            })
+        ?? Task.FromResult(false);
 
     /// <summary>Runs the saved cleanup without opening the window.</summary>
     /// <remarks>

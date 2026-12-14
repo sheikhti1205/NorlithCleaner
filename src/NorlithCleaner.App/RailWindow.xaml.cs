@@ -134,7 +134,15 @@ public sealed partial class RailWindow : Window, IDisposable
     private readonly Action _cleanNow;
     private readonly Action _exit;
     private readonly Func<RailEdge, Task> _changeEdge;
-    private readonly Func<int, Task> _changePosition;
+
+    /// <summary>
+    /// Saves a dragged position when the placement it was measured against is still current.
+    /// </summary>
+    /// <remarks>
+    /// Arguments are the dragged percent, the committed percent the drag started from, the
+    /// edge it was measured on, and a check that no newer placement has superseded it.
+    /// </remarks>
+    private readonly Func<int, int, RailEdge, Func<bool>, Task<bool>> _changePosition;
     private readonly Action<bool> _setAttentive;
     private readonly Action _sampleNow;
     private readonly Func<long> _captureWatermark;
@@ -291,7 +299,7 @@ public sealed partial class RailWindow : Window, IDisposable
     /// <param name="cleanNow">Runs the saved cleanup selection.</param>
     /// <param name="exit">Ends the program.</param>
     /// <param name="changeEdge">Saves a new edge.</param>
-    /// <param name="changePosition">Saves a new position along the edge.</param>
+    /// <param name="changePosition">Saves a dragged position when its placement still owns the rail.</param>
     /// <param name="setAttentive">Tells the sampler how often to read.</param>
     /// <param name="sampleNow">Asks the sampler for a reading immediately.</param>
     /// <param name="captureWatermark">
@@ -304,7 +312,7 @@ public sealed partial class RailWindow : Window, IDisposable
         Action cleanNow,
         Action exit,
         Func<RailEdge, Task> changeEdge,
-        Func<int, Task> changePosition,
+        Func<int, int, RailEdge, Func<bool>, Task<bool>> changePosition,
         Action<bool> setAttentive,
         Action sampleNow,
         Func<long> captureWatermark)
@@ -3792,7 +3800,7 @@ public sealed partial class RailWindow : Window, IDisposable
         }
     }
 
-    /// <summary>Saves the position a drag finished on.</summary>
+    /// <summary>Saves the position a drag finished on, if the drag still owns the placement.</summary>
     private async Task SaveSidePositionAsync()
     {
         if (_positionSaving)
@@ -3801,28 +3809,43 @@ public sealed partial class RailWindow : Window, IDisposable
         }
 
         var percent = _previewPercent;
+        var expectedPercent = _settings.Compact.PositionPercent;
+        var expectedEdge = _settings.Edge;
         var generation = _placementGeneration;
         _positionSaving = true;
 
+        var saved = false;
+
         try
         {
-            await _changePosition(percent).ConfigureAwait(true);
+            saved = await _changePosition(
+                percent,
+                expectedPercent,
+                expectedEdge,
+                () => generation == _placementGeneration).ConfigureAwait(true);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             // The write failed, so the rail goes back to where it was committed. The error
             // itself is the settings page's to show; the strip only stops pretending.
             Debug.WriteLine("rail: the position was not saved: " + exception.Message);
-            _previewPercent = _settings.Compact.PositionPercent;
         }
         finally
         {
             _positionSaving = false;
         }
 
+        if (!saved)
+        {
+            // A superseded drag is not a placement: drop the preview so the rail shows what
+            // is committed rather than where the pointer left it.
+            _previewPercent = _settings.Compact.PositionPercent;
+        }
+
         // A successful write has already placed the rail from the new settings. Only a
-        // failure, or a write that changed nothing, still needs the window moved back.
-        if (generation == _placementGeneration)
+        // failure, or a drag that was superseded before it could write, still needs the
+        // window moved back. A disposed window has no surfaces left to place.
+        if (!_disposed && generation == _placementGeneration)
         {
             Place();
         }

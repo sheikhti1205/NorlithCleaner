@@ -198,6 +198,17 @@ public sealed class ShellState : IDisposable
     public Task UpdateAsync(Func<CleanerSettings, CleanerSettings> change) =>
         SettingsSession.ChangeAsync(change);
 
+    /// <summary>
+    /// Applies a change only if the settings still satisfy a condition, under the same gate.
+    /// </summary>
+    /// <param name="stillApplies">Checked against the settings in force before the change.</param>
+    /// <param name="change">The change, applied when the condition still holds.</param>
+    /// <returns>True when the change was stored; false when a newer change superseded it.</returns>
+    public Task<bool> TryUpdateAsync(
+        Func<CleanerSettings, bool> stillApplies,
+        Func<CleanerSettings, CleanerSettings> change) =>
+        SettingsSession.ChangeIfAsync(stillApplies, change);
+
     /// <summary>Releases the settings session.</summary>
     /// <remarks>
     /// The coordinator is disposed by the window, which owns it; this type owns only the
