@@ -287,6 +287,34 @@ internal static class RailCheck
             return 1;
         }
 
+        // A compact side card is narrow, sits beside the strip rather than over it, and stays
+        // inside the work area. The figures are DIPs, so the limits do not move with the scale.
+        if (ReadValue(summary, "side-card=") is not { } cardShape)
+        {
+            Console.Error.WriteLine("rail: the summary does not report the card's shape");
+            return 1;
+        }
+
+        if (!cardShape.StartsWith("ok", StringComparison.Ordinal))
+        {
+            Console.Error.WriteLine(
+                "rail: the side card is not a compact card beside the strip: " + cardShape);
+            return 1;
+        }
+
+        var diskCard = ReadFields(summary, "rail-card-disk=");
+
+        if (diskCard is null
+            || !TryParse(diskCard, "width", out var diskWidth)
+            || !TryParse(diskCard, "colours", out var diskColours)
+            || diskWidth < 100
+            || diskColours < 16)
+        {
+            Console.Error.WriteLine(
+                "rail: the disk card was not pictured as a drawn surface: " + Summarise(diskCard));
+            return 1;
+        }
+
         var sheet = ReadFields(summary, "rail-sheet=");
 
         if (sheet is null

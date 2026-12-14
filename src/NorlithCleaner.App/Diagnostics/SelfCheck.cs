@@ -72,6 +72,9 @@ internal static partial class SelfCheck
     /// <summary>The rail with one gauge's card open.</summary>
     private const string RailCardImageName = "rail-card.png";
 
+    /// <summary>The compact card for the disk reading, so the one-line detail is pictured.</summary>
+    private const string RailCardDiskImageName = "rail-card-disk.png";
+
     /// <summary>The rail with the control sheet open.</summary>
     private const string RailSheetImageName = "rail-sheet.png";
 
@@ -424,6 +427,32 @@ internal static partial class SelfCheck
                         + " colours at " + card.Width.ToString(CultureInfo.InvariantCulture) + "x"
                         + card.Height.ToString(CultureInfo.InvariantCulture));
                     failures++;
+                }
+
+                // The card's rectangle is checked as well as its ink: a compact card sits
+                // beside the strip and stays inside the work area, which a picture of the
+                // card's own window cannot show.
+                if (rail.Settings.Edge != RailEdge.Top)
+                {
+                    summary.AppendLine(rail.SideCardForCheck());
+
+                    // The disk reading is the one whose detail line carries two live rates,
+                    // so it is the one that proves a side card is more than its headline.
+                    Mark(folder, "card: disk");
+                    rail.ShowCardForItemForCheck(RailItem.Disk);
+                    await Task.Delay(500);
+
+                    var diskCard = await CaptureAsync(
+                        rail.CardHandle,
+                        Path.Combine(folder, RailCardDiskImageName));
+
+                    summary.AppendLine(
+                        "rail-card-disk=on"
+                        + " width=" + diskCard.Width.ToString(CultureInfo.InvariantCulture)
+                        + " height=" + diskCard.Height.ToString(CultureInfo.InvariantCulture)
+                        + " colours=" + diskCard.Colours.ToString(CultureInfo.InvariantCulture)
+                        + " dark=" + diskCard.Dark.ToString(CultureInfo.InvariantCulture)
+                        + " bytes=" + diskCard.Bytes.ToString(CultureInfo.InvariantCulture));
                 }
 
                 // `match` above is evidence, not a gate: the white build desktop cannot tell a
