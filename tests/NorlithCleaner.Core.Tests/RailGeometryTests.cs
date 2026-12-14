@@ -399,4 +399,37 @@ public sealed class RailGeometryTests
             1d,
             RailMode.Overlay));
     }
+
+    [Fact]
+    public void A_drag_moves_the_position_by_the_travelled_fraction()
+    {
+        Assert.Equal(50, RailGeometry.PositionFromDrag(50, 0, 704));
+        Assert.Equal(75, RailGeometry.PositionFromDrag(50, 176, 704));
+        Assert.Equal(25, RailGeometry.PositionFromDrag(50, -176, 704));
+        Assert.Equal(100, RailGeometry.PositionFromDrag(50, 10_000, 704));
+        Assert.Equal(0, RailGeometry.PositionFromDrag(50, -10_000, 704));
+    }
+
+    [Fact]
+    public void A_drag_on_a_work_area_with_no_travel_leaves_the_position_alone()
+    {
+        Assert.Equal(50, RailGeometry.PositionFromDrag(50, 40, 0));
+        Assert.Equal(50, RailGeometry.PositionFromDrag(50, 40, -12));
+        Assert.Equal(50, RailGeometry.PositionFromDrag(50, double.NaN, 704));
+    }
+
+    [Fact]
+    public void A_stored_position_outside_the_range_is_clamped_before_the_drag_is_added()
+    {
+        Assert.Equal(100, RailGeometry.PositionFromDrag(140, 0, 704));
+        Assert.Equal(0, RailGeometry.PositionFromDrag(-20, 0, 704));
+    }
+
+    [Fact]
+    public void A_half_percent_during_a_drag_rounds_away_from_zero()
+    {
+        // 0.5% of 704 is 3.52 DIPs. The saved position is whole percent, so 50.5 becomes 51
+        // rather than 50: a drag that has moved has moved.
+        Assert.Equal(51, RailGeometry.PositionFromDrag(50, 3.52, 704));
+    }
 }

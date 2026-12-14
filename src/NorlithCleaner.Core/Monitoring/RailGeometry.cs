@@ -535,6 +535,39 @@ public static class RailGeometry
             && bottom >= strip.Y + strip.Height - 1;
     }
 
+    /// <summary>
+    /// Works out the rail's new position along its edge after a drag.
+    /// </summary>
+    /// <param name="startPercent">Where the drag started, from 0 to 100.</param>
+    /// <param name="deltaDips">How far the pointer moved down the edge, in DIPs.</param>
+    /// <param name="travelDips">How far the rail can travel along the edge, in DIPs.</param>
+    /// <returns>The position to save, from 0 to 100.</returns>
+    /// <remarks>
+    /// The result is computed from the position the drag started at, not from the strip's
+    /// current place, so a drag that is previewed in steps still ends where the pointer is
+    /// rather than accumulating rounding. A work area with no travel leaves the position
+    /// exactly as it was, because a percentage taken from a zero distance is not a position.
+    /// </remarks>
+    public static int PositionFromDrag(int startPercent, double deltaDips, double travelDips)
+    {
+        var start = Math.Clamp(
+            startPercent,
+            RailCompactSettings.MinimumPositionPercent,
+            RailCompactSettings.MaximumPositionPercent);
+
+        if (!(travelDips > 0) || !double.IsFinite(deltaDips))
+        {
+            return start;
+        }
+
+        var moved = start + (deltaDips * 100d / travelDips);
+
+        return Math.Clamp(
+            (int)Math.Round(moved, MidpointRounding.AwayFromZero),
+            RailCompactSettings.MinimumPositionPercent,
+            RailCompactSettings.MaximumPositionPercent);
+    }
+
     private static int CentreY(RailMonitorArea area, int height) =>
         area.Y + ((area.Height - height) / 2);
 
