@@ -178,16 +178,18 @@
                             TextWrapping="Wrap"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
 
+                        <!--
+                            The range and the handlers of every rail slider are applied by the
+                            page's own code. A slider pulls its value into its range as the
+                            range is applied, and that raises ValueChanged while the page is
+                            still being built, before the controls the handler reads exist.
+                        -->
                         <Slider
                             x:Name="RailPositionSlider"
                             Header="Position along the edge (default 50%)"
-                            Minimum="0"
-                            Maximum="100"
                             StepFrequency="1"
                             SmallChange="1"
-                            LargeChange="10"
-                            ValueChanged="OnRailSliderChanged"
-                            PointerCaptureLost="OnRailSliderCommitted" />
+                            LargeChange="10" />
                         <TextBlock
                             x:Name="RailPositionValue"
                             Style="{StaticResource CaptionTextBlockStyle}"
@@ -282,13 +284,9 @@
                         <Slider
                             x:Name="RailHandleWidthSlider"
                             Header="Width of the hidden handle (DIP, default 14)"
-                            Minimum="10"
-                            Maximum="24"
                             StepFrequency="2"
                             SmallChange="2"
-                            LargeChange="4"
-                            ValueChanged="OnRailSliderChanged"
-                            PointerCaptureLost="OnRailSliderCommitted" />
+                            LargeChange="4" />
                         <TextBlock
                             x:Name="RailHandleWidthValue"
                             Style="{StaticResource CaptionTextBlockStyle}"
@@ -297,13 +295,9 @@
                         <Slider
                             x:Name="RailHandleHeightSlider"
                             Header="Height of the hidden handle (DIP, default 36)"
-                            Minimum="28"
-                            Maximum="56"
                             StepFrequency="2"
                             SmallChange="2"
-                            LargeChange="8"
-                            ValueChanged="OnRailSliderChanged"
-                            PointerCaptureLost="OnRailSliderCommitted" />
+                            LargeChange="8" />
                         <TextBlock
                             x:Name="RailHandleHeightValue"
                             Style="{StaticResource CaptionTextBlockStyle}"
@@ -312,13 +306,9 @@
                         <Slider
                             x:Name="RailRevealSlider"
                             Header="Wait before a hovered handle opens the rail (default 3.0 s)"
-                            Minimum="0.5"
-                            Maximum="10"
                             StepFrequency="0.5"
                             SmallChange="0.5"
-                            LargeChange="1"
-                            ValueChanged="OnRailSliderChanged"
-                            PointerCaptureLost="OnRailSliderCommitted" />
+                            LargeChange="1" />
                         <TextBlock
                             x:Name="RailRevealValue"
                             Style="{StaticResource CaptionTextBlockStyle}"
@@ -334,13 +324,9 @@
                         <Slider
                             x:Name="RailAutoHideDelaySlider"
                             Header="Wait before the rail hides itself (default 4.0 s)"
-                            Minimum="0"
-                            Maximum="10"
                             StepFrequency="0.5"
                             SmallChange="0.5"
-                            LargeChange="1"
-                            ValueChanged="OnRailSliderChanged"
-                            PointerCaptureLost="OnRailSliderCommitted" />
+                            LargeChange="1" />
                         <TextBlock
                             x:Name="RailAutoHideDelayValue"
                             Style="{StaticResource CaptionTextBlockStyle}"
@@ -349,13 +335,9 @@
                         <Slider
                             x:Name="RailCardGraceSlider"
                             Header="Grace for the pointer to reach an open card (default 0.40 s)"
-                            Minimum="0.2"
-                            Maximum="2"
                             StepFrequency="0.05"
                             SmallChange="0.05"
-                            LargeChange="0.25"
-                            ValueChanged="OnRailSliderChanged"
-                            PointerCaptureLost="OnRailSliderCommitted" />
+                            LargeChange="0.25" />
                         <TextBlock
                             x:Name="RailCardGraceValue"
                             Style="{StaticResource CaptionTextBlockStyle}"

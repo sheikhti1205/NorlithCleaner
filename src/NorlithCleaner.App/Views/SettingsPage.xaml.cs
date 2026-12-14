@@ -34,7 +34,9 @@ public sealed partial class SettingsPage : Page, ISettlingPage
     private bool _updating;
     private bool _syncingCategory;
     private double _categoryBarNeeded;
-    private Slider? _railSliderPending;
+
+    /// <summary>The rail sliders whose values are waiting to be written.</summary>
+    private readonly HashSet<Slider> _railDirty = new();
 
     /// <summary>The order controls the scope switch turns off when they do not apply.</summary>
     private readonly List<Control> _railOrderControls = new();
@@ -59,11 +61,39 @@ public sealed partial class SettingsPage : Page, ISettlingPage
 
         _railCommitTimer.Tick += OnRailCommitTick;
 
+        // A slider keeps its value inside its range, so applying the range moves the value and
+        // raises ValueChanged. In markup that happens while the page is still being built: a
+        // handler attached above reads controls that do not exist yet and the page fails to
+        // open. Both are therefore applied here, after every control is on the page.
+        SetRange(RailPositionSlider, 0, 100);
+        SetRange(RailHandleWidthSlider, 10, 24);
+        SetRange(RailHandleHeightSlider, 28, 56);
+        SetRange(RailRevealSlider, 0.5, 10);
+        SetRange(RailAutoHideDelaySlider, 0, 10);
+        SetRange(RailCardGraceSlider, 0.2, 2);
+        UpdateRailSliderLabels();
+
         // The selector bar is the shape this page wants, and it only stops fitting when the
         // window is narrow or the text is enlarged. The picker is the same selection in a
         // form that always fits; neither one is a second copy of the page.
         SizeChanged += OnPageSizeChanged;
         ShowCategory(SettingsCategory.General);
+    }
+
+    /// <summary>Gives one rail slider its range and then starts listening to it.</summary>
+    /// <param name="slider">The slider to set up.</param>
+    /// <param name="minimum">Its lowest value, saved as the setting.</param>
+    /// <param name="maximum">Its highest value.</param>
+    /// <remarks>
+    /// The highest bound is applied first so the range is valid at every step, including the
+    /// moment between the two writes.
+    /// </remarks>
+    private void SetRange(Slider slider, double minimum, double maximum)
+    {
+        slider.Maximum = maximum;
+        slider.Minimum = minimum;
+        slider.ValueChanged += OnRailSliderChanged;
+        slider.PointerCaptureLost += OnRailSliderCommitted;
     }
 
     /// <summary>
@@ -123,7 +153,7 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         // a value nobody confirmed is not a setting. A write that has already started is not
         // cancelled, because it is no longer the page's to abandon.
         _railCommitTimer.Stop();
-        _railSliderPending = null;
+        _railDirty.Clear();
 
         base.OnNavigatedFrom(e);
     }
@@ -149,7 +179,7 @@ public sealed partial class SettingsPage : Page, ISettlingPage
     private void OnRailCommitTick(object? sender, object e)
     {
         _railCommitTimer.Stop();
-        _ = CommitRailSliderAsync();
+        _ = CommitRailSlidersAsync();
     }
 
     /// <summary>Swaps the symbol bar for a picker when the bar no longer fits.</summary>
@@ -1092,7 +1122,7 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         }
     }
 
-    /// <summary>Previews a slider's value and schedules the one write it will make.</summary>
+    /// <summary>Previews a slider's value and schedules the write it will make.</summary>
     private void OnRailSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
         UpdateRailSliderLabels();
@@ -1102,12 +1132,15 @@ public sealed partial class SettingsPage : Page, ISettlingPage
             return;
         }
 
-        _railSliderPending = slider;
+        // Every slider that was edited is remembered until one write stores them together.
+        // Keeping only the last one would drop an edit made a moment before, because the
+        // controls mean the same setting between them.
+        _railDirty.Add(slider);
         _railCommitTimer.Stop();
         _railCommitTimer.Start();
     }
 
-    /// <summary>Writes the slider a pointer has just released.</summary>
+    /// <summary>Writes the sliders a pointer has just released.</summary>
     private void OnRailSliderCommitted(object sender, PointerRoutedEventArgs e)
     {
         if (_updating || _state is null)
@@ -1116,74 +1149,74 @@ public sealed partial class SettingsPage : Page, ISettlingPage
         }
 
         _railCommitTimer.Stop();
-        _ = CommitRailSliderAsync();
+        _ = CommitRailSlidersAsync();
     }
 
-    /// <summary>Writes the one slider value that was edited.</summary>
+    /// <summary>Writes the slider values that were edited since the last write.</summary>
     /// <remarks>
-    /// Only the edited slider is written. Writing all of them would round a value loaded from
+    /// Only the edited sliders are written. Writing all of them would round a value loaded from
     /// the file — a reveal wait of 3.7 seconds is shown on a slider that steps by half a
     /// second — and store that rounded figure as if the user had asked for it.
     /// </remarks>
-    private async Task CommitRailSliderAsync()
+    private async Task CommitRailSlidersAsync()
     {
-        if (_updating || _state is null || _railSliderPending is not { } slider)
+        if (_updating || _state is null || _railDirty.Count == 0)
         {
             return;
         }
 
-        _railSliderPending = null;
+        var edited = _railDirty.ToList();
+        _railDirty.Clear();
 
-        Func<RailCompactSettings, RailCompactSettings> change;
+        await ChangeRailAsync(rail => rail with
+        {
+            Compact = ApplySliderValues(rail.Compact, edited),
+        });
+    }
 
-        if (ReferenceEquals(slider, RailPositionSlider))
+    /// <summary>Applies the values of the given sliders to the compact settings.</summary>
+    /// <param name="compact">The settings in force.</param>
+    /// <param name="sliders">The sliders whose values are to be stored.</param>
+    /// <returns>The settings with those values, and every other value untouched.</returns>
+    private static RailCompactSettings ApplySliderValues(
+        RailCompactSettings compact,
+        IEnumerable<Slider> sliders)
+    {
+        foreach (var slider in sliders)
         {
-            change = compact => compact with
+            var value = slider.Value;
+
+            compact = slider.Name switch
             {
-                PositionPercent = (int)Math.Round(RailPositionSlider.Value, MidpointRounding.AwayFromZero),
+                nameof(RailPositionSlider) => compact with
+                {
+                    PositionPercent = (int)Math.Round(value, MidpointRounding.AwayFromZero),
+                },
+                nameof(RailHandleWidthSlider) => compact with
+                {
+                    HandleWidthDips = (int)Math.Round(value, MidpointRounding.AwayFromZero),
+                },
+                nameof(RailHandleHeightSlider) => compact with
+                {
+                    HandleHeightDips = (int)Math.Round(value, MidpointRounding.AwayFromZero),
+                },
+                nameof(RailRevealSlider) => compact with
+                {
+                    RevealDelayMs = (int)Math.Round(value * 1000, MidpointRounding.AwayFromZero),
+                },
+                nameof(RailAutoHideDelaySlider) => compact with
+                {
+                    AutoHideDelayMs = (int)Math.Round(value * 1000, MidpointRounding.AwayFromZero),
+                },
+                nameof(RailCardGraceSlider) => compact with
+                {
+                    CardCloseDelayMs = (int)Math.Round(value * 1000, MidpointRounding.AwayFromZero),
+                },
+                _ => compact,
             };
-        }
-        else if (ReferenceEquals(slider, RailHandleWidthSlider))
-        {
-            change = compact => compact with
-            {
-                HandleWidthDips = (int)Math.Round(RailHandleWidthSlider.Value, MidpointRounding.AwayFromZero),
-            };
-        }
-        else if (ReferenceEquals(slider, RailHandleHeightSlider))
-        {
-            change = compact => compact with
-            {
-                HandleHeightDips = (int)Math.Round(RailHandleHeightSlider.Value, MidpointRounding.AwayFromZero),
-            };
-        }
-        else if (ReferenceEquals(slider, RailRevealSlider))
-        {
-            change = compact => compact with
-            {
-                RevealDelayMs = (int)Math.Round(RailRevealSlider.Value * 1000, MidpointRounding.AwayFromZero),
-            };
-        }
-        else if (ReferenceEquals(slider, RailAutoHideDelaySlider))
-        {
-            change = compact => compact with
-            {
-                AutoHideDelayMs = (int)Math.Round(RailAutoHideDelaySlider.Value * 1000, MidpointRounding.AwayFromZero),
-            };
-        }
-        else if (ReferenceEquals(slider, RailCardGraceSlider))
-        {
-            change = compact => compact with
-            {
-                CardCloseDelayMs = (int)Math.Round(RailCardGraceSlider.Value * 1000, MidpointRounding.AwayFromZero),
-            };
-        }
-        else
-        {
-            return;
         }
 
-        await ChangeRailAsync(rail => rail with { Compact = change(rail.Compact) });
+        return compact;
     }
 
     /// <summary>
