@@ -246,7 +246,12 @@ public sealed class JsonSettingsStore : ISettingsStore
         HideInFullscreen = rail.HideInFullscreen,
         DisplayDeviceName = rail.DisplayDeviceName,
         ExcludedApps = [.. rail.ExcludedApps],
-        Compact = DescribeCompact((rail.Compact ?? RailCompactSettings.Default).Sanitized()),
+
+        // Written through the same reader-shaped element the loader accepts, so the file's
+        // compact block keeps its camelCase members without a second serialization path.
+        Compact = JsonSerializer.SerializeToElement(
+            DescribeCompact((rail.Compact ?? RailCompactSettings.Default).Sanitized()),
+            Options),
     };
 
     /// <summary>
