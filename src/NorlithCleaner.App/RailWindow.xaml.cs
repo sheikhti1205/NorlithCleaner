@@ -671,7 +671,7 @@ public sealed partial class RailWindow : Window, IDisposable
             return "side-card=skipped";
         }
 
-        var card = _card.Bounds;
+        var card = _card.PlacedRect;
         var strip = layout.Strip;
         var scale = Math.Max(1, Scale());
         var width = card.Width / scale;

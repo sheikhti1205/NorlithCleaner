@@ -95,7 +95,7 @@ public sealed partial class RailBubbleWindow : Window
     /// it asked for, but the window is the thing on the screen, so the rectangle that was
     /// applied is the one that is measured.
     /// </remarks>
-    public RectInt32 Bounds => _lastRect;
+    public RectInt32 PlacedRect => _lastRect;
 
     /// <summary>Raised when the pointer arrives over the panel.</summary>
     public event EventHandler? PointerEntered;
