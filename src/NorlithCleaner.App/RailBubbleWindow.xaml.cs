@@ -3,6 +3,7 @@ using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using NorlithCleaner.Core.Monitoring;
 using NorlithCleaner.Core.Settings;
 using Windows.Foundation;
@@ -59,6 +60,7 @@ public sealed partial class RailBubbleWindow : Window
     private const int DwmwaColorNone = unchecked((int)0xFFFFFFFE);
 
     private nint _handle;
+    private nint _previousForeground;
     private bool _revealed;
     private bool _placed;
     private RectInt32 _lastRect;
@@ -75,6 +77,7 @@ public sealed partial class RailBubbleWindow : Window
 
         Root.PointerEntered += (_, _) => PointerEntered?.Invoke(this, EventArgs.Empty);
         Root.PointerExited += (_, _) => PointerExited?.Invoke(this, EventArgs.Empty);
+        Root.KeyDown += (_, args) => KeyDown?.Invoke(this, args);
     }
 
     /// <summary>The panel's content, which the rail fills in.</summary>
@@ -91,6 +94,67 @@ public sealed partial class RailBubbleWindow : Window
 
     /// <summary>Raised when the pointer leaves the panel.</summary>
     public event EventHandler? PointerExited;
+
+    /// <summary>Raised when a key is pressed while the panel has the keyboard.</summary>
+    public event EventHandler<KeyRoutedEventArgs>? KeyDown;
+
+    /// <summary>Whether this panel is the window in front, and so has the keyboard.</summary>
+    public bool HasKeyboard => _handle != 0 && GetForegroundWindow() == _handle;
+
+    /// <summary>Takes the keyboard for a deliberate keyboard request.</summary>
+    /// <remarks>
+    /// The panel is normally no-activate: a card that opens under the pointer must never take
+    /// the keyboard from what the user is typing into. A right-click on the rail is a request
+    /// for the keyboard, and this is the one path that grants it. The foreground that was
+    /// there is remembered so Escape can hand it back.
+    /// </remarks>
+    public void BeginKeyboard()
+    {
+        if (_handle == 0)
+        {
+            return;
+        }
+
+        var foreground = GetForegroundWindow();
+
+        if (foreground != 0 && foreground != _handle)
+        {
+            _previousForeground = foreground;
+        }
+
+        SetNoActivate(false);
+        _ = SetForegroundWindow(_handle);
+    }
+
+    /// <summary>Puts the panel back to no-activate and hands the keyboard back.</summary>
+    /// <remarks>
+    /// The keyboard is only handed back when this panel still holds it. A user who has moved
+    /// to another program has already made the choice, and putting the old window back in
+    /// front would take them away from it.
+    /// </remarks>
+    public void EndKeyboard()
+    {
+        SetNoActivate(true);
+
+        if (_previousForeground != 0 && GetForegroundWindow() == _handle)
+        {
+            _ = SetForegroundWindow(_previousForeground);
+        }
+
+        _previousForeground = 0;
+    }
+
+    /// <summary>Moves focus to the first enabled control in the panel.</summary>
+    public void FocusFirst()
+    {
+        foreach (var child in Panel.Children)
+        {
+            if (child is Control control && control.IsEnabled && control.Focus(FocusState.Programmatic))
+            {
+                return;
+            }
+        }
+    }
 
     /// <summary>Makes the panel a child of the rail in the window manager's order.</summary>
     /// <param name="owner">The rail's native handle.</param>
@@ -300,6 +364,24 @@ public sealed partial class RailBubbleWindow : Window
         // It is hidden here as well: a window that was created a moment ago is not to be seen
         // at a default size and place while the rail is still starting.
         AppWindow.Hide();
+    }
+
+    private void SetNoActivate(bool noActivate)
+    {
+        var styles = GetWindowLongPtrW(_handle, GwlExStyle);
+        var updated = noActivate
+            ? (long)styles | WsExNoActivate
+            : (long)styles & ~WsExNoActivate;
+
+        _ = SetWindowLongPtrW(_handle, GwlExStyle, (nint)updated);
+        _ = SetWindowPos(
+            _handle,
+            0,
+            0,
+            0,
+            0,
+            0,
+            SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
     }
 
     [LibraryImport("user32.dll", SetLastError = true)]

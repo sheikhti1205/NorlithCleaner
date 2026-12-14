@@ -94,6 +94,7 @@ public sealed partial class RailWindow : Window, IDisposable
     private const double TopWidgetWidthDips = RailGeometry.TopWidgetWidthDips;
     private const double WindowPaddingDips = RailGeometry.WindowPaddingDips;
     private const double SheetWidthDips = 200;
+    private const double SideCardWidthDips = RailGeometry.CardWidthDips;
     private const double StripDips = 6;
     private const double MinimumCardHeightDips = 120;
     private const double MinimumSheetHeightDips = 96;
@@ -102,18 +103,44 @@ public sealed partial class RailWindow : Window, IDisposable
     private readonly Action _cleanNow;
     private readonly Action _exit;
     private readonly Func<RailEdge, Task> _changeEdge;
+    private readonly Func<int, Task> _changePosition;
     private readonly Action<bool> _setAttentive;
     private readonly Action _sampleNow;
     private readonly RailInteraction _interaction = new();
+    private readonly RailSideState _side = new();
     private readonly RailDock _dock = new();
     private readonly List<(Gauge Key, RailGauge View)> _gauges = [];
+    private readonly List<(RailItem Item, RailGauge View)> _sideGauges = [];
     private readonly DispatcherTimer _closeTimer;
     private readonly DispatcherTimer _openTimer;
     private readonly DispatcherTimer _autoHideTimer;
+    private readonly DispatcherTimer _sideTimer;
     private readonly StackPanel _strip = new();
+    private readonly Grid _viewport = new();
+    private readonly Grid _handleView = new();
+    private readonly Border _handleBar = new();
     private readonly RailBubbleWindow _card;
     private readonly RailBubbleWindow _sheet;
+    private readonly RailBubbleWindow _tab;
+    private readonly RailBubbleWindow _hideButton;
     private readonly SubclassProc _subclass;
+
+    private IReadOnlyList<RailItem> _sideEligible = [];
+    private RailSideLayout? _sideLayout;
+    private RailSideLayout? _cardLayout;
+    private RectInt32 _sideWindow;
+    private double _sideWidthDips;
+    private double _sideHeightDips;
+    private bool _sideHandleState;
+    private bool _railWindowShown;
+    private bool _sideAttentive;
+    private bool _pressNeutral;
+    private bool _positionSaving;
+    private int _sideStart;
+    private int _previewPercent;
+    private int _dragStartY;
+    private int _pressScreenY;
+    private int _placementGeneration;
 
     private RailSettings _settings;
     private AppTheme _theme = AppTheme.System;
@@ -131,6 +158,7 @@ public sealed partial class RailWindow : Window, IDisposable
     private bool _disposed;
     private bool _showing;
     private bool _activatable;
+    private bool _sideBuilt;
     private nint _previousForeground;
 
     /// <summary>Creates the rail window for the given settings.</summary>
@@ -139,6 +167,7 @@ public sealed partial class RailWindow : Window, IDisposable
     /// <param name="cleanNow">Runs the saved cleanup selection.</param>
     /// <param name="exit">Ends the program.</param>
     /// <param name="changeEdge">Saves a new edge.</param>
+    /// <param name="changePosition">Saves a new position along the edge.</param>
     /// <param name="setAttentive">Tells the sampler how often to read.</param>
     /// <param name="sampleNow">Asks the sampler for a reading immediately.</param>
     public RailWindow(
@@ -147,6 +176,7 @@ public sealed partial class RailWindow : Window, IDisposable
         Action cleanNow,
         Action exit,
         Func<RailEdge, Task> changeEdge,
+        Func<int, Task> changePosition,
         Action<bool> setAttentive,
         Action sampleNow)
     {
@@ -155,6 +185,7 @@ public sealed partial class RailWindow : Window, IDisposable
         ArgumentNullException.ThrowIfNull(cleanNow);
         ArgumentNullException.ThrowIfNull(exit);
         ArgumentNullException.ThrowIfNull(changeEdge);
+        ArgumentNullException.ThrowIfNull(changePosition);
         ArgumentNullException.ThrowIfNull(setAttentive);
         ArgumentNullException.ThrowIfNull(sampleNow);
 
@@ -164,8 +195,12 @@ public sealed partial class RailWindow : Window, IDisposable
         _cleanNow = cleanNow;
         _exit = exit;
         _changeEdge = changeEdge;
+        _changePosition = changePosition;
         _setAttentive = setAttentive;
         _sampleNow = sampleNow;
+        _sideEligible = _settings.Compact.GetEligibleItems(batteryPresent: false);
+        _previewPercent = _settings.Compact.PositionPercent;
+        ApplySideOptions();
 
         // The subclass procedure is held by this instance for as long as the window lives:
         // Windows keeps the pointer, and a delegate that is only a local can be collected
@@ -183,6 +218,12 @@ public sealed partial class RailWindow : Window, IDisposable
         _autoHideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         _autoHideTimer.Tick += OnAutoHideTick;
 
+        // The side rail has one clock for every deadline: reveal, dwell, close and hide. A
+        // single tick asks the pure state what has come due, so the window never has to
+        // reason about which timer is still valid.
+        _sideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+        _sideTimer.Tick += OnSideTimerTick;
+
         // The card and the sheet are windows of their own, sized to their content. They are
         // created with the rail so the first hover does not pay for a window's creation, and
         // they stay hidden until the rail has something to show in them.
@@ -191,6 +232,13 @@ public sealed partial class RailWindow : Window, IDisposable
         _card.Panel.Padding = new Thickness(14, 12, 14, 12);
         _card.PointerEntered += (_, _) =>
         {
+            if (IsSide)
+            {
+                _side.EnterCard(Now);
+                SyncSide();
+                return;
+            }
+
             _interaction.PointerEnteredCard();
             _closeTimer.Stop();
             _autoHideTimer.Stop();
@@ -198,23 +246,75 @@ public sealed partial class RailWindow : Window, IDisposable
         };
         _card.PointerExited += (_, _) =>
         {
+            if (IsSide)
+            {
+                _side.LeaveCard(Now);
+                SyncSide();
+                return;
+            }
+
             _interaction.PointerLeftCard();
             _closeTimer.Start();
         };
 
         _sheet = new RailBubbleWindow("Norlith rail controls");
+        _sheet.KeyDown += OnSheetKeyDown;
+        _sheet.PointerEntered += (_, _) =>
+        {
+            if (IsSide)
+            {
+                _side.EnterActions(Now);
+                SyncSide();
+            }
+        };
+        _sheet.PointerExited += (_, _) =>
+        {
+            if (IsSide)
+            {
+                _side.LeaveActions(Now);
+                SyncSide();
+            }
+        };
+
+        // The actions tab and the hide button are small windows of their own. Each is sized
+        // exactly, so neither leaves a rectangle of desktop for the strip window to cover.
+        _tab = new RailBubbleWindow("Norlith rail tab");
+        _tab.Panel.Padding = new Thickness(0);
+        _tab.Panel.Spacing = 0;
+        BuildTab();
+        _tab.PointerEntered += (_, _) => EnterSideControl(inActions: true);
+        _tab.PointerExited += (_, _) => LeaveSideControl(inActions: true);
+
+        _hideButton = new RailBubbleWindow("Norlith rail hide");
+        _hideButton.Panel.Padding = new Thickness(0);
+        _hideButton.Panel.Spacing = 0;
+        BuildHideButton();
+        _hideButton.PointerEntered += (_, _) => EnterSideControl(inActions: false);
+        _hideButton.PointerExited += (_, _) => LeaveSideControl(inActions: false);
 
         ConfigureWindow();
 
         Root.PointerEntered += OnRootPointerEntered;
         Root.PointerExited += OnRootPointerExited;
         Root.PointerPressed += OnRootPointerPressed;
-
-        StripSurface.Children.Add(_strip);
+        Root.PointerMoved += OnRootPointerMoved;
+        Root.PointerReleased += OnRootPointerReleased;
+        Root.PointerCaptureLost += OnRootPointerCaptureLost;
 
         Root.ActualThemeChanged += (_, _) => QueueRestyle();
 
-        RebuildStrip();
+        if (IsSide)
+        {
+            BuildSideSurface();
+            RefreshSideEligible();
+            BuildSideStrip();
+        }
+        else
+        {
+            StripSurface.Children.Add(_strip);
+            RebuildStrip();
+        }
+
         Place();
     }
 
@@ -253,6 +353,8 @@ public sealed partial class RailWindow : Window, IDisposable
         // The panels are windows of their own, so they do not inherit the rail's theme either.
         _card.ApplyTheme(theme);
         _sheet.ApplyTheme(theme);
+        _tab.ApplyTheme(theme);
+        _hideButton.ApplyTheme(theme);
 
         QueueRestyle();
     }
@@ -282,6 +384,11 @@ public sealed partial class RailWindow : Window, IDisposable
             entry.View.ApplyTheme(ink);
         }
 
+        foreach (var entry in _sideGauges)
+        {
+            entry.View.ApplyTheme(ink);
+        }
+
         if (_chevron is not null)
         {
             var grey = Windows.UI.Color.FromArgb(0xFF, 0x80, 0x80, 0x80);
@@ -289,9 +396,22 @@ public sealed partial class RailWindow : Window, IDisposable
             _chevron.BorderBrush = new SolidColorBrush(Colour(SwatchStroke, grey));
         }
 
+        if (IsSide)
+        {
+            var grey = Windows.UI.Color.FromArgb(0xFF, 0x80, 0x80, 0x80);
+            _handleBar.Background = new SolidColorBrush(Colour(SwatchControl, grey));
+            _handleBar.BorderBrush = new SolidColorBrush(Colour(SwatchStroke, grey));
+
+            if (_last is not null && _side.Panel == RailPanel.HoverCard)
+            {
+                RefreshSideCard();
+            }
+        }
+
         // The strip's orientation, margin and sheet buttons do not depend on the theme, so
-        // they are built when the layout changes and not from a repaint.
-        if (_last is not null && _card.IsOpen)
+        // they are built when the layout changes and not from a repaint. A side card is
+        // refreshed above, through the reading it is showing rather than the legacy hover.
+        if (!IsSide && _last is not null && _card.IsOpen)
         {
             RefreshCard();
         }
@@ -366,20 +486,33 @@ public sealed partial class RailWindow : Window, IDisposable
             + "x" + height.ToString("0", CultureInfo.InvariantCulture);
 
         var drawn = 0;
+        var total = 0;
 
         foreach (var entry in _gauges)
         {
+            total++;
+
             if (entry.View.Root.ActualWidth > 0 && entry.View.Root.ActualHeight > 0)
             {
                 drawn++;
             }
         }
 
-        return "root=" + Size(Root.ActualWidth, Root.ActualHeight)
+        foreach (var entry in _sideGauges)
+        {
+            total++;
+
+            if (entry.View.Root.ActualWidth > 0 && entry.View.Root.ActualHeight > 0)
+            {
+                drawn++;
+            }
+        }
+
+        var described = "root=" + Size(Root.ActualWidth, Root.ActualHeight)
             + " strip=" + Size(StripSurface.ActualWidth, StripSurface.ActualHeight)
             + " left=" + Canvas.GetLeft(StripSurface).ToString("0", CultureInfo.InvariantCulture)
             + " gauges=" + drawn.ToString(CultureInfo.InvariantCulture)
-            + "/" + _gauges.Count.ToString(CultureInfo.InvariantCulture)
+            + "/" + total.ToString(CultureInfo.InvariantCulture)
             + " card=" + (_card.IsOpen ? "yes" : "no")
             + " sheet=" + (_sheet.IsOpen ? "yes" : "no")
             + " showing=" + (_showing ? "yes" : "no")
@@ -388,6 +521,35 @@ public sealed partial class RailWindow : Window, IDisposable
             + " cloaked=" + (IsCloaked(_handle) ? "yes" : "no")
             + " style=" + ((long)GetWindowLongPtrW(_handle, GwlStyle)).ToString("X8", CultureInfo.InvariantCulture)
             + " exstyle=" + ((long)GetWindowLongPtrW(_handle, GwlExStyle)).ToString("X8", CultureInfo.InvariantCulture);
+
+        if (!IsSide)
+        {
+            return described + " kind=top";
+        }
+
+        // A side rail is measured in DIPs of its own surface rather than by the window it
+        // happens to sit in: the window runs past the screen edge to lose its corners, so its
+        // client size is the strip plus a bleed that is not part of the rail.
+        var scale = _area.Scale <= 0 ? 1 : _area.Scale;
+
+        var strip = _sideLayout?.Strip;
+        var handle = _sideLayout?.Handle;
+
+        return described
+            + " kind=side"
+            + " state=" + (_side.Visibility switch
+            {
+                RailVisibility.Handle => "handle",
+                RailVisibility.Obscured => "hidden",
+                _ => "strip",
+            })
+            + " rows=" + (_sideLayout?.VisibleRows ?? 0).ToString(CultureInfo.InvariantCulture)
+            + "/" + _sideEligible.Count.ToString(CultureInfo.InvariantCulture)
+            + " strip-dips=" + (strip is null ? "none" : Size(strip.Width / scale, strip.Height / scale))
+            + " handle-dips=" + (handle is null ? "none" : Size(handle.Width / scale, handle.Height / scale))
+            + " tab-dips=" + (_sideLayout is null
+                ? "none"
+                : Size(_sideLayout.Tab.Width / scale, _sideLayout.Tab.Height / scale));
     }
 
     /// <summary>The card window's native handle, for the self-check to picture it.</summary>
@@ -408,6 +570,23 @@ public sealed partial class RailWindow : Window, IDisposable
     /// </remarks>
     public void ShowCardForCheck(int index)
     {
+        if (IsSide)
+        {
+            if (index < 0 || index >= _sideEligible.Count)
+            {
+                return;
+            }
+
+            // The check opens states in order, so the panel left by the previous step (the
+            // actions bubble, or a card) has to give way. Starting the state machine again is
+            // the one call that clears every panel without caring which one was open.
+            _side.Start(Now, obscured: false, docked: _dockMode);
+            _side.EnterGauge(Now, _sideEligible[index]);
+            _side.OpenCard(Now);
+            SyncSide();
+            return;
+        }
+
         _interaction.Collapse();
         _interaction.PointerEnteredGauge(index, _gauges.Count);
         _sheet.Hide();
@@ -420,6 +599,12 @@ public sealed partial class RailWindow : Window, IDisposable
     /// <summary>Opens the control sheet so the self-check can photograph it.</summary>
     public void ShowSheetForCheck()
     {
+        if (IsSide)
+        {
+            OpenSideActions(keyboard: false);
+            return;
+        }
+
         _interaction.ChevronClicked();
         _card.Hide();
         RebuildSheet();
@@ -428,7 +613,34 @@ public sealed partial class RailWindow : Window, IDisposable
     }
 
     /// <summary>Closes the rail so the self-check can photograph it at rest.</summary>
-    public void CollapseForCheck() => Collapse();
+    public void CollapseForCheck()
+    {
+        if (IsSide)
+        {
+            _side.Reveal(Now);
+            SyncSide();
+            return;
+        }
+
+        Collapse();
+    }
+
+    /// <summary>Hides the side rail to its handle so the self-check can photograph it.</summary>
+    /// <remarks>
+    /// This exists only for the self-check. A user gets to the handle state through the Hide
+    /// button or the auto-hide delay; the picture of the small handle is the only way a build
+    /// machine can see that state.
+    /// </remarks>
+    public void HideForCheck()
+    {
+        if (!IsSide)
+        {
+            return;
+        }
+
+        _side.Hide(Now);
+        SyncSide();
+    }
 
     /// <summary>Whether the window manager is holding the window back from drawing.</summary>
     /// <param name="handle">The native handle of the window.</param>
@@ -474,6 +686,12 @@ public sealed partial class RailWindow : Window, IDisposable
     {
         if (_disposed || _showing)
         {
+            return;
+        }
+
+        if (IsSide)
+        {
+            ShowSideRail();
             return;
         }
 
@@ -525,7 +743,34 @@ public sealed partial class RailWindow : Window, IDisposable
     /// </remarks>
     public void SetObscured(bool obscured)
     {
-        if (_obscured == obscured || _disposed || !RetreatsAllowed)
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (IsSide)
+        {
+            // A reserved strip is part of the desktop; the caller's decision already leaves it
+            // out, and this guard means a stale answer cannot hide it either.
+            if (obscured && !RetreatsAllowed)
+            {
+                return;
+            }
+
+            if (obscured)
+            {
+                _side.Suppress(Now);
+            }
+            else
+            {
+                _side.Resume(Now);
+            }
+
+            SyncSide();
+            return;
+        }
+
+        if (_obscured == obscured || !RetreatsAllowed)
         {
             return;
         }
@@ -621,11 +866,15 @@ public sealed partial class RailWindow : Window, IDisposable
         _closeTimer.Stop();
         _openTimer.Stop();
         _autoHideTimer.Stop();
+        _sideTimer.Stop();
         _dock.Dispose();
         _card.Close();
         _sheet.Close();
+        _tab.Close();
+        _hideButton.Close();
         _strip.Children.Clear();
         _gauges.Clear();
+        _sideGauges.Clear();
         GC.SuppressFinalize(this);
     }
 
@@ -675,12 +924,20 @@ public sealed partial class RailWindow : Window, IDisposable
         // of the task bar and the task switcher, and destroyed with it.
         _card.Own(_handle);
         _sheet.Own(_handle);
+        _tab.Own(_handle);
+        _hideButton.Own(_handle);
 
         _ = SetWindowSubclass(_handle, _subclass, 1, 0);
     }
 
     private void Place()
     {
+        if (IsSide)
+        {
+            PlaceSide();
+            return;
+        }
+
         // While a strip is reserved, the shell's work area no longer includes this rail, so
         // reading it again would move the strip inward by its own width and shorten it by its
         // own height. The area captured before the reservation is kept for as long as the
@@ -1371,6 +1628,21 @@ public sealed partial class RailWindow : Window, IDisposable
 
     private void OnRootPointerEntered(object sender, PointerRoutedEventArgs args)
     {
+        if (IsSide)
+        {
+            if (_side.Visibility == RailVisibility.Handle)
+            {
+                _side.EnterHandle(Now);
+            }
+            else
+            {
+                _side.EnterStrip(Now);
+            }
+
+            SyncSide();
+            return;
+        }
+
         _pointerInside = true;
         _autoHideTimer.Stop();
 
@@ -1383,6 +1655,21 @@ public sealed partial class RailWindow : Window, IDisposable
 
     private void OnRootPointerExited(object sender, PointerRoutedEventArgs args)
     {
+        if (IsSide)
+        {
+            if (_side.Visibility == RailVisibility.Handle)
+            {
+                _side.LeaveHandle();
+            }
+            else
+            {
+                _side.LeaveStrip(Now);
+            }
+
+            SyncSide();
+            return;
+        }
+
         _pointerInside = false;
         _openTimer.Stop();
 
@@ -1403,6 +1690,12 @@ public sealed partial class RailWindow : Window, IDisposable
 
     private void OnRootPointerPressed(object sender, PointerRoutedEventArgs args)
     {
+        if (IsSide)
+        {
+            SidePointerPressed(args);
+            return;
+        }
+
         var point = args.GetCurrentPoint(Root);
 
         if (point.Properties.IsMiddleButtonPressed)
@@ -1412,10 +1705,86 @@ public sealed partial class RailWindow : Window, IDisposable
         }
     }
 
+    private void OnRootPointerMoved(object sender, PointerRoutedEventArgs args)
+    {
+        if (!IsSide || !_pressNeutral)
+        {
+            return;
+        }
+
+        var point = args.GetCurrentPoint(Root);
+
+        if (!point.Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        var cursor = CursorPosition();
+        var delta = cursor.Y - _pressScreenY;
+
+        if (_side.MovePress(delta / Scale()))
+        {
+            PreviewSideDrag(delta);
+        }
+    }
+
+    private void OnRootPointerReleased(object sender, PointerRoutedEventArgs args)
+    {
+        if (!IsSide || !_pressNeutral)
+        {
+            return;
+        }
+
+        // Releasing capture raises CaptureLost. The press is finished here, so that handler
+        // must not read the release as a lost gesture and cancel the position being saved.
+        _pressNeutral = false;
+        Root.ReleasePointerCapture(args.Pointer);
+
+        var dragged = _side.Dragging;
+        var onHandle = _side.Visibility == RailVisibility.Handle;
+        var revealed = _side.ReleasePress(Now, onHandle);
+
+        if (revealed || !dragged)
+        {
+            SyncSide();
+            return;
+        }
+
+        _ = SaveSidePositionAsync();
+    }
+
+    private void OnRootPointerCaptureLost(object sender, PointerRoutedEventArgs args)
+    {
+        if (!IsSide || !_pressNeutral)
+        {
+            return;
+        }
+
+        _pressNeutral = false;
+        _side.CancelPress();
+        Place();
+    }
+
     private void OnRootKeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (args.Key != VirtualKey.Escape)
         {
+            return;
+        }
+
+        if (IsSide)
+        {
+            args.Handled = true;
+
+            if (_pressNeutral)
+            {
+                _pressNeutral = false;
+                _side.CancelPress();
+                Place();
+                return;
+            }
+
+            CloseSideActions();
             return;
         }
 
@@ -1434,6 +1803,14 @@ public sealed partial class RailWindow : Window, IDisposable
         }
 
         IsCleaning = true;
+
+        // A running cleanup is not a reason to retreat: the rail that started it is the one
+        // the figures change on, and hiding it mid-run would hide the result.
+        if (IsSide)
+        {
+            _side.SetCleaning(true, Now);
+        }
+
         _cleanNow();
     }
 
@@ -1441,7 +1818,21 @@ public sealed partial class RailWindow : Window, IDisposable
     public void CleanFinished()
     {
         IsCleaning = false;
-        RefreshCard();
+
+        if (IsSide)
+        {
+            _side.SetCleaning(false, Now);
+            SyncSide();
+
+            if (_side.Panel == RailPanel.HoverCard)
+            {
+                RefreshSideCard();
+            }
+        }
+        else
+        {
+            RefreshCard();
+        }
 
         // The figures behind the ring are the reason the cleanup was run; asking for one
         // reading now shows what it did instead of waiting for the next tick.
@@ -1451,6 +1842,13 @@ public sealed partial class RailWindow : Window, IDisposable
     private void UpdateCore(RailSample sample)
     {
         _last = sample;
+
+        if (IsSide)
+        {
+            UpdateSide(sample);
+            return;
+        }
+
         EnsureGaugesFor(sample);
 
         foreach (var (key, view) in _gauges)
@@ -1491,7 +1889,20 @@ public sealed partial class RailWindow : Window, IDisposable
             return;
         }
 
-        var key = _gauges[index].Key;
+        _ = FillCard(_gauges[index].Key, sample);
+
+        // The card is a window sized to this content, so a changed figure can change its
+        // height. Placing it from here keeps the window and the text that justifies its size
+        // in step, and a card whose text did not change is not measured again at all.
+        PlaceCard();
+    }
+
+    /// <summary>Fills the card for one reading, and says whether its content changed.</summary>
+    /// <param name="key">The reading.</param>
+    /// <param name="sample">The readings the card describes.</param>
+    /// <returns>True when the card was rebuilt.</returns>
+    private bool FillCard(Gauge key, RailSample sample)
+    {
         var title = TitleFor(key);
         var headline = HeadlineFor(key, sample);
         var lines = LinesFor(key, sample);
@@ -1508,7 +1919,7 @@ public sealed partial class RailWindow : Window, IDisposable
 
         if (signature == _cardSignature && _card.Panel.Children.Count > 0)
         {
-            return;
+            return false;
         }
 
         _cardSignature = signature;
@@ -1547,10 +1958,7 @@ public sealed partial class RailWindow : Window, IDisposable
             AddMediaControls();
         }
 
-        // The card is a window sized to this content, so a changed figure can change its
-        // height. Placing it from here keeps the window and the text that justifies its size
-        // in step, and a card whose text did not change is not measured again at all.
-        PlaceCard();
+        return true;
     }
 
     private void ClearCard()
@@ -1747,6 +2155,1041 @@ public sealed partial class RailWindow : Window, IDisposable
         }
     }
 
+    // ---------------------------------------------------------------------------------
+    // The side rail
+    //
+    // Everything below runs only when the rail is on the left or right edge. A saved top
+    // rail keeps the window it has always had: the same strip, the same chevron, the same
+    // sheet, and the same centred placement. The two paths share the window, the gauges and
+    // the card formatting, and never run at the same time.
+    // ---------------------------------------------------------------------------------
+
+    /// <summary>Whether the rail is drawn as a side rail rather than the old top bar.</summary>
+    private bool IsSide => _settings.Edge != RailEdge.Top;
+
+    /// <summary>Milliseconds from an arbitrary start, for the side rail's deadlines.</summary>
+    private static long Now => Environment.TickCount64;
+
+    /// <summary>The monitor's pixels per DIP, never zero.</summary>
+    private double Scale() => _area.Scale <= 0 ? 1 : _area.Scale;
+
+    /// <summary>Puts the compact block's timings into the interaction state.</summary>
+    private void ApplySideOptions()
+    {
+        var compact = _settings.Compact;
+
+        _side.RevealDelayMs = compact.RevealDelayMs;
+        _side.AutoHideEnabled = _settings.AutoHide;
+        _side.AutoHideDelayMs = compact.AutoHideDelayMs;
+        _side.CardCloseDelayMs = compact.CardCloseDelayMs;
+
+        // The two waits the compact block does not expose yet have the values the handoff
+        // gives them: a card opens after a short rest, and an actions bubble the pointer has
+        // left survives long enough to cross the gap back into the tab.
+        _side.GaugeDwellMs = 180;
+        _side.ActionsCloseDelayMs = 650;
+    }
+
+    /// <summary>Applies a settings change to the live rail without rebuilding it.</summary>
+    /// <param name="settings">The rail settings now in force.</param>
+    /// <remarks>
+    /// Moving the rail along its edge, changing its reveal delay or reordering its readings
+    /// are edits a user makes while looking at it. Stopping the sampler and destroying the
+    /// windows for one of those would make the strip vanish and reappear, and would release
+    /// a reservation the user asked for.
+    /// </remarks>
+    public void ApplySettings(RailSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        var previous = _settings.Compact;
+        _settings = settings.Sanitized();
+
+        if (!IsSide)
+        {
+            return;
+        }
+
+        ApplySideOptions();
+        var previousEligible = _sideEligible;
+        RefreshSideEligible();
+        _previewPercent = _settings.Compact.PositionPercent;
+
+        // A battery that came or went changes the rows without changing any saved value, so
+        // the strip is rebuilt when the eligible list moves as well as when the settings do.
+        if (!SameSideContent(previous, _settings.Compact)
+            || !previousEligible.SequenceEqual(_sideEligible))
+        {
+            BuildSideStrip();
+        }
+
+        Place();
+    }
+
+    /// <summary>Whether two compact blocks draw the same rows in the same order.</summary>
+    private static bool SameSideContent(RailCompactSettings left, RailCompactSettings right) =>
+        left.Density == right.Density
+        && left.Order.SequenceEqual(right.Order)
+        && left.EnabledItems.OrderBy(item => item).SequenceEqual(right.EnabledItems.OrderBy(item => item));
+
+    /// <summary>Takes the readings the strip can show from the settings and the last sample.</summary>
+    private void RefreshSideEligible() =>
+        _sideEligible = _settings.Compact.GetEligibleItems(_last?.Battery is not null);
+
+    /// <summary>Builds the two surfaces the side strip swaps between.</summary>
+    private void BuildSideSurface()
+    {
+        _strip.Orientation = Orientation.Vertical;
+        _strip.Spacing = 0;
+
+        _viewport.HorizontalAlignment = HorizontalAlignment.Left;
+        _viewport.VerticalAlignment = VerticalAlignment.Top;
+        _viewport.Children.Add(_strip);
+
+        _handleBar.CornerRadius = new CornerRadius(7);
+        _handleBar.BorderThickness = new Thickness(1);
+        _handleBar.Child = new FontIcon { Glyph = "\uE712", FontSize = 10 };
+        _handleBar.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _handleBar.VerticalAlignment = VerticalAlignment.Stretch;
+
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_handleView, "Show rail");
+
+        _handleView.HorizontalAlignment = HorizontalAlignment.Left;
+        _handleView.VerticalAlignment = VerticalAlignment.Top;
+        _handleView.Children.Add(_handleBar);
+
+        StripSurface.Children.Add(_handleView);
+        StripSurface.Children.Add(_viewport);
+    }
+
+    /// <summary>Builds one gauge per eligible reading, in the saved order.</summary>
+    private void BuildSideStrip()
+    {
+        _strip.Children.Clear();
+        _sideGauges.Clear();
+
+        var metrics = RailGauge.ForDensity(_settings.Compact.Density);
+
+        _strip.Width = metrics.SlotWidth;
+
+        foreach (var item in _sideEligible)
+        {
+            var gauge = new RailGauge(
+                LabelForItem(item),
+                NameForItem(item),
+                metrics,
+                item == RailItem.Battery);
+
+            gauge.ApplyTheme(Ink());
+
+            var view = gauge.Root;
+            var key = item;
+
+            view.PointerEntered += (_, _) => EnterSideGauge(key);
+            view.PointerExited += (_, _) => LeaveSideGauge();
+            view.PointerPressed += (_, args) => SideGaugePressed(key, args);
+
+            _strip.Children.Add(view);
+            _sideGauges.Add((key, gauge));
+        }
+
+        // Scrolling keeps its offset while the rail is on screen, but a rebuilt strip has a
+        // new set of rows: the offset that was right for the old list can point past its end.
+        _sideStart = 0;
+        _sideBuilt = true;
+        _cardLayout = null;
+    }
+
+    /// <summary>The gauge labels a side strip uses.</summary>
+    private static string LabelForItem(RailItem item) => item switch
+    {
+        RailItem.Cpu => "CPU",
+        RailItem.Gpu => "GPU",
+        RailItem.Memory => "RAM",
+        RailItem.Disk => "DISK",
+        _ => "BAT",
+    };
+
+    /// <summary>What a screen reader says for each side-strip reading.</summary>
+    private static string NameForItem(RailItem item) => item switch
+    {
+        RailItem.Cpu => "Processor use",
+        RailItem.Gpu => "Graphics use",
+        RailItem.Memory => "Memory use; click to clean",
+        RailItem.Disk => "Disk activity",
+        _ => "Battery",
+    };
+
+    /// <summary>The legacy gauge a reading is drawn as.</summary>
+    private static Gauge KeyFor(RailItem item) => item switch
+    {
+        RailItem.Cpu => Gauge.Cpu,
+        RailItem.Gpu => Gauge.Gpu,
+        RailItem.Memory => Gauge.Memory,
+        RailItem.Disk => Gauge.Disk,
+        _ => Gauge.Battery,
+    };
+
+    /// <summary>The reading a row shows, in the percent the gauges draw.</summary>
+    private static double? PercentFor(RailItem item, RailSample sample) => item switch
+    {
+        RailItem.Cpu => sample.Cpu.Total.Percent,
+        RailItem.Gpu => sample.Gpu.Total.Percent,
+        RailItem.Memory => sample.Memory.TotalPhysicalBytes == 0
+            ? null
+            : sample.Memory.UsedPhysicalBytes * 100.0 / sample.Memory.TotalPhysicalBytes,
+        RailItem.Disk => sample.Disk.Activity.Percent,
+        RailItem.Battery => sample.Battery?.Percent,
+        _ => null,
+    };
+
+    /// <summary>Shows a new set of readings on the side strip.</summary>
+    private void UpdateSide(RailSample sample)
+    {
+        var eligible = _settings.Compact.GetEligibleItems(sample.Battery is not null);
+
+        if (!eligible.SequenceEqual(_sideEligible))
+        {
+            _sideEligible = eligible;
+            BuildSideStrip();
+            Place();
+            return;
+        }
+
+        foreach (var (item, view) in _sideGauges)
+        {
+            view.Show(PercentFor(item, sample));
+        }
+
+        // A reading that has gone away cannot keep a panel open: a battery that was removed
+        // leaves nothing for its card to describe.
+        if (_side.PanelItem is { } open && !eligible.Contains(open))
+        {
+            _side.LeaveGauge(Now);
+            _side.LeaveCard(Now);
+        }
+
+        SyncSide();
+    }
+
+    /// <summary>Builds the small actions tab under the strip.</summary>
+    private void BuildTab()
+    {
+        var button = SideControl("\uE712", "Rail controls");
+
+        button.Click += (_, _) =>
+        {
+            if (_side.Panel == RailPanel.Actions)
+            {
+                CloseSideActions();
+                return;
+            }
+
+            OpenSideActions(keyboard: false);
+        };
+
+        _tab.Panel.Children.Add(button);
+    }
+
+    /// <summary>Builds the instant-hide button under the tab.</summary>
+    private void BuildHideButton()
+    {
+        var button = SideControl("\uE711", "Hide rail");
+
+        button.Click += (_, _) =>
+        {
+            if (_side.Hide(Now))
+            {
+                SyncSide();
+            }
+        };
+
+        _hideButton.Panel.Children.Add(button);
+    }
+
+    /// <summary>One of the strip's small square controls.</summary>
+    /// <param name="glyph">The icon on the button.</param>
+    /// <param name="name">What a screen reader says for it.</param>
+    private static Button SideControl(string glyph, string name)
+    {
+        var button = new Button
+        {
+            Width = RailGeometry.ControlWidthDips,
+            Height = RailGeometry.ControlHeightDips,
+            MinWidth = 0,
+            MinHeight = 0,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(7),
+            BorderThickness = new Thickness(1),
+            Content = new FontIcon { Glyph = glyph, FontSize = 10 },
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
+
+        return button;
+    }
+
+    /// <summary>Opens the actions bubble, optionally taking the keyboard for it.</summary>
+    /// <param name="keyboard">Whether this is the deliberate keyboard entry.</param>
+    private void OpenSideActions(bool keyboard)
+    {
+        if (_side.Visibility != RailVisibility.Visible)
+        {
+            _side.Reveal(Now);
+        }
+
+        if (_side.Panel != RailPanel.Actions)
+        {
+            if (!_side.ToggleActions(Now))
+            {
+                SyncSide();
+                return;
+            }
+
+            RebuildActions();
+        }
+
+        SyncSide();
+
+        if (keyboard)
+        {
+            _sheet.BeginKeyboard();
+            _sheet.FocusFirst();
+        }
+    }
+
+    /// <summary>Closes the actions bubble and hands the keyboard back.</summary>
+    private void CloseSideActions()
+    {
+        if (IsSide && _side.Panel != RailPanel.Actions)
+        {
+            return;
+        }
+
+        // The keyboard is given back while the panel is still in front: a window that has
+        // already been hidden is no longer the foreground and has nothing to hand over.
+        _sheet.EndKeyboard();
+        _side.CloseActions(Now);
+        SyncSide();
+    }
+
+    /// <summary>Fills the actions bubble.</summary>
+    private void RebuildActions()
+    {
+        _sheet.Panel.Children.Clear();
+        _sheet.Panel.Padding = new Thickness(10);
+        _sheet.Panel.Spacing = 4;
+
+        _sheet.Panel.Children.Add(SheetButton("Settings", () =>
+        {
+            CloseSideActions();
+            _openSettings();
+        }));
+
+        var music = SheetButton("Music", static () => { });
+        music.IsEnabled = false;
+
+        _sheet.Panel.Children.Add(music);
+        _sheet.Panel.Children.Add(new TextBlock
+        {
+            Text = "Coming later",
+            FontSize = 11,
+            Opacity = 0.7,
+            Margin = new Thickness(12, 0, 0, 0),
+        });
+
+        _sheet.Panel.Children.Add(SheetButton("Exit", () =>
+        {
+            CloseSideActions();
+            _exit();
+        }));
+    }
+
+    /// <summary>Records that the pointer entered one of the strip's readings.</summary>
+    private void EnterSideGauge(RailItem item)
+    {
+        _side.EnterGauge(Now, item);
+        SyncSide();
+    }
+
+    /// <summary>Records that the pointer left the reading it was over.</summary>
+    private void LeaveSideGauge()
+    {
+        _side.LeaveGauge(Now);
+        SyncSide();
+    }
+
+    /// <summary>Records a press on a reading.</summary>
+    /// <param name="item">The reading.</param>
+    /// <param name="args">The pointer event.</param>
+    private void SideGaugePressed(RailItem item, PointerRoutedEventArgs args)
+    {
+        var point = args.GetCurrentPoint(Root);
+
+        if (point.Properties.IsMiddleButtonPressed)
+        {
+            args.Handled = true;
+            TriggerClean();
+            return;
+        }
+
+        if (!point.Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        // A press on a reading is the reading's own gesture and never the start of a drag.
+        args.Handled = true;
+
+        if (item == RailItem.Memory && _side.Visibility == RailVisibility.Visible)
+        {
+            TriggerClean();
+        }
+    }
+
+    /// <summary>Records the pointer entering the tab or the Hide button.</summary>
+    /// <param name="inActions">Whether it is the tab or actions bubble.</param>
+    private void EnterSideControl(bool inActions)
+    {
+        if (inActions)
+        {
+            _side.EnterActions(Now);
+        }
+        else
+        {
+            _side.EnterStrip(Now);
+        }
+
+        SyncSide();
+    }
+
+    /// <summary>Records the pointer leaving the tab or the Hide button.</summary>
+    /// <param name="inActions">Whether it is the tab or actions bubble.</param>
+    private void LeaveSideControl(bool inActions)
+    {
+        if (inActions)
+        {
+            _side.LeaveActions(Now);
+
+            // The tab and the bubble are rail surfaces of their own. Leaving them for the
+            // desktop is a departure from every surface, so the idle wait is armed here as
+            // well; a pointer that lands back on the strip cancels it again on entry. It
+            // leaves an open bubble alone, because that is the panel's own grace period.
+            _side.LeaveStrip(Now);
+        }
+        else
+        {
+            _side.LeaveStrip(Now);
+        }
+
+        SyncSide();
+    }
+
+    /// <summary>Records a left press that may become a drag.</summary>
+    private void SidePointerPressed(PointerRoutedEventArgs args)
+    {
+        var point = args.GetCurrentPoint(Root);
+
+        if (point.Properties.IsMiddleButtonPressed)
+        {
+            args.Handled = true;
+
+            if (_side.Visibility == RailVisibility.Visible)
+            {
+                TriggerClean();
+            }
+
+            return;
+        }
+
+        // A reserved strip is part of the desktop and has nowhere to move to; a press turns
+        // into a drag only for a floating rail. Taking the pointer anyway would swallow the
+        // clicks of the program underneath it.
+        if (!point.Properties.IsLeftButtonPressed || _positionSaving || _side.Docked)
+        {
+            return;
+        }
+
+        var fromHandle = _side.Visibility == RailVisibility.Handle;
+        var cursor = CursorPosition();
+
+        _pressNeutral = true;
+        _pressScreenY = cursor.Y;
+        _dragStartY = _sideLayout?.Strip.Y ?? 0;
+        _previewPercent = _settings.Compact.PositionPercent;
+
+        _side.Press(Now, fromHandle);
+
+        _ = Root.CapturePointer(args.Pointer);
+        args.Handled = true;
+    }
+
+    /// <summary>Moves the rail as a drag preview, without saving anything.</summary>
+    /// <param name="deltaPixels">How far the pointer has travelled since the press.</param>
+    private void PreviewSideDrag(int deltaPixels)
+    {
+        if (_sideLayout is not { } layout)
+        {
+            return;
+        }
+
+        // The assembly is everything the rail draws: the strip and, unless they sit beside
+        // it, the two controls. Its height is what the saved percentage moves it through.
+        var bottom = layout.Hide is { } hide ? hide.Y + hide.Height : layout.Tab.Y + layout.Tab.Height;
+        var assembly = Math.Max(bottom - layout.Strip.Y, layout.Strip.Height);
+        var travel = Math.Max(0, _area.Height - assembly);
+
+        if (travel <= 0)
+        {
+            return;
+        }
+
+        var top = Math.Clamp(_dragStartY + deltaPixels, _area.Y, _area.Y + travel);
+        _previewPercent = (int)Math.Round(
+            (top - _area.Y) * 100d / travel,
+            MidpointRounding.AwayFromZero);
+
+        var preview = _settings with
+        {
+            Compact = _settings.Compact with { PositionPercent = _previewPercent },
+        };
+
+        var moved = RailGeometry.PlaceSide(
+            _area,
+            preview,
+            Math.Max(_sideEligible.Count, 1),
+            1,
+            ModeInForce);
+
+        if (moved is not null)
+        {
+            _sideLayout = moved;
+            SyncSide();
+        }
+    }
+
+    /// <summary>Saves the position a drag finished on.</summary>
+    private async Task SaveSidePositionAsync()
+    {
+        if (_positionSaving)
+        {
+            return;
+        }
+
+        var percent = _previewPercent;
+        var generation = _placementGeneration;
+        _positionSaving = true;
+
+        try
+        {
+            await _changePosition(percent).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // The write failed, so the rail goes back to where it was committed. The error
+            // itself is the settings page's to show; the strip only stops pretending.
+            Debug.WriteLine("rail: the position was not saved: " + exception.Message);
+            _previewPercent = _settings.Compact.PositionPercent;
+        }
+        finally
+        {
+            _positionSaving = false;
+        }
+
+        // A successful write has already placed the rail from the new settings. Only a
+        // failure, or a write that changed nothing, still needs the window moved back.
+        if (generation == _placementGeneration)
+        {
+            Place();
+        }
+    }
+
+    /// <summary>Shows the side rail for the first time.</summary>
+    private void ShowSideRail()
+    {
+        _side.Start(Now, obscured: false, docked: false);
+        ApplySideOptions();
+
+        if (!_sideBuilt)
+        {
+            RefreshSideEligible();
+            BuildSideStrip();
+        }
+
+        // The strip is worked out before anything is reserved, so the shell is asked for the
+        // strip that will actually be drawn and not for one guessed from defaults.
+        RefreshArea();
+        _sideLayout = ComputeSideLayout();
+
+        if (_dockMode)
+        {
+            // The strip is offered to the shell as an appbar. A refusal leaves the request in
+            // the settings and floats this window, exactly as the top rail does.
+            _ = _dock.Register(_handle);
+
+            if (_sideLayout is null || !_dock.Reserve(_sideLayout.Strip, _settings.Edge, _area))
+            {
+                _dockMode = false;
+                _dock.Release();
+            }
+        }
+
+        _side.SetDocked(_dockMode, Now);
+
+        _showing = true;
+        _sideTimer.Start();
+        SyncSide();
+
+        // The strip appears shown, not after a collapse. With auto-hide on the idle wait has
+        // to start here as well, or a machine nobody touches never hides it.
+        if (_settings.AutoHide && RetreatsAllowed)
+        {
+            _side.LeaveStrip(Now);
+        }
+    }
+
+    /// <summary>Works out the side rail's rectangles for the current settings.</summary>
+    private RailSideLayout? ComputeSideLayout() =>
+        RailGeometry.PlaceSide(
+            _area,
+            _settings,
+            Math.Max(_sideEligible.Count, 1),
+            1,
+            ModeInForce);
+
+    /// <summary>Places the side rail from the settings in force.</summary>
+    private void PlaceSide()
+    {
+        // While the strip is reserved the shell's work area no longer includes it, so reading
+        // it again would move the rail inward by its own width. The area from before the
+        // reservation is kept, exactly as the top rail keeps its own.
+        if (!(_dockMode && _railWindowShown))
+        {
+            RefreshArea();
+        }
+
+        _placementGeneration++;
+        _sideLayout = ComputeSideLayout();
+
+        if (_sideLayout is null)
+        {
+            // A work area that cannot hold one row and its controls is not a smaller rail, it
+            // is a column of unreadable pixels. The strip stays off until the area changes.
+            HideSideSurfaces();
+            return;
+        }
+
+        if (_dockMode && _railWindowShown && !_dock.Reserve(_sideLayout.Strip, _settings.Edge, _area))
+        {
+            _dockMode = false;
+            _dock.Release();
+            _side.SetDocked(false, Now);
+            RefreshArea();
+            _sideLayout = ComputeSideLayout();
+
+            if (_sideLayout is null)
+            {
+                HideSideSurfaces();
+                return;
+            }
+
+            SyncSide();
+            ModeChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
+        SyncSide();
+    }
+
+    /// <summary>Applies the interaction state to every side surface.</summary>
+    /// <remarks>
+    /// This is the one place that decides what is on screen. Every pointer handler, deadline
+    /// and settings change ends here, so the state machine above stays the only thing that
+    /// says whether the rail is shown, hidden or obscured.
+    /// </remarks>
+    private void SyncSide()
+    {
+        if (_disposed || !IsSide || !_showing)
+        {
+            return;
+        }
+
+        if (_side.TakeSample())
+        {
+            _sampleNow();
+        }
+
+        if (_sideLayout is not { } layout)
+        {
+            HideSideSurfaces();
+            return;
+        }
+
+        var visibility = _side.Visibility;
+        var stripVisible = visibility == RailVisibility.Visible;
+        var rect = visibility == RailVisibility.Handle ? layout.Handle : layout.Strip;
+
+        if (visibility == RailVisibility.Obscured || rect is null)
+        {
+            HideSideWindow();
+        }
+        else
+        {
+            ApplySideSurface(rect, visibility == RailVisibility.Handle);
+            ShowSideWindow();
+        }
+
+        SetBubble(_tab, stripVisible, layout.Tab);
+
+        if (layout.Hide is { } hide)
+        {
+            SetBubble(_hideButton, stripVisible, hide);
+        }
+        else
+        {
+            _hideButton.Hide();
+        }
+
+        if (stripVisible && _side.Panel == RailPanel.HoverCard)
+        {
+            RefreshSideCard(layout);
+        }
+        else
+        {
+            _card.Hide();
+            _cardLayout = null;
+        }
+
+        if (stripVisible && _side.Panel == RailPanel.Actions)
+        {
+            PlaceSideActions(layout);
+            _sheet.Show();
+        }
+        else if (_sheet.IsOpen)
+        {
+            // An actions bubble that closes on its own (the pointer left, or a deadline came
+            // due) may still hold the keyboard from a right click. It is handed back before
+            // the window goes away, or the hidden window would keep the foreground.
+            _sheet.EndKeyboard();
+            _sheet.Hide();
+        }
+
+        SetSideAttentive(stripVisible && (_side.PointerInStrip || _side.Panel != RailPanel.None));
+    }
+
+    /// <summary>Places and shows or hides one of the strip's small windows.</summary>
+    private static void SetBubble(RailBubbleWindow bubble, bool show, RailLayout layout)
+    {
+        bubble.Place(layout);
+
+        if (show)
+        {
+            bubble.Show();
+        }
+        else
+        {
+            bubble.Hide();
+        }
+    }
+
+    /// <summary>Moves the strip window to a side rectangle and swaps its content.</summary>
+    /// <param name="visible">The visible rectangle, in physical pixels.</param>
+    /// <param name="handle">Whether the handle rather than the strip is being drawn.</param>
+    private void ApplySideSurface(RailLayout visible, bool handle)
+    {
+        var scale = Scale();
+        var (left, right, top) = Bleed();
+        var leftPixels = Pixels(left, scale);
+        var rightPixels = Pixels(right, scale);
+        var topPixels = Pixels(top, scale);
+
+        var window = new RectInt32(
+            visible.X - leftPixels,
+            visible.Y - topPixels,
+            visible.Width + leftPixels + rightPixels,
+            visible.Height + topPixels);
+
+        var widthDips = (visible.Width / scale) + left + right;
+        var heightDips = (visible.Height / scale) + top;
+
+        if (SameRect(window, _sideWindow)
+            && _sideWidthDips == widthDips
+            && _sideHeightDips == heightDips
+            && _sideHandleState == handle)
+        {
+            return;
+        }
+
+        _sideWindow = window;
+        _sideWidthDips = widthDips;
+        _sideHeightDips = heightDips;
+        _sideHandleState = handle;
+
+        PlaceWindow(window);
+
+        StripSurface.Width = widthDips;
+        StripSurface.Height = heightDips;
+
+        Canvas.SetLeft(StripSurface, 0);
+        Canvas.SetTop(StripSurface, 0);
+
+        if (handle)
+        {
+            _viewport.Visibility = Visibility.Collapsed;
+            _handleView.Visibility = Visibility.Visible;
+
+            _handleView.Width = visible.Width / scale;
+            _handleView.Height = visible.Height / scale;
+            _handleView.Margin = new Thickness(left, top, 0, 0);
+            return;
+        }
+
+        _handleView.Visibility = Visibility.Collapsed;
+        _viewport.Visibility = Visibility.Visible;
+
+        var padDips = RailGeometry.StripPaddingDips;
+        var viewportWidth = visible.Width / scale;
+        var viewportHeight = Math.Max((visible.Height / scale) - (2 * padDips), 0);
+
+        _viewport.Width = viewportWidth;
+        _viewport.Height = viewportHeight;
+        _viewport.Margin = new Thickness(left, top + padDips, 0, 0);
+        _viewport.Clip = new RectangleGeometry
+        {
+            Rect = new Windows.Foundation.Rect(0, 0, viewportWidth, viewportHeight),
+        };
+
+        _strip.Margin = new Thickness(
+            0,
+            -(_sideStart * RailGeometry.RowPitchDips(_settings.Compact.Density)),
+            0,
+            0);
+    }
+
+    /// <summary>Shows the strip window without taking the keyboard.</summary>
+    private void ShowSideWindow()
+    {
+        if (_railWindowShown)
+        {
+            return;
+        }
+
+        _railWindowShown = true;
+
+        var foreground = GetForegroundWindow();
+
+        AppWindow.Show();
+        Activate();
+
+        if (foreground != 0 && foreground != _handle && GetForegroundWindow() == _handle)
+        {
+            _ = SetForegroundWindow(foreground);
+        }
+    }
+
+    /// <summary>Takes the strip window off the screen, keeping it ready to return.</summary>
+    private void HideSideWindow()
+    {
+        if (!_railWindowShown)
+        {
+            return;
+        }
+
+        _railWindowShown = false;
+        AppWindow.Hide();
+    }
+
+    /// <summary>Hides every side surface.</summary>
+    private void HideSideSurfaces()
+    {
+        _sheet.EndKeyboard();
+        HideSideWindow();
+        _tab.Hide();
+        _hideButton.Hide();
+        _card.Hide();
+        _sheet.Hide();
+        _cardLayout = null;
+    }
+
+    /// <summary>Fills and places the hover card for the open reading.</summary>
+    /// <param name="layout">The side rail the card belongs to.</param>
+    private void RefreshSideCard(RailSideLayout layout)
+    {
+        if (_last is not { } sample || _side.PanelItem is not { } item)
+        {
+            _card.Hide();
+            return;
+        }
+
+        var changed = FillCard(KeyFor(item), sample);
+
+        if (changed || !ReferenceEquals(_cardLayout, layout))
+        {
+            _cardLayout = layout;
+            PlaceSideCard(layout);
+        }
+
+        _card.Show();
+    }
+
+    /// <summary>Fills and places the hover card for the reading it is showing.</summary>
+    private void RefreshSideCard()
+    {
+        if (_sideLayout is { } layout)
+        {
+            RefreshSideCard(layout);
+        }
+    }
+
+    /// <summary>Measures the card and places it beside the row it describes.</summary>
+    /// <param name="layout">The side rail the card belongs to.</param>
+    private void PlaceSideCard(RailSideLayout layout)
+    {
+        if (_side.PanelItem is not { } item)
+        {
+            _card.Hide();
+            return;
+        }
+
+        var index = IndexOfRow(item);
+
+        if (index < 0)
+        {
+            _card.Hide();
+            return;
+        }
+
+        var scale = Scale();
+        var room = (_area.Height / scale) - (2 * WindowPaddingDips);
+        var height = _card.MeasureContent(SideCardWidthDips, MinimumCardHeightDips, room);
+        var widthPixels = Pixels(SideCardWidthDips, scale);
+        var heightPixels = Pixels(height, scale);
+        var gap = Pixels(RailGeometry.CardGapDips, scale);
+
+        // A left rail grows towards the middle of the screen, so its card opens to its right.
+        var onLeft = layout.Strip.X <= _area.X;
+
+        var x = onLeft
+            ? layout.Strip.X + layout.Strip.Width + gap
+            : layout.Strip.X - gap - widthPixels;
+
+        var y = layout.Viewport.Y
+            + ((Math.Max(index, 0) - _sideStart) * layout.RowPitch);
+
+        x = Math.Clamp(x, _area.X, Math.Max(_area.X, _area.X + _area.Width - widthPixels));
+        y = Math.Clamp(y, _area.Y, Math.Max(_area.Y, _area.Y + _area.Height - heightPixels));
+
+        _card.Place(new RailLayout(x, y, widthPixels, heightPixels, Expanded: false, scale));
+    }
+
+    /// <summary>Measures the actions bubble and places it beside the tab.</summary>
+    /// <param name="layout">The side rail the bubble belongs to.</param>
+    private void PlaceSideActions(RailSideLayout layout)
+    {
+        var scale = Scale();
+        var room = (_area.Height / scale) - (2 * WindowPaddingDips);
+        var height = _sheet.MeasureContent(SheetWidthDips, MinimumSheetHeightDips, room);
+        var widthPixels = Pixels(SheetWidthDips, scale);
+        var heightPixels = Pixels(height, scale);
+        var gap = Pixels(RailGeometry.ControlGapDips, scale);
+        var onLeft = layout.Strip.X <= _area.X;
+
+        var x = onLeft
+            ? layout.Tab.X + layout.Tab.Width + gap
+            : layout.Tab.X - gap - widthPixels;
+
+        var y = layout.Tab.Y;
+
+        x = Math.Clamp(x, _area.X, Math.Max(_area.X, _area.X + _area.Width - widthPixels));
+        y = Math.Clamp(y, _area.Y, Math.Max(_area.Y, _area.Y + _area.Height - heightPixels));
+
+        _sheet.Place(new RailLayout(x, y, widthPixels, heightPixels, Expanded: false, scale));
+    }
+
+    /// <summary>Where a reading sits in the saved order, or -1 when it is not shown.</summary>
+    /// <param name="item">The reading.</param>
+    private int IndexOfRow(RailItem item)
+    {
+        for (var index = 0; index < _sideEligible.Count; index++)
+        {
+            if (_sideEligible[index] == item)
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>Applies a deadline that has come due.</summary>
+    private void OnSideTimerTick(object? sender, object args)
+    {
+        if (_disposed || !IsSide)
+        {
+            return;
+        }
+
+        if (_side.Advance(Now))
+        {
+            SyncSide();
+        }
+    }
+
+    /// <summary>Closes the actions bubble when Escape is pressed while it has the keyboard.</summary>
+    private void OnSheetKeyDown(object? sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key != VirtualKey.Escape)
+        {
+            return;
+        }
+
+        args.Handled = true;
+
+        if (IsSide)
+        {
+            CloseSideActions();
+            return;
+        }
+
+        CloseSheet();
+    }
+
+    /// <summary>Tells the sampler whether the side rail is being looked at.</summary>
+    /// <param name="attentive">Whether the strip is hovered or a panel is open.</param>
+    private void SetSideAttentive(bool attentive)
+    {
+        if (_sideAttentive == attentive)
+        {
+            return;
+        }
+
+        _sideAttentive = attentive;
+        _setAttentive(attentive);
+    }
+
+    /// <summary>Whether two rectangles describe the same place.</summary>
+    private static bool SameRect(RectInt32 left, RectInt32 right) =>
+        left.X == right.X
+        && left.Y == right.Y
+        && left.Width == right.Width
+        && left.Height == right.Height;
+
+    /// <summary>The pointer's position on the screen, in physical pixels.</summary>
+    private static NativePoint CursorPosition() => GetCursorPos(out var point) ? point : default;
+
+    /// <summary>A point in the form the pointer API returns.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint
+    {
+        /// <summary>Horizontal position.</summary>
+        public int X;
+
+        /// <summary>Vertical position.</summary>
+        public int Y;
+    }
+
     private nint OnWindowMessage(nint handle, uint message, nint wParam, nint lParam, nuint id, nint data)
     {
         if (message == RailDock.NotifyMessage)
@@ -1774,10 +3217,35 @@ public sealed partial class RailWindow : Window, IDisposable
             return 0;
         }
 
+        if (message == WmRightButtonDown && IsSide && _showing)
+        {
+            // Right click is the deliberate keyboard entry to the actions bubble. It is put on
+            // the queue so the panel exists and is placed before it is given the keyboard, and
+            // the queue is checked because the rail may be gone by the time it runs.
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_disposed)
+                {
+                    OpenSideActions(keyboard: true);
+                }
+            });
+
+            return 0;
+        }
+
         if (message == WmMouseActivate)
         {
             var hitTest = (int)(lParam & 0xFFFF);
             var mouseMessage = (int)((lParam >> 16) & 0xFFFF);
+
+            // The side rail never takes the keyboard from a click. A drag, a clean, the tab and
+            // the Hide button all leave whatever the user was working in front of them. The
+            // deliberate keyboard entry is a right click, and that hands the keyboard to the
+            // actions bubble rather than to the strip, so Escape can give it back.
+            if (IsSide)
+            {
+                return MaNoActivate;
+            }
 
             // A left or right button is deliberate: it is the click that opens the sheet and
             // has to carry the keyboard. A middle click is the clean gesture, and taking the
@@ -1925,6 +3393,10 @@ public sealed partial class RailWindow : Window, IDisposable
         int width,
         int height,
         uint flags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out NativePoint point);
 
     [LibraryImport("user32.dll")]
     private static partial nint GetForegroundWindow();

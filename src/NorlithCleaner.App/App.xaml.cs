@@ -215,6 +215,7 @@ public partial class App : Application
                 RunCleanFromRail,
                 ExitProgram,
                 ChangeEdgeAsync,
+                ChangePositionAsync,
                 SetRailAttentive,
                 sampler.RequestSample);
         }
@@ -332,12 +333,28 @@ public partial class App : Application
         var theme = _shell.Settings.Theme;
         var active = rails.Enabled;
 
-        if (active == _railEnabled && _rail is not null && SameRail(rails, _rail.Settings))
+        if (active == _railEnabled && _rail is not null)
         {
-            // Only the theme can have changed, and rebuilding the rail for that would take the
-            // strip away and put it back for a colour.
-            _rail.ApplyTheme(theme);
-            return;
+            if (SameRail(rails, _rail.Settings))
+            {
+                // Only the theme can have changed, and rebuilding the rail for that would take
+                // the strip away and put it back for a colour.
+                _rail.ApplyTheme(theme);
+                return;
+            }
+
+            // A saved top rail keeps the window it has always had: auto-hide is one of its
+            // own timers rather than the side rail's state, so a change to it still rebuilds
+            // that window exactly as it used to. Only a side rail applies these in place.
+            if (rails.Edge != RailEdge.Top && SameRailShell(rails, _rail.Settings))
+            {
+                // A change to the compact block, or to auto-hide, is a change to the rail the
+                // user is looking at: moving it along its edge or reordering its readings must
+                // not release a reserved strip and rebuild every window.
+                _rail.ApplyTheme(theme);
+                _rail.ApplySettings(rails);
+                return;
+            }
         }
 
         ApplyRail(_shell);
@@ -365,6 +382,21 @@ public partial class App : Application
         && left.ExcludedApps.SequenceEqual(right.ExcludedApps, StringComparer.OrdinalIgnoreCase)
         && SameCompact(left.Compact, right.Compact);
 
+    /// <summary>Compares the settings that decide whether the rail has to be rebuilt.</summary>
+    /// <remarks>
+    /// Everything except the compact block and auto-hide is here. Those two are applied to
+    /// the running window by <see cref="RailWindow.ApplySettings"/>, so a change to them does
+    /// not count as a different rail.
+    /// </remarks>
+    private static bool SameRailShell(RailSettings left, RailSettings right) =>
+        left.Enabled == right.Enabled
+        && left.Edge == right.Edge
+        && left.Mode == right.Mode
+        && left.FullEdge == right.FullEdge
+        && left.HideInFullscreen == right.HideInFullscreen
+        && string.Equals(left.DisplayDeviceName, right.DisplayDeviceName, StringComparison.OrdinalIgnoreCase)
+        && left.ExcludedApps.SequenceEqual(right.ExcludedApps, StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Compares two compact blocks by value.</summary>
     private static bool SameCompact(RailCompactSettings? left, RailCompactSettings? right)
     {
@@ -386,6 +418,19 @@ public partial class App : Application
 
     private Task ChangeEdgeAsync(RailEdge edge) =>
         _shell?.UpdateAsync(settings => settings with { Rail = settings.Rail with { Edge = edge } })
+        ?? Task.CompletedTask;
+
+    /// <summary>Saves where the rail sits along its edge, as a percentage of its travel.</summary>
+    /// <param name="percent">The new position, from 0 at the top to 100 at the bottom.</param>
+    private Task ChangePositionAsync(int percent) =>
+        _shell?.UpdateAsync(settings => settings with
+        {
+            Rail = settings.Rail with
+            {
+                Compact = (settings.Rail.Compact ?? RailCompactSettings.Default)
+                    with { PositionPercent = percent },
+            },
+        })
         ?? Task.CompletedTask;
 
     /// <summary>Runs the saved cleanup without opening the window.</summary>

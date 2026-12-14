@@ -336,14 +336,15 @@ internal static partial class SelfCheck
                     + " top=" + rendered.Top.ToString(CultureInfo.InvariantCulture)
                     + " bytes=" + rendered.Bytes.ToString(CultureInfo.InvariantCulture));
 
-                // A side rail is tall and narrow; a top rail is the reverse. Anything smaller
-                // than that is not the rail, and a figure with fewer than four shades is the
-                // background without the gauges drawn on it. The coloured share is reported
-                // beside it for the record rather than used as a gate: the rail follows the
-                // theme, and a light-theme rail can legitimately carry very little coloured ink
-                // in a single frame.
-                var shaped = rendered.Width >= 8 && rendered.Height >= 200
-                    || rendered.Height >= 8 && rendered.Width >= 200;
+                // A side rail is tall and narrow; a top rail is the reverse. The compact side
+                // strip is only a few rows high, so the long dimension is what says "a strip at
+                // an edge" while the short one has to be a strip's width rather than a window's.
+                // A figure with fewer than four shades is the background without the gauges
+                // drawn on it. The coloured share is reported beside it for the record rather
+                // than used as a gate: the rail follows the theme, and a light-theme rail can
+                // legitimately carry very little coloured ink in a single frame.
+                var shaped = rendered.Width >= 8 && rendered.Width <= 160 && rendered.Height >= 100
+                    || rendered.Height >= 8 && rendered.Height <= 96 && rendered.Width >= 100;
 
                 if (!shaped || rendered.Colours < 12)
                 {

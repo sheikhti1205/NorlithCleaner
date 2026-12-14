@@ -37,10 +37,60 @@ namespace NorlithCleaner;
 /// </remarks>
 internal sealed class RailGauge
 {
-    private const double SideRingSize = 40;
-    private const double SideRingThickness = 4;
-    private const double TopRingSize = 30;
-    private const double TopRingThickness = 3;
+    /// <summary>How big one gauge is drawn and how large its two lines of text are.</summary>
+    /// <param name="RingSize">Diameter of the ring, in DIPs.</param>
+    /// <param name="RingThickness">Thickness of the ring's stroke, in DIPs.</param>
+    /// <param name="SlotWidth">Width the gauge takes on the strip, in DIPs.</param>
+    /// <param name="SlotHeight">Height the gauge takes on the strip, in DIPs.</param>
+    /// <param name="ValueFontSize">Size of the reading inside the ring, in DIPs.</param>
+    /// <param name="LabelFontSize">Size of the name under the ring, in DIPs.</param>
+    internal readonly record struct Metrics(
+        double RingSize,
+        double RingThickness,
+        double SlotWidth,
+        double SlotHeight,
+        double ValueFontSize,
+        double LabelFontSize);
+
+    /// <summary>The gauges a top rail draws: shorter, because the bar has one row of height.</summary>
+    internal static Metrics TopMetrics { get; } = new(30, 3, RailGeometry.TopWidgetWidthDips, RailGeometry.TopHeightDips, 11, 10);
+
+    /// <summary>The gauges the old wide side strip drew.</summary>
+    internal static Metrics WideSideMetrics { get; } = new(
+        40,
+        4,
+        RailGeometry.CollapsedWidthDips,
+        RailGeometry.WidgetHeightDips,
+        12,
+        10);
+
+    /// <summary>The gauges for a side strip at a density.</summary>
+    /// <param name="density">How much room one reading takes.</param>
+    /// <returns>The measurements for that size.</returns>
+    internal static Metrics ForDensity(RailDensity density) => density switch
+    {
+        RailDensity.Comfortable => new Metrics(
+            32,
+            4,
+            RailGeometry.ComfortableStripWidthDips,
+            RailGeometry.ComfortableRowPitchDips,
+            12,
+            10),
+        RailDensity.Large => new Metrics(
+            36,
+            4,
+            RailGeometry.LargeStripWidthDips,
+            RailGeometry.LargeRowPitchDips,
+            13,
+            10),
+        _ => new Metrics(
+            28,
+            3.5,
+            RailGeometry.CompactStripWidthDips,
+            RailGeometry.CompactRowPitchDips,
+            11,
+            9),
+    };
 
     /// <summary>How many pieces the arc is cut into for its colour ramp.</summary>
     /// <remarks>
@@ -85,16 +135,32 @@ internal sealed class RailGauge
         string accessibleName,
         bool compact,
         bool invert = false)
+        : this(label, accessibleName, compact ? TopMetrics : WideSideMetrics, invert)
+    {
+    }
+
+    /// <summary>Creates a gauge at a given size.</summary>
+    /// <param name="label">The short name under the ring.</param>
+    /// <param name="accessibleName">What a screen reader should say for the ring.</param>
+    /// <param name="metrics">How big the ring, its slot and its text are.</param>
+    /// <param name="invert">
+    /// Whether a low reading is the urgent one, as it is for a battery.
+    /// </param>
+    public RailGauge(
+        string label,
+        string accessibleName,
+        Metrics metrics,
+        bool invert = false)
     {
         _invert = invert;
-        _ringSize = compact ? TopRingSize : SideRingSize;
-        _thickness = compact ? TopRingThickness : SideRingThickness;
+        _ringSize = metrics.RingSize;
+        _thickness = metrics.RingThickness;
         _radius = (_ringSize - _thickness) / 2;
         _segments = new Segment[Segments];
 
         _value = new TextBlock
         {
-            FontSize = compact ? 11 : 12,
+            FontSize = metrics.ValueFontSize,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = _ink,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -103,7 +169,7 @@ internal sealed class RailGauge
 
         _label = new TextBlock
         {
-            FontSize = 10,
+            FontSize = metrics.LabelFontSize,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = _quiet,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -159,8 +225,8 @@ internal sealed class RailGauge
 
         Root = new Grid
         {
-            Width = compact ? RailGeometry.TopWidgetWidthDips : RailGeometry.CollapsedWidthDips,
-            Height = compact ? RailGeometry.TopHeightDips : RailGeometry.WidgetHeightDips,
+            Width = metrics.SlotWidth,
+            Height = metrics.SlotHeight,
             Background = new SolidColorBrush(Colors.Transparent),
             Children = { stack },
         };

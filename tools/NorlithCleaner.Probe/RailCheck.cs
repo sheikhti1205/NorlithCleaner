@@ -327,7 +327,10 @@ internal static class RailCheck
             {
                 var area = ReadWorkAreaWidth(summaryPath);
 
-                if (floatingAreaWidth > 0 && (area <= 0 || area > floatingAreaWidth - 40))
+                // The compact strip is 38 DIPs wide at 100%. The threshold is below that so a
+                // real reservation always reads as a shrink, while a refusal (which leaves the
+                // work area unchanged) still fails.
+                if (floatingAreaWidth > 0 && (area <= 0 || area > floatingAreaWidth - 30))
                 {
                     Console.Error.WriteLine(
                         "rail: the rail reports a reserved strip but the work area is "
@@ -511,7 +514,12 @@ internal static class RailCheck
                 return null;
             }
 
-            var shaped = width >= 8 && height >= 200 || height >= 8 && width >= 200;
+            // A side rail is tall and narrow; a top rail is the reverse. The compact side rail
+            // is three rows high, so 200 pixels is no longer the figure that tells a strip from
+            // a window: the long side stays a strip, and the short side is bounded as well so a
+            // full desktop does not pass as an edge.
+            var shaped = width >= 8 && width <= 160 && height >= 100
+                || height >= 8 && height <= 96 && width >= 100;
 
             return new RailRender(width, height, colours, dark, vivid, shaped);
         }
