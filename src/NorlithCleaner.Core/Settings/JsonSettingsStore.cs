@@ -222,6 +222,7 @@ public sealed class JsonSettingsStore : ISettingsStore
             HideInFullscreen = document.HideInFullscreen,
             DisplayDeviceName = document.DisplayDeviceName,
             ExcludedApps = document.ExcludedApps ?? [],
+            Compact = ParseCompact(document.Compact),
         }.Sanitized();
     }
 
@@ -245,6 +246,163 @@ public sealed class JsonSettingsStore : ISettingsStore
         HideInFullscreen = rail.HideInFullscreen,
         DisplayDeviceName = rail.DisplayDeviceName,
         ExcludedApps = [.. rail.ExcludedApps],
+        Compact = DescribeCompact((rail.Compact ?? RailCompactSettings.Default).Sanitized()),
+    };
+
+    /// <summary>
+    /// Reads the compact block, correcting each member on its own.
+    /// </summary>
+    /// <remarks>
+    /// Deserializing the block as a typed object would turn one wrong member into a failed
+    /// file, and the rest of the settings would go with it. Reading the members by hand
+    /// keeps a number that is a string to a default instead of a reason to lose the rail.
+    /// A block that is not an object is the default block.
+    /// </remarks>
+    private static RailCompactSettings ParseCompact(JsonElement? element)
+    {
+        if (element is not JsonElement block || block.ValueKind != JsonValueKind.Object)
+        {
+            return RailCompactSettings.Default;
+        }
+
+        var fallback = RailCompactSettings.Default;
+
+        return new RailCompactSettings
+        {
+            Density = ParseDensity(block, fallback.Density),
+            VisibleItemCount = ReadInteger(block, "visibleItemCount", fallback.VisibleItemCount),
+            Order = ReadItems(block, "order", fallback.Order),
+            EnabledItems = ReadItems(block, "enabledItems", fallback.EnabledItems),
+            PositionPercent = ReadInteger(block, "positionPercent", fallback.PositionPercent),
+            HandleWidthDips = ReadInteger(block, "handleWidthDips", fallback.HandleWidthDips),
+            HandleHeightDips = ReadInteger(block, "handleHeightDips", fallback.HandleHeightDips),
+            RevealDelayMs = ReadInteger(block, "revealDelayMs", fallback.RevealDelayMs),
+            AutoHideDelayMs = ReadInteger(block, "autoHideDelayMs", fallback.AutoHideDelayMs),
+            CardCloseDelayMs = ReadInteger(block, "cardCloseDelayMs", fallback.CardCloseDelayMs),
+            ShowHideButton = ReadBoolean(block, "showHideButton", fallback.ShowHideButton),
+        }.Sanitized();
+    }
+
+    private static RailDensity ParseDensity(JsonElement block, RailDensity fallback)
+    {
+        if (!TryGetMember(block, "density", out var value)
+            || value.ValueKind != JsonValueKind.String)
+        {
+            return fallback;
+        }
+
+        return TryParseName<RailDensity>(value.GetString(), out var density) ? density : fallback;
+    }
+
+    private static int ReadInteger(JsonElement block, string name, int fallback)
+    {
+        if (!TryGetMember(block, name, out var value)
+            || value.ValueKind != JsonValueKind.Number
+            || !value.TryGetInt32(out var number))
+        {
+            return fallback;
+        }
+
+        return number;
+    }
+
+    private static bool ReadBoolean(JsonElement block, string name, bool fallback)
+    {
+        if (!TryGetMember(block, name, out var value))
+        {
+            return fallback;
+        }
+
+        return value.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => fallback,
+        };
+    }
+
+    private static IReadOnlyList<RailItem> ReadItems(
+        JsonElement block,
+        string name,
+        IReadOnlyList<RailItem> fallback)
+    {
+        if (!TryGetMember(block, name, out var value) || value.ValueKind != JsonValueKind.Array)
+        {
+            return fallback;
+        }
+
+        var items = new List<RailItem>();
+
+        foreach (var entry in value.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.String)
+            {
+                continue;
+            }
+
+            if (!TryParseName<RailItem>(entry.GetString(), out var item)
+                || items.Contains(item))
+            {
+                continue;
+            }
+
+            items.Add(item);
+        }
+
+        return items;
+    }
+
+    /// <summary>Finds a member by name, ignoring case, as the typed reader does.</summary>
+    private static bool TryGetMember(JsonElement block, string name, out JsonElement value)
+    {
+        foreach (var property in block.EnumerateObject())
+        {
+            if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = property.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
+    /// <summary>
+    /// Parses an enum name and refuses a number written as text.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Enum.TryParse{TEnum}(string, bool, out TEnum)"/> accepts "2" and returns the
+    /// value behind it. A number in a file is a file written by something that did not know
+    /// the names, and the names are the format, so it is not accepted here.
+    /// </remarks>
+    private static bool TryParseName<TEnum>(string? text, out TEnum value)
+        where TEnum : struct, Enum
+    {
+        value = default;
+
+        if (string.IsNullOrWhiteSpace(text)
+            || int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+        {
+            return false;
+        }
+
+        return Enum.TryParse(text, ignoreCase: true, out value) && Enum.IsDefined(value);
+    }
+
+    private static CompactDocument DescribeCompact(RailCompactSettings compact) => new()
+    {
+        Density = Enum.GetName(compact.Density),
+        VisibleItemCount = compact.VisibleItemCount,
+        Order = [.. compact.Order.Select(item => Enum.GetName(item) ?? string.Empty)],
+        EnabledItems = [.. compact.EnabledItems.Select(item => Enum.GetName(item) ?? string.Empty)],
+        PositionPercent = compact.PositionPercent,
+        HandleWidthDips = compact.HandleWidthDips,
+        HandleHeightDips = compact.HandleHeightDips,
+        RevealDelayMs = compact.RevealDelayMs,
+        AutoHideDelayMs = compact.AutoHideDelayMs,
+        CardCloseDelayMs = compact.CardCloseDelayMs,
+        ShowHideButton = compact.ShowHideButton,
     };
 
     /// <summary>The shape of the file on disk.</summary>
@@ -284,5 +442,40 @@ public sealed class JsonSettingsStore : ISettingsStore
         public string? DisplayDeviceName { get; init; }
 
         public IReadOnlyList<string>? ExcludedApps { get; init; }
+
+        // Read by hand rather than deserialized into a typed block: one wrong member inside
+        // it must cost that member, not every setting in the file.
+        public JsonElement? Compact { get; init; }
+    }
+
+    /// <summary>The compact block of the file on disk.</summary>
+    /// <remarks>
+    /// Written field by field so the file stays readable and the names are the ones
+    /// <see cref="ParseCompact"/> looks for. An old file has no block at all, which is a
+    /// normal file rather than a problem.
+    /// </remarks>
+    private sealed record CompactDocument
+    {
+        public string? Density { get; init; }
+
+        public int VisibleItemCount { get; init; }
+
+        public IReadOnlyList<string>? Order { get; init; }
+
+        public IReadOnlyList<string>? EnabledItems { get; init; }
+
+        public int PositionPercent { get; init; }
+
+        public int HandleWidthDips { get; init; }
+
+        public int HandleHeightDips { get; init; }
+
+        public int RevealDelayMs { get; init; }
+
+        public int AutoHideDelayMs { get; init; }
+
+        public int CardCloseDelayMs { get; init; }
+
+        public bool ShowHideButton { get; init; }
     }
 }

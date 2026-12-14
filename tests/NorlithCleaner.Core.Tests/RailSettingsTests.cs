@@ -151,4 +151,132 @@ public sealed class RailSettingsTests
         Assert.True(sanitized.AutoHide);
         Assert.True(sanitized.HideInFullscreen);
     }
+
+    [Fact]
+    public void The_compact_block_defaults_to_three_compact_rows_in_the_documented_order()
+    {
+        var compact = RailSettings.Default.Compact;
+
+        Assert.Equal(RailDensity.Compact, compact.Density);
+        Assert.Equal(3, compact.VisibleItemCount);
+        Assert.Equal(
+            [RailItem.Cpu, RailItem.Gpu, RailItem.Memory, RailItem.Disk, RailItem.Battery],
+            compact.Order);
+        Assert.Equal(compact.Order, compact.EnabledItems);
+        Assert.Equal(50, compact.PositionPercent);
+        Assert.Equal(14, compact.HandleWidthDips);
+        Assert.Equal(36, compact.HandleHeightDips);
+        Assert.Equal(3_000, compact.RevealDelayMs);
+        Assert.Equal(4_000, compact.AutoHideDelayMs);
+        Assert.Equal(400, compact.CardCloseDelayMs);
+        Assert.True(compact.ShowHideButton);
+    }
+
+    [Fact]
+    public void Sanitizing_the_rail_sanitizes_its_compact_block()
+    {
+        var settings = new RailSettings
+        {
+            Compact = new RailCompactSettings { VisibleItemCount = 40 },
+        };
+
+        Assert.Equal(3, settings.Sanitized().Compact.VisibleItemCount);
+    }
+
+    [Fact]
+    public void A_visible_count_outside_one_to_three_is_clamped()
+    {
+        Assert.Equal(3, new RailCompactSettings { VisibleItemCount = 99 }.Sanitized().VisibleItemCount);
+        Assert.Equal(1, new RailCompactSettings { VisibleItemCount = 0 }.Sanitized().VisibleItemCount);
+        Assert.Equal(1, new RailCompactSettings { VisibleItemCount = -4 }.Sanitized().VisibleItemCount);
+    }
+
+    [Fact]
+    public void An_unknown_density_becomes_compact()
+    {
+        var compact = new RailCompactSettings { Density = (RailDensity)9 }.Sanitized();
+
+        Assert.Equal(RailDensity.Compact, compact.Density);
+    }
+
+    [Fact]
+    public void Timing_and_handle_limits_are_enforced()
+    {
+        var compact = new RailCompactSettings
+        {
+            RevealDelayMs = 10,
+            AutoHideDelayMs = 60_000,
+            CardCloseDelayMs = 5,
+            HandleWidthDips = 2,
+            HandleHeightDips = 400,
+            PositionPercent = 140,
+        }.Sanitized();
+
+        Assert.Equal(500, compact.RevealDelayMs);
+        Assert.Equal(10_000, compact.AutoHideDelayMs);
+        Assert.Equal(200, compact.CardCloseDelayMs);
+        Assert.Equal(10, compact.HandleWidthDips);
+        Assert.Equal(56, compact.HandleHeightDips);
+        Assert.Equal(100, compact.PositionPercent);
+    }
+
+    [Fact]
+    public void A_battery_on_its_own_does_not_keep_a_strip_without_memory()
+    {
+        var compact = new RailCompactSettings { EnabledItems = [RailItem.Battery] }.Sanitized();
+
+        Assert.Equal([RailItem.Battery, RailItem.Memory], compact.EnabledItems);
+    }
+
+    [Fact]
+    public void An_empty_enabled_list_gains_memory_and_nothing_else()
+    {
+        var compact = new RailCompactSettings { EnabledItems = [] }.Sanitized();
+
+        Assert.Equal([RailItem.Memory], compact.EnabledItems);
+    }
+
+    [Fact]
+    public void An_order_that_names_some_readings_gains_the_rest_in_default_order()
+    {
+        var compact = new RailCompactSettings
+        {
+            Order = [RailItem.Disk, RailItem.Disk, (RailItem)99, RailItem.Cpu],
+        }.Sanitized();
+
+        Assert.Equal(
+            [RailItem.Disk, RailItem.Cpu, RailItem.Gpu, RailItem.Memory, RailItem.Battery],
+            compact.Order);
+    }
+
+    [Fact]
+    public void The_eligible_readings_follow_the_order_and_skip_a_missing_battery()
+    {
+        var compact = new RailCompactSettings
+        {
+            Order = [RailItem.Disk, RailItem.Battery, RailItem.Cpu],
+            EnabledItems = [RailItem.Cpu, RailItem.Battery, RailItem.Disk, RailItem.Gpu],
+        }.Sanitized();
+
+        // Gpu is enabled but the saved order never mentions it, so it is appended after the
+        // named readings. The strip follows the order, not the enabled list's own order.
+        Assert.Equal(
+            [RailItem.Disk, RailItem.Battery, RailItem.Cpu, RailItem.Gpu],
+            compact.GetEligibleItems(batteryPresent: true));
+        Assert.Equal(
+            [RailItem.Disk, RailItem.Cpu, RailItem.Gpu],
+            compact.GetEligibleItems(batteryPresent: false));
+    }
+
+    [Fact]
+    public void Sanitizing_copies_the_lists_instead_of_reusing_them()
+    {
+        var enabled = new List<RailItem> { RailItem.Cpu };
+
+        var compact = new RailCompactSettings { EnabledItems = enabled }.Sanitized();
+
+        enabled.Add(RailItem.Disk);
+
+        Assert.Equal([RailItem.Cpu], compact.EnabledItems);
+    }
 }

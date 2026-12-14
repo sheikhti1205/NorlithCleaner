@@ -239,4 +239,164 @@ public sealed class RailGeometryTests
             strip.X + strip.Width + 40,
             strip.Y + strip.Height + 40));
     }
+
+    [Fact]
+    public void A_compact_right_rail_is_thirty_eight_by_one_hundred_and_thirty_six()
+    {
+        var layout = RailGeometry.PlaceSide(
+            WorkArea,
+            new RailSettings(),
+            5,
+            1d,
+            RailMode.Overlay)!;
+
+        Assert.Equal(1882, layout.Strip.X);
+        Assert.Equal(422, layout.Strip.Y);
+        Assert.Equal(38, layout.Strip.Width);
+        Assert.Equal(136, layout.Strip.Height);
+        Assert.Equal(3, layout.VisibleRows);
+        Assert.Equal(42, layout.RowPitch);
+        Assert.Equal(28, layout.RingDiameter);
+        Assert.False(layout.ControlsInward);
+    }
+
+    [Fact]
+    public void The_viewport_and_the_controls_sit_where_the_strip_and_its_padding_leave_them()
+    {
+        var layout = RailGeometry.PlaceSide(
+            WorkArea,
+            new RailSettings(),
+            5,
+            1d,
+            RailMode.Overlay)!;
+
+        Assert.Equal(427, layout.Viewport.Y);
+        Assert.Equal(126, layout.Viewport.Height);
+        Assert.Equal(1888, layout.Tab.X);
+        Assert.Equal(564, layout.Tab.Y);
+        Assert.Equal(26, layout.Tab.Width);
+        Assert.Equal(24, layout.Tab.Height);
+        Assert.Equal(594, layout.Hide!.Y);
+
+        var handle = layout.Handle!;
+
+        Assert.Equal(1894, handle.X);
+        Assert.Equal(472, handle.Y);
+        Assert.Equal(14, handle.Width);
+        Assert.Equal(36, handle.Height);
+    }
+
+    [Fact]
+    public void A_compact_left_rail_mirrors_the_right_one()
+    {
+        var layout = RailGeometry.PlaceSide(
+            WorkArea,
+            new RailSettings { Edge = RailEdge.Left },
+            5,
+            1d,
+            RailMode.Overlay)!;
+
+        Assert.Equal(0, layout.Strip.X);
+        Assert.Equal(6, layout.Tab.X);
+        Assert.Equal(12, layout.Handle!.X);
+    }
+
+    [Fact]
+    public void A_compact_rail_doubles_its_measurements_at_two_hundred_percent()
+    {
+        var area = new RailMonitorArea(@"\\.\DISPLAY1", 0, 0, 3840, 2080, 2d);
+
+        var layout = RailGeometry.PlaceSide(area, new RailSettings(), 5, 1d, RailMode.Overlay)!;
+
+        Assert.Equal(3764, layout.Strip.X);
+        Assert.Equal(844, layout.Strip.Y);
+        Assert.Equal(76, layout.Strip.Width);
+        Assert.Equal(272, layout.Strip.Height);
+        Assert.Equal(84, layout.RowPitch);
+        Assert.Equal(56, layout.RingDiameter);
+    }
+
+    [Fact]
+    public void The_rail_starts_at_the_work_area_top_and_ends_at_its_bottom()
+    {
+        var area = new RailMonitorArea(@"\\.\DISPLAY1", -1600, 80, 1600, 900, 1d);
+
+        var atTop = RailGeometry.PlaceSide(
+            area,
+            new RailSettings { Compact = RailCompactSettings.Default with { PositionPercent = 0 } },
+            5,
+            1d,
+            RailMode.Overlay)!;
+
+        var atBottom = RailGeometry.PlaceSide(
+            area,
+            new RailSettings { Compact = RailCompactSettings.Default with { PositionPercent = 100 } },
+            5,
+            1d,
+            RailMode.Overlay)!;
+
+        // The whole assembly is the strip, a gap, the tab, a gap and the hide button: 196
+        // DIPs of travel, so both endpoints are reachable on a work area of 900.
+        Assert.Equal(80, atTop.Strip.Y);
+
+        var bottom = atBottom.Hide!;
+
+        Assert.Equal(980, bottom.Y + bottom.Height);
+        Assert.Equal(-38, atBottom.Strip.X);
+    }
+
+    [Fact]
+    public void A_reserved_rail_is_placed_without_a_handle_or_a_hide_button()
+    {
+        var layout = RailGeometry.PlaceSide(
+            WorkArea,
+            new RailSettings { Mode = RailMode.Dock },
+            5,
+            1d,
+            RailMode.Dock)!;
+
+        Assert.Null(layout.Handle);
+        Assert.Null(layout.Hide);
+        Assert.NotNull(layout.Tab);
+        Assert.Equal(3, layout.VisibleRows);
+    }
+
+    [Fact]
+    public void A_work_area_too_short_for_one_reading_has_no_placement()
+    {
+        var area = new RailMonitorArea(@"\\.\DISPLAY1", 0, 0, 1920, 40, 1d);
+
+        Assert.Null(RailGeometry.PlaceSide(area, new RailSettings(), 5, 1d, RailMode.Overlay));
+    }
+
+    [Fact]
+    public void Fewer_readings_than_the_visible_count_shorten_the_strip()
+    {
+        var layout = RailGeometry.PlaceSide(WorkArea, new RailSettings(), 2, 1d, RailMode.Overlay)!;
+
+        Assert.Equal(2, layout.VisibleRows);
+        Assert.Equal(94, layout.Strip.Height);
+    }
+
+    [Fact]
+    public void Larger_text_grows_the_rows_instead_of_squeezing_them()
+    {
+        var layout = RailGeometry.PlaceSide(WorkArea, new RailSettings(), 5, 2d, RailMode.Overlay)!;
+
+        Assert.Equal(76, layout.Strip.Width);
+        Assert.Equal(272, layout.Strip.Height);
+        Assert.Equal(84, layout.RowPitch);
+        Assert.Equal(56, layout.RingDiameter);
+    }
+
+    [Fact]
+    public void A_saved_top_rail_has_no_side_placement()
+    {
+        Assert.Null(RailGeometry.PlaceSide(
+            WorkArea,
+            new RailSettings { Edge = RailEdge.Top },
+            5,
+            1d,
+            RailMode.Overlay));
+    }
 }

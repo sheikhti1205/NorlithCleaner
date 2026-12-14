@@ -354,4 +354,177 @@ public sealed class JsonSettingsStoreTests : IDisposable
 
         Assert.False(result.Settings.Rail.HideInFullscreen);
     }
+
+    [Fact]
+    public async Task The_compact_block_survives_a_save_and_a_load()
+    {
+        var store = new JsonSettingsStore(_file);
+
+        await store.SaveAsync(CleanerSettings.Default with
+        {
+            Rail = new RailSettings
+            {
+                Enabled = true,
+                Compact = new RailCompactSettings
+                {
+                    Density = RailDensity.Large,
+                    VisibleItemCount = 2,
+                    Order =
+                    [
+                        RailItem.Disk,
+                        RailItem.Cpu,
+                        RailItem.Gpu,
+                        RailItem.Memory,
+                        RailItem.Battery,
+                    ],
+                    EnabledItems = [RailItem.Cpu, RailItem.Disk],
+                    PositionPercent = 83,
+                    HandleWidthDips = 18,
+                    HandleHeightDips = 44,
+                    RevealDelayMs = 1_500,
+                    AutoHideDelayMs = 0,
+                    CardCloseDelayMs = 250,
+                    ShowHideButton = false,
+                },
+            },
+        });
+
+        var result = await store.LoadAsync();
+        var compact = result.Settings.Rail.Compact;
+
+        Assert.Equal(RailDensity.Large, compact.Density);
+        Assert.Equal(2, compact.VisibleItemCount);
+        Assert.Equal(
+            [RailItem.Disk, RailItem.Cpu, RailItem.Gpu, RailItem.Memory, RailItem.Battery],
+            compact.Order);
+        Assert.Equal([RailItem.Cpu, RailItem.Disk], compact.EnabledItems);
+        Assert.Equal(83, compact.PositionPercent);
+        Assert.Equal(18, compact.HandleWidthDips);
+        Assert.Equal(44, compact.HandleHeightDips);
+        Assert.Equal(1_500, compact.RevealDelayMs);
+        Assert.Equal(0, compact.AutoHideDelayMs);
+        Assert.Equal(250, compact.CardCloseDelayMs);
+        Assert.False(compact.ShowHideButton);
+        Assert.Null(result.Warning);
+    }
+
+    [Fact]
+    public async Task A_file_without_a_compact_block_keeps_its_rail_and_gains_the_defaults()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(
+            _file,
+            """
+            {
+              "operations": ["StandbyList"],
+              "rail": {
+                "enabled": true,
+                "edge": "Right",
+                "mode": "Dock",
+                "fullEdge": true,
+                "hideInFullscreen": false,
+                "displayDeviceName": "\\\\.\\DISPLAY2",
+                "excludedApps": ["Code.exe"]
+              }
+            }
+            """);
+
+        var before = await File.ReadAllTextAsync(_file);
+        var result = await new JsonSettingsStore(_file).LoadAsync();
+        var rail = result.Settings.Rail;
+
+        Assert.True(rail.Enabled);
+        Assert.Equal(RailMode.Dock, rail.Mode);
+        Assert.True(rail.FullEdge);
+        Assert.False(rail.HideInFullscreen);
+        Assert.Equal(@"\\.\DISPLAY2", rail.DisplayDeviceName);
+        Assert.Equal(["Code.exe"], rail.ExcludedApps);
+        Assert.Equal(3, rail.Compact.VisibleItemCount);
+        Assert.Equal(3_000, rail.Compact.RevealDelayMs);
+        Assert.Null(result.Warning);
+
+        // Reading a file is not a reason to rewrite it.
+        Assert.Equal(before, await File.ReadAllTextAsync(_file));
+    }
+
+    [Fact]
+    public async Task Invalid_compact_members_are_corrected_independently()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(
+            _file,
+            """
+            {
+              "operations": ["StandbyList"],
+              "rail": {
+                "compact": {
+                  "handleWidthDips": "wide",
+                  "visibleItemCount": 99,
+                  "positionPercent": 83,
+                  "showHideButton": false,
+                  "order": ["Cpu", "Cpu", "Bogus", "Disk"],
+                  "enabledItems": ["Battery"]
+                }
+              }
+            }
+            """);
+
+        var result = await new JsonSettingsStore(_file).LoadAsync();
+        var compact = result.Settings.Rail.Compact;
+
+        Assert.Equal(14, compact.HandleWidthDips);
+        Assert.Equal(3, compact.VisibleItemCount);
+        Assert.Equal(83, compact.PositionPercent);
+        Assert.False(compact.ShowHideButton);
+        Assert.Equal(
+            [RailItem.Cpu, RailItem.Disk, RailItem.Gpu, RailItem.Memory, RailItem.Battery],
+            compact.Order);
+        Assert.Equal([RailItem.Battery, RailItem.Memory], compact.EnabledItems);
+        Assert.Null(result.Warning);
+    }
+
+    [Fact]
+    public async Task A_wrongly_typed_compact_block_leaves_the_defaults()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(
+            _file,
+            """
+            {
+              "operations": ["StandbyList"],
+              "rail": {
+                "edge": "Left",
+                "compact": "wide"
+              }
+            }
+            """);
+
+        var result = await new JsonSettingsStore(_file).LoadAsync();
+
+        Assert.Equal(RailEdge.Left, result.Settings.Rail.Edge);
+        Assert.Equal(RailDensity.Compact, result.Settings.Rail.Compact.Density);
+        Assert.Equal(3, result.Settings.Rail.Compact.VisibleItemCount);
+        Assert.True(result.Settings.Rail.Compact.ShowHideButton);
+        Assert.Null(result.Warning);
+    }
+
+    [Fact]
+    public async Task A_numeric_density_name_is_refused()
+    {
+        // Enum.TryParse would read "2" as Large. The file format is the names, so a number
+        // is a file written by something that guessed, and it falls back instead.
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(
+            _file,
+            """
+            {
+              "operations": ["StandbyList"],
+              "rail": { "compact": { "density": "2" } }
+            }
+            """);
+
+        var result = await new JsonSettingsStore(_file).LoadAsync();
+
+        Assert.Equal(RailDensity.Compact, result.Settings.Rail.Compact.Density);
+    }
 }

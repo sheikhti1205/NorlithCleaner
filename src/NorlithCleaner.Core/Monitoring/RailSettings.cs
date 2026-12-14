@@ -81,6 +81,15 @@ public sealed record RailSettings
     /// </summary>
     public IReadOnlyList<string> ExcludedApps { get; init; } = [];
 
+    /// <summary>
+    /// How much room the side rail takes, what it shows, where it sits and how it waits.
+    /// </summary>
+    /// <remarks>
+    /// These belong to the side rail. A saved top rail keeps the values and ignores them,
+    /// which is why they are a block of their own rather than more fields on this record.
+    /// </remarks>
+    public RailCompactSettings Compact { get; init; } = RailCompactSettings.Default;
+
     /// <summary>The settings a rail starts with, which is off.</summary>
     public static RailSettings Default { get; } = new() { HideInFullscreen = true };
 
@@ -105,6 +114,10 @@ public sealed record RailSettings
     /// here: the stored retreat switches are kept as the user set them so switching back to
     /// floating restores them. Whether the rail may retreat is a question about the mode in
     /// force, which only the running rail can answer.
+    /// </para>
+    /// <para>
+    /// The compact block is normalized by its own method, so a value stored there cannot
+    /// reach a window outside the limits that method enforces.
     /// </para>
     /// </remarks>
     public RailSettings Sanitized()
@@ -146,6 +159,7 @@ public sealed record RailSettings
                 ? null
                 : DisplayDeviceName.Trim(),
             ExcludedApps = exclusions,
+            Compact = (Compact ?? RailCompactSettings.Default).Sanitized(),
         };
     }
 }

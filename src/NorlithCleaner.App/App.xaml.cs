@@ -349,6 +349,11 @@ public partial class App : Application
     }
 
     /// <summary>Compares two rail settings by value, including the exclusion list.</summary>
+    /// <remarks>
+    /// The compact block is compared by meaning, not by identity: two lists that hold the
+    /// same enabled readings in a different order say the same thing, while two lists that
+    /// hold them in a different order in <see cref="RailCompactSettings.Order"/> do not.
+    /// </remarks>
     private static bool SameRail(RailSettings left, RailSettings right) =>
         left.Enabled == right.Enabled
         && left.AutoHide == right.AutoHide
@@ -357,7 +362,27 @@ public partial class App : Application
         && left.FullEdge == right.FullEdge
         && left.HideInFullscreen == right.HideInFullscreen
         && string.Equals(left.DisplayDeviceName, right.DisplayDeviceName, StringComparison.OrdinalIgnoreCase)
-        && left.ExcludedApps.SequenceEqual(right.ExcludedApps, StringComparer.OrdinalIgnoreCase);
+        && left.ExcludedApps.SequenceEqual(right.ExcludedApps, StringComparer.OrdinalIgnoreCase)
+        && SameCompact(left.Compact, right.Compact);
+
+    /// <summary>Compares two compact blocks by value.</summary>
+    private static bool SameCompact(RailCompactSettings? left, RailCompactSettings? right)
+    {
+        var first = (left ?? RailCompactSettings.Default).Sanitized();
+        var second = (right ?? RailCompactSettings.Default).Sanitized();
+
+        return first.Density == second.Density
+            && first.VisibleItemCount == second.VisibleItemCount
+            && first.Order.SequenceEqual(second.Order)
+            && first.EnabledItems.OrderBy(item => item).SequenceEqual(second.EnabledItems.OrderBy(item => item))
+            && first.PositionPercent == second.PositionPercent
+            && first.HandleWidthDips == second.HandleWidthDips
+            && first.HandleHeightDips == second.HandleHeightDips
+            && first.RevealDelayMs == second.RevealDelayMs
+            && first.AutoHideDelayMs == second.AutoHideDelayMs
+            && first.CardCloseDelayMs == second.CardCloseDelayMs
+            && first.ShowHideButton == second.ShowHideButton;
+    }
 
     private Task ChangeEdgeAsync(RailEdge edge) =>
         _shell?.UpdateAsync(settings => settings with { Rail = settings.Rail with { Edge = edge } })
