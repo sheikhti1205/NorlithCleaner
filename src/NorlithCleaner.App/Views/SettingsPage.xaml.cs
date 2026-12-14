@@ -1724,7 +1724,7 @@ public sealed partial class SettingsPage : Page, ISettlingPage
     }
 
     /// <summary>Draws three rows of a strip the way the rail draws them.</summary>
-    private static FrameworkElement BuildStripSample(RailPalette palette, Windows.UI.Color ink)
+    private static Border BuildStripSample(RailPalette palette, Windows.UI.Color ink)
     {
         var strip = new StackPanel
         {
@@ -1784,7 +1784,7 @@ public sealed partial class SettingsPage : Page, ISettlingPage
     }
 
     /// <summary>Draws the card the side rail opens, in one palette.</summary>
-    private static FrameworkElement BuildCardSample(RailPalette palette, Windows.UI.Color ink)
+    private static Border BuildCardSample(RailPalette palette, Windows.UI.Color ink)
     {
         var title = new StackPanel
         {
