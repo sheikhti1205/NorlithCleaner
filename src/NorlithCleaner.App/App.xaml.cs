@@ -211,7 +211,7 @@ public partial class App : Application
         {
             rail = new RailWindow(
                 desired,
-                () => _main?.ShowSettings(),
+                () => _main?.ShowSettings(showRailCategory: true),
                 RunCleanFromRail,
                 ExitProgram,
                 ChangeEdgeAsync,

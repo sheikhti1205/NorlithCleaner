@@ -297,14 +297,16 @@ internal static partial class SelfCheck
         }
 
         // The rail's settings are one category of four now, so a picture of the page as it
-        // opens would never show the controls the rail depends on. It is opened the way a
-        // person opens it and pictured the same way.
+        // opens would never show the controls the rail depends on. The page is brought to that
+        // category the way the rail's own Settings command does it, and the picture has to
+        // show it there: the settings page opening on its first category while the summary
+        // claims the rail's would be a picture of the wrong thing.
         if (navigation.Content is Frame settingsFrame && settingsFrame.Content is SettingsPage settingsPage)
         {
             try
             {
                 Mark(folder, "settings: rail category");
-                settingsPage.ShowRailCategoryForCheck();
+                settingsPage.ShowRailCategory();
                 await Task.Delay(400);
 
                 var railSettings = await CaptureAsync(window, Path.Combine(folder, RailSettingsImageName));
@@ -315,6 +317,12 @@ internal static partial class SelfCheck
                     + " height=" + railSettings.Height.ToString(CultureInfo.InvariantCulture)
                     + " colours=" + railSettings.Colours.ToString(CultureInfo.InvariantCulture)
                     + " bytes=" + railSettings.Bytes.ToString(CultureInfo.InvariantCulture));
+
+                if (!settingsPage.ShowsRailCategory)
+                {
+                    summary.AppendLine("problem=settings-rail did not open on the rail's category");
+                    failures++;
+                }
 
                 if (railSettings.Width < 600 || railSettings.Height < 400 || railSettings.Colours < 8)
                 {

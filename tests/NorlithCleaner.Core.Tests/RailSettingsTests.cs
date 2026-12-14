@@ -279,4 +279,84 @@ public sealed class RailSettingsTests
 
         Assert.Equal([RailItem.Cpu], compact.EnabledItems);
     }
+
+    [Fact]
+    public void A_reading_can_be_turned_off_while_another_required_one_stays_on()
+    {
+        var compact = new RailCompactSettings
+        {
+            EnabledItems = [RailItem.Cpu, RailItem.Memory],
+        }.WithoutItem(RailItem.Cpu);
+
+        Assert.Equal([RailItem.Memory], compact.EnabledItems);
+    }
+
+    [Fact]
+    public void The_last_required_reading_cannot_be_turned_off()
+    {
+        var compact = new RailCompactSettings
+        {
+            EnabledItems = [RailItem.Disk, RailItem.Battery],
+        };
+
+        var refused = compact.WithoutItem(RailItem.Disk);
+
+        // The settings come back as they were rather than repaired, so the caller can say why
+        // and cannot save a strip whose only row is a battery.
+        Assert.Same(compact, refused);
+        Assert.Equal([RailItem.Disk, RailItem.Battery], refused.EnabledItems);
+    }
+
+    [Fact]
+    public void The_battery_can_be_turned_off_while_a_required_reading_stays_on()
+    {
+        var compact = new RailCompactSettings
+        {
+            EnabledItems = [RailItem.Memory, RailItem.Battery],
+        }.WithoutItem(RailItem.Battery);
+
+        Assert.Equal([RailItem.Memory], compact.EnabledItems);
+    }
+
+    [Fact]
+    public void Turning_a_reading_on_twice_changes_nothing()
+    {
+        var compact = new RailCompactSettings { EnabledItems = [RailItem.Cpu] };
+
+        var once = compact.WithItem(RailItem.Disk);
+        var twice = once.WithItem(RailItem.Disk);
+
+        Assert.Equal([RailItem.Cpu, RailItem.Disk], once.EnabledItems);
+        Assert.Same(once, twice);
+    }
+
+    [Fact]
+    public void Moving_a_reading_swaps_it_with_its_neighbour()
+    {
+        var compact = new RailCompactSettings
+        {
+            Order = [RailItem.Cpu, RailItem.Gpu, RailItem.Memory, RailItem.Disk, RailItem.Battery],
+        };
+
+        Assert.Equal(
+            [RailItem.Gpu, RailItem.Cpu, RailItem.Memory, RailItem.Disk, RailItem.Battery],
+            compact.Moved(RailItem.Cpu, 1).Order);
+        Assert.Equal(
+            [RailItem.Cpu, RailItem.Memory, RailItem.Gpu, RailItem.Disk, RailItem.Battery],
+            compact.Moved(RailItem.Gpu, 1).Order);
+        Assert.Equal(
+            [RailItem.Cpu, RailItem.Memory, RailItem.Gpu, RailItem.Disk, RailItem.Battery],
+            compact.Moved(RailItem.Memory, -1).Order);
+    }
+
+    [Fact]
+    public void A_reading_at_an_end_of_the_order_stays_where_it_is()
+    {
+        var compact = new RailCompactSettings();
+
+        Assert.Same(compact, compact.Moved(RailItem.Cpu, -1));
+        Assert.Same(compact, compact.Moved(RailItem.Battery, 1));
+        Assert.Same(compact, compact.Moved(RailItem.Gpu, 0));
+        Assert.Same(compact, compact.Moved(RailItem.Gpu, 9));
+    }
 }

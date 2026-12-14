@@ -226,10 +226,20 @@ public sealed partial class MainWindow : Window, IDisposable
     }
 
     /// <summary>Brings the window up on its Settings page.</summary>
-    public void ShowSettings()
+    /// <param name="showRailCategory">
+    /// True when the rail itself asked for this page, which brings its own controls forward
+    /// instead of the theme and sign-in settings that come first.
+    /// </param>
+    public void ShowSettings(bool showRailCategory = false)
     {
         BringToFront();
         Nav.SelectedItem = SettingsItem;
+
+        // The frame navigates with the selection, so the page it holds is the one just made.
+        if (showRailCategory && ContentFrame.Content is SettingsPage settings)
+        {
+            settings.ShowRailCategory();
+        }
     }
 
     /// <summary>Ends the program from outside the notification-area menu.</summary>

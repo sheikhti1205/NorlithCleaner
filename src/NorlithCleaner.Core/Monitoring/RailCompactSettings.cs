@@ -220,6 +220,65 @@ public sealed record RailCompactSettings
     public static bool IsRequired(RailItem item) =>
         item is RailItem.Cpu or RailItem.Gpu or RailItem.Memory or RailItem.Disk;
 
+    /// <summary>Turns one reading on.</summary>
+    /// <param name="item">The reading to turn on.</param>
+    /// <returns>These settings with the reading on, or these settings when it already is.</returns>
+    public RailCompactSettings WithItem(RailItem item) =>
+        EnabledItems.Contains(item)
+            ? this
+            : this with { EnabledItems = [.. EnabledItems, item] };
+
+    /// <summary>Turns one reading off, unless it is the last one a desktop can show.</summary>
+    /// <param name="item">The reading to turn off.</param>
+    /// <returns>
+    /// These settings with the reading off, or these settings unchanged when the reading has
+    /// to stay on.
+    /// </returns>
+    /// <remarks>
+    /// Turning the last required reading off would leave a strip whose only row is a battery,
+    /// which says nothing on a machine without one. Returning the settings unchanged rather
+    /// than a repaired copy keeps the decision and the reason in one place: a caller that gets
+    /// the reading back still enabled can say why, and a caller that does not know the rule
+    /// cannot save a strip with nothing to show.
+    /// </remarks>
+    public RailCompactSettings WithoutItem(RailItem item)
+    {
+        if (!EnabledItems.Contains(item))
+        {
+            return this;
+        }
+
+        var kept = EnabledItems.Where(other => other != item).ToList();
+
+        return kept.Exists(IsRequired)
+            ? this with { EnabledItems = kept }
+            : this;
+    }
+
+    /// <summary>Moves one reading up or down the saved order.</summary>
+    /// <param name="item">The reading to move.</param>
+    /// <param name="delta">Negative to move it towards the top, positive towards the bottom.</param>
+    /// <returns>The settings with the order changed, or these settings when it cannot move.</returns>
+    /// <remarks>
+    /// One place at a time: a reading at either end stays where it is, so a settings page can
+    /// offer the same two buttons for every row and let the edges refuse for themselves.
+    /// </remarks>
+    public RailCompactSettings Moved(RailItem item, int delta)
+    {
+        var order = Order.ToList();
+        var index = order.IndexOf(item);
+        var target = index + delta;
+
+        if (index < 0 || delta == 0 || target < 0 || target >= order.Count)
+        {
+            return this;
+        }
+
+        (order[index], order[target]) = (order[target], order[index]);
+
+        return this with { Order = order };
+    }
+
     private static RailItem[] NormalizeOrder(IReadOnlyList<RailItem>? items)
     {
         var kept = new List<RailItem>(DefaultOrder.Length);

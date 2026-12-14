@@ -102,13 +102,15 @@ public sealed partial class SettingsPage : Page, ISettlingPage
     /// </summary>
     public Task Settled { get; private set; } = Task.CompletedTask;
 
-    /// <summary>Brings the rail's category forward for the self-check.</summary>
+    /// <summary>Brings the rail's category forward.</summary>
     /// <remarks>
-    /// This exists only for the self-check: the rail's settings are one category of four, and
-    /// a build machine that only pictures the first one never sees the controls this phase
-    /// added.
+    /// This is how the rail's own Settings command lands: someone who asked for the rail's
+    /// controls from the rail is not looking for the theme and the sign-in task.
     /// </remarks>
-    public void ShowRailCategoryForCheck() => ShowCategory(SettingsCategory.Rail);
+    public void ShowRailCategory() => ShowCategory(SettingsCategory.Rail);
+
+    /// <summary>Whether the rail's category is the one on screen.</summary>
+    public bool ShowsRailCategory => RailPanel.Visibility == Visibility.Visible;
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
@@ -1020,45 +1022,33 @@ public sealed partial class SettingsPage : Page, ISettlingPage
             return;
         }
 
-        var compact = _state.Settings.Rail.Compact.Sanitized();
-        var enabled = compact.EnabledItems.ToList();
         var on = box.IsChecked == true;
 
-        if (on)
+        // A strip whose only reading is a battery has nothing to say on a machine without one,
+        // so the last reading a desktop can show stays on and the list says why. The rule
+        // itself lives with the settings; this only says it in words.
+        if (!on && _state.Settings.Rail.Compact.Sanitized().WithoutItem(item).EnabledItems.Contains(item))
         {
-            if (!enabled.Contains(item))
-            {
-                enabled.Add(item);
-            }
-        }
-        else
-        {
-            enabled.Remove(item);
-
-            // A strip whose only reading is a battery has nothing to say on a machine without
-            // one, so the last reading a desktop can show stays on and the list says why.
-            if (!enabled.Exists(RailCompactSettings.IsRequired))
-            {
-                _updating = true;
-                box.IsChecked = true;
-                _updating = false;
-                RailOrderHint.Text =
-                    "One of Processor, Graphics, Memory or Disk has to stay on: a strip of only "
-                    + "a battery has nothing to show on a machine without one.";
-                return;
-            }
+            _updating = true;
+            box.IsChecked = true;
+            _updating = false;
+            RailOrderHint.Text =
+                "One of Processor, Graphics, Memory or Disk has to stay on: a strip of only "
+                + "a battery has nothing to show on a machine without one.";
+            return;
         }
 
         RailOrderHint.Text = string.Empty;
 
-        if (!await ChangeRailAsync(rail => rail with
-            {
-                Compact = rail.Compact with { EnabledItems = enabled },
-            }))
+        await ChangeRailAsync(rail =>
         {
-            RebuildRailOrder(_state.Settings.Rail.Compact.Sanitized());
-            RefreshRailRetreats();
-        }
+            var current = rail.Compact.Sanitized();
+
+            return rail with
+            {
+                Compact = on ? current.WithItem(item) : current.WithoutItem(item),
+            };
+        });
     }
 
     /// <summary>Moves one reading up or down the saved order.</summary>
@@ -1071,27 +1061,19 @@ public sealed partial class SettingsPage : Page, ISettlingPage
             return;
         }
 
-        var compact = _state.Settings.Rail.Compact.Sanitized();
-        var order = compact.Order.ToList();
-        var index = order.IndexOf(item);
-        var target = index + delta;
+        var moved = await ChangeRailAsync(rail =>
+            rail with { Compact = rail.Compact.Sanitized().Moved(item, delta) });
 
-        if (index < 0 || target < 0 || target >= order.Count)
+        if (!moved)
         {
             return;
         }
 
-        (order[index], order[target]) = (order[target], order[index]);
-
-        if (await ChangeRailAsync(rail => rail with
-            {
-                Compact = rail.Compact with { Order = order },
-            }))
-        {
-            RebuildRailOrder(_state.Settings.Rail.Compact.Sanitized());
-            RefreshRailRetreats();
-            FocusRailMoveButton(item, delta);
-        }
+        // The rows are rebuilt in their saved order, so the buttons are new and the keyboard
+        // has to be put back on the one that did the moving.
+        RebuildRailOrder(_state.Settings.Rail.Compact.Sanitized());
+        RefreshRailRetreats();
+        FocusRailMoveButton(item, delta);
     }
 
     /// <summary>Puts the keyboard back on the button that moved a reading.</summary>
