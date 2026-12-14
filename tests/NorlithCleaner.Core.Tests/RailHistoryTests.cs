@@ -220,8 +220,8 @@ public sealed class RailHistoryTests
 
         history.Add(Sample(At.AddSeconds(1), cpu: 20));
 
-        Assert.Equal(1, snapshot.Count);
-        Assert.Equal<double?>(10, snapshot[0].Percent);
+        var only = Assert.Single(snapshot);
+        Assert.Equal<double?>(10, only.Percent);
     }
 
     private static RailSample Sample(
