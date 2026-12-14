@@ -2169,12 +2169,12 @@ public sealed partial class SettingsPage : Page, ISettlingPage
 
         var (red, green, blue) = h switch
         {
-            < 1 => (c, x, 0),
-            < 2 => (x, c, 0),
-            < 3 => (0, c, x),
-            < 4 => (0, x, c),
-            < 5 => (x, 0, c),
-            _ => (c, 0, x),
+            < 1 => (c, x, 0d),
+            < 2 => (x, c, 0d),
+            < 3 => (0d, c, x),
+            < 4 => (0d, x, c),
+            < 5 => (x, 0d, c),
+            _ => (c, 0d, x),
         };
 
         return new RailColor(Part(red + m), Part(green + m), Part(blue + m));

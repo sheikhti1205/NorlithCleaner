@@ -249,8 +249,9 @@ internal static class RailCheck
         // A rail that paints its readings in colours nobody can see is not readable however
         // well it is laid out. The app resolves black, white and a panel-matching colour
         // against both themes and reports the arithmetic here; the picture cannot show it.
-        if (ReadValue(summary, "rail-colours=") is not { } colours
-            || !colours.StartsWith("ok", StringComparison.Ordinal))
+        var colours = ReadValue(summary, "rail-colours=");
+
+        if (colours is not { } reported || !reported.StartsWith("ok", StringComparison.Ordinal))
         {
             Console.Error.WriteLine(
                 "rail: the saved colours do not meet the contrast floor: "

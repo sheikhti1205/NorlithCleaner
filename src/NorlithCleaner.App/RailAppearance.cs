@@ -40,7 +40,7 @@ internal sealed class RailPalette
     public bool HighContrast { get; private init; }
 
     /// <summary>The accent for a line that has no reading of its own, or null in high contrast.</summary>
-    public Windows.UI.Color? NeutralSeries { get; private init; }
+    public Windows.UI.Color? NeutralSeries { get; private set; }
 
     /// <summary>The colour one reading's indicator takes on the strip.</summary>
     /// <param name="item">The reading.</param>
