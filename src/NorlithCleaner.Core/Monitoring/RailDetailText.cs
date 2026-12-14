@@ -1,4 +1,5 @@
 using System.Globalization;
+using NorlithCleaner.Core.Memory;
 
 namespace NorlithCleaner.Core.Monitoring;
 
