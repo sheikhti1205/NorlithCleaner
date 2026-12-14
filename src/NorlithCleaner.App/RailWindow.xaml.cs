@@ -2327,7 +2327,7 @@ public sealed partial class RailWindow : Window, IDisposable
 
         _scroller.Content = _strip;
         _scroller.HorizontalScrollMode = ScrollingScrollMode.Disabled;
-        _scroller.HorizontalScrollBarVisibility = ScrollingScrollBarVisibility.Disabled;
+        _scroller.HorizontalScrollBarVisibility = ScrollingScrollBarVisibility.Hidden;
         _scroller.VerticalScrollMode = ScrollingScrollMode.Enabled;
         _scroller.VerticalScrollBarVisibility = ScrollingScrollBarVisibility.Hidden;
         _scroller.ZoomMode = ScrollingZoomMode.Disabled;
