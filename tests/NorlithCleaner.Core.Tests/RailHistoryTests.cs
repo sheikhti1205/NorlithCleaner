@@ -151,11 +151,21 @@ public sealed class RailHistoryTests
         Assert.Equal(0, history.Count);
         Assert.Empty(history.GetSeries(RailItem.Cpu, At.AddSeconds(90)));
 
-        history.Add(Sample(At.AddSeconds(10), cpu: 15));
-        var restarted = history.GetSeries(RailItem.Cpu, At.AddSeconds(10));
+        // A sample published on the old timeline before the step and delivered after it must
+        // not become the first point of the new line, and must not block the current sample.
+        history.Add(Sample(At.AddSeconds(99), cpu: 90));
+        Assert.Equal(0, history.Count);
+
+        // A sample older than the reset is not the next current sample either.
+        history.Add(Sample(At.AddSeconds(89), cpu: 80));
+        Assert.Equal(0, history.Count);
+
+        Assert.False(history.ObserveWallClock(At.AddSeconds(91)));
+        history.Add(Sample(At.AddSeconds(91), cpu: 15));
+        var restarted = history.GetSeries(RailItem.Cpu, At.AddSeconds(91));
 
         var point = Assert.Single(restarted);
-        Assert.Equal(At.AddSeconds(10), point.Timestamp);
+        Assert.Equal(At.AddSeconds(91), point.Timestamp);
         Assert.Equal<double?>(15, point.Percent);
     }
 

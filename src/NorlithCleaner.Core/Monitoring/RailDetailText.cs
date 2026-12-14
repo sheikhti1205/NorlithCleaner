@@ -27,7 +27,7 @@ public sealed record RailDetailTile(string Label, double? Percent, string? Class
 /// </param>
 /// <param name="Rows">The labelled figures under the chart.</param>
 /// <param name="TilesHeading">The heading over the tiles, or null when the reading has none.</param>
-/// <param name="Tiles">One tile per logical processor, in the order the readings arrived.</param>
+/// <param name="Tiles">One tile per logical processor, in processor-index order.</param>
 /// <param name="TilesNote">Why there are no tiles, or null when there are tiles or none are due.</param>
 public sealed record RailDetail(
     string Title,
@@ -125,9 +125,9 @@ public static class RailDetailText
     /// <param name="series">The points the history returned, oldest first.</param>
     /// <returns>True when at least one break-free run holds two readings.</returns>
     /// <remarks>
-    /// A single point is drawn as nothing: a line needs two ends. A missing reading or a
-    /// forced break ends the run, so the check counts within a run rather than across the
-    /// series.
+    /// A single point is not connectable: a line needs two ends, so the status stays
+    /// <see cref="Collecting"/> until a run holds two readings. A missing reading or a forced
+    /// break ends the run, so the check counts within a run rather than across the series.
     /// </remarks>
     public static bool HasConnectableReadings(IReadOnlyList<RailHistoryPoint> series)
     {
@@ -267,9 +267,9 @@ public static class RailDetailText
     }
 
     /// <remarks>
-    /// Only <c>Charging</c> is claimed. A battery that is not charging may be on the adapter
-    /// or merely full, and the sample does not say which, so the state says only what was
-    /// reported.
+    /// The state reports only what the sample carries: charging or not charging. A battery
+    /// that is not charging may be on the adapter or merely full, and the sample does not say
+    /// which, so no finer state is claimed.
     /// </remarks>
     private static void BuildBatteryRows(BatterySample? battery, List<RailDetailRow> rows)
     {

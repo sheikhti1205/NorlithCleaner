@@ -425,6 +425,101 @@ internal static class RailCheck
             return 1;
         }
 
+        // The keyboard path offers Reading details before Settings, replaces the action rows
+        // with the eligible readings in strip order plus Back, and moves focus to Close.
+        var chooser = ReadFields(summary, "rail-details-chooser=");
+
+        if (chooser is null
+            || !chooser.TryGetValue("order", out var chooserOrder)
+            || chooserOrder != "yes"
+            || !chooser.TryGetValue("names", out var chooserNames)
+            || chooserNames != "yes"
+            || !chooser.TryGetValue("pressed", out var chooserPressed)
+            || chooserPressed != "yes")
+        {
+            Console.Error.WriteLine(
+                "rail: the keyboard reading list was not offered before Settings: "
+                + Summarise(chooser));
+            return 1;
+        }
+
+        var keyboardDetails = ReadFields(summary, "rail-details-keyboard=");
+
+        if (keyboardDetails is null
+            || !keyboardDetails.TryGetValue("open", out var keyboardOpen)
+            || keyboardOpen != "yes"
+            || !keyboardDetails.TryGetValue("keyboard", out var keyboardHeld)
+            || keyboardHeld != "yes"
+            || !keyboardDetails.TryGetValue("focus", out var keyboardFocus)
+            || keyboardFocus != "yes")
+        {
+            Console.Error.WriteLine(
+                "rail: the keyboard details panel did not open with focus on Close: "
+                + Summarise(keyboardDetails));
+            return 1;
+        }
+
+        var keyboardClosed = ReadFields(summary, "rail-details-keyboard-closed=");
+
+        if (keyboardClosed is null
+            || !keyboardClosed.TryGetValue("open", out var keyboardClosedOpen)
+            || keyboardClosedOpen != "no"
+            || !keyboardClosed.TryGetValue("pressed", out var keyboardClosePressed)
+            || keyboardClosePressed != "yes")
+        {
+            Console.Error.WriteLine(
+                "rail: the keyboard details panel did not close by its Close button: "
+                + Summarise(keyboardClosed));
+            return 1;
+        }
+
+        // Settings from the rail's own actions opens the hidden main window on its Settings
+        // page, in the rail's category, even after the page was moved to General.
+        var settings = ReadFields(summary, "rail-settings=");
+
+        if (settings is null
+            || !settings.TryGetValue("open", out var settingsOpen)
+            || settingsOpen != "yes"
+            || !settings.TryGetValue("hidden", out var settingsHidden)
+            || settingsHidden != "yes"
+            || !settings.TryGetValue("page", out var settingsPage)
+            || settingsPage != "yes"
+            || !settings.TryGetValue("general", out var settingsGeneral)
+            || settingsGeneral != "yes"
+            || !settings.TryGetValue("category", out var settingsCategory)
+            || settingsCategory != "yes"
+            || !settings.TryGetValue("pressed", out var settingsPressed)
+            || settingsPressed != "yes")
+        {
+            Console.Error.WriteLine(
+                "rail: selecting Settings did not open the main window on its rail category: "
+                + Summarise(settings));
+            return 1;
+        }
+
+        // A queued publication after Exit must not draw, and disposal must clear the history
+        // and stop every timer.
+        var exit = ReadFields(summary, "rail-exit=");
+
+        if (exit is null
+            || !exit.TryGetValue("queued", out var exitQueued)
+            || exitQueued != "yes"
+            || !exit.TryGetValue("rendered", out var exitRendered)
+            || exitRendered != "no"
+            || !exit.TryGetValue("before", out var exitBefore)
+            || !int.TryParse(exitBefore, NumberStyles.Integer, CultureInfo.InvariantCulture, out var exitBeforeCount)
+            || exitBeforeCount <= 0
+            || !exit.TryGetValue("history", out var exitHistory)
+            || exitHistory != "0"
+            || !exit.TryGetValue("timers", out var exitTimers)
+            || exitTimers != "stopped")
+        {
+            Console.Error.WriteLine(
+                "rail: disposal did not drain the queued work and history: "
+                + Summarise(exit));
+            return 1;
+        }
+
         var detailsPicture = ReadFields(summary, "rail-details-picture=");
 
         if (detailsPicture is null

@@ -39,7 +39,10 @@ public static class RailChartLayout
     /// <param name="series">The points the history returned, oldest first.</param>
     /// <param name="from">The oldest instant the plot shows.</param>
     /// <param name="to">The instant at the plot's right edge.</param>
-    /// <returns>One run per unbroken line, with at least two points each.</returns>
+    /// <returns>
+    /// One run per unbroken line; a run holds one point when the reading had no neighbour to
+    /// join, and the chart draws that point as a mark rather than stretching it into a line.
+    /// </returns>
     public static IReadOnlyList<RailChartRun> Runs(
         IReadOnlyList<RailHistoryPoint> series,
         DateTimeOffset from,

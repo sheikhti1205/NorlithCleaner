@@ -42,9 +42,15 @@ public sealed class RailHistory
 
     private const int ItemCount = 5;
 
+    // A sample captured on another thread can arrive a moment before the dispatcher's next
+    // wall-clock observation. Anything further ahead than this belongs to a timeline the clock
+    // has already left behind, such as a sample published before a backward clock step.
+    private static readonly TimeSpan FutureTolerance = TimeSpan.FromMilliseconds(250);
+
     private readonly SortedDictionary<long, Bucket> _buckets = [];
     private DateTimeOffset? _lastCapturedAt;
     private DateTimeOffset? _lastWallClock;
+    private DateTimeOffset? _restartFrom;
     private bool _pendingBreak;
 
     /// <summary>How many buckets are currently retained.</summary>
@@ -61,12 +67,28 @@ public sealed class RailHistory
     {
         ArgumentNullException.ThrowIfNull(sample);
 
+        // After a backward clock step the next line must start from a sample captured on the
+        // new timeline. A sample published before the step can still be in the dispatcher
+        // queue, and its timestamp is ahead of the new clock; accepting it would both be a
+        // stale point and push every real new-timeline sample out as older.
+        if (_lastWallClock is { } observed
+            && sample.CapturedAt - observed > FutureTolerance)
+        {
+            return;
+        }
+
+        if (_restartFrom is { } restart && sample.CapturedAt < restart)
+        {
+            return;
+        }
+
         if (_lastCapturedAt is { } last && sample.CapturedAt < last)
         {
             return;
         }
 
         _lastCapturedAt = sample.CapturedAt;
+        _restartFrom = null;
 
         var second = sample.CapturedAt.ToUnixTimeSeconds();
         var oldest = second - WindowSeconds;
@@ -171,6 +193,7 @@ public sealed class RailHistory
         {
             Clear();
             _lastWallClock = wallClock;
+            _restartFrom = wallClock;
             return true;
         }
 
@@ -184,6 +207,7 @@ public sealed class RailHistory
         _buckets.Clear();
         _lastCapturedAt = null;
         _lastWallClock = null;
+        _restartFrom = null;
         _pendingBreak = false;
     }
 

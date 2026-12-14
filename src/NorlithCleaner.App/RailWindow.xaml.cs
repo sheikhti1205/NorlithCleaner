@@ -228,6 +228,7 @@ public sealed partial class RailWindow : Window, IDisposable
     private nint _sideForeground;
     private bool _actionsKeyboard;
     private int _cleansStarted;
+    private int _updates;
     private int _previewPercent;
     private int _dragStartY;
     private int _pressScreenY;
@@ -910,6 +911,86 @@ public sealed partial class RailWindow : Window, IDisposable
     /// <summary>How many cleanups the rail has started, for the self-check's comparison.</summary>
     public int CleanCountForCheck => _cleansStarted;
 
+    /// <summary>How many readings the rail has drawn, for the self-check's exit check.</summary>
+    public int UpdatesForCheck => _updates;
+
+    /// <summary>How many buckets the history holds, for the self-check's disposal check.</summary>
+    public int HistoryCountForCheck => _history.Count;
+
+    /// <summary>Whether any rail timer is still running, for the self-check's exit check.</summary>
+    public bool TimersRunningForCheck =>
+        _closeTimer.IsEnabled
+        || _openTimer.IsEnabled
+        || _autoHideTimer.IsEnabled
+        || _sideTimer.IsEnabled;
+
+    /// <summary>The eligible readings in strip order, for the self-check's chooser check.</summary>
+    /// <returns>The readings the actions list should offer.</returns>
+    public RailItem[] SideEligibleForCheck() => [.. _sideEligible];
+
+    /// <summary>Whether the larger reading panel is open, for the self-check.</summary>
+    public bool DetailsOpenForCheck => _side.Panel == RailPanel.Details && _details.IsOpen;
+
+    /// <summary>The button labels currently in the side actions bubble, in order.</summary>
+    /// <returns>The labels the self-check compares against the keyboard list.</returns>
+    public string[] ActionLabelsForCheck()
+    {
+        var labels = new List<string>();
+
+        foreach (var child in _sheet.Panel.Children)
+        {
+            if (child is Button { Content: string text })
+            {
+                labels.Add(text);
+            }
+        }
+
+        return [.. labels];
+    }
+
+    /// <summary>One named button in the side actions bubble, for the self-check to press.</summary>
+    /// <param name="label">The button's visible text.</param>
+    /// <returns>The button, or null when the bubble does not hold one with that label.</returns>
+    public Button? ActionButtonForCheck(string label)
+    {
+        foreach (var child in _sheet.Panel.Children)
+        {
+            if (child is Button { Content: string text } button
+                && string.Equals(text, label, StringComparison.Ordinal))
+            {
+                return button;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Opens the side actions through the deliberate keyboard path, for the self-check.</summary>
+    public void ShowKeyboardActionsForCheck()
+    {
+        if (IsSide)
+        {
+            OpenSideActions(keyboard: true);
+        }
+    }
+
+    /// <summary>The card's own Details button, for the self-check to press.</summary>
+    public Button CardDetailsButtonForCheck => _sideCardDetails;
+
+    /// <summary>The larger panel's own Close button, for the self-check to press.</summary>
+    public Button DetailsCloseButtonForCheck => _detailsClose;
+
+    /// <summary>Whether the larger panel holds the keyboard and its Close button has focus.</summary>
+    /// <returns>One line the probe reads as the keyboard details verdict.</returns>
+    public string DetailsKeyboardForCheck()
+    {
+        var open = _side.Panel == RailPanel.Details && _details.IsOpen;
+
+        return "rail-details-keyboard=open=" + (open ? "yes" : "no")
+            + " keyboard=" + (_details.HasKeyboard ? "yes" : "no")
+            + " focus=" + (_detailsClose.FocusState == FocusState.Unfocused ? "no" : "yes");
+    }
+
     /// <summary>Opens the larger panel for one reading, for the self-check.</summary>
     /// <param name="item">The reading to describe.</param>
     /// <param name="logicalProcessors">
@@ -978,14 +1059,34 @@ public sealed partial class RailWindow : Window, IDisposable
         SyncSide();
     }
 
-    /// <summary>Closes the larger panel for the self-check and reports what closing left.</summary>
+    /// <summary>Reports what closing the larger panel left, for the self-check.</summary>
     /// <returns>One line saying the panel closed and a fresh dwell is pending.</returns>
-    public string CloseDetailsForCheck()
-    {
-        CloseSideDetails();
+    public string DetailsClosedForCheck() =>
+        "rail-details-closed=open=" + (_details.IsOpen ? "yes" : "no")
+        + " fresh=" + (_side.NeedsFreshDwell ? "yes" : "no");
 
-        return "rail-details-closed=open=" + (_details.IsOpen ? "yes" : "no")
-            + " fresh=" + (_side.NeedsFreshDwell ? "yes" : "no");
+    /// <summary>
+    /// Queues one update on the dispatcher and disposes the rail before it can run, for the
+    /// self-check's exit check.
+    /// </summary>
+    /// <returns>True when the update was queued before disposal.</returns>
+    /// <remarks>
+    /// A stopped sampler can still have one publication in the dispatcher's queue when Exit
+    /// disposes the rail. This queues the same guarded callback a background publication uses,
+    /// then disposes on the same turn, so the queued callback has to drop itself rather than
+    /// draw on a disposed window, and disposal has to stop every timer and clear the history.
+    /// </remarks>
+    public bool QueueUpdateAndDisposeForCheck()
+    {
+        if (_last is not { } sample)
+        {
+            return false;
+        }
+
+        var queued = QueueUpdate(sample);
+        Dispose();
+
+        return queued;
     }
 
     private string DetailsBody()
@@ -1207,6 +1308,7 @@ public sealed partial class RailWindow : Window, IDisposable
 
         if (obscured)
         {
+            _history.MarkBreak();
             Collapse();
             AppWindow.Hide();
             return;
@@ -1214,6 +1316,7 @@ public sealed partial class RailWindow : Window, IDisposable
 
         // The rail comes back closed and not attended: the pointer is somewhere else, and
         // the figures should be as fresh as the moment they reappear.
+        _history.MarkBreak();
         _setAttentive(false);
         AppWindow.Show();
         _sampleNow();
@@ -1268,7 +1371,14 @@ public sealed partial class RailWindow : Window, IDisposable
             return;
         }
 
-        _ = DispatcherQueue.TryEnqueue(() =>
+        _ = QueueUpdate(sample);
+    }
+
+    /// <summary>Queues one publication for the dispatcher, guarded against disposal.</summary>
+    /// <param name="sample">The readings to draw when the callback runs.</param>
+    /// <returns>True when the dispatcher accepted the callback.</returns>
+    private bool QueueUpdate(RailSample sample) =>
+        DispatcherQueue.TryEnqueue(() =>
         {
             // A reading can arrive after the window was replaced or closed: the sampler is
             // stopped, but the queue may already hold this call. There is no window to draw
@@ -1278,7 +1388,6 @@ public sealed partial class RailWindow : Window, IDisposable
                 UpdateCore(sample);
             }
         });
-    }
 
     /// <inheritdoc />
     public void Dispose()
@@ -2293,11 +2402,18 @@ public sealed partial class RailWindow : Window, IDisposable
     {
         // The wall clock is observed here and on the side timer, on the dispatcher, so a clock
         // that stepped backward is seen even when no sample is due. History is written from
-        // this one thread and only while the rail is enabled.
-        _history.ObserveWallClock(DateTimeOffset.Now);
+        // this one thread and only while the rail is enabled. A reset discards the history and
+        // asks for a reading on the new timeline rather than waiting for the next cadence.
+        var reset = _history.ObserveWallClock(DateTimeOffset.Now);
         _history.Add(sample);
 
         _last = sample;
+        _updates++;
+
+        if (reset)
+        {
+            _sampleNow();
+        }
 
         if (IsSide)
         {

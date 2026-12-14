@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using NorlithCleaner.Core.Monitoring;
 using NorlithCleaner.Core.Settings;
@@ -580,17 +582,25 @@ internal static partial class SelfCheck
                     failures++;
                 }
 
-                // The larger panel is opened and pictured, then asked for its shape. A panel
-                // that opens but is not a bounded rectangle would read as a card with more
-                // text on it, and a chart with no line has to be told apart from a chart that
-                // was never given a reading.
+                // The larger panel is opened by pressing the card's own Details button, then
+                // pictured and asked for its shape. A panel that opens but is not a bounded
+                // rectangle would read as a card with more text on it, and a chart with no
+                // line has to be told apart from a chart that was never given a reading.
                 if (rail.Settings.Edge != RailEdge.Top)
                 {
                     var cleans = rail.CleanCountForCheck;
 
-                    Mark(folder, "details: disk");
-                    rail.ShowDetailsForCheck(RailItem.Disk);
+                    Mark(folder, "details: card button");
+                    rail.ShowCardForItemForCheck(RailItem.Disk);
+                    await Task.Delay(500);
+                    var cardPressed = PressButton(rail.CardDetailsButtonForCheck);
                     await Task.Delay(600);
+
+                    if (!cardPressed)
+                    {
+                        summary.AppendLine("problem=the card's Details button could not be pressed");
+                        failures++;
+                    }
 
                     // The pointer wandering off the rail is not a dismissal of the panel.
                     rail.LeaveForCheck();
@@ -646,7 +656,81 @@ internal static partial class SelfCheck
                         failures++;
                     }
 
-                    summary.AppendLine(rail.CloseDetailsForCheck());
+                    // The panel's own Close button is a detail control too: pressing it closes
+                    // the panel and leaves a fresh dwell, without starting a cleanup.
+                    Mark(folder, "details: close button");
+                    var closePressed = PressButton(rail.DetailsCloseButtonForCheck);
+                    await Task.Delay(400);
+                    summary.AppendLine(rail.DetailsClosedForCheck());
+
+                    if (!closePressed)
+                    {
+                        summary.AppendLine("problem=the details Close button could not be pressed");
+                        failures++;
+                    }
+
+                    // The keyboard path: Reading details sits before Settings, replaces the
+                    // action rows with the eligible readings in strip order plus Back, and
+                    // selecting one moves the keyboard into the panel with focus on Close.
+                    Mark(folder, "details: keyboard list");
+                    rail.ShowKeyboardActionsForCheck();
+                    await Task.Delay(400);
+                    var labels = rail.ActionLabelsForCheck();
+                    var readingAt = Array.IndexOf(labels, "Reading details");
+                    var settingsAt = Array.IndexOf(labels, "Settings");
+                    var ordered = readingAt >= 0 && settingsAt > readingAt;
+                    var chooserPressed = PressButton(rail.ActionButtonForCheck("Reading details"));
+                    await Task.Delay(400);
+
+                    var eligible = rail.SideEligibleForCheck();
+                    var chooserLabels = rail.ActionLabelsForCheck();
+                    var expected = new List<string>();
+
+                    foreach (var item in eligible)
+                    {
+                        expected.Add(RailItemText.Name(item));
+                    }
+
+                    expected.Add("Back");
+                    var namesMatch = chooserLabels.SequenceEqual(expected);
+
+                    summary.AppendLine(
+                        "rail-details-chooser=order=" + (ordered ? "yes" : "no")
+                        + " names=" + (namesMatch ? "yes" : "no")
+                        + " pressed=" + (chooserPressed ? "yes" : "no")
+                        + " count=" + chooserLabels.Length.ToString(CultureInfo.InvariantCulture));
+
+                    if (!ordered || !chooserPressed || !namesMatch || eligible.Length == 0)
+                    {
+                        summary.AppendLine("problem=the keyboard reading list was not offered correctly");
+                        failures++;
+                    }
+
+                    Mark(folder, "details: keyboard choice");
+                    var choice = eligible.Length > 0
+                        && PressButton(rail.ActionButtonForCheck(RailItemText.Name(eligible[0])));
+                    await Task.Delay(500);
+                    summary.AppendLine(rail.DetailsKeyboardForCheck());
+
+                    if (!choice)
+                    {
+                        summary.AppendLine("problem=the keyboard reading could not be chosen");
+                        failures++;
+                    }
+
+                    var keyboardClose = PressButton(rail.DetailsCloseButtonForCheck);
+                    await Task.Delay(400);
+
+                    summary.AppendLine(
+                        "rail-details-keyboard-closed=open="
+                        + (rail.DetailsOpenForCheck ? "yes" : "no")
+                        + " pressed=" + (keyboardClose ? "yes" : "no"));
+
+                    if (!keyboardClose || rail.DetailsOpenForCheck)
+                    {
+                        summary.AppendLine("problem=the keyboard details panel did not close by its button");
+                        failures++;
+                    }
 
                     // Opening and closing the panel, including its own controls, is not the
                     // cleanup gesture and must never start one.
@@ -719,6 +803,68 @@ internal static partial class SelfCheck
                     + " dark=" + drawn.Dark.ToString(CultureInfo.InvariantCulture)
                     + " vivid=" + drawn.Vivid.ToString(CultureInfo.InvariantCulture)
                     + " bytes=" + drawn.Bytes.ToString(CultureInfo.InvariantCulture));
+
+                // Selecting Settings from the rail's own actions opens the main window on its
+                // Settings page, in the rail's category. The window is hidden first and the
+                // page is moved to General so the verdict says the rail's command did both.
+                Mark(folder, "rail: settings action");
+                var railSettingsPage = (navigation.Content as Frame)?.Content as SettingsPage;
+                railSettingsPage?.ShowGeneralForCheck();
+                await Task.Delay(200);
+                var onGeneral = railSettingsPage is not null && !railSettingsPage.ShowsRailCategory;
+                window.AppWindow.Hide();
+                await Task.Delay(300);
+                var hiddenForSettings = !window.AppWindow.IsVisible;
+                rail.ShowKeyboardActionsForCheck();
+                await Task.Delay(400);
+                var settingsPressed = PressButton(rail.ActionButtonForCheck("Settings"));
+                await Task.Delay(700);
+                var mainShown = window.AppWindow.IsVisible;
+                var onSettings = navigation.SelectedItem is NavigationViewItem { Tag: "settings" };
+                var onRailCategory = railSettingsPage?.ShowsRailCategory == true;
+
+                summary.AppendLine(
+                    "rail-settings=open=" + (mainShown ? "yes" : "no")
+                    + " hidden=" + (hiddenForSettings ? "yes" : "no")
+                    + " page=" + (onSettings ? "yes" : "no")
+                    + " general=" + (onGeneral ? "yes" : "no")
+                    + " category=" + (onRailCategory ? "yes" : "no")
+                    + " pressed=" + (settingsPressed ? "yes" : "no"));
+
+                if (!hiddenForSettings || !settingsPressed || !mainShown || !onSettings || !onGeneral || !onRailCategory)
+                {
+                    summary.AppendLine("problem=selecting Settings from the rail did not open the main window on the rail's category");
+                    failures++;
+                }
+
+                // A slow or stopped sampler can still have one publication queued when Exit
+                // disposes the rail. Disposal must stop every timer, clear the history and let
+                // the queued callback drop itself without drawing.
+                Mark(folder, "rail: exit drain");
+                var historyBeforeExit = rail.HistoryCountForCheck;
+                var updatesBeforeExit = rail.UpdatesForCheck;
+                var queuedBeforeExit = rail.QueueUpdateAndDisposeForCheck();
+                await Task.Delay(400);
+                var updatesAfterExit = rail.UpdatesForCheck;
+                var clearedHistory = rail.HistoryCountForCheck;
+                var timersStopped = !rail.TimersRunningForCheck;
+
+                summary.AppendLine(
+                    "rail-exit=queued=" + (queuedBeforeExit ? "yes" : "no")
+                    + " rendered=" + (updatesAfterExit == updatesBeforeExit ? "no" : "yes")
+                    + " before=" + historyBeforeExit.ToString(CultureInfo.InvariantCulture)
+                    + " history=" + clearedHistory.ToString(CultureInfo.InvariantCulture)
+                    + " timers=" + (timersStopped ? "stopped" : "running"));
+
+                if (!queuedBeforeExit
+                    || updatesAfterExit != updatesBeforeExit
+                    || historyBeforeExit <= 0
+                    || clearedHistory != 0
+                    || !timersStopped)
+                {
+                    summary.AppendLine("problem=queued work ran or a timer stayed alive after disposal");
+                    failures++;
+                }
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
@@ -779,6 +925,28 @@ internal static partial class SelfCheck
         }
 
         throw new TimeoutException(pageType.Name + " did not appear in the window.");
+    }
+
+    /// <summary>Presses a button through its own automation peer, for the self-check.</summary>
+    /// <param name="button">The button to press, or null when it is not there.</param>
+    /// <returns>True when the button existed and its invoke pattern ran.</returns>
+    private static bool PressButton(Button? button)
+    {
+        if (button is null)
+        {
+            return false;
+        }
+
+        var peer = new ButtonAutomationPeer(button);
+
+        if (peer.GetPattern(PatternInterface.Invoke) is not IInvokeProvider invoke)
+        {
+            return false;
+        }
+
+        invoke.Invoke();
+
+        return true;
     }
 
     /// <summary>Copies the window's area of the screen to a PNG and reports what it contains.</summary>

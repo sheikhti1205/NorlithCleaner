@@ -149,6 +149,13 @@ public sealed partial class SettingsPage : Page, ISettlingPage
     /// </remarks>
     public void ShowRailCategory() => ShowCategory(SettingsCategory.Rail);
 
+    /// <summary>Brings the General category forward, for the self-check's rail command test.</summary>
+    /// <remarks>
+    /// The rail's own Settings command has to land on the Rail category. Switching to General
+    /// first lets the check see that command change the category, and it writes nothing.
+    /// </remarks>
+    public void ShowGeneralForCheck() => ShowCategory(SettingsCategory.General);
+
     /// <summary>Brings the appearance section into view for the self-check's picture.</summary>
     /// <remarks>
     /// The appearance controls are below the activation ones, so the page as it opens shows
