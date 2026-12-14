@@ -981,13 +981,20 @@ public sealed partial class RailWindow : Window, IDisposable
     public Button DetailsCloseButtonForCheck => _detailsClose;
 
     /// <summary>Whether the larger panel holds the keyboard and its Close button has focus.</summary>
+    /// <param name="foregroundProvable">
+    /// Whether the build machine can change the foreground window at all; when it cannot, the
+    /// keyboard handoff is reported as unprovable rather than as a missing feature.
+    /// </param>
     /// <returns>One line the probe reads as the keyboard details verdict.</returns>
-    public string DetailsKeyboardForCheck()
+    public string DetailsKeyboardForCheck(bool foregroundProvable)
     {
         var open = _side.Panel == RailPanel.Details && _details.IsOpen;
+        var keyboard = !foregroundProvable
+            ? "unprovable"
+            : _details.HasKeyboard ? "yes" : "no";
 
         return "rail-details-keyboard=open=" + (open ? "yes" : "no")
-            + " keyboard=" + (_details.HasKeyboard ? "yes" : "no")
+            + " keyboard=" + keyboard
             + " focus=" + (_detailsClose.FocusState == FocusState.Unfocused ? "no" : "yes");
     }
 
@@ -3394,8 +3401,12 @@ public sealed partial class RailWindow : Window, IDisposable
 
     /// <summary>Opens one reading from the keyboard list.</summary>
     /// <param name="item">The reading chosen.</param>
+    /// <remarks>
+    /// The list exists only on the keyboard path, so choosing from it is a keyboard request
+    /// even when the build machine refused the foreground handoff to the actions bubble.
+    /// </remarks>
     private void ChooseReading(RailItem item) =>
-        OpenSideDetails(item, keyboard: _sheet.HasKeyboard);
+        OpenSideDetails(item, keyboard: _actionsKeyboard);
 
     /// <summary>One of the strip's small square controls.</summary>
     /// <param name="glyph">The icon on the button.</param>

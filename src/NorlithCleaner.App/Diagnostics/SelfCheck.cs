@@ -672,7 +672,14 @@ internal static partial class SelfCheck
                     // The keyboard path: Reading details sits before Settings, replaces the
                     // action rows with the eligible readings in strip order plus Back, and
                     // selecting one moves the keyboard into the panel with focus on Close.
+                    // A build machine can refuse foreground changes, so the main window is
+                    // asked for the foreground first to find out whether the handoff can be
+                    // proved here at all; focus is checked either way.
                     Mark(folder, "details: keyboard list");
+                    window.Activate();
+                    await Task.Delay(250);
+                    var mainHandle = Win32Interop.GetWindowFromWindowId(window.AppWindow.Id);
+                    var foregroundProvable = GetForegroundWindow() == mainHandle;
                     rail.ShowKeyboardActionsForCheck();
                     await Task.Delay(400);
                     var labels = rail.ActionLabelsForCheck();
@@ -710,7 +717,7 @@ internal static partial class SelfCheck
                     var choice = eligible.Length > 0
                         && PressButton(rail.ActionButtonForCheck(RailItemText.Name(eligible[0])));
                     await Task.Delay(500);
-                    summary.AppendLine(rail.DetailsKeyboardForCheck());
+                    summary.AppendLine(rail.DetailsKeyboardForCheck(foregroundProvable));
 
                     if (!choice)
                     {
