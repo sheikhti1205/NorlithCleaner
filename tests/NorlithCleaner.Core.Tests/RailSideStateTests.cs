@@ -427,6 +427,61 @@ public sealed class RailSideStateTests
     }
 
     [Fact]
+    public void Details_stays_open_when_the_pointer_leaves_and_resumes_auto_hide_from_close()
+    {
+        var state = new RailSideState
+        {
+            AutoHideEnabled = true,
+            AutoHideDelayMs = 4_000,
+            GaugeDwellMs = 180,
+        };
+        state.Start(0, obscured: false, docked: false);
+        state.EnterGauge(100, RailItem.Cpu);
+        state.Advance(280);
+        Assert.True(state.OpenDetails(300, RailItem.Cpu));
+
+        state.EnterStrip(400);
+        state.LeaveStrip(500);
+        state.EnterGauge(600, RailItem.Disk);
+        state.LeaveGauge(700);
+        state.LeaveStrip(800);
+        state.Advance(20_000);
+
+        Assert.Equal(RailPanel.Details, state.Panel);
+        Assert.Equal(RailItem.Cpu, state.PanelItem);
+
+        state.CloseDetails(21_000);
+
+        Assert.Equal(RailPanel.None, state.Panel);
+        Assert.True(state.NeedsFreshDwell);
+        Assert.Equal(25_000, state.AutoHideDeadline);
+
+        state.Advance(24_999);
+        Assert.Equal(RailVisibility.Visible, state.Visibility);
+
+        state.Advance(25_000);
+        Assert.Equal(RailVisibility.Handle, state.Visibility);
+    }
+
+    [Fact]
+    public void A_docked_rail_can_open_and_close_details_but_never_retreats()
+    {
+        var state = new RailSideState { AutoHideEnabled = true, AutoHideDelayMs = 0 };
+        state.Start(0, obscured: false, docked: true);
+
+        Assert.True(state.OpenDetails(100, RailItem.Gpu));
+        Assert.Equal(RailPanel.Details, state.Panel);
+        Assert.Equal(RailItem.Gpu, state.PanelItem);
+
+        state.CloseDetails(200);
+        state.Advance(10_000);
+
+        Assert.Equal(RailPanel.None, state.Panel);
+        Assert.Equal(RailVisibility.Visible, state.Visibility);
+        Assert.False(state.Hide(10_100));
+    }
+
+    [Fact]
     public void A_reserved_rail_shows_its_strip_and_never_retreats()
     {
         var state = new RailSideState { AutoHideEnabled = true, AutoHideDelayMs = 0 };

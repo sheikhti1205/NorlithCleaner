@@ -87,6 +87,12 @@ internal static partial class SelfCheck
     /// <summary>The rail's card in the dark theme.</summary>
     private const string RailDarkImageName = "rail-dark.png";
 
+    /// <summary>The larger panel for one reading.</summary>
+    private const string RailDetailsImageName = "rail-details.png";
+
+    /// <summary>The larger panel with a full 128-processor list, which scrolls.</summary>
+    private const string RailDetailsCpuImageName = "rail-details-cpu.png";
+
     /// <summary>The whole desktop, in the folder.</summary>
     private const string DesktopImageName = "desktop.png";
 
@@ -572,6 +578,87 @@ internal static partial class SelfCheck
                         + " colours at " + sheet.Width.ToString(CultureInfo.InvariantCulture) + "x"
                         + sheet.Height.ToString(CultureInfo.InvariantCulture));
                     failures++;
+                }
+
+                // The larger panel is opened and pictured, then asked for its shape. A panel
+                // that opens but is not a bounded rectangle would read as a card with more
+                // text on it, and a chart with no line has to be told apart from a chart that
+                // was never given a reading.
+                if (rail.Settings.Edge != RailEdge.Top)
+                {
+                    var cleans = rail.CleanCountForCheck;
+
+                    Mark(folder, "details: disk");
+                    rail.ShowDetailsForCheck(RailItem.Disk);
+                    await Task.Delay(600);
+
+                    // The pointer wandering off the rail is not a dismissal of the panel.
+                    rail.LeaveForCheck();
+                    summary.AppendLine(rail.DetailsForCheck());
+
+                    var details = await CaptureAsync(
+                        rail.DetailsHandle,
+                        Path.Combine(folder, RailDetailsImageName));
+
+                    summary.AppendLine(
+                        "rail-details-picture=on"
+                        + " width=" + details.Width.ToString(CultureInfo.InvariantCulture)
+                        + " height=" + details.Height.ToString(CultureInfo.InvariantCulture)
+                        + " colours=" + details.Colours.ToString(CultureInfo.InvariantCulture)
+                        + " dark=" + details.Dark.ToString(CultureInfo.InvariantCulture)
+                        + " bytes=" + details.Bytes.ToString(CultureInfo.InvariantCulture));
+
+                    if (details.Width < 200 || details.Height < 120 || details.Colours < 20)
+                    {
+                        summary.AppendLine(
+                            "problem=rail details rendered " + details.Colours.ToString(CultureInfo.InvariantCulture)
+                            + " colours at " + details.Width.ToString(CultureInfo.InvariantCulture) + "x"
+                            + details.Height.ToString(CultureInfo.InvariantCulture));
+                        failures++;
+                    }
+
+                    // The host does not have 128 processors, so the panel is given a fixture
+                    // with that many. Its window is still bounded and its content is clipped
+                    // by the panel's own scroll area rather than growing the window.
+                    Mark(folder, "details: 128 processors");
+                    rail.ShowDetailsForCheck(RailItem.Cpu, 128);
+                    await Task.Delay(600);
+                    summary.AppendLine(rail.CpuDetailsForCheck());
+
+                    var cpuDetails = await CaptureAsync(
+                        rail.DetailsHandle,
+                        Path.Combine(folder, RailDetailsCpuImageName));
+
+                    summary.AppendLine(
+                        "rail-details-cpu-picture=on"
+                        + " width=" + cpuDetails.Width.ToString(CultureInfo.InvariantCulture)
+                        + " height=" + cpuDetails.Height.ToString(CultureInfo.InvariantCulture)
+                        + " colours=" + cpuDetails.Colours.ToString(CultureInfo.InvariantCulture)
+                        + " dark=" + cpuDetails.Dark.ToString(CultureInfo.InvariantCulture)
+                        + " bytes=" + cpuDetails.Bytes.ToString(CultureInfo.InvariantCulture));
+
+                    if (cpuDetails.Height > 400)
+                    {
+                        summary.AppendLine(
+                            "problem=rail details with 128 processors grew to "
+                            + cpuDetails.Height.ToString(CultureInfo.InvariantCulture)
+                            + " pixels tall instead of scrolling");
+                        failures++;
+                    }
+
+                    summary.AppendLine(rail.CloseDetailsForCheck());
+
+                    // Opening and closing the panel, including its own controls, is not the
+                    // cleanup gesture and must never start one.
+                    summary.AppendLine(
+                        "rail-details-clean="
+                        + (rail.CleanCountForCheck == cleans ? "none" : "started"));
+
+                    if (rail.CleanCountForCheck != cleans)
+                    {
+                        summary.AppendLine("problem=a details control started a cleanup");
+                        failures++;
+                    }
                 }
 
                 Mark(folder, "dark: apply theme");

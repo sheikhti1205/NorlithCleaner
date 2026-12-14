@@ -81,6 +81,10 @@ public sealed partial class RailWindow : Window, IDisposable
     private const int WmColourisationChanged = 0x0320;
     private const int WmDisplayChange = 0x007E;
     private const int WmDpiChanged = 0x02E0;
+    private const int WmPowerBroadcast = 0x0218;
+    private const int PbtApmSuspend = 4;
+    private const int PbtApmResumeSuspend = 7;
+    private const int PbtApmResumeAutomatic = 0x12;
     private const int WmLeftButtonDown = 0x0201;
     private const int WmRightButtonDown = 0x0204;
     private const int WmMiddleButtonDown = 0x0207;
@@ -107,6 +111,18 @@ public sealed partial class RailWindow : Window, IDisposable
     private const double SideCardPaddingDips = 10;
     private const double SideCardSpacingDips = 4;
     private const double MinimumSideCardHeightDips = 48;
+
+    /// <summary>How wide the larger reading panel is drawn, in DIPs.</summary>
+    private const double SideDetailWidthDips = 300;
+
+    /// <summary>The shortest a reading panel is drawn, in DIPs.</summary>
+    private const double SideDetailMinimumHeightDips = 150;
+
+    /// <summary>The tallest a reading panel is drawn, in DIPs; the rest of its content scrolls.</summary>
+    private const double SideDetailMaximumHeightDips = 360;
+
+    /// <summary>The padding the reading panel's own sections keep, in DIPs.</summary>
+    private const double SideDetailPaddingDips = 12;
     private const double StripDips = 6;
     private const double MinimumCardHeightDips = 120;
     private const double MinimumSheetHeightDips = 96;
@@ -138,6 +154,37 @@ public sealed partial class RailWindow : Window, IDisposable
     private readonly RailBubbleWindow _sheet;
     private readonly RailBubbleWindow _tab;
     private readonly RailBubbleWindow _hideButton;
+    private readonly RailBubbleWindow _details;
+    private readonly RailDetailView _detailView = new();
+    private readonly RailHistory _history = new();
+    private readonly Grid _detailsHeader = new() { ColumnSpacing = 8 };
+    private readonly TextBlock _detailsTitle = new()
+    {
+        FontSize = 13,
+        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        VerticalAlignment = VerticalAlignment.Center,
+        TextTrimming = TextTrimming.CharacterEllipsis,
+    };
+
+    private readonly Button _detailsClose = new()
+    {
+        Content = "Close",
+        FontSize = 12,
+        Height = 26,
+        MinWidth = 0,
+        Padding = new Thickness(10, 0, 10, 0),
+        HorizontalAlignment = HorizontalAlignment.Right,
+    };
+
+    private readonly Button _sideCardDetails = new()
+    {
+        Content = "Details",
+        FontSize = 12,
+        Height = 26,
+        MinWidth = 0,
+        Padding = new Thickness(10, 0, 10, 0),
+        HorizontalAlignment = HorizontalAlignment.Left,
+    };
     private readonly SubclassProc _subclass;
     private readonly SolidColorBrush _sideCardMarkBrush = new();
     private readonly Border _sideCardMark = new()
@@ -177,6 +224,10 @@ public sealed partial class RailWindow : Window, IDisposable
     private RailItem? _pressItem;
     private double _pressOffset;
     private RailSample? _pendingSideSample;
+    private RailSample? _detailOverride;
+    private nint _sideForeground;
+    private bool _actionsKeyboard;
+    private int _cleansStarted;
     private int _previewPercent;
     private int _dragStartY;
     private int _pressScreenY;
@@ -363,6 +414,21 @@ public sealed partial class RailWindow : Window, IDisposable
         _hideButton.PointerEntered += (_, _) => EnterSideControl(inActions: false);
         _hideButton.PointerExited += (_, _) => LeaveSideControl(inActions: false);
 
+        // The larger reading panel is a sectioned surface: its heading and Close stay put
+        // while its chart, figures and tiles scroll under them.
+        _details = new RailBubbleWindow("Norlith rail details");
+        BuildSideDetails();
+
+        // The card offers one explicit way into the larger panel. The reading is the one the
+        // card already belongs to, so opening Details never changes what is being described.
+        _sideCardDetails.Click += (_, _) =>
+        {
+            if (_side.Panel == RailPanel.HoverCard && _side.PanelItem is { } item)
+            {
+                OpenSideDetails(item, keyboard: false);
+            }
+        };
+
         ConfigureWindow();
 
         Root.PointerEntered += OnRootPointerEntered;
@@ -426,6 +492,7 @@ public sealed partial class RailWindow : Window, IDisposable
         _sheet.ApplyTheme(theme);
         _tab.ApplyTheme(theme);
         _hideButton.ApplyTheme(theme);
+        _details.ApplyTheme(theme);
 
         QueueRestyle();
     }
@@ -440,14 +507,32 @@ public sealed partial class RailWindow : Window, IDisposable
     /// </remarks>
     private void QueueRestyle()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         // A dispatcher that is shutting down reports false, and then there is nothing left
         // to repaint.
-        _ = DispatcherQueue.TryEnqueue(Restyle);
+        _ = DispatcherQueue.TryEnqueue(() =>
+        {
+            // A queued repaint can outlive the rail it was asked for. Nothing in a disposed
+            // window is painted, so the work is dropped rather than run against cleared trees.
+            if (!_disposed)
+            {
+                Restyle();
+            }
+        });
     }
 
     /// <summary>Repaints the code-built parts in the theme that is now in force.</summary>
     private void Restyle()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         var ink = Ink();
 
         // The saved colours are resolved against the surface the rail is actually painted
@@ -483,6 +568,11 @@ public sealed partial class RailWindow : Window, IDisposable
             if (_last is not null && _side.Panel == RailPanel.HoverCard)
             {
                 RefreshSideCard();
+            }
+
+            if (_last is { } detailSample && _side.Panel == RailPanel.Details && _side.PanelItem is { } detailItem)
+            {
+                RefreshSideDetails(detailSample, detailItem);
             }
         }
 
@@ -814,6 +904,121 @@ public sealed partial class RailWindow : Window, IDisposable
         return _side.Panel == RailPanel.Actions;
     }
 
+    /// <summary>The larger reading panel's native handle, for the self-check to picture it.</summary>
+    public nint DetailsHandle => _details.Handle;
+
+    /// <summary>How many cleanups the rail has started, for the self-check's comparison.</summary>
+    public int CleanCountForCheck => _cleansStarted;
+
+    /// <summary>Opens the larger panel for one reading, for the self-check.</summary>
+    /// <param name="item">The reading to describe.</param>
+    /// <param name="logicalProcessors">
+    /// When above zero and the reading is the processor, the panel is shown with that many
+    /// synthetic processors so a build machine can exercise a count no host here has.
+    /// </param>
+    public void ShowDetailsForCheck(RailItem item, int logicalProcessors = 0)
+    {
+        if (!IsSide || _last is null)
+        {
+            return;
+        }
+
+        OpenSideDetails(item, keyboard: false);
+
+        if (logicalProcessors <= 0 || item != RailItem.Cpu || _last is not { } sample)
+        {
+            return;
+        }
+
+        var cores = new List<CpuCoreSample>(logicalProcessors);
+
+        for (var index = 0; index < logicalProcessors; index++)
+        {
+            var kind = (index % 3) switch
+            {
+                0 => CpuClass.Performance,
+                1 => CpuClass.Efficiency,
+                _ => CpuClass.Unknown,
+            };
+
+            cores.Add(new CpuCoreSample(index, (index * 7) % 101, kind));
+        }
+
+        _detailOverride = sample with
+        {
+            Cpu = new CpuSample(sample.Cpu.Total, cores, sample.Cpu.CapturedAt),
+        };
+
+        RefreshSideDetails(sample, item);
+    }
+
+    /// <summary>Reports the larger panel's shape and content for the self-check.</summary>
+    /// <returns>One line the probe reads as its details verdict.</returns>
+    public string DetailsForCheck() => "rail-details=" + DetailsBody();
+
+    /// <summary>Reports the larger processor panel's shape and content for the self-check.</summary>
+    /// <returns>One line the probe reads as its processor details verdict.</returns>
+    public string CpuDetailsForCheck() => "rail-details-cpu=" + DetailsBody();
+
+    /// <summary>Records that the pointer left every rail surface, for the self-check.</summary>
+    /// <remarks>
+    /// A details panel stays open until it is dismissed; a pointer that wanders off it is not
+    /// a dismissal. This drives the same leave path the windows report so the probe can see
+    /// that the panel is still there afterwards.
+    /// </remarks>
+    public void LeaveForCheck()
+    {
+        if (!IsSide)
+        {
+            return;
+        }
+
+        _side.LeaveStrip(Now);
+        _side.LeaveCard(Now);
+        SyncSide();
+    }
+
+    /// <summary>Closes the larger panel for the self-check and reports what closing left.</summary>
+    /// <returns>One line saying the panel closed and a fresh dwell is pending.</returns>
+    public string CloseDetailsForCheck()
+    {
+        CloseSideDetails();
+
+        return "rail-details-closed=open=" + (_details.IsOpen ? "yes" : "no")
+            + " fresh=" + (_side.NeedsFreshDwell ? "yes" : "no");
+    }
+
+    private string DetailsBody()
+    {
+        if (_side.Panel != RailPanel.Details
+            || !_details.IsOpen
+            || _side.PanelItem is not { } item)
+        {
+            return "open=no";
+        }
+
+        var rect = _details.PlacedRect;
+        var scale = Math.Max(1, Scale());
+        var width = rect.Width / scale;
+        var height = rect.Height / scale;
+        var inside = rect.X >= _area.X
+            && rect.Y >= _area.Y
+            && (long)rect.X + rect.Width <= (long)_area.X + _area.Width
+            && (long)rect.Y + rect.Height <= (long)_area.Y + _area.Height;
+
+        var sample = _detailOverride ?? _last;
+        var series = sample is null
+            ? Array.Empty<RailHistoryPoint>()
+            : _history.GetSeries(item, sample.CapturedAt);
+
+        return "open=yes width=" + width.ToString("0", CultureInfo.InvariantCulture)
+            + " height=" + height.ToString("0", CultureInfo.InvariantCulture)
+            + " inside=" + (inside ? "yes" : "no")
+            + " rows=" + _detailView.ShownRows.ToString(CultureInfo.InvariantCulture)
+            + " tiles=" + _detailView.ShownTiles.ToString(CultureInfo.InvariantCulture)
+            + " history=" + series.Count.ToString(CultureInfo.InvariantCulture);
+    }
+
     /// <summary>Opens the control sheet so the self-check can photograph it.</summary>
     public void ShowSheetForCheck()
     {
@@ -977,11 +1182,16 @@ public sealed partial class RailWindow : Window, IDisposable
 
             if (obscured)
             {
-                _side.Suppress(Now);
+                if (_side.Suppress(Now))
+                {
+                    // The next reading belongs to a new run of measurements: the rail was not
+                    // showing while the program in front covered it.
+                    _history.MarkBreak();
+                }
             }
-            else
+            else if (_side.Resume(Now))
             {
-                _side.Resume(Now);
+                _history.MarkBreak();
             }
 
             SyncSide();
@@ -1085,11 +1295,13 @@ public sealed partial class RailWindow : Window, IDisposable
         _openTimer.Stop();
         _autoHideTimer.Stop();
         _sideTimer.Stop();
+        _history.Clear();
         _dock.Dispose();
         _card.Close();
         _sheet.Close();
         _tab.Close();
         _hideButton.Close();
+        _details.Close();
         _strip.Children.Clear();
         _gauges.Clear();
         _sideGauges.Clear();
@@ -1144,6 +1356,7 @@ public sealed partial class RailWindow : Window, IDisposable
         _sheet.Own(_handle);
         _tab.Own(_handle);
         _hideButton.Own(_handle);
+        _details.Own(_handle);
 
         _ = SetWindowSubclass(_handle, _subclass, 1, 0);
     }
@@ -2039,6 +2252,7 @@ public sealed partial class RailWindow : Window, IDisposable
         }
 
         IsCleaning = true;
+        _cleansStarted++;
 
         // A running cleanup is not a reason to retreat: the rail that started it is the one
         // the figures change on, and hiding it mid-run would hide the result.
@@ -2077,6 +2291,12 @@ public sealed partial class RailWindow : Window, IDisposable
 
     private void UpdateCore(RailSample sample)
     {
+        // The wall clock is observed here and on the side timer, on the dispatcher, so a clock
+        // that stepped backward is seen even when no sample is due. History is written from
+        // this one thread and only while the rail is enabled.
+        _history.ObserveWallClock(DateTimeOffset.Now);
+        _history.Add(sample);
+
         _last = sample;
 
         if (IsSide)
@@ -2255,6 +2475,7 @@ public sealed partial class RailWindow : Window, IDisposable
             _card.Panel.Children.Add(_sideCardTitleRow);
             _card.Panel.Children.Add(_sideCardHeadline);
             _card.Panel.Children.Add(_sideCardLine);
+            _card.Panel.Children.Add(_sideCardDetails);
         }
 
         SetText(_sideCardTitle, title);
@@ -2591,6 +2812,13 @@ public sealed partial class RailWindow : Window, IDisposable
         {
             RefreshSideCard();
         }
+
+        if (_last is { } detailSample
+            && _side.Panel == RailPanel.Details
+            && _side.PanelItem is { } detailItem)
+        {
+            RefreshSideDetails(detailSample, detailItem);
+        }
     }
 
     /// <summary>Whether two compact blocks draw the same rows in the same order.</summary>
@@ -2791,6 +3019,16 @@ public sealed partial class RailWindow : Window, IDisposable
             var previous = _sideEligible;
             var previousStart = _sideStart;
 
+            // A reading that is no longer eligible cannot keep its larger panel open. It is
+            // closed before the rows are rebuilt, so the panel never describes a row the
+            // returned strip does not hold.
+            if (_side.Panel == RailPanel.Details
+                && _side.PanelItem is { } openDetail
+                && !eligible.Contains(openDetail))
+            {
+                _side.CloseDetails(Now);
+            }
+
             _sideEligible = eligible;
             BuildSideStrip(previous, previousStart);
             Place();
@@ -2803,11 +3041,16 @@ public sealed partial class RailWindow : Window, IDisposable
         }
 
         // A reading that has gone away cannot keep a panel open: a battery that was removed
-        // leaves nothing for its card to describe.
+        // leaves nothing for its card or its larger panel to describe.
         if (_side.PanelItem is { } open && !eligible.Contains(open))
         {
             _side.LeaveGauge(Now);
             _side.LeaveCard(Now);
+
+            if (_side.Panel == RailPanel.Details)
+            {
+                _side.CloseDetails(Now);
+            }
         }
 
         SyncSide();
@@ -2847,6 +3090,196 @@ public sealed partial class RailWindow : Window, IDisposable
 
         _hideButton.Panel.Children.Add(button);
     }
+
+    /// <summary>Builds the larger reading panel once, empty.</summary>
+    /// <remarks>
+    /// The heading and its Close are a fixed row outside the scrolling body, so a panel with
+    /// a hundred processor tiles or a long volume list still has a reachable Close. The
+    /// content itself is one view that replaces its text as readings arrive.
+    /// </remarks>
+    private void BuildSideDetails()
+    {
+        _details.ShowSections();
+        _details.SectionHeader.Padding = new Thickness(
+            SideDetailPaddingDips,
+            10,
+            SideDetailPaddingDips,
+            6);
+        _details.SectionBody.Spacing = 8;
+
+        _detailsHeader.ColumnDefinitions.Add(
+            new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _detailsHeader.ColumnDefinitions.Add(
+            new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(_detailsTitle, 0);
+        Grid.SetColumn(_detailsClose, 1);
+        _detailsHeader.Children.Add(_detailsTitle);
+        _detailsHeader.Children.Add(_detailsClose);
+        _details.SectionHeader.Children.Add(_detailsHeader);
+        _details.SectionBody.Children.Add(_detailView.Body);
+
+        _detailsClose.Click += (_, _) => CloseSideDetails();
+        _details.KeyDown += OnDetailsKeyDown;
+    }
+
+    /// <summary>Opens the larger panel for one reading.</summary>
+    /// <param name="item">The reading to describe.</param>
+    /// <param name="keyboard">Whether the request came from the keyboard path.</param>
+    private void OpenSideDetails(RailItem item, bool keyboard)
+    {
+        if (!IsSide || _last is null || !_side.OpenDetails(Now, item))
+        {
+            return;
+        }
+
+        _detailOverride = null;
+        SyncSide();
+
+        if (keyboard && _side.Panel == RailPanel.Details)
+        {
+            _details.BeginKeyboard();
+            _ = _detailsClose.Focus(FocusState.Programmatic);
+        }
+
+        _sideForeground = GetForegroundWindow();
+    }
+
+    /// <summary>Closes the larger panel and hands any keyboard it took back.</summary>
+    private void CloseSideDetails()
+    {
+        if (!IsSide || _side.Panel != RailPanel.Details)
+        {
+            return;
+        }
+
+        // The keyboard is handed back before the panel is hidden: a window that is already
+        // hidden is not the foreground and has nothing to return.
+        _details.EndKeyboard();
+        _detailOverride = null;
+        _sideForeground = 0;
+        _side.CloseDetails(Now);
+        SyncSide();
+    }
+
+    /// <summary>Closes the larger panel when Escape is pressed while it has the keyboard.</summary>
+    private void OnDetailsKeyDown(object? sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key != VirtualKey.Escape)
+        {
+            return;
+        }
+
+        args.Handled = true;
+        CloseSideDetails();
+    }
+
+    /// <summary>Fills and places the larger panel for one reading.</summary>
+    /// <param name="sample">The observation the panel describes.</param>
+    /// <param name="item">The reading.</param>
+    /// <param name="layout">The side rail the panel belongs to, or null for the current one.</param>
+    private void RefreshSideDetails(
+        RailSample sample,
+        RailItem item,
+        RailSideLayout? layout = null)
+    {
+        var draw = _detailOverride ?? sample;
+        var ink = Ink().Text;
+        var colour = _palette.Card(item) ?? _palette.NeutralSeries ?? ink;
+
+        _detailView.Show(
+            RailDetailText.Build(item, draw),
+            _history.GetSeries(item, draw.CapturedAt),
+            draw.CapturedAt,
+            colour,
+            ink);
+
+        SetText(_detailsTitle, RailItemText.Name(item));
+        PlaceSideDetails(layout ?? _sideLayout);
+        _details.Show();
+    }
+
+    /// <summary>Measures and places the larger panel inward from the strip.</summary>
+    /// <param name="layout">The side rail the panel belongs to, or null when none is placed.</param>
+    private void PlaceSideDetails(RailSideLayout? layout)
+    {
+        if (layout is null || _side.PanelItem is not { } item)
+        {
+            _details.Hide();
+            return;
+        }
+
+        var index = IndexOfRow(item);
+
+        if (index < 0)
+        {
+            _details.Hide();
+            return;
+        }
+
+        var scale = Scale();
+        var room = (_area.Height / scale) - (2 * WindowPaddingDips);
+        var maximum = Math.Min(
+            SideDetailMaximumHeightDips,
+            Math.Max(SideDetailMinimumHeightDips, room));
+        var height = _details.MeasureContent(
+            SideDetailWidthDips,
+            SideDetailMinimumHeightDips,
+            maximum);
+        var widthPixels = Pixels(SideDetailWidthDips, scale);
+        var heightPixels = Pixels(height, scale);
+        var gap = Pixels(RailGeometry.CardGapDips, scale);
+
+        // A left rail grows inward towards the middle of the screen, so its panel opens to
+        // its right. Both axes are then clamped to the same work area the strip was placed in,
+        // which keeps a tall panel from running under the taskbar or past a screen edge.
+        var onLeft = layout.Strip.X <= _area.X;
+
+        var x = onLeft
+            ? layout.Strip.X + layout.Strip.Width + gap
+            : layout.Strip.X - gap - widthPixels;
+
+        var y = layout.Viewport.Y
+            + ((Math.Max(index, 0) - _sideStart) * layout.RowPitch);
+
+        x = Math.Clamp(x, _area.X, Math.Max(_area.X, _area.X + _area.Width - widthPixels));
+        y = Math.Clamp(y, _area.Y, Math.Max(_area.Y, _area.Y + _area.Height - heightPixels));
+
+        _details.Place(new RailLayout(x, y, widthPixels, heightPixels, Expanded: false, scale));
+    }
+
+    /// <summary>Fills the actions bubble with every reading the larger panel can describe.</summary>
+    /// <remarks>
+    /// The list replaces the action rows rather than opening beside them, and it is built from
+    /// the same eligible list the strip uses, so its order is the strip's order. A reading that
+    /// is not shown cannot be opened.
+    /// </remarks>
+    private void ShowReadingChooser()
+    {
+        _sheet.Panel.Children.Clear();
+        _sheet.Panel.Padding = new Thickness(10);
+        _sheet.Panel.Spacing = 4;
+
+        foreach (var item in _sideEligible)
+        {
+            _sheet.Panel.Children.Add(
+                SheetButton(RailItemText.Name(item), () => ChooseReading(item)));
+        }
+
+        _sheet.Panel.Children.Add(SheetButton("Back", () =>
+        {
+            RebuildActions(_actionsKeyboard);
+            SyncSide();
+            _sheet.FocusFirst();
+        }));
+
+        SyncSide();
+        _sheet.FocusFirst();
+    }
+
+    /// <summary>Opens one reading from the keyboard list.</summary>
+    /// <param name="item">The reading chosen.</param>
+    private void ChooseReading(RailItem item) =>
+        OpenSideDetails(item, keyboard: _sheet.HasKeyboard);
 
     /// <summary>One of the strip's small square controls.</summary>
     /// <param name="glyph">The icon on the button.</param>
@@ -2889,7 +3322,13 @@ public sealed partial class RailWindow : Window, IDisposable
                 return;
             }
 
-            RebuildActions();
+            RebuildActions(keyboard);
+        }
+        else if (keyboard && !_actionsKeyboard)
+        {
+            // A bubble opened by the pointer gains the keyboard list when it is deliberately
+            // entered from the keyboard, without opening a second surface.
+            RebuildActions(keyboard);
         }
 
         SyncSide();
@@ -2899,6 +3338,8 @@ public sealed partial class RailWindow : Window, IDisposable
             _sheet.BeginKeyboard();
             _sheet.FocusFirst();
         }
+
+        _sideForeground = GetForegroundWindow();
     }
 
     /// <summary>Closes the actions bubble and hands the keyboard back.</summary>
@@ -2912,13 +3353,19 @@ public sealed partial class RailWindow : Window, IDisposable
         // The keyboard is given back while the panel is still in front: a window that has
         // already been hidden is no longer the foreground and has nothing to hand over.
         _sheet.EndKeyboard();
+        _sideForeground = 0;
         _side.CloseActions(Now);
         SyncSide();
     }
 
     /// <summary>Fills the actions bubble.</summary>
-    private void RebuildActions()
+    /// <param name="keyboard">
+    /// Whether this is the deliberate keyboard entry. Only that path offers the list of
+    /// readings, because only it can move focus into the larger panel afterwards.
+    /// </param>
+    private void RebuildActions(bool keyboard)
     {
+        _actionsKeyboard = keyboard;
         _sheet.Panel.Children.Clear();
         _sheet.Panel.Padding = new Thickness(10);
         _sheet.Panel.Spacing = 4;
@@ -2955,6 +3402,13 @@ public sealed partial class RailWindow : Window, IDisposable
             pager.Children.Add(_pageLabel);
             pager.Children.Add(_pageNext);
             _sheet.Panel.Children.Add(pager);
+        }
+
+        if (keyboard)
+        {
+            // The larger panel is reachable without a pointer only once it exists, so this
+            // row is offered only on the keyboard path and only from the eligible list.
+            _sheet.Panel.Children.Add(SheetButton("Reading details", ShowReadingChooser));
         }
 
         _sheet.Panel.Children.Add(SheetButton("Settings", () =>
@@ -3420,6 +3874,28 @@ public sealed partial class RailWindow : Window, IDisposable
             _sheet.Hide();
         }
 
+        if (stripVisible
+            && _side.Panel == RailPanel.Details
+            && _side.PanelItem is { } detailItem
+            && _last is { } detailSample)
+        {
+            RefreshSideDetails(detailSample, detailItem, layout);
+        }
+        else if (_details.IsOpen)
+        {
+            if (_side.Panel != RailPanel.Details)
+            {
+                _details.EndKeyboard();
+            }
+
+            _details.Hide();
+        }
+
+        if (_side.Panel is not (RailPanel.Actions or RailPanel.Details))
+        {
+            _sideForeground = 0;
+        }
+
         SetSideAttentive(stripVisible && (_side.PointerInStrip || _side.Panel != RailPanel.None));
     }
 
@@ -3553,7 +4029,7 @@ public sealed partial class RailWindow : Window, IDisposable
     {
         _pendingQueued = false;
 
-        if (_pendingStart is not { } start)
+        if (_disposed || _pendingStart is not { } start)
         {
             return;
         }
@@ -3806,12 +4282,15 @@ public sealed partial class RailWindow : Window, IDisposable
     private void HideSideSurfaces()
     {
         _sheet.EndKeyboard();
+        _details.EndKeyboard();
         HideSideWindow();
         _tab.Hide();
         _hideButton.Hide();
         _card.Hide();
         _sheet.Hide();
+        _details.Hide();
         _cardLayout = null;
+        _sideForeground = 0;
     }
 
     /// <summary>Fills and places the hover card for the open reading.</summary>
@@ -3935,6 +4414,15 @@ public sealed partial class RailWindow : Window, IDisposable
             return;
         }
 
+        if (_history.ObserveWallClock(DateTimeOffset.Now))
+        {
+            // The history was on a timeline that no longer exists. A reading now starts the
+            // new one rather than waiting for the next idle tick.
+            _sampleNow();
+        }
+
+        ObserveSideForeground();
+
         if (_userScrolling && _scrollIdleAt != 0 && Now >= _scrollIdleAt)
         {
             SettleSideScroll();
@@ -3958,6 +4446,64 @@ public sealed partial class RailWindow : Window, IDisposable
             SyncSide();
         }
     }
+
+    /// <summary>Closes an open panel when another program comes to the front.</summary>
+    /// <remarks>
+    /// The larger panel stays while the user works beside the rail, but it belongs to the
+    /// moment they were using the rail. Once a different program is in front it yields, and
+    /// the keyboard it handed back is not restored because that program already has it.
+    /// </remarks>
+    private void ObserveSideForeground()
+    {
+        if (_side.Panel is not (RailPanel.Actions or RailPanel.Details))
+        {
+            _sideForeground = 0;
+            return;
+        }
+
+        var foreground = GetForegroundWindow();
+
+        if (foreground == 0)
+        {
+            return;
+        }
+
+        if (IsRailWindow(foreground))
+        {
+            _sideForeground = foreground;
+            return;
+        }
+
+        if (_sideForeground == 0)
+        {
+            _sideForeground = foreground;
+            return;
+        }
+
+        if (foreground == _sideForeground)
+        {
+            return;
+        }
+
+        if (_side.Panel == RailPanel.Details)
+        {
+            CloseSideDetails();
+        }
+        else
+        {
+            CloseSideActions();
+        }
+    }
+
+    /// <summary>Whether a native handle belongs to one of the rail's own windows.</summary>
+    /// <param name="handle">The window handle to test.</param>
+    private bool IsRailWindow(nint handle) =>
+        handle == _handle
+        || handle == _card.Handle
+        || handle == _sheet.Handle
+        || handle == _tab.Handle
+        || handle == _hideButton.Handle
+        || handle == _details.Handle;
 
     /// <summary>Closes the actions bubble when Escape is pressed while it has the keyboard.</summary>
     private void OnSheetKeyDown(object? sender, KeyRoutedEventArgs args)
@@ -4098,7 +4644,26 @@ public sealed partial class RailWindow : Window, IDisposable
 
             if (relevant)
             {
-                _ = DispatcherQueue.TryEnqueue(Restyle);
+                QueueRestyle();
+            }
+        }
+
+        if (message == WmPowerBroadcast)
+        {
+            var powerEvent = (int)wParam;
+
+            if (powerEvent == PbtApmSuspend
+                || powerEvent == PbtApmResumeSuspend
+                || powerEvent == PbtApmResumeAutomatic)
+            {
+                // Sleep and wake break the line: no measurement was taken across the gap, and
+                // a chart that joined the readings either side would claim one was.
+                _history.MarkBreak();
+
+                if (powerEvent != PbtApmSuspend && !_disposed)
+                {
+                    _sampleNow();
+                }
             }
         }
 

@@ -365,6 +365,96 @@ internal static class RailCheck
             return 1;
         }
 
+        // The larger panel is a bounded rectangle beside the strip, not a card that grew into
+        // a window. Its content has to stay inside the work area, and closing it must leave a
+        // bare strip that needs a fresh dwell before a card comes back.
+        var details = ReadFields(summary, "rail-details=");
+
+        if (details is null
+            || !details.TryGetValue("open", out var detailsOpen)
+            || detailsOpen != "yes"
+            || !details.TryGetValue("inside", out var detailsInside)
+            || detailsInside != "yes"
+            || !TryParse(details, "width", out var detailsWidth)
+            || detailsWidth > 301
+            || !TryParse(details, "height", out var detailsHeight)
+            || detailsHeight > 361)
+        {
+            Console.Error.WriteLine(
+                "rail: the reading details panel is not a bounded panel beside the strip: "
+                + Summarise(details));
+            return 1;
+        }
+
+        var cpuDetails = ReadFields(summary, "rail-details-cpu=");
+
+        if (cpuDetails is null
+            || !cpuDetails.TryGetValue("open", out var cpuOpen)
+            || cpuOpen != "yes"
+            || !cpuDetails.TryGetValue("inside", out var cpuInside)
+            || cpuInside != "yes"
+            || !TryParse(cpuDetails, "tiles", out var cpuTiles)
+            || cpuTiles != 128
+            || !TryParse(cpuDetails, "height", out var cpuHeight)
+            || cpuHeight > 361)
+        {
+            Console.Error.WriteLine(
+                "rail: the processor details panel did not hold 128 tiles in a bounded panel: "
+                + Summarise(cpuDetails));
+            return 1;
+        }
+
+        var closed = ReadValue(summary, "rail-details-closed=");
+
+        if (closed is null
+            || !closed.Contains("open=no", StringComparison.Ordinal)
+            || !closed.Contains("fresh=yes", StringComparison.Ordinal))
+        {
+            Console.Error.WriteLine(
+                "rail: the details panel did not close to a bare strip with a fresh dwell: "
+                + (closed ?? "not reported"));
+            return 1;
+        }
+
+        var detailsClean = ReadValue(summary, "rail-details-clean=");
+
+        if (detailsClean != "none")
+        {
+            Console.Error.WriteLine(
+                "rail: a details control started a cleanup: " + (detailsClean ?? "not reported"));
+            return 1;
+        }
+
+        var detailsPicture = ReadFields(summary, "rail-details-picture=");
+
+        if (detailsPicture is null
+            || !TryParse(detailsPicture, "width", out var detailsPictureWidth)
+            || !TryParse(detailsPicture, "height", out var detailsPictureHeight)
+            || !TryParse(detailsPicture, "colours", out var detailsPictureColours)
+            || detailsPictureWidth < 200
+            || detailsPictureHeight < 120
+            || detailsPictureColours < 20)
+        {
+            Console.Error.WriteLine(
+                "rail: the reading details panel was not pictured as a drawn surface: "
+                + Summarise(detailsPicture));
+            return 1;
+        }
+
+        var cpuDetailsPicture = ReadFields(summary, "rail-details-cpu-picture=");
+
+        if (cpuDetailsPicture is null
+            || !TryParse(cpuDetailsPicture, "width", out var cpuPictureWidth)
+            || !TryParse(cpuDetailsPicture, "colours", out var cpuPictureColours)
+            || cpuPictureWidth < 200
+            || cpuPictureColours < 20)
+        {
+            Console.Error.WriteLine(
+                "rail: the processor details panel was not pictured as a drawn surface: "
+                + Summarise(cpuDetailsPicture));
+            return 1;
+        }
+
         if (mode == RailMode.Dock)
         {
             if (ReadValue(summary, "rail-mode=") is not { } modeName

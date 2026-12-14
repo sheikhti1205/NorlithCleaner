@@ -16,8 +16,33 @@
 
         The padding and the spacing belong to the rail, which fills this panel in: a card and
         the control sheet do not want the same ones.
+
+        The larger reading panel is the one exception to the single stack: its heading and
+        Close stay where they are while the rest of its content scrolls, so it is laid out as
+        a fixed row over a scrolling one. Both shapes live in the same window because both are
+        the same surface; the rail shows one of them and collapses the other.
     -->
     <Grid x:Name="Root" Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}">
         <StackPanel x:Name="Body" />
+        <Grid x:Name="Sections" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid
+                x:Name="Header"
+                Grid.Row="0"
+                Padding="12,10,12,6" />
+            <ScrollViewer
+                x:Name="Scroller"
+                Grid.Row="1"
+                Padding="12,0,12,12"
+                HorizontalScrollBarVisibility="Disabled"
+                HorizontalScrollMode="Disabled"
+                VerticalScrollBarVisibility="Auto"
+                VerticalScrollMode="Enabled">
+                <StackPanel x:Name="SectionContent" Spacing="8" />
+            </ScrollViewer>
+        </Grid>
     </Grid>
 </Window>

@@ -84,6 +84,25 @@ public sealed partial class RailBubbleWindow : Window
     /// <summary>The panel's content, which the rail fills in.</summary>
     public StackPanel Panel => Body;
 
+    /// <summary>Switches this panel to a fixed heading over a scrolling body.</summary>
+    /// <remarks>
+    /// A card is one short stack and uses <see cref="Panel"/>. The larger reading panel has a
+    /// heading and a Close that stay where they are while its content scrolls, which a single
+    /// stack cannot express: the stack measures its children at their full height, so a long
+    /// list would push the heading out of the window instead of scrolling under it.
+    /// </remarks>
+    public void ShowSections()
+    {
+        Body.Visibility = Visibility.Collapsed;
+        Sections.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>The heading of a sectioned panel, which scrolls with nothing.</summary>
+    public Grid SectionHeader => Header;
+
+    /// <summary>The scrolling body of a sectioned panel.</summary>
+    public StackPanel SectionBody => SectionContent;
+
     /// <summary>Whether the panel is on screen for the rail it belongs to.</summary>
     public bool IsOpen { get; private set; }
 

@@ -684,7 +684,7 @@ public sealed class RailSideState
     /// <returns>True when the panel is open.</returns>
     public bool OpenDetails(long now, RailItem item)
     {
-        if (Visibility != RailVisibility.Visible || Docked)
+        if (Visibility != RailVisibility.Visible)
         {
             return false;
         }
