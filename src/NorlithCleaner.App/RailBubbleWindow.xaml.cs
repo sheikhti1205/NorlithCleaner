@@ -89,6 +89,14 @@ public sealed partial class RailBubbleWindow : Window
     /// <summary>The panel's native handle, for the self-check to picture it.</summary>
     public nint Handle => _handle;
 
+    /// <summary>The rectangle the panel was last given, in physical pixels.</summary>
+    /// <remarks>
+    /// Read by the self-check to say where a card actually sits. The rail knows the rectangle
+    /// it asked for, but the window is the thing on the screen, so the rectangle that was
+    /// applied is the one that is measured.
+    /// </remarks>
+    public RectInt32 Bounds => _lastRect;
+
     /// <summary>Raised when the pointer arrives over the panel.</summary>
     public event EventHandler? PointerEntered;
 

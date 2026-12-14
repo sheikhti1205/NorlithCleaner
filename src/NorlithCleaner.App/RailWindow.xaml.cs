@@ -666,19 +666,23 @@ public sealed partial class RailWindow : Window, IDisposable
     /// </remarks>
     public string SideCardForCheck()
     {
-        if (!IsSide || _cardLayout is not { } card || _sideLayout is not { } layout)
+        if (!IsSide || !_card.IsOpen || _sideLayout is not { } layout)
         {
             return "side-card=skipped";
         }
 
+        var card = _card.Bounds;
+        var strip = layout.Strip;
         var scale = Math.Max(1, Scale());
         var width = card.Width / scale;
         var height = card.Height / scale;
 
-        var overlaps = card.X < layout.Strip.X + layout.Strip.Width
-            && layout.Strip.X < card.X + card.Width
-            && card.Y < layout.Strip.Y + layout.Strip.Height
-            && layout.Strip.Y < card.Y + card.Height;
+        // The strip's rectangle includes both padding bands, so a card that merely clears the
+        // rings still touches the strip's edge; the comparison is against the whole strip.
+        var overlaps = card.X < strip.X + strip.Width
+            && strip.X < card.X + card.Width
+            && card.Y < strip.Y + strip.Height
+            && strip.Y < card.Y + card.Height;
 
         var inside = card.X >= _area.X
             && card.Y >= _area.Y
