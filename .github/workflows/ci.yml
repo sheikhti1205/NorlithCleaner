@@ -103,6 +103,28 @@ jobs:
           dotnet publish src/NorlithCleaner.App/NorlithCleaner.App.csproj
           --configuration Release -p:PublishProfile=SingleFile
 
+      # The rail's input model is a behaviour, not a signature: a window that never activates
+      # has to keep hover and still take a deliberate click. The program's own spike answers
+      # it and prints each verdict, so a partial pass cannot read as a whole one.
+      - name: Check the no-activate input model
+        run: >
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
+          --configuration Release --no-build -- rail-input
+          src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe
+          "${{ runner.temp }}\rail-input.log"
+
+      # The rail is the only part of the program that is a second window, and it is only
+      # created when the settings ask for it. This runs the published program against a
+      # temporary settings folder with the rail on and reads the self-check's measurement of
+      # the rail window, so a rail that never appears or draws nothing fails here instead of
+      # waiting for someone to install it.
+      - name: Check the rail window
+        run: >
+          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
+          --configuration Release --no-build -- rail
+          src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe
+          "${{ runner.temp }}\rail"
+
       - name: Publish the folder build for comparison
         run: >
           dotnet publish src/NorlithCleaner.App/NorlithCleaner.App.csproj
@@ -200,6 +222,14 @@ jobs:
         with:
           name: norlithcleaner-pages
           path: ${{ runner.temp }}\self-check
+          if-no-files-found: warn
+
+      - name: Attach the rail image
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: norlithcleaner-rail
+          path: ${{ runner.temp }}\rail
           if-no-files-found: warn
 
       - name: Upload the preview build

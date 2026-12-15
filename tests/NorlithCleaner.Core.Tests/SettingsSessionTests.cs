@@ -1,3 +1,4 @@
+using NorlithCleaner.Core.Monitoring;
 using NorlithCleaner.Core.Operations;
 using NorlithCleaner.Core.Settings;
 using Xunit;
@@ -32,6 +33,55 @@ public sealed class SettingsSessionTests
         var last = store.LastSaved;
         Assert.Equal(AppTheme.Dark, last.Theme);
         Assert.True(last.CloseToTray);
+    }
+
+    [Fact]
+    public async Task A_stale_guarded_change_writes_nothing_after_a_newer_one_lands()
+    {
+        // The drag was measured against the committed position 50 and queues behind a save
+        // that is already holding the gate. That save commits 80 before the drag reaches
+        // the gate, so the drag's guard no longer holds and it must write nothing.
+        var store = new RecordingStore { HoldFirstSave = true };
+        using var session = new SettingsSession(store);
+        var announced = 0;
+        session.Changed += (_, _) => announced++;
+
+        var newer = session.ChangeAsync(settings => WithPosition(settings, 80));
+
+        await store.FirstSaveStarted;
+
+        var stale = session.ChangeIfAsync(
+            settings => PositionOf(settings) == 50,
+            settings => WithPosition(settings, 60));
+
+        store.Release();
+
+        await newer;
+
+        Assert.False(await stale);
+        Assert.Equal(1, store.Saves);
+        Assert.Equal(80, PositionOf(session.Current));
+        Assert.Equal(80, PositionOf(store.LastSaved));
+        Assert.Equal(1, announced);
+    }
+
+    [Fact]
+    public async Task A_guarded_change_writes_when_its_condition_still_holds()
+    {
+        var store = new RecordingStore();
+        using var session = new SettingsSession(store);
+        var announced = 0;
+        session.Changed += (_, _) => announced++;
+
+        var applied = await session.ChangeIfAsync(
+            settings => PositionOf(settings) == 50,
+            settings => WithPosition(settings, 60));
+
+        Assert.True(applied);
+        Assert.Equal(1, store.Saves);
+        Assert.Equal(60, PositionOf(session.Current));
+        Assert.Equal(60, PositionOf(store.LastSaved));
+        Assert.Equal(1, announced);
     }
 
     [Fact]
@@ -118,6 +168,19 @@ public sealed class SettingsSessionTests
 
         Assert.Equal(AppTheme.Dark, session.Current.Theme);
     }
+
+    private static int PositionOf(CleanerSettings settings) =>
+        (settings.Rail.Compact ?? RailCompactSettings.Default).PositionPercent;
+
+    private static CleanerSettings WithPosition(CleanerSettings settings, int percent) =>
+        settings with
+        {
+            Rail = settings.Rail with
+            {
+                Compact = (settings.Rail.Compact ?? RailCompactSettings.Default)
+                    with { PositionPercent = percent },
+            },
+        };
 
     /// <summary>A store that records what it was given and can hold the first save open.</summary>
     private sealed class RecordingStore : ISettingsStore

@@ -168,8 +168,8 @@ Cannot be proven in CI:
 - The sign-in task actually starting the program at sign-in, elevated and without a prompt.
 - Sleep/resume behaviour.
 - A 72-hour soak with a live UI.
-- Anything specific to Windows 11 rather than Windows Server 2025, including the appearance
-  of the backdrop on a themed desktop.
+- Anything specific to Windows 11 rather than Windows Server 2025, including the window
+  manager's rounding and shadow on a themed desktop.
 
 Those are a manual checklist run once against a release candidate, before the first stable
 release. The window check above proves the program starts, shows a window, draws its pages
@@ -343,6 +343,145 @@ can finish while another page is on screen, or while the window is hidden in the
 area, and the Overview page shows that result when it is next opened. Without it, the page
 would look as though nothing had been run since the last time it was shown.
 
+## Rail
+
+The rail is a thin strip at the left, right or top edge that opens into a monitor: the
+processor, graphics, memory and disk rings, a battery ring when the machine has one, and a
+media ring when something is playing. A pointer resting on a ring opens a card beside it; the
+card is the detail behind the same reading, not a second screen. A top rail uses the full
+width; a side rail uses part of the edge unless the whole edge is asked for. There is no
+bottom rail.
+
+The rail is deliberately small. The strip is 56 DIP wide and every reading takes a 62-DIP slot,
+so five of them take about a third of a side edge rather than half of it. A reading's card is
+240 DIP wide and as tall as the content in it, floored at 120 DIP, and the control sheet is 200
+DIP wide with its own measured height. Each panel is a window of its own, sized to the panel
+rather than to the largest thing it could ever hold. The strip's window is the strip, grown 16
+DIP past the screen edge it sits on, so the corners on that edge fall off the screen and the
+visible rail stays flush while the corners that face the desktop stay round. A card or the
+sheet sits beside the strip with a 6-DIP gap, and the window manager rounds and shadows all
+three windows. Every surface is an opaque theme brush, so a dark rail on a light desktop is
+dark from edge to edge and nothing is translucent.
+
+Each ring is drawn as a run of short arcs coloured along one green-amber-red ramp rather than
+in a single accent per reading. The coloured part of the ring carries the reading's health at a
+glance: green while it is ordinary, amber as it climbs, red when it is high, with the battery
+ring running the same ramp the other way because a low charge is the bad end. The ramp is the
+same in both themes; the label and the figure stay in the theme's text colour.
+
+It floats above other windows by default. A reserved strip is offered as an alternative. The
+strip is registered with the shell as an appbar, which offers the rectangle around other reserved
+areas and lets the shell keep whatever has to stay clear; the strip itself is then pinned to its
+screen edge so it sits flush rather than a few pixels in. The reservation counts only when the
+shell grants all of it: the appbar calls report success either way, so the rail reads back the
+rectangle it was actually given, and one that does not cover the strip the window occupies — a
+rectangle shortened by the taskbar or another reserved area, or one shifted off the strip — is a
+refusal, not a success. Where Windows refuses the registration or the reservation, the rail
+floats instead of leaving a strip reserved for a window that is not keeping it there. Settings
+reports the mode in force beside the stored request: a rail that is floating because the strip
+was refused says so, the two retreat switches follow the mode in force while the rail is running,
+and the stored request can still be cleared from the same box. The shell also tells an appbar
+when the taskbar or another appbar on that edge changes; on that position-change notification the
+rail asks for the same strip again, and gives the reservation back and floats if the whole of it
+is no longer free. A reserved strip reserves only the rail's own thickness; the cards over the
+desktop that float beside it are never reserved. While the strip is held the rail places itself
+from the work area it read before the reservation, because the shell's work area afterwards
+excludes the rail's own strip and would otherwise push it inward by its own width. A reserved
+rail never hides or shrinks, because that would reflow the desktop around a window nobody can
+see: while it is reserved, neither the thin-strip retreat nor the fullscreen retreat nor the
+excluded-program retreat moves it, and the Settings switches that ask for them keep their stored
+values for when the rail floats again.
+
+Hovering never takes the keyboard, so a pointer crossing the edge of the screen cannot steal a
+keystroke in the middle of typing. A click still activates the rail, which is what makes Escape
+and Tab work in the control sheet. This rests on one platform behaviour no compiler can
+confirm — that a window which never activates still receives hover and a deliberate click — so
+the published program runs a spike on the build machine. A window of its own that never
+activates keeps its hover and receives the click. Activating the control window is attempted
+and reported as unprovable on a runner that refuses foreground changes for every window, so
+that part of the real rail's click path is on the manual checklist rather than in CI. The same
+is true of the crossing from a ring into its card: the spike places the card against the hover
+target, while the shipped rail leaves a gap that the 400 ms close delay is meant to carry the
+pointer across. The window procedure returns `MA_NOACTIVATE` for hover and `MA_ACTIVATE` for a
+button down, so the two are decided separately rather than assumed to come as one.
+
+The rail is three windows, one per surface, and each is exactly its own size. The strip window
+is the strip: it never widens, so the space between the strip and a panel never belongs to it
+and there is nothing there to paint. A card and the control sheet are windows of their own,
+created with the rail, hidden until there is something to show, sized to the content they were
+just given, owned by the strip so they stay above it and out of the task bar, and always on
+top. That is what removed the pale rectangle. A window holding the strip, the gap and the card
+had to cover the gap with something, and the platform will not make that something
+see-through: WinUI keeps a window's background opaque and paints it behind the content, the
+window region that had been cut to the surfaces did not address that layer, and the whole
+rectangle showed. A window the size of one panel has no gap to cover, and its corners and
+shadow come from the window manager rather than from a painted radius or a cut region. An
+earlier build used an acrylic backdrop, which blurred the whole window rectangle and read as a
+pale rounded panel over a coloured wallpaper; that is the shape that was reported, and no
+version of the window-region path survived it.
+
+Every panel is an opaque theme brush, so a dark rail on a light desktop is dark all the way
+across because each window's requested theme comes from the app's own setting. The card never
+takes the keyboard when it appears: the panel windows carry `WS_EX_NOACTIVATE`, and the
+self-check fails the run when a panel's own window is the one in front after it opens. Because
+nothing is see-through, the Background opacity setting has no meaning and is gone, together with
+the stored value; a settings file that still carries the old field loads without it and is
+written without it. The main window is painted the same way: its root is the page background
+brush and its frame follows the theme setting through the DWM dark mode attribute, so a dark
+window on a light system no longer keeps a white title bar.
+
+Optimize is a gesture rather than a button: the memory ring cleans when clicked, and the middle
+mouse button anywhere on the rail does the same. It runs the saved cleanup selection through
+the same coordinator the window uses, so a run started from the rail and one started from the
+window cannot overlap. The control sheet holds only placement, Settings and Exit; the launcher
+list was taken out because it duplicated the window, and "Open Norlith" and "Hide rail" were
+taken out because the icon and the auto-hide strip already do those jobs.
+
+An excluded program hides the floating rail and stops the sampling while that program is in
+front. A reserved strip is part of the desktop, so it stays where it is and the exclusion does
+not move it; the list therefore applies to the floating rail, and Settings says so. Hiding for
+a fullscreen program is a separate switch, and it also lives in floating mode only for the same
+reason.
+
+With the rail on, the rail and the notification area are the program: closing the main window
+hides it rather than ending the program, and Exit is the only path that ends everything. At
+sign-in the program starts with the rail and the icon and no main window, which is why the
+sign-in task passes an argument rather than leaving the program to guess from the clock or the
+input state.
+
+The sampler exists only while the rail is enabled, and when it exists it is the single source
+of the figures: the rail, the Overview page and the icon tooltip all read the same published
+reading. A refresh asks the rail's sampler for a new reading instead of opening a second; when
+nothing has been published yet the page shows the reading when it arrives rather than taking
+one of its own. It samples at the attentive rate while the rail is hovered or open or the main
+window is displayed, and at the quiet rate when neither is true. "Displayed" is read from the
+window manager with the presenter state, because hiding, showing, minimizing and restoring do
+not all raise the same platform event on current Windows App SDK versions. Trying to keep two
+samplers in step would show one figure in the rail and another in the window. With the rail off
+there is no timer at all, which is what the polling row below still means.
+
+CI can prove that the settings parse and correct themselves, that the geometry puts a side
+rail at the edge it was asked for and puts a card beside the strip rather than over it, that
+the sampler aggregates engines and adapters and reports an unavailable counter as unavailable
+rather than zero, that a window which never activates keeps its hover and takes a click, and
+that the published program draws a right-edge rail whose picture is the rail: the strip
+measured inside its own window, with the rings and their labels on it, and enough distinct
+shades to tell a drawn rail from a blank panel. The open card, the control sheet and a card in
+the dark theme are pictured as well, each through the handle of its own window, and each is
+gated: a card or sheet that draws too little, a card whose window is taller than its content
+needs, and a dark rail whose own share of the window is not dark, fail the run. That last gate
+is the one that catches a light panel under a dark strip. Because a panel is a window of its
+own, the picture of the card is the card and nothing else, and the width and height reported
+beside it are that window's: a panel that filled the screen instead of sizing to its text, or a
+window still carrying a rectangle around its content, shows up as those numbers rather than as
+a shade somebody has to judge. What the desktop behind the rail looks like is the manual
+checklist's job. The rail's picture also reports the share
+carrying a ring's colour, but that figure is not a gate: the rail follows the theme, so a
+light-theme rail is a light panel and a low reading can leave very little coloured ink in one
+frame. It cannot prove the top
+and left edges on a screen, that the figures match what the person sees, keyboard activation
+on the runner, or how the rail feels to use; those are the manual checklist's job.
+
 ## Known upstream failure modes
 
 The upstream project has reports of the window freezing, of Optimize getting stuck, and of
@@ -355,7 +494,7 @@ the failure modes this design is shaped against, and each one has a specific ans
 | Optimize gets stuck and nothing runs again | Each operation is given 60 seconds to return. A call that does not come back is recorded as a failure and the run moves on, so the program stays usable instead of refusing every later run until it is restarted. The abandoned call is recorded against its operation, so that operation is refused by name until the call returns while everything else still runs; without it, repeated attempts would stack calls nobody waits for. A run cancelled while an operation is hung records that call the same way before the cancellation ends the run. Four tests drive an operation that never returns: the report and released gate, the operation after it still running, the refused operation accepted once its call returns, and a cancelled run whose abandoned call is still refused afterwards |
 | A second run overlaps the first and the program wedges | The coordinator's gate refuses a second run instead of queueing it, and five regression tests check that a refused run, a cancelled run, a run that threw, a run disposed under, and a memory reading that failed all leave it usable |
 | The tray icon's menu deadlocks the window | The tray window and the menu belong to the same thread as the window, and nothing waits for another thread while they are running |
-| Polling that spins a core | There is no polling timer. The tool tip figure is published when the window takes a reading and stamped with the time it was read, and the icon is re-added when Explorer broadcasts rather than on a schedule |
+| Polling that spins a core | With the rail off there is no polling timer at all: the tool tip figure is published when the window takes a reading, and the icon is re-added when Explorer broadcasts rather than on a schedule. With the rail on there is one timer, it belongs to the rail, it samples at half rate while the rail is idle, and it stops entirely while a fullscreen or excluded program is in front. It is the only sampler, so nothing else has to poll to stay in step |
 
 These are design answers, not measurements. The window check proves the window answers a
 message while idle; keeping it responsive during a run, and for hours, is what the manual

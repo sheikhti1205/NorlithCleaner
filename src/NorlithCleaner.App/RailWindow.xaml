@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="NorlithCleaner.RailWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--
+        The strip, and nothing else. The window is exactly as big as this strip, so it never
+        has a rectangle of desktop between two surfaces to cover, and never has empty space to
+        answer a click with.
+
+        A card and the control sheet are windows of their own, made with the rail and sized to
+        their own content. That is why this window never widens: opening a card adds a window
+        beside the strip rather than growing the strip's window into the space the card will
+        occupy.
+
+        The window is placed a little past the screen edge it sits on. Its two corners on that
+        edge fall off the screen, which leaves the rail flush against the edge with the same
+        round on every corner the user can see. The round itself belongs to the window manager,
+        which is also where the shadow comes from: the surface here is an opaque theme colour,
+        and nothing asks to be see-through.
+    -->
+    <Grid
+        x:Name="Root"
+        Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+        KeyDown="OnRootKeyDown">
+        <Canvas x:Name="Stage">
+            <Grid x:Name="StripSurface" />
+        </Canvas>
+
+        <!--
+            Zero-sized copies of the theme's own brushes. The gauge rings and the chevron are
+            built in code, and a brush read from the application's resources follows the
+            application's theme rather than this window's, which is wrong as soon as the two
+            differ. A brush named here is resolved against this window, so reading its colour
+            back is the one way to paint the code-built parts in the theme the rail is in.
+        -->
+        <Grid Width="0" Height="0" Opacity="0" IsHitTestVisible="False">
+            <Border x:Name="SwatchInk" Background="{ThemeResource TextFillColorPrimaryBrush}" />
+            <Border x:Name="SwatchQuiet" Background="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Border x:Name="SwatchTrack" Background="{ThemeResource ControlStrongFillColorDefaultBrush}" />
+            <Border x:Name="SwatchControl" Background="{ThemeResource ControlFillColorDefaultBrush}" />
+            <Border x:Name="SwatchStroke" Background="{ThemeResource ControlStrokeColorDefaultBrush}" />
+        </Grid>
+    </Grid>
+</Window>

@@ -23,7 +23,7 @@ internal static class Program
         if (args.Length == 0)
         {
             Console.Error.WriteLine(
-                "usage: NorlithCleaner.Probe <auto-start|operations|soak|ui|page-write> [seconds or paths]");
+                "usage: NorlithCleaner.Probe <auto-start|operations|soak|ui|page-write|rail-input|rail> [seconds or paths]");
             return 2;
         }
 
@@ -38,6 +38,12 @@ internal static class Program
             "page-write" => args.Length >= 3
                 ? await PageWriteCheck.RunAsync(args[1], args[2]).ConfigureAwait(false)
                 : Missing("page-write <published executable> <folder for the page images>"),
+            "rail-input" => args.Length >= 3
+                ? await RailInputCheck.RunAsync(args[1], args[2]).ConfigureAwait(false)
+                : Missing("rail-input <published executable> <log file>"),
+            "rail" => args.Length >= 3
+                ? await RailCheck.RunAsync(args[1], args[2]).ConfigureAwait(false)
+                : Missing("rail <published executable> <folder for the rail image>"),
             _ => Unknown(args[0]),
         };
     }

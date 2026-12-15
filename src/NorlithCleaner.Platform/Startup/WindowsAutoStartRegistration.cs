@@ -227,6 +227,10 @@ public sealed class WindowsAutoStartRegistration : IAutoStartRegistration
             var document = XDocument.Parse(taskXml);
 
             return Matches(Value(document, "Exec", "Command"), _executablePath, trimQuotes: true)
+                && Matches(
+                    Value(document, "Exec", "Arguments"),
+                    ScheduledTaskDefinition.LogonArgument,
+                    trimQuotes: true)
                 && Matches(Value(document, "Principal", "RunLevel"), "HighestAvailable", trimQuotes: false)
                 && NamesThisAccount(Value(document, "Principal", "UserId"))
                 && NamesThisAccount(Value(document, "LogonTrigger", "UserId"))

@@ -1,5 +1,6 @@
 using NorlithCleaner.Core.Import;
 using NorlithCleaner.Core.Memory;
+using NorlithCleaner.Core.Monitoring;
 using NorlithCleaner.Core.Operations;
 using NorlithCleaner.Core.Settings;
 using NorlithCleaner.Core.Startup;
@@ -82,14 +83,60 @@ public sealed class ShellState : IDisposable
     /// <summary>Raised after the settings have been saved and replaced.</summary>
     public event EventHandler? SettingsChanged;
 
+    /// <summary>Raised when the rail takes or gives up a reserved strip.</summary>
+    /// <remarks>
+    /// The settings keep the mode the user asked for; this event says the mode in force has
+    /// changed, which happens when Windows refuses the strip while the program is already
+    /// running. A page that shows the rail's state listens for it so it does not keep
+    /// describing a dock that is no longer held.
+    /// </remarks>
+    public event EventHandler? RailModeChanged;
+
+    /// <summary>Tells listeners that the rail's mode in force has changed.</summary>
+    public void AnnounceRailMode() => RailModeChanged?.Invoke(this, EventArgs.Empty);
+
     /// <summary>
-    /// Raised on the interface thread whenever a new memory reading has been displayed.
+    /// Raised whenever a new memory reading has been published.
     /// </summary>
     /// <remarks>
-    /// The reading is published rather than polled, so the notification-area icon shows
-    /// the same figure as the window instead of sampling the machine on a timer of its own.
+    /// The reading is published rather than polled, so the notification-area icon, the rail
+    /// and the overview show the same figure instead of each sampling the machine on a timer
+    /// of its own. The rail publishes from the thread that took the reading, so a handler
+    /// that draws must marshal to its own thread.
     /// </remarks>
     public event EventHandler<MemorySnapshot>? MemoryUpdated;
+
+    /// <summary>The most recent reading any part of the program has published.</summary>
+    public MemorySnapshot? LastMemory { get; private set; }
+
+    /// <summary>
+    /// Asks the program for a fresh memory reading, or null when nothing is sampling.
+    /// </summary>
+    /// <remarks>
+    /// Set while the rail is on: its sampler is then the one timer in the program, and a
+    /// page that wants a new reading asks it rather than opening a second one.
+    /// </remarks>
+    public Action? RequestMemorySample { get; set; }
+
+    /// <summary>
+    /// Reads the mode the rail is actually in, or null when nothing has set it.
+    /// </summary>
+    /// <remarks>
+    /// The settings hold what was asked for; this holds what happened. A request to reserve a
+    /// strip that Windows would not grant leaves the rail floating, and the Settings page reports
+    /// the mode in force beside the stored request so the two are never confused.
+    /// </remarks>
+    public Func<RailMode>? RailModeInForce { get; set; }
+
+    /// <summary>
+    /// Opens the rail's own controls, or null when no rail is running.
+    /// </summary>
+    /// <remarks>
+    /// The keyboard path from Settings needs to reach the rail without a pointer. The call
+    /// answers whether the controls actually opened, so a page can report a rail that could
+    /// not be shown instead of leaving a button that looks like it did nothing.
+    /// </remarks>
+    public Func<bool>? OpenRailControls { get; set; }
 
     /// <summary>Publishes a reading that the window has just shown.</summary>
     /// <param name="snapshot">The reading.</param>
@@ -102,6 +149,7 @@ public sealed class ShellState : IDisposable
             return;
         }
 
+        LastMemory = snapshot;
         MemoryUpdated?.Invoke(this, snapshot);
     }
 
@@ -150,6 +198,17 @@ public sealed class ShellState : IDisposable
     public Task UpdateAsync(Func<CleanerSettings, CleanerSettings> change) =>
         SettingsSession.ChangeAsync(change);
 
+    /// <summary>
+    /// Applies a change only if the settings still satisfy a condition, under the same gate.
+    /// </summary>
+    /// <param name="stillApplies">Checked against the settings in force before the change.</param>
+    /// <param name="change">The change, applied when the condition still holds.</param>
+    /// <returns>True when the change was stored; false when a newer change superseded it.</returns>
+    public Task<bool> TryUpdateAsync(
+        Func<CleanerSettings, bool> stillApplies,
+        Func<CleanerSettings, CleanerSettings> change) =>
+        SettingsSession.ChangeIfAsync(stillApplies, change);
+
     /// <summary>Releases the settings session.</summary>
     /// <remarks>
     /// The coordinator is disposed by the window, which owns it; this type owns only the
@@ -170,6 +229,10 @@ public sealed class ShellState : IDisposable
         SettingsChanged = null;
         RunRecorded = null;
         MemoryUpdated = null;
+        RailModeChanged = null;
+        RequestMemorySample = null;
+        RailModeInForce = null;
+        OpenRailControls = null;
 
         SettingsSession.Dispose();
         GC.SuppressFinalize(this);

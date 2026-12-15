@@ -81,6 +81,7 @@ public sealed partial class OverviewPage : Page
         {
             _state.SettingsChanged += OnSettingsChanged;
             _state.RunRecorded += OnRunRecorded;
+            _state.MemoryUpdated += OnMemoryUpdated;
             ShowSelection();
         }
 
@@ -99,7 +100,21 @@ public sealed partial class OverviewPage : Page
         {
             _state.SettingsChanged -= OnSettingsChanged;
             _state.RunRecorded -= OnRunRecorded;
+            _state.MemoryUpdated -= OnMemoryUpdated;
         }
+    }
+
+    private void OnMemoryUpdated(object? sender, MemorySnapshot snapshot)
+    {
+        // Published from wherever the reading was taken, which is not this thread when the
+        // rail is sampling.
+        if (DispatcherQueue.HasThreadAccess)
+        {
+            Show(snapshot);
+            return;
+        }
+
+        _ = DispatcherQueue.TryEnqueue(() => Show(snapshot));
     }
 
     private void OnSettingsChanged(object? sender, EventArgs e) => ShowSelection();
@@ -107,6 +122,7 @@ public sealed partial class OverviewPage : Page
     private void OnRunRecorded(object? sender, CleanupReport report)
     {
         _shownReport = report;
+        _state?.PublishMemory(report.After);
         Show(report.After);
         SetState(report.AllSucceeded ? PageState.Completed : PageState.PartiallyCompleted);
         StatusText.Text = DescribeReport(report);
@@ -202,9 +218,28 @@ public sealed partial class OverviewPage : Page
 
         try
         {
-            var snapshot = await _state.Snapshots.GetSnapshotAsync();
+            var requestSample = _state.RequestMemorySample;
+            var snapshot = _state.LastMemory;
 
-            Show(snapshot);
+            if (requestSample is null)
+            {
+                // With no rail there is no sampler, so this page takes the reading itself.
+                snapshot = await _state.Snapshots.GetSnapshotAsync();
+                _state.PublishMemory(snapshot);
+            }
+            else
+            {
+                // The rail's sampler is the one timer in the program while it is on. A
+                // refresh asks it for a reading instead of opening a second one, and the
+                // reading arrives through MemoryUpdated. Until the first one lands there is
+                // nothing to show but the last published reading, if there is one.
+                requestSample();
+            }
+
+            if (snapshot is not null)
+            {
+                Show(snapshot);
+            }
 
             var message =
                 "Windows uses spare memory for cache and takes it back when it is needed. "
@@ -281,8 +316,6 @@ public sealed partial class OverviewPage : Page
 
         UpdatedText.Text = "Updated "
             + snapshot.CapturedAt.ToLocalTime().ToString("HH:mm:ss", culture);
-
-        _state?.PublishMemory(snapshot);
     }
 
     private void SetState(PageState state)

@@ -71,6 +71,48 @@ public sealed class SettingsSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(change);
 
+        await ChangeCoreAsync(stillApplies: null, change, cancellationToken).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// Applies a change only when the settings in force still satisfy a condition.
+    /// </summary>
+    /// <param name="stillApplies">
+    /// Checked against the settings in force once the gate is held, before the change runs.
+    /// </param>
+    /// <param name="change">The change, applied to the settings in force when the check holds.</param>
+    /// <param name="cancellationToken">Cancels the wait and the write.</param>
+    /// <returns>
+    /// True when the change was written and applied; false when a newer change had already
+    /// landed and the condition no longer held.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="stillApplies"/> or <paramref name="change"/> is null.
+    /// </exception>
+    /// <exception cref="IOException">The change could not be written.</exception>
+    /// <exception cref="UnauthorizedAccessException">The change could not be written.</exception>
+    /// <remarks>
+    /// A caller that computed a value from an older copy of the settings cannot know what
+    /// landed while it waited for the gate. This method lets that caller state what it
+    /// expects to still be true; the check and the write then happen under one hold of the
+    /// gate, so a queued stale change can neither overwrite a newer one nor announce itself.
+    /// </remarks>
+    public async Task<bool> ChangeIfAsync(
+        Func<CleanerSettings, bool> stillApplies,
+        Func<CleanerSettings, CleanerSettings> change,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stillApplies);
+        ArgumentNullException.ThrowIfNull(change);
+
+        return await ChangeCoreAsync(stillApplies, change, cancellationToken).ConfigureAwait(true);
+    }
+
+    private async Task<bool> ChangeCoreAsync(
+        Func<CleanerSettings, bool>? stillApplies,
+        Func<CleanerSettings, CleanerSettings> change,
+        CancellationToken cancellationToken)
+    {
         var applied = false;
 
         // Counted so that Dispose can tell whether a change is still on its way out. A
@@ -87,6 +129,11 @@ public sealed class SettingsSession : IDisposable
 
             try
             {
+                if (stillApplies is not null && !stillApplies(_current))
+                {
+                    return false;
+                }
+
                 var next = change(_current)
                     ?? throw new InvalidOperationException("A settings change produced no settings.");
 
@@ -111,6 +158,8 @@ public sealed class SettingsSession : IDisposable
         {
             Changed?.Invoke(this, EventArgs.Empty);
         }
+
+        return applied;
     }
 
     /// <inheritdoc />
