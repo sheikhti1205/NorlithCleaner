@@ -400,6 +400,7 @@ internal static partial class SelfCheck
                 }
 
                 summary.AppendLine("rail-tree=" + rail.Describe());
+                summary.AppendLine(rail.StartupForCheck());
 
                 // The colours are a rule, not a picture: a palette that fails its contrast
                 // floor looks fine in a screenshot of one reading and is unreadable on the

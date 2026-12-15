@@ -55,6 +55,19 @@ internal static class RailCheck
         return floating + docked;
     }
 
+    /// <summary>Names the probe as an excluded program for the floating startup check.</summary>
+    /// <param name="mode">The rail mode being run.</param>
+    /// <returns>The exclusion list for that run.</returns>
+    private static IReadOnlyList<string> ExcludedFor(RailMode mode)
+    {
+        if (mode != RailMode.Overlay)
+        {
+            return [];
+        }
+
+        return [Process.GetCurrentProcess().ProcessName];
+    }
+
     /// <summary>Runs one mode of the check and returns the number of problems.</summary>
     /// <param name="executable">The published executable to start.</param>
     /// <param name="folder">Where the self-check writes its pictures and summary.</param>
@@ -97,11 +110,24 @@ internal static class RailCheck
                 Mode = mode,
                 AutoHide = false,
                 HideInFullscreen = false,
+                ExcludedApps = ExcludedFor(mode),
                 Appearance = new RailAppearanceSettings { Preset = RailColorPreset.Distinct },
             },
         };
 
         await new JsonSettingsStore(settingsPath).SaveAsync(settings).ConfigureAwait(false);
+
+        // The floating run starts with the probe's own window in front and listed as an
+        // excluded program. Every rail window must stay hidden until that window is no longer
+        // the foreground one.
+        using var watch = mode == RailMode.Overlay ? new StartupWatch() : null;
+
+        if (watch is not null && !watch.Foreground)
+        {
+            Console.Error.WriteLine(
+                "rail: the excluded foreground window could not be put in front: " + watch.Describe());
+            return 1;
+        }
 
         Process process;
 
@@ -127,6 +153,8 @@ internal static class RailCheck
                 + ". This check needs a desktop and an elevated account.");
             return 1;
         }
+
+        watch?.Attach(process.Id);
 
         using (process)
         {
@@ -160,6 +188,8 @@ internal static class RailCheck
                 return 1;
             }
         }
+
+        watch?.Stop();
 
         var summaryPath = Path.Combine(folder, "summary.txt");
 
@@ -207,6 +237,38 @@ internal static class RailCheck
         {
             Console.Error.WriteLine("rail: the summary reports a problem");
             return 1;
+        }
+
+        if (mode == RailMode.Overlay)
+        {
+            var probeReport = watch?.Describe() ?? "not reported";
+            Console.WriteLine("rail[" + label + "]: rail-startup-probe=" + probeReport);
+
+            if (watch is null || !watch.Foreground || watch.Leaked || !watch.Allowed)
+            {
+                Console.Error.WriteLine(
+                    "rail: the excluded foreground window did not hold the rail hidden until the policy allowed it: "
+                    + probeReport);
+                return 1;
+            }
+
+            var startup = ReadFields(summary, "rail-startup=");
+
+            if (startup is null
+                || !startup.TryGetValue("excluded", out var startupExcluded)
+                || startupExcluded != "yes"
+                || !startup.TryGetValue("hidden", out var startupHidden)
+                || startupHidden != "yes"
+                || !startup.TryGetValue("visible", out var startupVisible)
+                || startupVisible != "0"
+                || !startup.TryGetValue("resumed", out var startupResumed)
+                || startupResumed != "yes")
+            {
+                Console.Error.WriteLine(
+                    "rail: the rail reported a visible window before the foreground policy allowed it: "
+                    + Summarise(startup));
+                return 1;
+            }
         }
 
         if (ReadFields(summary, "rail-tree=") is not { } tree)

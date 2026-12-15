@@ -298,6 +298,10 @@ public sealed partial class RailWindow : Window, IDisposable
     private bool _obscured;
     private bool _disposed;
     private bool _showing;
+    private bool _railWindowRevealed;
+    private bool _startupExcluded;
+    private bool _startupHid;
+    private int _startupVisible;
     private bool _activatable;
     private bool _sideBuilt;
     private nint _previousForeground;
@@ -1511,14 +1515,17 @@ public sealed partial class RailWindow : Window, IDisposable
     public bool IsCleaning { get; private set; }
 
     /// <summary>Shows the rail without taking the keyboard.</summary>
+    /// <param name="foreground">The window in front when the rail is being started, or null.</param>
     /// <remarks>
     /// <see cref="Window.Activate"/> is called because it is the call that brings a WinUI
     /// window's content to the screen: a window that has only been shown through the window
     /// manager can stay blank until it has been activated once. The foreground is asked back
     /// afterwards, so opening the rail from the Settings page does not leave the keyboard in
     /// the rail, and the style that keeps a hover from activating it is never removed here.
+    /// The foreground answer is taken before anything is shown, so an excluded or fullscreen
+    /// window already in front keeps every rail window hidden from the first frame.
     /// </remarks>
-    public void ShowRail()
+    public void ShowRail(ForegroundApp? foreground)
     {
         if (_disposed || _showing)
         {
@@ -1527,7 +1534,7 @@ public sealed partial class RailWindow : Window, IDisposable
 
         if (IsSide)
         {
-            ShowSideRail();
+            ShowSideRail(foreground);
             return;
         }
 
@@ -1539,13 +1546,37 @@ public sealed partial class RailWindow : Window, IDisposable
             // its strip floats instead: reserving desktop space for a window that is not
             // keeping it there is worse than not reserving at all. The request stays in the
             // settings as the user made it, because Windows may hold the edge on the next
-            // launch and the choice is still theirs; this window is floating until then. The
-            // foreground watch is started after this call and announces itself, so it judges
-            // the state that results from here rather than needing a signal now.
+            // launch and the choice is still theirs; this window is floating until then.
             _dockMode = false;
             _dock.Release();
         }
 
+        var obscured = foreground is { } app && ShouldHideFor(app);
+
+        if (obscured)
+        {
+            // Nothing is put on screen while the policy hides the rail. The watcher lifts
+            // this when a program that allows the rail comes to the front.
+            _obscured = true;
+            RecordStartup(foreground, hid: true);
+            return;
+        }
+
+        RevealRailWindow();
+        RecordStartup(foreground, hid: false);
+
+        // The rail is shown collapsed, not after a collapse. With auto-hide on, the idle timer
+        // has to start here as well, or the strip only shrinks after the pointer has visited it
+        // and left, which on a machine nobody touches means never.
+        if (_settings.AutoHide && RetreatsAllowed)
+        {
+            _autoHideTimer.Start();
+        }
+    }
+
+    /// <summary>Shows the rail window for the first time and hands the keyboard back.</summary>
+    private void RevealRailWindow()
+    {
         var foreground = GetForegroundWindow();
 
         AppWindow.Show();
@@ -1556,14 +1587,54 @@ public sealed partial class RailWindow : Window, IDisposable
             _ = SetForegroundWindow(foreground);
         }
 
-        // The rail is shown collapsed, not after a collapse. With auto-hide on, the idle timer
-        // has to start here as well, or the strip only shrinks after the pointer has visited it
-        // and left, which on a machine nobody touches means never.
-        if (_settings.AutoHide && RetreatsAllowed)
-        {
-            _autoHideTimer.Start();
-        }
+        _railWindowRevealed = true;
     }
+
+    /// <summary>Records the startup visibility decision for the self-check.</summary>
+    /// <param name="foreground">The window that was in front when the rail started.</param>
+    /// <param name="hid">Whether the policy hid the rail.</param>
+    private void RecordStartup(ForegroundApp? foreground, bool hid)
+    {
+        _startupExcluded = foreground is { } app
+            && AppExclusion.Matches(app.ProcessName, _settings.ExcludedApps);
+        _startupHid = hid;
+        _startupVisible = VisibleWindowCountForCheck();
+    }
+
+    /// <summary>Counts the rail windows that are visible right now.</summary>
+    /// <returns>The number of visible rail, card, sheet, tab, hide and details windows.</returns>
+    private int VisibleWindowCountForCheck()
+    {
+        var handles = new[]
+        {
+            _handle,
+            _card.Handle,
+            _sheet.Handle,
+            _tab.Handle,
+            _hideButton.Handle,
+            _details.Handle,
+        };
+
+        var count = 0;
+
+        foreach (var handle in handles)
+        {
+            if (handle != 0 && IsWindowVisible(handle))
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    /// <summary>Reports whether any rail window appeared before the foreground policy allowed it.</summary>
+    /// <returns>One line the probe reads as the startup visibility verdict.</returns>
+    public string StartupForCheck() =>
+        "rail-startup=excluded=" + (_startupExcluded ? "yes" : "no")
+        + " hidden=" + (_startupHid ? "yes" : "no")
+        + " visible=" + _startupVisible.ToString(CultureInfo.InvariantCulture)
+        + " resumed=" + (_railWindowRevealed || _railWindowShown ? "yes" : "no");
 
     /// <summary>Registers the rail with the shell and reserves its strip.</summary>
     /// <returns>True when the strip is reserved.</returns>
@@ -1630,7 +1701,21 @@ public sealed partial class RailWindow : Window, IDisposable
         // the figures should be as fresh as the moment they reappear.
         _history.MarkBreak();
         _setAttentive(false);
-        AppWindow.Show();
+
+        if (_railWindowRevealed)
+        {
+            AppWindow.Show();
+        }
+        else
+        {
+            RevealRailWindow();
+
+            if (_settings.AutoHide && RetreatsAllowed)
+            {
+                _autoHideTimer.Start();
+            }
+        }
+
         _sampleNow();
     }
 
@@ -4236,7 +4321,8 @@ public sealed partial class RailWindow : Window, IDisposable
     }
 
     /// <summary>Shows the side rail for the first time.</summary>
-    private void ShowSideRail()
+    /// <param name="foreground">The window in front when the rail is being started, or null.</param>
+    private void ShowSideRail(ForegroundApp? foreground)
     {
         _side.Start(Now, obscured: false, docked: false);
         ApplySideOptions();
@@ -4265,11 +4351,15 @@ public sealed partial class RailWindow : Window, IDisposable
             }
         }
 
-        _side.SetDocked(_dockMode, Now);
+        // The policy is applied after the reservation attempt because a refused reservation
+        // turns the rail into a floating one, where exclusion and fullscreen rules apply.
+        var obscured = foreground is { } app && ShouldHideFor(app);
+        _side.Start(Now, obscured, docked: _dockMode);
 
         _showing = true;
         _sideTimer.Start();
         SyncSide();
+        RecordStartup(foreground, hid: obscured);
 
         // The strip appears shown, not after a collapse. With auto-hide on the idle wait has
         // to start here as well, or a machine nobody touches never hides it.
@@ -4797,7 +4887,7 @@ public sealed partial class RailWindow : Window, IDisposable
     /// <summary>Shows the strip window without taking the keyboard.</summary>
     private void ShowSideWindow()
     {
-        if (_railWindowShown)
+        if (_railWindowShown || _side.Visibility == RailVisibility.Obscured)
         {
             return;
         }

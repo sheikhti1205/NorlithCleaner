@@ -168,6 +168,11 @@ public partial class App : Application
         {
             window.Activate();
         }
+
+        // Activation moves the foreground to the main window. Announcing after it lands makes
+        // the rail's first reveal follow that change without waiting for the hook to deliver
+        // it first.
+        _foreground?.Announce();
     }
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
@@ -249,7 +254,11 @@ public partial class App : Application
         sampler.Start();
         UpdateAttention();
         rail.ApplyTheme(state.Settings.Theme);
-        rail.ShowRail();
+
+        // What is in front is decided before the rail may put any window on screen. Showing
+        // first and hiding on the watcher's first announce leaves a flash of rail over an
+        // excluded or fullscreen program.
+        rail.ShowRail(ForegroundWindowWatcher.Describe());
         StartForegroundWatch(rail, sampler);
     }
 
@@ -296,8 +305,9 @@ public partial class App : Application
 
         _foreground = watcher;
 
-        // The state at launch matters as much as later changes: starting under a fullscreen
-        // program must not show the rail first and hide it a moment later.
+        // The announcement reconciles the cadence and any foreground change that happened
+        // while the rail was starting. The rail itself already made its first visibility
+        // decision from the foreground in front, before it showed anything.
         watcher.Announce();
     }
 
