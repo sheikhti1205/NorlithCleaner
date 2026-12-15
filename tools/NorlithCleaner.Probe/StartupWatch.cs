@@ -227,13 +227,13 @@ internal sealed partial class StartupWatch : IDisposable
 
     private static WindowState Inspect(int processId)
     {
-        var main = 0;
+        nint main = 0;
         var railVisible = false;
 
         _ = EnumWindows(
-            (window, _) =>
+            (window, data) =>
             {
-                _ = GetWindowThreadProcessId(window, out var owner);
+                GetWindowThreadProcessId(window, out var owner);
 
                 if (owner != (uint)processId || !IsWindowVisible(window))
                 {
