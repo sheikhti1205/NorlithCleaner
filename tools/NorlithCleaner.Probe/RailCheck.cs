@@ -430,6 +430,53 @@ internal static class RailCheck
             return 1;
         }
 
+        var fitCard = ReadFields(summary, "rail-fit-card=");
+
+        if (fitCard is null
+            || ReadValue(summary, "rail-fit-card=") is not { } fitCardVerdict
+            || !fitCardVerdict.StartsWith("ok", StringComparison.Ordinal)
+            || !fitCard.TryGetValue("inside", out var fitCardInside)
+            || fitCardInside != "yes"
+            || !fitCard.TryGetValue("client", out var fitCardClient)
+            || fitCardClient != "yes"
+            || !fitCard.TryGetValue("content", out var fitCardContent)
+            || fitCardContent != "yes"
+            || !fitCard.TryGetValue("source", out var fitCardSource)
+            || fitCardSource != "no"
+            || !fitCard.TryGetValue("strip", out var fitCardStrip)
+            || fitCardStrip != "no")
+        {
+            Console.Error.WriteLine(
+                "rail: the card did not fit the narrow work area at 200% text: " + Summarise(fitCard));
+            return 1;
+        }
+
+        var fitDetails = ReadFields(summary, "rail-fit-details=");
+
+        if (fitDetails is null
+            || ReadValue(summary, "rail-fit-details=") is not { } fitDetailsVerdict
+            || !fitDetailsVerdict.StartsWith("ok", StringComparison.Ordinal)
+            || !fitDetails.TryGetValue("inside", out var fitDetailsInside)
+            || fitDetailsInside != "yes"
+            || !fitDetails.TryGetValue("client", out var fitDetailsClient)
+            || fitDetailsClient != "yes"
+            || !fitDetails.TryGetValue("content", out var fitDetailsContent)
+            || fitDetailsContent != "yes"
+            || !fitDetails.TryGetValue("close", out var fitDetailsClose)
+            || fitDetailsClose != "yes"
+            || !fitDetails.TryGetValue("strip", out var fitDetailsStrip)
+            || fitDetailsStrip != "no"
+            || !fitDetails.TryGetValue("clipped", out var fitDetailsClipped)
+            || fitDetailsClipped != "0"
+            || !fitDetails.TryGetValue("overlaps", out var fitDetailsOverlaps)
+            || fitDetailsOverlaps != "0")
+        {
+            Console.Error.WriteLine(
+                "rail: the details panel did not fit the narrow short work area at 200% text: "
+                + Summarise(fitDetails));
+            return 1;
+        }
+
         var closed = ReadValue(summary, "rail-details-closed=");
 
         if (closed is null

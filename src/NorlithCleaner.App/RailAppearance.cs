@@ -190,6 +190,27 @@ internal sealed class RailPalette
         }
     }
 
+    /// <summary>The system text scale, where 1 is 100% and 2 is 200%.</summary>
+    /// <returns>The system scale, or 1 when the system does not answer.</returns>
+    public static double SystemTextScale()
+    {
+        if (SystemSettings is not { } settings)
+        {
+            return 1d;
+        }
+
+        try
+        {
+            var scale = settings.TextScaleFactor;
+            return double.IsFinite(scale) && scale > 0 ? scale : 1d;
+        }
+        catch (Exception exception) when (
+            exception is not OutOfMemoryException and not StackOverflowException)
+        {
+            return 1d;
+        }
+    }
+
     /// <summary>The colour the system reports before any theme has been asked for.</summary>
     private static readonly Windows.UI.Color FallbackAccent =
         Windows.UI.Color.FromArgb(0xFF, 0x00, 0x78, 0xD4);

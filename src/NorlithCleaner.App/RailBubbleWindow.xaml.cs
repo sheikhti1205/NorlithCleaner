@@ -84,6 +84,30 @@ public sealed partial class RailBubbleWindow : Window
     /// <summary>The panel's content, which the rail fills in.</summary>
     public StackPanel Panel => Body;
 
+    /// <summary>The panel's root element, for the self-check to measure and scale.</summary>
+    internal FrameworkElement CheckRoot => Root;
+
+    /// <summary>The panel's actual client rectangle on screen, in physical pixels.</summary>
+    /// <returns>The client rectangle, or an empty rectangle when it cannot be read.</returns>
+    public RectInt32 ClientBoundsForCheck()
+    {
+        var client = default(NativeRect);
+        var origin = default(NativePoint);
+
+        if (_handle == 0
+            || !GetClientRect(_handle, ref client)
+            || !ClientToScreen(_handle, ref origin))
+        {
+            return default;
+        }
+
+        return new RectInt32(
+            origin.X,
+            origin.Y,
+            client.Right - client.Left,
+            client.Bottom - client.Top);
+    }
+
     /// <summary>Switches this panel to a fixed heading over a scrolling body.</summary>
     /// <remarks>
     /// A card is one short stack and uses <see cref="Panel"/>. The larger reading panel has a
@@ -270,11 +294,15 @@ public sealed partial class RailBubbleWindow : Window
     /// </remarks>
     public double MeasureContent(double widthDips, double minimumDips, double maximumDips)
     {
-        var ceiling = Math.Max(minimumDips, maximumDips);
+        var width = double.IsFinite(widthDips) && widthDips > 0 ? widthDips : 1;
+        var ceiling = double.IsFinite(maximumDips) && maximumDips > 0
+            ? maximumDips
+            : double.PositiveInfinity;
+        var floor = Math.Min(Math.Max(minimumDips, 0), ceiling);
 
-        Root.Width = widthDips;
+        Root.Width = width;
         Root.Height = double.NaN;
-        Root.Measure(new Size(widthDips, double.PositiveInfinity));
+        Root.Measure(new Size(width, double.PositiveInfinity));
 
         var height = Root.DesiredSize.Height;
 
@@ -284,14 +312,14 @@ public sealed partial class RailBubbleWindow : Window
             // forced layout gives it the figures it was missing, and the reading below is then
             // the real one rather than a guess.
             Root.UpdateLayout();
-            Root.Measure(new Size(widthDips, double.PositiveInfinity));
+            Root.Measure(new Size(width, double.PositiveInfinity));
 
             height = Root.DesiredSize.Height;
         }
 
         height = double.IsNaN(height) || height <= 0
-            ? minimumDips
-            : Math.Clamp(Math.Ceiling(height), minimumDips, ceiling);
+            ? floor
+            : Math.Clamp(Math.Ceiling(height), floor, ceiling);
 
         Root.Height = height;
 
@@ -317,7 +345,8 @@ public sealed partial class RailBubbleWindow : Window
             && rect.X == _lastRect.X
             && rect.Y == _lastRect.Y
             && rect.Width == _lastRect.Width
-            && rect.Height == _lastRect.Height)
+            && rect.Height == _lastRect.Height
+            && ClientMatches(rect))
         {
             return;
         }
@@ -326,6 +355,27 @@ public sealed partial class RailBubbleWindow : Window
         _lastRect = rect;
 
         RailWindowPlacement.PlaceClient(AppWindow, _handle, rect);
+    }
+
+    private bool ClientMatches(RectInt32 rect)
+    {
+        if (_handle == 0)
+        {
+            return false;
+        }
+
+        var client = default(NativeRect);
+        var origin = default(NativePoint);
+
+        if (!GetClientRect(_handle, ref client) || !ClientToScreen(_handle, ref origin))
+        {
+            return false;
+        }
+
+        return origin.X == rect.X
+            && origin.Y == rect.Y
+            && client.Right - client.Left == rect.Width
+            && client.Bottom - client.Top == rect.Height;
     }
 
     /// <summary>Shows the panel where it was last placed.</summary>
@@ -475,6 +525,141 @@ public sealed partial class RailBubbleWindow : Window
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetForegroundWindow(nint handle);
 
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetClientRect(nint handle, ref NativeRect rect);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ClientToScreen(nint handle, ref NativePoint point);
+
     [LibraryImport("dwmapi.dll")]
     private static partial int DwmSetWindowAttribute(nint handle, int attribute, ref int value, int size);
+
+    /// <summary>Scales text in this panel for the self-check's text-scale scenario.</summary>
+    /// <param name="factor">The text scale to simulate, where 2 is 200%.</param>
+    /// <param name="originals">The base sizes of the elements, kept so a later call can restore them.</param>
+    internal void ScaleTextForCheck(double factor, IDictionary<FrameworkElement, double> originals) =>
+        ScaleTextForCheck(Root, factor, originals);
+
+    /// <summary>Scales text in a subtree, disabling automatic scaling so the factor applies once.</summary>
+    /// <param name="element">The root of the subtree.</param>
+    /// <param name="factor">The text scale to simulate.</param>
+    /// <param name="originals">The base sizes of the elements, kept so a later call can restore them.</param>
+    internal static void ScaleTextForCheck(
+        FrameworkElement element,
+        double factor,
+        IDictionary<FrameworkElement, double> originals)
+    {
+        if (element is TextBlock text)
+        {
+            if (!originals.TryGetValue(element, out var baseSize))
+            {
+                baseSize = text.FontSize;
+                originals[element] = baseSize;
+            }
+
+            text.IsTextScaleFactorEnabled = false;
+            text.FontSize = baseSize * factor;
+        }
+        else if (element is Control control)
+        {
+            if (!originals.TryGetValue(element, out var baseSize))
+            {
+                baseSize = control.FontSize;
+                originals[element] = baseSize;
+            }
+
+            control.IsTextScaleFactorEnabled = false;
+            control.FontSize = baseSize * factor;
+        }
+
+        Walk(element, child => ScaleTextForCheck(child, factor, originals));
+    }
+
+    /// <summary>Restores text sizes changed by <see cref="ScaleTextForCheck(double, IDictionary{FrameworkElement, double})"/>.</summary>
+    /// <param name="originals">The base sizes recorded when the text was scaled.</param>
+    internal void ResetTextScaleForCheck(IDictionary<FrameworkElement, double> originals) =>
+        ResetTextScaleForCheck(Root, originals);
+
+    /// <summary>Restores text sizes in a subtree.</summary>
+    /// <param name="element">The root of the subtree.</param>
+    /// <param name="originals">The base sizes recorded when the text was scaled.</param>
+    internal static void ResetTextScaleForCheck(
+        FrameworkElement element,
+        IDictionary<FrameworkElement, double> originals)
+    {
+        if (originals.TryGetValue(element, out var baseSize))
+        {
+            if (element is TextBlock text)
+            {
+                text.FontSize = baseSize;
+                text.IsTextScaleFactorEnabled = true;
+            }
+            else if (element is Control control)
+            {
+                control.FontSize = baseSize;
+                control.IsTextScaleFactorEnabled = true;
+            }
+        }
+
+        Walk(element, child => ResetTextScaleForCheck(child, originals));
+    }
+
+    private static void Walk(FrameworkElement element, Action<FrameworkElement> visit)
+    {
+        switch (element)
+        {
+            case Panel panel:
+                foreach (var child in panel.Children)
+                {
+                    if (child is FrameworkElement framework)
+                    {
+                        visit(framework);
+                    }
+                }
+
+                break;
+
+            case Border { Child: FrameworkElement child }:
+                visit(child);
+                break;
+
+            case ContentControl { Content: FrameworkElement content }:
+                visit(content);
+                break;
+
+            case UserControl { Content: FrameworkElement content }:
+                visit(content);
+                break;
+        }
+    }
+
+    /// <summary>A rectangle in physical pixels.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        /// <summary>Left edge.</summary>
+        public int Left;
+
+        /// <summary>Top edge.</summary>
+        public int Top;
+
+        /// <summary>Right edge.</summary>
+        public int Right;
+
+        /// <summary>Bottom edge.</summary>
+        public int Bottom;
+    }
+
+    /// <summary>A point in screen coordinates.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint
+    {
+        /// <summary>Horizontal position.</summary>
+        public int X;
+
+        /// <summary>Vertical position.</summary>
+        public int Y;
+    }
 }

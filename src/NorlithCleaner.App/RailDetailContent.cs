@@ -25,23 +25,32 @@ namespace NorlithCleaner;
 /// </remarks>
 internal sealed class RailChartView
 {
-    /// <summary>How wide the plot is drawn, in DIPs.</summary>
+    /// <summary>How wide the plot is drawn before it is fitted to the panel, in DIPs.</summary>
     public const double PlotWidthDips = 210;
 
-    /// <summary>How tall the plot is drawn, in DIPs.</summary>
+    /// <summary>How tall the plot is drawn before text scaling grows it, in DIPs.</summary>
     public const double PlotHeightDips = 96;
 
     private const double AxisWidthDips = 34;
     private const double MarkDiameterDips = 4;
+    private const double MinimumPlotWidthDips = 40;
     private const int AxisSteps = 4;
 
     private static readonly string[] AxisLabels = ["100%", "75%", "50%", "25%", "0%"];
 
-    private readonly Canvas _plot = new() { Width = PlotWidthDips, Height = PlotHeightDips };
+    private readonly Canvas _plot = new();
+    private readonly Grid _axis = new();
+    private readonly Grid _times = new();
     private readonly SolidColorBrush _lineBrush = new();
     private readonly SolidColorBrush _gridBrush = new();
+    private readonly List<Line> _gridLines = [];
     private readonly List<Polyline> _lines = [];
     private readonly List<Ellipse> _marks = [];
+    private double _plotWidth = PlotWidthDips;
+    private double _plotHeight = PlotHeightDips;
+    private IReadOnlyList<RailHistoryPoint>? _series;
+    private DateTimeOffset _from;
+    private DateTimeOffset _to;
 
     /// <summary>Creates the plot with its axis and grid in place.</summary>
     internal RailChartView()
@@ -53,12 +62,10 @@ internal sealed class RailChartView
         Root.ColumnSpacing = 6;
         Root.RowSpacing = 2;
 
-        var axis = new Grid { Width = AxisWidthDips, Height = PlotHeightDips };
-
         for (var step = 0; step < AxisLabels.Length; step++)
         {
-            axis.RowDefinitions.Add(
-                new RowDefinition { Height = new GridLength(PlotHeightDips / AxisLabels.Length) });
+            _axis.RowDefinitions.Add(
+                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
             var label = new TextBlock
             {
@@ -70,20 +77,18 @@ internal sealed class RailChartView
             };
 
             Grid.SetRow(label, step);
-            axis.Children.Add(label);
+            _axis.Children.Add(label);
         }
 
-        Grid.SetColumn(axis, 0);
-        Root.Children.Add(axis);
+        Grid.SetColumn(_axis, 0);
+        Root.Children.Add(_axis);
 
         BuildGrid();
 
         Grid.SetColumn(_plot, 1);
         Root.Children.Add(_plot);
 
-        var times = new Grid();
-
-        times.Children.Add(new TextBlock
+        _times.Children.Add(new TextBlock
         {
             Text = "60 s ago",
             FontSize = 10,
@@ -91,7 +96,7 @@ internal sealed class RailChartView
             HorizontalAlignment = HorizontalAlignment.Left,
         });
 
-        times.Children.Add(new TextBlock
+        _times.Children.Add(new TextBlock
         {
             Text = "now",
             FontSize = 10,
@@ -99,13 +104,58 @@ internal sealed class RailChartView
             HorizontalAlignment = HorizontalAlignment.Right,
         });
 
-        Grid.SetRow(times, 1);
-        Grid.SetColumn(times, 1);
-        Root.Children.Add(times);
+        Grid.SetRow(_times, 1);
+        Grid.SetColumn(_times, 1);
+        Root.Children.Add(_times);
+
+        SetSize(PlotWidthDips + AxisWidthDips + Root.ColumnSpacing);
     }
 
     /// <summary>The plot and its axis, as one element.</summary>
     internal Grid Root { get; } = new();
+
+    /// <summary>Fits the plot, axis and labels inside the width the panel actually has.</summary>
+    /// <param name="widthDips">The content width available to the chart, in DIPs.</param>
+    internal void SetSize(double widthDips)
+    {
+        var width = double.IsFinite(widthDips) && widthDips > 0
+            ? widthDips
+            : PlotWidthDips + AxisWidthDips + Root.ColumnSpacing;
+
+        // The axis is measured unconstrained so a larger text scale widens the label column
+        // and heightens the plot instead of clipping the labels.
+        _axis.Width = double.NaN;
+        _axis.Height = double.NaN;
+        _axis.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+
+        var axisWidth = Math.Max(AxisWidthDips, Math.Ceiling(_axis.DesiredSize.Width));
+        var height = Math.Max(PlotHeightDips, Math.Ceiling(_axis.DesiredSize.Height));
+        var plotWidth = Math.Max(
+            MinimumPlotWidthDips,
+            Math.Floor(width - axisWidth - Root.ColumnSpacing));
+
+        _axis.Width = axisWidth;
+        _axis.Height = height;
+        _plotWidth = plotWidth;
+        _plotHeight = height;
+        _plot.Width = plotWidth;
+        _plot.Height = height;
+        Root.Width = width;
+
+        for (var step = 0; step < _gridLines.Count; step++)
+        {
+            var fraction = RailChartLayout.Inset
+                + ((double)step / AxisSteps * (1 - (2 * RailChartLayout.Inset)));
+            var y = fraction * _plotHeight;
+            var line = _gridLines[step];
+            line.X1 = 0;
+            line.Y1 = y;
+            line.X2 = _plotWidth;
+            line.Y2 = y;
+        }
+
+        Draw();
+    }
 
     /// <summary>Draws the readings retained in the window the chart is given.</summary>
     /// <param name="series">The points the history returned, oldest first.</param>
@@ -122,10 +172,23 @@ internal sealed class RailChartView
     {
         ArgumentNullException.ThrowIfNull(series);
 
+        _series = series;
+        _from = from;
+        _to = to;
         _lineBrush.Color = colour;
         _gridBrush.Color = Windows.UI.Color.FromArgb(0x38, ink.R, ink.G, ink.B);
 
-        var runs = RailChartLayout.Runs(series, from, to);
+        Draw();
+    }
+
+    private void Draw()
+    {
+        if (_series is not { } series)
+        {
+            return;
+        }
+
+        var runs = RailChartLayout.Runs(series, _from, _to);
 
         EnsureElements(runs.Count);
 
@@ -148,8 +211,8 @@ internal sealed class RailChartView
                 // A single reading has no second end to join, so it is shown as itself.
                 line.Visibility = Visibility.Collapsed;
                 mark.Visibility = Visibility.Visible;
-                Canvas.SetLeft(mark, (points[0].X * PlotWidthDips) - (MarkDiameterDips / 2));
-                Canvas.SetTop(mark, (points[0].Y * PlotHeightDips) - (MarkDiameterDips / 2));
+                Canvas.SetLeft(mark, (points[0].X * _plotWidth) - (MarkDiameterDips / 2));
+                Canvas.SetTop(mark, (points[0].Y * _plotHeight) - (MarkDiameterDips / 2));
                 continue;
             }
 
@@ -159,7 +222,7 @@ internal sealed class RailChartView
 
             foreach (var point in points)
             {
-                line.Points.Add(new Point(point.X * PlotWidthDips, point.Y * PlotHeightDips));
+                line.Points.Add(new Point(point.X * _plotWidth, point.Y * _plotHeight));
             }
         }
     }
@@ -184,6 +247,7 @@ internal sealed class RailChartView
                 StrokeThickness = 1,
             };
 
+            _gridLines.Add(grid);
             _plot.Children.Add(grid);
         }
     }
@@ -289,11 +353,15 @@ internal sealed class RailDetailView
 
     private readonly List<(Border Tile, TextBlock Label, TextBlock Value, TextBlock Class)> _tileViews = [];
     private int _tileColumns = TileColumns;
+    private double _zoom = 1;
 
     /// <summary>Creates the panel's elements once, empty.</summary>
     internal RailDetailView()
     {
         SetTileColumns(TileColumns);
+
+        Body.Width = (TileColumns * TileMinimumWidthDips) + ((TileColumns - 1) * TileSpacingDips);
+        _chart.SetSize(Body.Width);
 
         Body.Children.Add(_headline);
         Body.Children.Add(_status);
@@ -326,24 +394,66 @@ internal sealed class RailDetailView
 
     /// <summary>Sets the width the detail content is laid out at, and reflows the tile grid.</summary>
     /// <param name="widthDips">The content width inside the panel padding, in DIPs.</param>
-    internal void SetContentWidth(double widthDips)
+    /// <param name="zoom">
+    /// The text scale, so tiles keep enough width for the larger text they carry.
+    /// </param>
+    internal void SetContentWidth(double widthDips, double zoom = 1)
     {
         if (!(widthDips > 0) || !double.IsFinite(widthDips))
         {
             return;
         }
 
+        _zoom = double.IsFinite(zoom) ? Math.Clamp(zoom, 1d, 3d) : 1d;
+        Body.Width = widthDips;
+        _chart.SetSize(widthDips);
+
+        var minimumTileWidth = TileMinimumWidthDips * _zoom;
         var columns = Math.Max(
             1,
-            (int)Math.Floor((widthDips + TileSpacingDips) / (TileMinimumWidthDips + TileSpacingDips)));
+            (int)Math.Floor((widthDips + TileSpacingDips) / (minimumTileWidth + TileSpacingDips)));
+
+        foreach (var view in _tileViews)
+        {
+            view.Tile.MinWidth = minimumTileWidth;
+        }
 
         if (columns == _tileColumns)
         {
+            ArrangeTiles();
             return;
         }
 
         _tileColumns = columns;
         ArrangeTiles();
+    }
+
+    /// <summary>Measures the laid-out content for the self-check.</summary>
+    /// <returns>The content width and the rightmost edge any child reached.</returns>
+    internal DetailBoundsReport CheckContentBounds()
+    {
+        Body.UpdateLayout();
+        var maxRight = 0d;
+        var contentWidth = Body.ActualWidth;
+        var contentHeight = Body.ActualHeight;
+
+        foreach (var child in Body.Children)
+        {
+            if (child is FrameworkElement element)
+            {
+                var origin = element.TransformToVisual(Body).TransformPoint(new Point(0, 0));
+                maxRight = Math.Max(maxRight, origin.X + element.ActualWidth);
+            }
+        }
+
+        return new DetailBoundsReport(
+            contentWidth,
+            contentHeight,
+            maxRight,
+            _chart.Root.ActualWidth,
+            _chart.Root.ActualHeight,
+            _tiles.ActualWidth,
+            _tileColumns);
     }
 
     /// <summary>Measures the laid-out tiles for the self-check.</summary>
@@ -597,7 +707,12 @@ internal sealed class RailDetailView
 
     private void BuildTile(int index)
     {
-        var label = new TextBlock { FontSize = 11, Opacity = 0.75 };
+        var label = new TextBlock
+        {
+            FontSize = 11,
+            Opacity = 0.75,
+            TextWrapping = TextWrapping.Wrap,
+        };
 
         var value = new TextBlock
         {
@@ -610,6 +725,7 @@ internal sealed class RailDetailView
         {
             FontSize = 10,
             Opacity = 0.7,
+            TextWrapping = TextWrapping.Wrap,
             Visibility = Visibility.Collapsed,
         };
 
@@ -621,7 +737,7 @@ internal sealed class RailDetailView
 
         var tile = new Border
         {
-            MinWidth = TileMinimumWidthDips,
+            MinWidth = TileMinimumWidthDips * _zoom,
             Padding = new Thickness(6, 3, 6, 3),
             CornerRadius = new CornerRadius(4),
             BorderThickness = new Thickness(0),
@@ -656,3 +772,20 @@ internal readonly record struct TileLayoutReport(
     double Height,
     double LastTop,
     double LastBottom);
+
+/// <summary>The measured detail content bounds, reported to the self-check.</summary>
+/// <param name="Width">The content panel's laid-out width, in DIPs.</param>
+/// <param name="Height">The content panel's laid-out height, in DIPs.</param>
+/// <param name="MaxRight">The rightmost edge reached by any direct child, in DIPs.</param>
+/// <param name="ChartWidth">The chart's laid-out width, in DIPs.</param>
+/// <param name="ChartHeight">The chart's laid-out height, in DIPs.</param>
+/// <param name="TileWidth">The tile grid's laid-out width, in DIPs.</param>
+/// <param name="TileColumns">The tile grid's column count.</param>
+internal readonly record struct DetailBoundsReport(
+    double Width,
+    double Height,
+    double MaxRight,
+    double ChartWidth,
+    double ChartHeight,
+    double TileWidth,
+    int TileColumns);

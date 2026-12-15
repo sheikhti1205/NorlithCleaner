@@ -765,6 +765,37 @@ internal static partial class SelfCheck
                         summary.AppendLine("problem=a details control started a cleanup");
                         failures++;
                     }
+
+                    // A narrow, short work area at 200% text must still fit the actual pop-up
+                    // clients: the card never covers its source row or strip, and the larger
+                    // panel narrows, stays inside the area and keeps its Close reachable.
+                    Mark(folder, "fit: narrow short 200% text");
+                    rail.EnterNarrowFitForCheck();
+                    await Task.Delay(300);
+                    rail.ShowCardForItemForCheck(RailItem.Cpu);
+                    await Task.Delay(500);
+                    var fitCard = rail.CardFitForCheck();
+                    summary.AppendLine(fitCard);
+
+                    if (!fitCard.StartsWith("rail-fit-card=ok", StringComparison.Ordinal))
+                    {
+                        summary.AppendLine("problem=the side card did not fit a narrow work area at 200% text");
+                        failures++;
+                    }
+
+                    rail.ShowDetailsForCheck(RailItem.Cpu, 128);
+                    await Task.Delay(600);
+                    var fitDetails = rail.DetailsFitForCheck();
+                    summary.AppendLine(fitDetails);
+
+                    if (!fitDetails.StartsWith("rail-fit-details=ok", StringComparison.Ordinal))
+                    {
+                        summary.AppendLine("problem=the details panel did not fit a narrow short work area at 200% text");
+                        failures++;
+                    }
+
+                    rail.ExitNarrowFitForCheck();
+                    await Task.Delay(300);
                 }
 
                 Mark(folder, "dark: apply theme");

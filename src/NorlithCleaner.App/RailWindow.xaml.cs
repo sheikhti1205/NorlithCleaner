@@ -12,6 +12,7 @@ using NorlithCleaner.Core.Monitoring;
 using NorlithCleaner.Core.Settings;
 using NorlithCleaner.Platform.Monitoring;
 using NorlithCleaner.Services;
+using Windows.Foundation;
 using Windows.Graphics;
 using Windows.System;
 using WinRT.Interop;
@@ -111,9 +112,12 @@ public sealed partial class RailWindow : Window, IDisposable
     private const double SideCardPaddingDips = 10;
     private const double SideCardSpacingDips = 4;
     private const double MinimumSideCardHeightDips = 48;
+    private const double MinimumSideCardWidthDips = 140;
 
     /// <summary>How wide the larger reading panel is drawn, in DIPs.</summary>
     private const double SideDetailWidthDips = 300;
+    private const double MinimumSideDetailWidthDips = 180;
+    private const double MinimumSheetWidthDips = 140;
 
     /// <summary>The shortest a reading panel is drawn, in DIPs.</summary>
     private const double SideDetailMinimumHeightDips = 150;
@@ -179,7 +183,7 @@ public sealed partial class RailWindow : Window, IDisposable
     {
         Content = "Close",
         FontSize = 12,
-        Height = 26,
+        MinHeight = 26,
         MinWidth = 0,
         Padding = new Thickness(10, 0, 10, 0),
         HorizontalAlignment = HorizontalAlignment.Right,
@@ -189,7 +193,7 @@ public sealed partial class RailWindow : Window, IDisposable
     {
         Content = "Details",
         FontSize = 12,
-        Height = 26,
+        MinHeight = 26,
         MinWidth = 0,
         Padding = new Thickness(10, 0, 10, 0),
         HorizontalAlignment = HorizontalAlignment.Left,
@@ -242,6 +246,11 @@ public sealed partial class RailWindow : Window, IDisposable
     private int _dragStartY;
     private int _pressScreenY;
     private int _placementGeneration;
+    private double _textScaleForCheck;
+    private RailMonitorArea? _areaForCheck;
+    private readonly Dictionary<FrameworkElement, double> _cardTextOriginals = [];
+    private readonly Dictionary<FrameworkElement, double> _sheetTextOriginals = [];
+    private readonly Dictionary<FrameworkElement, double> _detailsTextOriginals = [];
 
     private RailSettings _settings;
     private AppTheme _theme = AppTheme.System;
@@ -846,6 +855,244 @@ public sealed partial class RailWindow : Window, IDisposable
             + " overlap=" + (overlaps ? "yes" : "no")
             + " inside=" + (inside ? "yes" : "no");
     }
+
+    /// <summary>Switches the side rail to a narrow, short work area at 200% text for the self-check.</summary>
+    /// <remarks>
+    /// The audit's fault was a pop-up that kept its full width and minimum height on a small work
+    /// area and a large text scale, then clamped its origin over the strip it belonged to. This
+    /// puts the live rail on a 360 by 300 DIP area at 200% text so the pop-up bounds can be
+    /// measured on the real windows rather than inferred from the placement arithmetic.
+    /// </remarks>
+    public void EnterNarrowFitForCheck()
+    {
+        if (!IsSide)
+        {
+            return;
+        }
+
+        var real = _area;
+        var scale = real.Scale <= 0 ? 1 : real.Scale;
+        var width = Math.Min(real.Width, Math.Max(1, (int)Math.Round(360 * scale)));
+        var height = Math.Min(real.Height, Math.Max(1, (int)Math.Round(300 * scale)));
+        var x = _settings.Edge == RailEdge.Left ? real.X : real.X + real.Width - width;
+
+        _textScaleForCheck = 2;
+        _areaForCheck = new RailMonitorArea(real.DeviceName, x, real.Y, width, height, scale);
+
+        _side.Start(Now, obscured: false, docked: _dockMode);
+        ApplySideOptions();
+        RebuildSideControls();
+        BuildSideStrip();
+        RefreshArea();
+        _sideLayout = ComputeSideLayout();
+        _side.SetDocked(_dockMode, Now);
+        SyncSide();
+    }
+
+    /// <summary>Restores the real work area and text scale after the narrow fit scenario.</summary>
+    public void ExitNarrowFitForCheck()
+    {
+        if (!IsSide)
+        {
+            return;
+        }
+
+        _details.ResetTextScaleForCheck(_detailsTextOriginals);
+        _detailsTextOriginals.Clear();
+        _card.ResetTextScaleForCheck(_cardTextOriginals);
+        _cardTextOriginals.Clear();
+        _sheet.ResetTextScaleForCheck(_sheetTextOriginals);
+        _sheetTextOriginals.Clear();
+
+        _areaForCheck = null;
+        _textScaleForCheck = 0;
+        _side.Start(Now, obscured: false, docked: _dockMode);
+        ApplySideOptions();
+        RebuildSideControls();
+        BuildSideStrip();
+        RefreshArea();
+        _sideLayout = ComputeSideLayout();
+        _side.SetDocked(_dockMode, Now);
+        SyncSide();
+    }
+
+    /// <summary>Rebuilds the tab and hide buttons at the current text scale.</summary>
+    private void RebuildSideControls()
+    {
+        _tab.Panel.Children.Clear();
+        _hideButton.Panel.Children.Clear();
+        BuildTab();
+        BuildHideButton();
+    }
+
+    /// <summary>Reports the actual card client bounds against its source row and work area.</summary>
+    /// <returns>One line the probe reads as the narrow-area card verdict.</returns>
+    public string CardFitForCheck()
+    {
+        if (!IsSide || !_card.IsOpen || _sideLayout is not { } layout || _side.PanelItem is not { } item)
+        {
+            return "rail-fit-card=skipped";
+        }
+
+        var index = IndexOfRow(item);
+
+        if (index < 0)
+        {
+            return "rail-fit-card=skipped";
+        }
+
+        var scale = Math.Max(1, Scale());
+        var client = _card.ClientBoundsForCheck();
+        var placed = _card.PlacedRect;
+        var boundsMatch = client.X == placed.X
+            && client.Y == placed.Y
+            && client.Width == placed.Width
+            && client.Height == placed.Height;
+        var inside = client.X >= _area.X
+            && client.Y >= _area.Y
+            && (long)client.X + client.Width <= (long)_area.X + _area.Width
+            && (long)client.Y + client.Height <= (long)_area.Y + _area.Height;
+
+        var rowX = layout.Strip.X;
+        var rowY = layout.Viewport.Y
+            + ((Math.Max(index, 0) - _sideStart) * layout.RowPitch);
+        var rowWidth = layout.Strip.Width;
+        var rowHeight = layout.RowPitch;
+
+        var coversRow = Overlaps(
+            client.X,
+            client.Y,
+            client.Width,
+            client.Height,
+            rowX,
+            rowY,
+            rowWidth,
+            rowHeight);
+        var coversStrip = Overlaps(
+            client.X,
+            client.Y,
+            client.Width,
+            client.Height,
+            layout.Strip.X,
+            layout.Strip.Y,
+            layout.Strip.Width,
+            layout.Strip.Height);
+
+        var root = _card.CheckRoot;
+        var contentFits = root.DesiredSize.Width <= (client.Width / scale) + 1
+            && root.DesiredSize.Height <= (client.Height / scale) + 1;
+
+        var ok = boundsMatch
+            && inside
+            && !coversRow
+            && !coversStrip
+            && contentFits
+            && client.Width > 0
+            && client.Height > 0;
+
+        return "rail-fit-card=" + (ok ? "ok" : "fail")
+            + " width=" + (client.Width / scale).ToString("0", CultureInfo.InvariantCulture)
+            + " height=" + (client.Height / scale).ToString("0", CultureInfo.InvariantCulture)
+            + " inside=" + (inside ? "yes" : "no")
+            + " client=" + (boundsMatch ? "yes" : "no")
+            + " content=" + (contentFits ? "yes" : "no")
+            + " source=" + (coversRow ? "yes" : "no")
+            + " strip=" + (coversStrip ? "yes" : "no");
+    }
+
+    /// <summary>Reports the actual details client and content bounds at 200% text.</summary>
+    /// <returns>One line the probe reads as the narrow-area details verdict.</returns>
+    public string DetailsFitForCheck()
+    {
+        if (!IsSide
+            || _side.Panel != RailPanel.Details
+            || !_details.IsOpen
+            || _sideLayout is not { } layout)
+        {
+            return "rail-fit-details=skipped";
+        }
+
+        var scale = Math.Max(1, Scale());
+        var client = _details.ClientBoundsForCheck();
+        var placed = _details.PlacedRect;
+        var boundsMatch = client.X == placed.X
+            && client.Y == placed.Y
+            && client.Width == placed.Width
+            && client.Height == placed.Height;
+        var inside = client.X >= _area.X
+            && client.Y >= _area.Y
+            && (long)client.X + client.Width <= (long)_area.X + _area.Width
+            && (long)client.Y + client.Height <= (long)_area.Y + _area.Height;
+        var coversStrip = Overlaps(
+            client.X,
+            client.Y,
+            client.Width,
+            client.Height,
+            layout.Strip.X,
+            layout.Strip.Y,
+            layout.Strip.Width,
+            layout.Strip.Height);
+
+        var root = _details.CheckRoot;
+        root.UpdateLayout();
+        var content = _detailView.CheckContentBounds();
+        var tiles = _detailView.CheckTileLayout();
+        var clientWidthDips = client.Width / scale;
+        var clientHeightDips = client.Height / scale;
+        var contentWidthDips = Math.Max(0, clientWidthDips - (2 * SideDetailPaddingDips));
+        var contentFits = content.Width <= contentWidthDips + 1
+            && content.MaxRight <= content.Width + 1
+            && content.ChartWidth <= content.Width + 1
+            && content.TileWidth <= content.Width + 1
+            && root.DesiredSize.Width <= clientWidthDips + 1
+            && root.DesiredSize.Height <= clientHeightDips + 1;
+
+        var closeOrigin = _detailsClose.TransformToVisual(root).TransformPoint(new Point(0, 0));
+        var closeLeft = closeOrigin.X;
+        var closeTop = closeOrigin.Y;
+        var closeRight = closeLeft + _detailsClose.ActualWidth;
+        var closeBottom = closeTop + _detailsClose.ActualHeight;
+        var closeReachable = _detailsClose.ActualWidth > 0
+            && _detailsClose.ActualHeight > 0
+            && _detailsClose.Visibility == Visibility.Visible
+            && closeLeft >= -0.5
+            && closeTop >= -0.5
+            && closeRight <= root.ActualWidth + 0.5
+            && closeBottom <= root.ActualHeight + 0.5;
+        var tilesOk = tiles.Clipped == 0 && tiles.Overlaps == 0;
+
+        var ok = boundsMatch
+            && inside
+            && !coversStrip
+            && contentFits
+            && closeReachable
+            && tilesOk
+            && client.Width > 0
+            && client.Height > 0;
+
+        return "rail-fit-details=" + (ok ? "ok" : "fail")
+            + " width=" + clientWidthDips.ToString("0", CultureInfo.InvariantCulture)
+            + " height=" + clientHeightDips.ToString("0", CultureInfo.InvariantCulture)
+            + " inside=" + (inside ? "yes" : "no")
+            + " client=" + (boundsMatch ? "yes" : "no")
+            + " content=" + (contentFits ? "yes" : "no")
+            + " close=" + (closeReachable ? "yes" : "no")
+            + " strip=" + (coversStrip ? "yes" : "no")
+            + " clipped=" + tiles.Clipped.ToString(CultureInfo.InvariantCulture)
+            + " overlaps=" + tiles.Overlaps.ToString(CultureInfo.InvariantCulture)
+            + " cols=" + tiles.Columns.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static bool Overlaps(
+        int ax,
+        int ay,
+        int aw,
+        int ah,
+        int bx,
+        int by,
+        int bw,
+        int bh) =>
+        ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
 
     /// <summary>Opens the card for one reading, when the strip holds it, for the self-check.</summary>
     /// <param name="item">The reading to show.</param>
@@ -1604,6 +1851,12 @@ public sealed partial class RailWindow : Window, IDisposable
     /// <summary>Reads the work area of the display the rail belongs on.</summary>
     private void RefreshArea()
     {
+        if (_areaForCheck is { } check)
+        {
+            _area = check;
+            return;
+        }
+
         var displays = RailDisplays.Read();
         var index = RailDisplaySelection.SelectIndex(displays, _settings.DisplayDeviceName);
 
@@ -2084,7 +2337,7 @@ public sealed partial class RailWindow : Window, IDisposable
             Content = text,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left,
-            Height = 38,
+            MinHeight = 38,
             Padding = new Thickness(12, 0, 10, 0),
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(0),
@@ -2913,6 +3166,19 @@ public sealed partial class RailWindow : Window, IDisposable
     /// <summary>The monitor's pixels per DIP, never zero.</summary>
     private double Scale() => _area.Scale <= 0 ? 1 : _area.Scale;
 
+    /// <summary>The text scale the side rail lays out for, where 1 is 100%.</summary>
+    private double TextScale
+    {
+        get
+        {
+            var scale = _textScaleForCheck > 1
+                ? _textScaleForCheck
+                : RailAppearance.SystemTextScale();
+
+            return double.IsFinite(scale) ? Math.Clamp(scale, 1d, 3d) : 1d;
+        }
+    }
+
     /// <summary>Puts the compact block's timings into the interaction state.</summary>
     private void ApplySideOptions()
     {
@@ -3060,7 +3326,7 @@ public sealed partial class RailWindow : Window, IDisposable
         _strip.Children.Clear();
         _sideGauges.Clear();
 
-        var metrics = RailGauge.ForDensity(_settings.Compact.Density);
+        var metrics = RailGauge.ForDensity(_settings.Compact.Density, TextScale);
 
         _strip.Width = metrics.SlotWidth;
 
@@ -3363,26 +3629,106 @@ public sealed partial class RailWindow : Window, IDisposable
         RailItem item,
         RailSideLayout? layout = null)
     {
+        var active = layout ?? _sideLayout;
+
+        if (active is null || _side.PanelItem is not { } shown)
+        {
+            _details.Hide();
+            return;
+        }
+
+        if (!TryPopUpWidth(
+            active.Strip,
+            active.Strip.X <= _area.X,
+            RailGeometry.CardGapDips,
+            SideDetailWidthDips,
+            MinimumSideDetailWidthDips,
+            out var widthDips,
+            out var widthPixels,
+            out var gapPixels))
+        {
+            _details.Hide();
+            return;
+        }
+
         var draw = _detailOverride ?? sample;
         var ink = Ink().Text;
-        var colour = _palette.Card(item) ?? _palette.NeutralSeries ?? ink;
-        _detailView.SetContentWidth(SideDetailWidthDips - (2 * SideDetailPaddingDips));
+        var colour = _palette.Card(shown) ?? _palette.NeutralSeries ?? ink;
 
         _detailView.Show(
-            RailDetailText.Build(item, draw),
-            _history.GetSeries(item, draw.CapturedAt),
+            RailDetailText.Build(shown, draw),
+            _history.GetSeries(shown, draw.CapturedAt),
             draw.CapturedAt,
             colour,
             ink);
 
-        SetText(_detailsTitle, RailItemText.Name(item));
-        PlaceSideDetails(layout ?? _sideLayout);
+        if (_textScaleForCheck > 1)
+        {
+            _details.ScaleTextForCheck(_textScaleForCheck, _detailsTextOriginals);
+        }
+
+        _detailView.SetContentWidth(
+            Math.Max(1, widthDips - (2 * SideDetailPaddingDips)),
+            TextScale);
+
+        SetText(_detailsTitle, RailItemText.Name(shown));
+        PlaceSideDetails(active, widthDips, widthPixels, gapPixels);
         _details.Show();
     }
 
+    /// <summary>Works out how wide a pop-up may be on the inward side of its anchor.</summary>
+    /// <param name="anchor">The strip or tab the pop-up opens beside.</param>
+    /// <param name="onLeft">Whether the rail is attached to the left edge.</param>
+    /// <param name="gapDips">The gap between the anchor and the pop-up, in DIPs.</param>
+    /// <param name="desiredDips">The design width, in DIPs.</param>
+    /// <param name="minimumDips">The narrowest usable width, in DIPs.</param>
+    /// <param name="widthDips">The width the pop-up may take, in DIPs.</param>
+    /// <param name="widthPixels">That width in physical pixels.</param>
+    /// <param name="gapPixels">The gap in physical pixels.</param>
+    /// <returns>True when a usable width fits without covering the anchor.</returns>
+    private bool TryPopUpWidth(
+        RailLayout anchor,
+        bool onLeft,
+        double gapDips,
+        double desiredDips,
+        double minimumDips,
+        out double widthDips,
+        out int widthPixels,
+        out int gapPixels)
+    {
+        var scale = Math.Max(1, Scale());
+        var gap = Pixels(gapDips * TextScale, scale);
+        var roomPixels = onLeft
+            ? (_area.X + _area.Width) - (anchor.X + anchor.Width + gap)
+            : (anchor.X - gap) - _area.X;
+        var roomDips = roomPixels / scale;
+        var width = Math.Floor(Math.Min(desiredDips, roomDips));
+
+        widthDips = 0;
+        widthPixels = 0;
+        gapPixels = gap;
+
+        if (!(width >= minimumDips) || roomPixels <= 0)
+        {
+            return false;
+        }
+
+        widthDips = width;
+        widthPixels = Math.Min(roomPixels, Math.Max(1, Pixels(width, scale)));
+
+        return widthPixels > 0;
+    }
+
     /// <summary>Measures and places the larger panel inward from the strip.</summary>
-    /// <param name="layout">The side rail the panel belongs to, or null when none is placed.</param>
-    private void PlaceSideDetails(RailSideLayout? layout)
+    /// <param name="layout">The side rail the panel belongs to.</param>
+    /// <param name="widthDips">The panel width, in DIPs.</param>
+    /// <param name="widthPixels">The panel width, in physical pixels.</param>
+    /// <param name="gapPixels">The gap from the strip, in physical pixels.</param>
+    private void PlaceSideDetails(
+        RailSideLayout? layout,
+        double widthDips,
+        int widthPixels,
+        int gapPixels)
     {
         if (layout is null || _side.PanelItem is not { } item)
         {
@@ -3398,27 +3744,21 @@ public sealed partial class RailWindow : Window, IDisposable
             return;
         }
 
-        var scale = Scale();
-        var room = (_area.Height / scale) - (2 * WindowPaddingDips);
-        var maximum = Math.Min(
-            SideDetailMaximumHeightDips,
-            Math.Max(SideDetailMinimumHeightDips, room));
-        var height = _details.MeasureContent(
-            SideDetailWidthDips,
-            SideDetailMinimumHeightDips,
-            maximum);
-        var widthPixels = Pixels(SideDetailWidthDips, scale);
-        var heightPixels = Pixels(height, scale);
-        var gap = Pixels(RailGeometry.CardGapDips, scale);
+        var scale = Math.Max(1, Scale());
+        var room = Math.Max(1, (_area.Height / scale) - (2 * WindowPaddingDips));
+        var maximum = Math.Min(SideDetailMaximumHeightDips, room);
+        var minimum = Math.Min(SideDetailMinimumHeightDips, maximum);
+        var height = _details.MeasureContent(widthDips, minimum, maximum);
+        var heightPixels = Math.Min(_area.Height, Pixels(height, scale));
 
         // A left rail grows inward towards the middle of the screen, so its panel opens to
-        // its right. Both axes are then clamped to the same work area the strip was placed in,
-        // which keeps a tall panel from running under the taskbar or past a screen edge.
+        // its right. The width was already narrowed to the room inward of the strip, which is
+        // what keeps the panel off the source row instead of clamping it over the strip.
         var onLeft = layout.Strip.X <= _area.X;
 
         var x = onLeft
-            ? layout.Strip.X + layout.Strip.Width + gap
-            : layout.Strip.X - gap - widthPixels;
+            ? layout.Strip.X + layout.Strip.Width + gapPixels
+            : layout.Strip.X - gapPixels - widthPixels;
 
         var y = layout.Viewport.Y
             + ((Math.Max(index, 0) - _sideStart) * layout.RowPitch);
@@ -3470,12 +3810,13 @@ public sealed partial class RailWindow : Window, IDisposable
     /// <summary>One of the strip's small square controls.</summary>
     /// <param name="glyph">The icon on the button.</param>
     /// <param name="name">What a screen reader says for it.</param>
-    private static Button SideControl(string glyph, string name)
+    private Button SideControl(string glyph, string name)
     {
+        var zoom = TextScale;
         var button = new Button
         {
-            Width = RailGeometry.ControlWidthDips,
-            Height = RailGeometry.ControlHeightDips,
+            Width = RailGeometry.ControlWidthDips * zoom,
+            Height = RailGeometry.ControlHeightDips * zoom,
             MinWidth = 0,
             MinHeight = 0,
             Padding = new Thickness(0),
@@ -3833,7 +4174,7 @@ public sealed partial class RailWindow : Window, IDisposable
             _area,
             preview,
             Math.Max(_sideEligible.Count, 1),
-            1,
+            TextScale,
             ModeInForce);
 
         if (moved is not null)
@@ -3944,7 +4285,7 @@ public sealed partial class RailWindow : Window, IDisposable
             _area,
             _settings,
             Math.Max(_sideEligible.Count, 1),
-            1,
+            TextScale,
             ModeInForce);
 
     /// <summary>Places the side rail from the settings in force.</summary>
@@ -4063,8 +4404,14 @@ public sealed partial class RailWindow : Window, IDisposable
 
         if (stripVisible && _side.Panel == RailPanel.Actions)
         {
-            PlaceSideActions(layout);
-            _sheet.Show();
+            if (PlaceSideActions(layout))
+            {
+                _sheet.Show();
+            }
+            else
+            {
+                _sheet.Hide();
+            }
         }
         else if (_sheet.IsOpen)
         {
@@ -4170,7 +4517,7 @@ public sealed partial class RailWindow : Window, IDisposable
         _handleView.Visibility = Visibility.Collapsed;
         _scroller.Visibility = Visibility.Visible;
 
-        var padDips = RailGeometry.StripPaddingDips;
+        var padDips = RailGeometry.StripPaddingDips * TextScale;
         var viewportWidth = visible.Width / scale;
         var viewportHeight = Math.Max((visible.Height / scale) - (2 * padDips), 0);
 
@@ -4186,7 +4533,8 @@ public sealed partial class RailWindow : Window, IDisposable
     }
 
     /// <summary>The distance one row of the strip moves, in DIPs.</summary>
-    private double SidePitch => Math.Max(1, RailGeometry.RowPitchDips(_settings.Compact.Density));
+    private double SidePitch =>
+        Math.Max(1, RailGeometry.RowPitchDips(_settings.Compact.Density) * TextScale);
 
     /// <summary>How many readings the viewport shows at once.</summary>
     private int SideVisibleRows =>
@@ -4542,22 +4890,37 @@ public sealed partial class RailWindow : Window, IDisposable
             return;
         }
 
-        var scale = Scale();
-        var room = (_area.Height / scale) - (2 * WindowPaddingDips);
-        var height = _card.MeasureContent(
+        if (!TryPopUpWidth(
+            layout.Strip,
+            layout.Strip.X <= _area.X,
+            RailGeometry.CardGapDips,
             SideCardWidthDips,
-            MinimumSideCardHeightDips,
-            room);
-        var widthPixels = Pixels(SideCardWidthDips, scale);
-        var heightPixels = Pixels(height, scale);
-        var gap = Pixels(RailGeometry.CardGapDips, scale);
+            MinimumSideCardWidthDips,
+            out var widthDips,
+            out var widthPixels,
+            out var gapPixels))
+        {
+            _card.Hide();
+            return;
+        }
+
+        if (_textScaleForCheck > 1)
+        {
+            _card.ScaleTextForCheck(_textScaleForCheck, _cardTextOriginals);
+        }
+
+        var scale = Math.Max(1, Scale());
+        var room = Math.Max(1, (_area.Height / scale) - (2 * WindowPaddingDips));
+        var minimum = Math.Min(MinimumSideCardHeightDips, room);
+        var height = _card.MeasureContent(widthDips, minimum, room);
+        var heightPixels = Math.Min(_area.Height, Pixels(height, scale));
 
         // A left rail grows towards the middle of the screen, so its card opens to its right.
         var onLeft = layout.Strip.X <= _area.X;
 
         var x = onLeft
-            ? layout.Strip.X + layout.Strip.Width + gap
-            : layout.Strip.X - gap - widthPixels;
+            ? layout.Strip.X + layout.Strip.Width + gapPixels
+            : layout.Strip.X - gapPixels - widthPixels;
 
         var y = layout.Viewport.Y
             + ((Math.Max(index, 0) - _sideStart) * layout.RowPitch);
@@ -4570,19 +4933,38 @@ public sealed partial class RailWindow : Window, IDisposable
 
     /// <summary>Measures the actions bubble and places it beside the tab.</summary>
     /// <param name="layout">The side rail the bubble belongs to.</param>
-    private void PlaceSideActions(RailSideLayout layout)
+    /// <returns>True when the bubble fits inside the work area.</returns>
+    private bool PlaceSideActions(RailSideLayout layout)
     {
-        var scale = Scale();
-        var room = (_area.Height / scale) - (2 * WindowPaddingDips);
-        var height = _sheet.MeasureContent(SheetWidthDips, MinimumSheetHeightDips, room);
-        var widthPixels = Pixels(SheetWidthDips, scale);
-        var heightPixels = Pixels(height, scale);
-        var gap = Pixels(RailGeometry.ControlGapDips, scale);
+        if (!TryPopUpWidth(
+            layout.Tab,
+            layout.Strip.X <= _area.X,
+            RailGeometry.ControlGapDips,
+            SheetWidthDips,
+            MinimumSheetWidthDips,
+            out var widthDips,
+            out var widthPixels,
+            out var gapPixels))
+        {
+            _sheet.Hide();
+            return false;
+        }
+
+        if (_textScaleForCheck > 1)
+        {
+            _sheet.ScaleTextForCheck(_textScaleForCheck, _sheetTextOriginals);
+        }
+
+        var scale = Math.Max(1, Scale());
+        var room = Math.Max(1, (_area.Height / scale) - (2 * WindowPaddingDips));
+        var minimum = Math.Min(MinimumSheetHeightDips, room);
+        var height = _sheet.MeasureContent(widthDips, minimum, room);
+        var heightPixels = Math.Min(_area.Height, Pixels(height, scale));
         var onLeft = layout.Strip.X <= _area.X;
 
         var x = onLeft
-            ? layout.Tab.X + layout.Tab.Width + gap
-            : layout.Tab.X - gap - widthPixels;
+            ? layout.Tab.X + layout.Tab.Width + gapPixels
+            : layout.Tab.X - gapPixels - widthPixels;
 
         var y = layout.Tab.Y;
 
@@ -4590,6 +4972,7 @@ public sealed partial class RailWindow : Window, IDisposable
         y = Math.Clamp(y, _area.Y, Math.Max(_area.Y, _area.Y + _area.Height - heightPixels));
 
         _sheet.Place(new RailLayout(x, y, widthPixels, heightPixels, Expanded: false, scale));
+        return true;
     }
 
     /// <summary>Where a reading sits in the saved order, or -1 when it is not shown.</summary>

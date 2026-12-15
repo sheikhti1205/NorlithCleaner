@@ -64,33 +64,51 @@ internal sealed class RailGauge
         12,
         10);
 
-    /// <summary>The gauges for a side strip at a density.</summary>
+    /// <summary>The gauges for a side strip at a density and text scale.</summary>
     /// <param name="density">How much room one reading takes.</param>
+    /// <param name="zoom">The text scale, which grows the ring and slot but not the font size.</param>
     /// <returns>The measurements for that size.</returns>
-    internal static Metrics ForDensity(RailDensity density) => density switch
+    /// <remarks>
+    /// The platform scales text on its own. The ring and the slot have to grow with it so the
+    /// reading stays inside them; the font size stays its base value, or the platform would
+    /// scale it a second time.
+    /// </remarks>
+    internal static Metrics ForDensity(RailDensity density, double zoom = 1)
     {
-        RailDensity.Comfortable => new Metrics(
-            32,
-            4,
-            RailGeometry.ComfortableStripWidthDips,
-            RailGeometry.ComfortableRowPitchDips,
-            12,
-            10),
-        RailDensity.Large => new Metrics(
-            36,
-            4,
-            RailGeometry.LargeStripWidthDips,
-            RailGeometry.LargeRowPitchDips,
-            13,
-            10),
-        _ => new Metrics(
-            28,
-            3.5,
-            RailGeometry.CompactStripWidthDips,
-            RailGeometry.CompactRowPitchDips,
-            11,
-            9),
-    };
+        var factor = double.IsFinite(zoom) ? Math.Clamp(zoom, 1d, 3d) : 1d;
+        var baseMetrics = density switch
+        {
+            RailDensity.Comfortable => new Metrics(
+                32,
+                4,
+                RailGeometry.ComfortableStripWidthDips,
+                RailGeometry.ComfortableRowPitchDips,
+                12,
+                10),
+            RailDensity.Large => new Metrics(
+                36,
+                4,
+                RailGeometry.LargeStripWidthDips,
+                RailGeometry.LargeRowPitchDips,
+                13,
+                10),
+            _ => new Metrics(
+                28,
+                3.5,
+                RailGeometry.CompactStripWidthDips,
+                RailGeometry.CompactRowPitchDips,
+                11,
+                9),
+        };
+
+        return baseMetrics with
+        {
+            RingSize = baseMetrics.RingSize * factor,
+            RingThickness = baseMetrics.RingThickness * factor,
+            SlotWidth = baseMetrics.SlotWidth * factor,
+            SlotHeight = baseMetrics.SlotHeight * factor,
+        };
+    }
 
     /// <summary>How many pieces the arc is cut into for its colour ramp.</summary>
     /// <remarks>
