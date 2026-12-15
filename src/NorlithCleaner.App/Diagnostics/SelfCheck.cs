@@ -795,6 +795,47 @@ internal static partial class SelfCheck
                         failures++;
                     }
 
+                    // Too narrow for either pop-up beside the strip at 200% text: the hover card
+                    // is skipped rather than re-shown over its source row, and the explicit
+                    // Details and Actions panels fall back to the whole work area with scrolling.
+                    Mark(folder, "fit: tiny 200% text skip and fallback");
+                    rail.EnterTinyFitForCheck();
+                    await Task.Delay(300);
+                    rail.ShowCardForItemForCheck(RailItem.Cpu);
+                    await Task.Delay(500);
+                    var skippedCard = rail.CardSkippedForCheck(RailItem.Cpu);
+                    summary.AppendLine(skippedCard);
+
+                    if (!skippedCard.StartsWith("rail-fit-card-skip=ok", StringComparison.Ordinal))
+                    {
+                        summary.AppendLine("problem=the side card was shown when it could not fit its work area");
+                        failures++;
+                    }
+
+                    rail.ShowDetailsForCheck(RailItem.Cpu, 128);
+                    await Task.Delay(600);
+                    var fallbackDetails = rail.DetailsFallbackForCheck();
+                    summary.AppendLine(fallbackDetails);
+
+                    if (!fallbackDetails.StartsWith("rail-fit-details-fallback=ok", StringComparison.Ordinal))
+                    {
+                        summary.AppendLine("problem=the details panel did not fall back to the whole tiny work area");
+                        failures++;
+                    }
+
+                    rail.ShowKeyboardActionsForCheck();
+                    await Task.Delay(500);
+                    rail.ScrollActionsToEndForCheck();
+                    await Task.Delay(400);
+                    var fallbackActions = rail.ActionsFallbackForCheck();
+                    summary.AppendLine(fallbackActions);
+
+                    if (!fallbackActions.StartsWith("rail-fit-actions=ok", StringComparison.Ordinal))
+                    {
+                        summary.AppendLine("problem=the actions panel did not fall back to the whole tiny work area");
+                        failures++;
+                    }
+
                     rail.ExitNarrowFitForCheck();
                     await Task.Delay(300);
                 }

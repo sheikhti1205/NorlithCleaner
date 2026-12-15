@@ -72,6 +72,9 @@ public static class RailGeometry
     /// <summary>Height of one card, in DIPs.</summary>
     public const int CardHeightDips = 200;
 
+    /// <summary>Width of the legacy control sheet, in DIPs.</summary>
+    public const int SheetWidthDips = 200;
+
     /// <summary>The gap between the rail and a card beside it, in DIPs.</summary>
     public const int CardGapDips = 6;
 
@@ -456,19 +459,48 @@ public static class RailGeometry
         RailLayout expanded,
         RailMonitorArea area,
         int gaugeIndex,
-        int heightDips)
+        int heightDips) =>
+        CardBounds(expanded, area, gaugeIndex, heightDips, CardWidthDips);
+
+    /// <summary>Works out where one gauge's card sits with an explicit width and height.</summary>
+    /// <param name="expanded">The layout <see cref="Expand"/> returned for this rail.</param>
+    /// <param name="area">The monitor's work area and scale.</param>
+    /// <param name="gaugeIndex">Which gauge's card to place, counting from zero.</param>
+    /// <param name="heightDips">How tall the card's content made it, in DIPs.</param>
+    /// <param name="widthDips">How wide the card's content made it, in DIPs.</param>
+    /// <returns>The card's rectangle, in physical pixels, inside the work area.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="expanded"/> or <paramref name="area"/> is null.
+    /// </exception>
+    /// <remarks>
+    /// The width and height are both bounded by the work area before placement, so a very
+    /// narrow work area narrows the card instead of leaving the card's fixed width hanging past
+    /// its edge. A card that fits keeps the same place it had before.
+    /// </remarks>
+    public static RailLayout CardBounds(
+        RailLayout expanded,
+        RailMonitorArea area,
+        int gaugeIndex,
+        int heightDips,
+        double widthDips)
     {
         ArgumentNullException.ThrowIfNull(expanded);
         ArgumentNullException.ThrowIfNull(area);
 
+        var scale = expanded.Scale <= 0 ? 1 : expanded.Scale;
         var onTopEdge = expanded.Width >= area.Width;
 
         // A side rail is flush with one edge of the work area. The card goes on the side away
         // from that edge, so it is beside the strip on a left rail and before it on a right one.
         var onRightEdge = !onTopEdge && expanded.X + expanded.Width >= area.X + area.Width;
 
-        var width = Pixels(CardWidthDips, expanded.Scale);
-        var height = Pixels(Math.Max(heightDips, 1), expanded.Scale);
+        var requestedWidth = double.IsFinite(widthDips) && widthDips > 0 ? widthDips : CardWidthDips;
+        var width = Math.Min(
+            Math.Max(1, area.Width),
+            Math.Max(1, Pixels(Math.Min(requestedWidth, Math.Max(1, area.Width / scale)), scale)));
+        var height = Math.Min(
+            Math.Max(1, area.Height),
+            Math.Max(1, Pixels(Math.Max(heightDips, 1), scale)));
 
         int x;
 
@@ -481,7 +513,7 @@ public static class RailGeometry
         else if (onRightEdge)
         {
             x = expanded.X + expanded.Width
-                - Pixels(CollapsedWidthDips + CardGapDips + CardWidthDips, expanded.Scale);
+                - Pixels(CollapsedWidthDips + CardGapDips, expanded.Scale) - width;
         }
         else
         {
@@ -497,6 +529,61 @@ public static class RailGeometry
         return new RailLayout(
             ClampInside(x, width, area.X, area.Width),
             ClampInside(y, height, area.Y, area.Height),
+            width,
+            height,
+            Expanded: false,
+            expanded.Scale);
+    }
+
+    /// <summary>Works out where the legacy control sheet hangs with an explicit width and height.</summary>
+    /// <param name="edge">The edge the rail is attached to.</param>
+    /// <param name="expanded">The layout <see cref="Expand"/> returned for this rail.</param>
+    /// <param name="area">The monitor's work area and scale.</param>
+    /// <param name="heightDips">How tall the sheet's content made it, in DIPs.</param>
+    /// <param name="widthDips">How wide the sheet is drawn, in DIPs.</param>
+    /// <returns>The sheet's rectangle, in physical pixels, inside the work area.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="expanded"/> or <paramref name="area"/> is null.
+    /// </exception>
+    /// <remarks>
+    /// The sheet is bounded by the work area in both directions before it is clamped into
+    /// place. A work area narrower than the sheet's design width therefore narrows the sheet
+    /// instead of pushing its right side past the screen edge.
+    /// </remarks>
+    public static RailLayout SheetBounds(
+        RailEdge edge,
+        RailLayout expanded,
+        RailMonitorArea area,
+        int heightDips,
+        double widthDips)
+    {
+        ArgumentNullException.ThrowIfNull(expanded);
+        ArgumentNullException.ThrowIfNull(area);
+
+        var scale = expanded.Scale <= 0 ? 1 : expanded.Scale;
+        var requestedWidth = double.IsFinite(widthDips) && widthDips > 0 ? widthDips : SheetWidthDips;
+        var width = Math.Min(
+            Math.Max(1, area.Width),
+            Math.Max(1, Pixels(Math.Min(requestedWidth, Math.Max(1, area.Width / scale)), scale)));
+        var height = Math.Min(
+            Math.Max(1, area.Height),
+            Math.Max(1, Pixels(Math.Max(heightDips, 1), scale)));
+
+        var left = edge switch
+        {
+            RailEdge.Right => expanded.X + expanded.Width
+                - Pixels(CollapsedWidthDips + CardGapDips, scale) - width,
+            RailEdge.Top => expanded.X + Pixels(WindowPaddingDips, scale),
+            _ => expanded.X + Pixels(CollapsedWidthDips + CardGapDips, scale),
+        };
+
+        var top = edge == RailEdge.Top
+            ? expanded.Y + Pixels(TopHeightDips + CardGapDips, scale)
+            : expanded.Y + Pixels(WindowPaddingDips, scale);
+
+        return new RailLayout(
+            ClampInside(left, width, area.X, area.Width),
+            ClampInside(top, height, area.Y, area.Height),
             width,
             height,
             Expanded: false,

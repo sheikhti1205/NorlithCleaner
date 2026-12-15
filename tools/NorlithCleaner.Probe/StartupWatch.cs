@@ -157,6 +157,7 @@ internal sealed partial class StartupWatch : IDisposable
             {
                 if (GetForegroundWindow() != _window)
                 {
+                    ObserveForegroundChange(pid);
                     Allowed = true;
                     return;
                 }
@@ -200,6 +201,7 @@ internal sealed partial class StartupWatch : IDisposable
 
                     if (GetForegroundWindow() != _window)
                     {
+                        ObserveForegroundChange(pid);
                         Allowed = true;
                         return;
                     }
@@ -225,6 +227,49 @@ internal sealed partial class StartupWatch : IDisposable
         }
     }
 
+    /// <summary>Records what took the foreground when the held window lost it.</summary>
+    /// <param name="processId">The program process whose rail windows are watched.</param>
+    /// <remarks>
+    /// A rail window that took the foreground from the excluded window is a leak: it appeared
+    /// while the policy still had to hold it hidden, and the early foreground-loss return used
+    /// to miss exactly that case. A transition to the program's own main window is the normal
+    /// startup path and records the main window so the probe can require that handoff. The
+    /// foreground window is classified from its own process and title rather than from the
+    /// last enumeration, because the main window can become foreground just before Windows
+    /// reports it visible to an enumeration and that race used to leave the handoff unproven.
+    /// </remarks>
+    private void ObserveForegroundChange(int processId)
+    {
+        var foreground = GetForegroundWindow();
+
+        if (foreground == 0 || foreground == _window)
+        {
+            return;
+        }
+
+        GetWindowThreadProcessId(foreground, out var owner);
+
+        if (owner != (uint)processId)
+        {
+            return;
+        }
+
+        var title = ReadTitle(foreground);
+
+        if (string.Equals(title, "Norlith Cleaner", StringComparison.Ordinal))
+        {
+            MainSeen = true;
+        }
+        else if (IsRailTitle(title) && IsWindowVisible(foreground))
+        {
+            Leaked = true;
+        }
+    }
+
+    private static bool IsRailTitle(string title) =>
+        title.StartsWith("Norlith Rail", StringComparison.Ordinal)
+        || title.StartsWith("Norlith rail", StringComparison.Ordinal);
+
     private static WindowState Inspect(int processId)
     {
         nint main = 0;
@@ -246,8 +291,7 @@ internal sealed partial class StartupWatch : IDisposable
                 {
                     main = window;
                 }
-                else if (title.StartsWith("Norlith Rail", StringComparison.Ordinal)
-                    || title.StartsWith("Norlith rail", StringComparison.Ordinal))
+                else if (IsRailTitle(title))
                 {
                     railVisible = true;
                 }

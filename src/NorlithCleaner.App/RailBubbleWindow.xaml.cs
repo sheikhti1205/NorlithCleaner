@@ -117,7 +117,7 @@ public sealed partial class RailBubbleWindow : Window
     /// </remarks>
     public void ShowSections()
     {
-        Body.Visibility = Visibility.Collapsed;
+        BodyScroller.Visibility = Visibility.Collapsed;
         Sections.Visibility = Visibility.Visible;
     }
 
@@ -158,6 +158,36 @@ public sealed partial class RailBubbleWindow : Window
     {
         Scroller.UpdateLayout();
         _ = Scroller.ChangeView(null, Scroller.ScrollableHeight, null, true);
+    }
+
+    /// <summary>The scrollable height of a simple panel's body, in DIPs.</summary>
+    public double PanelScrollableHeightForCheck
+    {
+        get
+        {
+            BodyScroller.UpdateLayout();
+            return BodyScroller.ScrollableHeight;
+        }
+    }
+
+    /// <summary>The visible height of a simple panel's body, in DIPs.</summary>
+    public double PanelViewportHeightForCheck
+    {
+        get
+        {
+            BodyScroller.UpdateLayout();
+            return BodyScroller.ViewportHeight;
+        }
+    }
+
+    /// <summary>The vertical scroll offset of a simple panel's body, in DIPs.</summary>
+    public double PanelVerticalOffsetForCheck => BodyScroller.VerticalOffset;
+
+    /// <summary>Scrolls a simple panel's body to its last control for the self-check.</summary>
+    public void ScrollPanelToEndForCheck()
+    {
+        BodyScroller.UpdateLayout();
+        _ = BodyScroller.ChangeView(null, BodyScroller.ScrollableHeight, null, true);
     }
 
     /// <summary>The panel's native handle, for the self-check to picture it.</summary>

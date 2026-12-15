@@ -172,6 +172,89 @@ public sealed class RailGeometryTests
     }
 
     [Fact]
+    public void A_card_on_a_narrow_top_rail_is_narrowed_to_the_work_area()
+    {
+        var area = new RailMonitorArea(@"\\.\DISPLAY1", 0, 0, 180, 140, 1d);
+        var expanded = RailGeometry.Expand(RailEdge.Top, false, area, 5);
+        var card = RailGeometry.CardBounds(expanded, area, 0, 120, 240);
+
+        Assert.Equal(180, card.Width);
+        Assert.Equal(120, card.Height);
+        Assert.Equal(0, card.X);
+        Assert.InRange(card.Y, 0, 20);
+        Assert.True(card.X >= area.X && card.X + card.Width <= area.X + area.Width);
+        Assert.True(card.Y >= area.Y && card.Y + card.Height <= area.Y + area.Height);
+    }
+
+    [Fact]
+    public void A_card_on_a_short_left_rail_stays_inside_the_work_area()
+    {
+        var area = new RailMonitorArea(@"\\.\DISPLAY1", 0, 0, 400, 300, 1d);
+        var expanded = RailGeometry.Expand(RailEdge.Left, false, area, 5);
+        var card = RailGeometry.CardBounds(expanded, area, 0, 120, 140);
+
+        Assert.Equal(140, card.Width);
+        Assert.Equal(62, card.X);
+        Assert.Equal(0, card.Y);
+        Assert.True(card.X >= area.X && card.X + card.Width <= area.X + area.Width);
+        Assert.True(card.Y >= area.Y && card.Y + card.Height <= area.Y + area.Height);
+    }
+
+    [Fact]
+    public void A_card_on_a_short_right_rail_stays_inside_the_work_area()
+    {
+        var area = new RailMonitorArea(@"\\.\DISPLAY1", 0, 0, 400, 300, 1d);
+        var expanded = RailGeometry.Expand(RailEdge.Right, false, area, 5);
+        var card = RailGeometry.CardBounds(expanded, area, 0, 120, 140);
+
+        Assert.Equal(140, card.Width);
+        Assert.Equal(198, card.X);
+        Assert.Equal(0, card.Y);
+        Assert.True(card.X >= area.X && card.X + card.Width <= area.X + area.Width);
+        Assert.True(card.Y >= area.Y && card.Y + card.Height <= area.Y + area.Height);
+    }
+
+    [Fact]
+    public void The_legacy_sheet_keeps_its_place_at_normal_width()
+    {
+        var expanded = RailGeometry.Expand(RailEdge.Top, false, WorkArea, 5);
+        var sheet = RailGeometry.SheetBounds(RailEdge.Top, expanded, WorkArea, 96, 200);
+
+        Assert.Equal(6, sheet.X);
+        Assert.Equal(58, sheet.Y);
+        Assert.Equal(200, sheet.Width);
+        Assert.Equal(96, sheet.Height);
+    }
+
+    [Fact]
+    public void The_legacy_sheet_on_a_narrow_top_rail_is_narrowed_and_inside()
+    {
+        var area = new RailMonitorArea(@"\\.\DISPLAY1", 0, 0, 180, 140, 1d);
+        var expanded = RailGeometry.Expand(RailEdge.Top, false, area, 5);
+        var sheet = RailGeometry.SheetBounds(RailEdge.Top, expanded, area, 96, 200);
+
+        Assert.Equal(180, sheet.Width);
+        Assert.Equal(0, sheet.X);
+        Assert.True(sheet.Y >= area.Y && sheet.Y + sheet.Height <= area.Y + area.Height);
+    }
+
+    [Fact]
+    public void The_legacy_sheet_on_a_narrow_side_rail_stays_inside_the_work_area()
+    {
+        var area = new RailMonitorArea(@"\\.\DISPLAY1", 0, 0, 260, 400, 1d);
+
+        foreach (var edge in new[] { RailEdge.Left, RailEdge.Right })
+        {
+            var expanded = RailGeometry.Expand(edge, false, area, 5);
+            var sheet = RailGeometry.SheetBounds(edge, expanded, area, 96, 200);
+
+            Assert.Equal(200, sheet.Width);
+            Assert.True(sheet.X >= area.X && sheet.X + sheet.Width <= area.X + area.Width);
+            Assert.True(sheet.Y >= area.Y && sheet.Y + sheet.Height <= area.Y + area.Height);
+        }
+    }
+
+    [Fact]
     public void A_grant_that_matches_the_strip_is_accepted()
     {
         var strip = RailGeometry.Collapse(RailEdge.Right, false, WorkArea, 5);

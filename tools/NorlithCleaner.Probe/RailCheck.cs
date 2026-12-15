@@ -244,10 +244,14 @@ internal static class RailCheck
             var probeReport = watch?.Describe() ?? "not reported";
             Console.WriteLine("rail[" + label + "]: rail-startup-probe=" + probeReport);
 
-            if (watch is null || !watch.Foreground || watch.Leaked || !watch.Allowed)
+            if (watch is null
+                || !watch.Foreground
+                || watch.Leaked
+                || !watch.Allowed
+                || !(watch.MainSeen || watch.Released))
             {
                 Console.Error.WriteLine(
-                    "rail: the excluded foreground window did not hold the rail hidden until the policy allowed it: "
+                    "rail: the excluded foreground window did not hold the rail hidden until the program's main window took over: "
                     + probeReport);
                 return 1;
             }
@@ -536,6 +540,74 @@ internal static class RailCheck
             Console.Error.WriteLine(
                 "rail: the details panel did not fit the narrow short work area at 200% text: "
                 + Summarise(fitDetails));
+            return 1;
+        }
+
+        var skipCard = ReadFields(summary, "rail-fit-card-skip=");
+
+        if (skipCard is null
+            || ReadValue(summary, "rail-fit-card-skip=") is not { } skipCardVerdict
+            || !skipCardVerdict.StartsWith("ok", StringComparison.Ordinal)
+            || !skipCard.TryGetValue("visible", out var skipCardVisible)
+            || skipCardVisible != "no"
+            || !skipCard.TryGetValue("source", out var skipCardSource)
+            || skipCardSource != "no")
+        {
+            Console.Error.WriteLine(
+                "rail: a hover card that could not fit the tiny work area was not skipped: "
+                + Summarise(skipCard));
+            return 1;
+        }
+
+        var fallbackDetails = ReadFields(summary, "rail-fit-details-fallback=");
+
+        if (fallbackDetails is null
+            || ReadValue(summary, "rail-fit-details-fallback=") is not { } fallbackDetailsVerdict
+            || !fallbackDetailsVerdict.StartsWith("ok", StringComparison.Ordinal)
+            || !fallbackDetails.TryGetValue("inside", out var fallbackDetailsInside)
+            || fallbackDetailsInside != "yes"
+            || !fallbackDetails.TryGetValue("client", out var fallbackDetailsClient)
+            || fallbackDetailsClient != "yes"
+            || !fallbackDetails.TryGetValue("content", out var fallbackDetailsContent)
+            || fallbackDetailsContent != "yes"
+            || !fallbackDetails.TryGetValue("close", out var fallbackDetailsClose)
+            || fallbackDetailsClose != "yes"
+            || !fallbackDetails.TryGetValue("workarea", out var fallbackDetailsWorkArea)
+            || fallbackDetailsWorkArea != "yes"
+            || !fallbackDetails.TryGetValue("scrollable", out var fallbackDetailsScrollable)
+            || fallbackDetailsScrollable != "yes"
+            || !fallbackDetails.TryGetValue("clipped", out var fallbackDetailsClipped)
+            || fallbackDetailsClipped != "0"
+            || !fallbackDetails.TryGetValue("overlaps", out var fallbackDetailsOverlaps)
+            || fallbackDetailsOverlaps != "0")
+        {
+            Console.Error.WriteLine(
+                "rail: the details panel did not fall back to the whole tiny work area with scrolling: "
+                + Summarise(fallbackDetails));
+            return 1;
+        }
+
+        var fallbackActions = ReadFields(summary, "rail-fit-actions=");
+
+        if (fallbackActions is null
+            || ReadValue(summary, "rail-fit-actions=") is not { } fallbackActionsVerdict
+            || !fallbackActionsVerdict.StartsWith("ok", StringComparison.Ordinal)
+            || !fallbackActions.TryGetValue("inside", out var fallbackActionsInside)
+            || fallbackActionsInside != "yes"
+            || !fallbackActions.TryGetValue("client", out var fallbackActionsClient)
+            || fallbackActionsClient != "yes"
+            || !fallbackActions.TryGetValue("content", out var fallbackActionsContent)
+            || fallbackActionsContent != "yes"
+            || !fallbackActions.TryGetValue("last", out var fallbackActionsLast)
+            || fallbackActionsLast != "yes"
+            || !fallbackActions.TryGetValue("workarea", out var fallbackActionsWorkArea)
+            || fallbackActionsWorkArea != "yes"
+            || !TryParse(fallbackActions, "controls", out var fallbackActionsControls)
+            || fallbackActionsControls <= 0)
+        {
+            Console.Error.WriteLine(
+                "rail: the actions panel did not fall back to the whole tiny work area with all controls reachable: "
+                + Summarise(fallbackActions));
             return 1;
         }
 

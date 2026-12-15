@@ -23,7 +23,14 @@
         the same surface; the rail shows one of them and collapses the other.
     -->
     <Grid x:Name="Root" Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}">
-        <StackPanel x:Name="Body" />
+        <ScrollViewer
+            x:Name="BodyScroller"
+            HorizontalScrollBarVisibility="Disabled"
+            HorizontalScrollMode="Disabled"
+            VerticalScrollBarVisibility="Auto"
+            VerticalScrollMode="Enabled">
+            <StackPanel x:Name="Body" />
+        </ScrollViewer>
         <Grid x:Name="Sections" Visibility="Collapsed">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
