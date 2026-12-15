@@ -3173,7 +3173,7 @@ public sealed partial class RailWindow : Window, IDisposable
         {
             var scale = _textScaleForCheck > 1
                 ? _textScaleForCheck
-                : RailAppearance.SystemTextScale();
+                : RailPalette.SystemTextScale();
 
             return double.IsFinite(scale) ? Math.Clamp(scale, 1d, 3d) : 1d;
         }
