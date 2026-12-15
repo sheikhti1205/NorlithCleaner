@@ -321,6 +321,7 @@ internal sealed class RailDetailView
         Text = "Last 60 seconds",
         FontSize = 11,
         Opacity = 0.7,
+        TextWrapping = TextWrapping.Wrap,
     };
 
     private readonly RailChartView _chart = new();
@@ -333,6 +334,7 @@ internal sealed class RailDetailView
         FontSize = 12,
         FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
         Opacity = 0.85,
+        TextWrapping = TextWrapping.Wrap,
         Visibility = Visibility.Collapsed,
     };
 

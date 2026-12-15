@@ -1110,7 +1110,13 @@ public sealed partial class RailWindow : Window, IDisposable
             + " scrollable=" + (scrollable > 0 ? "yes" : "no")
             + " clipped=" + tiles.Clipped.ToString(CultureInfo.InvariantCulture)
             + " overlaps=" + tiles.Overlaps.ToString(CultureInfo.InvariantCulture)
-            + " cols=" + tiles.Columns.ToString(CultureInfo.InvariantCulture);
+            + " cols=" + tiles.Columns.ToString(CultureInfo.InvariantCulture)
+            + " contentWidth=" + content.Width.ToString("0.#", CultureInfo.InvariantCulture)
+            + " maxRight=" + content.MaxRight.ToString("0.#", CultureInfo.InvariantCulture)
+            + " chartWidth=" + content.ChartWidth.ToString("0.#", CultureInfo.InvariantCulture)
+            + " tileWidth=" + content.TileWidth.ToString("0.#", CultureInfo.InvariantCulture)
+            + " rootDesired=" + root.DesiredSize.Width.ToString("0.#", CultureInfo.InvariantCulture)
+            + "x" + root.DesiredSize.Height.ToString("0.#", CultureInfo.InvariantCulture);
     }
 
     private static bool Overlaps(
