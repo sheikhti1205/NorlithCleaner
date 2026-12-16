@@ -38,7 +38,8 @@ use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
-    SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HGDIOBJ, SRCCOPY,
+    SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HGDIOBJ,
+    ROP_CODE, SRCCOPY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -438,7 +439,10 @@ fn capture(hwnd: HWND, path: &str) -> AnyResult<()> {
             Some(screen),
             bounds.left,
             bounds.top,
-            SRCCOPY,
+            // CAPTUREBLT is what makes the copy include layered and composed
+            // windows. Without it the copy is the desktop underneath them, which
+            // is how the first run photographed the console instead of the rail.
+            ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0),
         )?;
 
         let pixels = std::slice::from_raw_parts(bits as *const u8, (width * height * 4) as usize);
