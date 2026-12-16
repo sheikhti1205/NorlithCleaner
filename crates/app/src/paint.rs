@@ -134,7 +134,7 @@ fn draw_window(target: &ID2D1HwndRenderTarget) -> Result<()> {
         target.FillRoundedRectangle(&bar, &accent);
     }
 
-    target.EndDraw(None, None)?;
+    unsafe { target.EndDraw(None, None)? };
     Ok(())
 }
 
