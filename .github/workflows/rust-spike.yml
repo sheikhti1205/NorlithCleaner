@@ -1,0 +1,66 @@
+name: Rust spike
+
+# The port's first gate. It answers one question in CI, on a real Windows
+# runner: can a layered DirectComposition window hold a Direct2D surface drawn
+# with the rail's geometry and DirectWrite text, and can the runner photograph
+# it. Nothing is merged from this branch until the answer is yes.
+
+on:
+  push:
+    branches: [port/rust-spike]
+  pull_request:
+    branches: [port/rust-spike]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-spike-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  spike:
+    name: Draw the rail and photograph it
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 1
+
+      # The hosted image carries rustup and a stable toolchain, so the workflow
+      # adds no action of its own. The versions are printed for the record.
+      - name: Report the toolchain
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo --version
+          $os = (Get-CimInstance Win32_OperatingSystem).Caption
+          Write-Host ("os: " + $os + " " + [System.Environment]::OSVersion.Version)
+
+      - name: Build
+        run: cargo build --release -p norlith-spike
+
+      # The window is shown, drawn, composed and photographed in the same
+      # session. A failure here is the finding, not an inconvenience: it decides
+      # whether the port keeps this route.
+      - name: Run and photograph
+        run: cargo run --release -p norlith-spike -- rail.png
+
+      - name: Report the photograph
+        shell: pwsh
+        run: |
+          if (-not (Test-Path rail.png)) { throw "no rail.png was written" }
+          $item = Get-Item rail.png
+          Write-Host ("rail.png: " + $item.Length + " bytes")
+
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: always()
+        with:
+          name: norlith-rust-spike
+          path: rail.png
+          if-no-files-found: warn

@@ -1,0 +1,15 @@
+[workspace]
+members = ["crates/spike"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.80"
+publish = false
+
+[profile.release]
+# The shipped program is one small executable with no runtime to install.
+panic = "abort"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

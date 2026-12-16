@@ -1,4 +1,4 @@
-## Build results
+﻿## Build results
 [Bb]in/
 [Oo]bj/
 [Ll]og/
@@ -38,3 +38,7 @@ CLAUDE.md
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Rust workspace
+/target/
+/rail.png
