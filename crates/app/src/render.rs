@@ -6,11 +6,17 @@ use std::fs::File;
 use std::io::BufWriter;
 
 use windows::Win32::Foundation::RECT;
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT};
+use norlith_core::rail::{RailLayout, RectF};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
+};
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1RenderTarget,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_RENDER_TARGET_PROPERTIES,
     D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
@@ -19,6 +25,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 
 use crate::paint;
+use crate::rail_paint::{self, Scene};
 use crate::state::Shell;
 
 struct Dib {
@@ -163,6 +170,91 @@ pub fn capture_page(
     writer
         .write_image_data(&rgba)
         .map_err(|error| format!("The picture could not be encoded: {error}"))?;
+    drop(writer);
+
+    let bytes = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+    Ok((seen.len() as u32, bytes))
+}
+
+/// Draws the rail scene into a DIB and writes it as a PNG for the CI artifact.
+///
+/// The capture uses the full work-area canvas, so `layout.window` is widened to
+/// the bitmap while the rail coordinates stay exactly as the layout computed
+/// them.
+pub fn capture_rail(
+    layout_in: &RailLayout,
+    scene: &Scene,
+    path: &std::path::Path,
+    width: u32,
+    height: u32,
+) -> Result<(u32, u64), String> {
+    let width_i = width as i32;
+    let height_i = height as i32;
+    let dib = Dib::new(width_i, height_i)?;
+    let mut layout = *layout_in;
+    layout.window = RectF::new(0.0, 0.0, width as f32, height as f32);
+
+    unsafe {
+        let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)
+            .map_err(|error| format!("The drawing factory could not be created: {error}"))?;
+        let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)
+            .map_err(|error| format!("The text factory could not be created: {error}"))?;
+        let target: ID2D1DCRenderTarget = factory
+            .CreateDCRenderTarget(&properties())
+            .map_err(|error| format!("The rail target could not be created: {error}"))?;
+        let bounds = RECT {
+            left: 0,
+            top: 0,
+            right: width_i,
+            bottom: height_i,
+        };
+        target
+            .BindDC(dib.memory, &bounds)
+            .map_err(|error| format!("The rail target could not bind the bitmap: {error}"))?;
+        target.BeginDraw();
+        let background = D2D1_COLOR_F {
+            r: 0x2a as f32 / 255.0,
+            g: 0x2e as f32 / 255.0,
+            b: 0x36 as f32 / 255.0,
+            a: 1.0,
+        };
+        target.Clear(Some(&background));
+        let base: &ID2D1RenderTarget = &target;
+        rail_paint::draw_scene(base, &factory, &write, &layout, scene)
+            .map_err(|error| format!("The rail could not be drawn: {error}"))?;
+        target
+            .EndDraw(None, None)
+            .map_err(|error| format!("The rail picture could not be finished: {error}"))?;
+    }
+
+    let rgba = dib.rgba(width_i, height_i);
+    let mut seen: HashSet<u32> = HashSet::new();
+    let total = rgba.len() / 4;
+    let step = (total / 4096).max(1);
+    let mut index = 0usize;
+    while index < total && seen.len() < 512 {
+        let offset = index * 4;
+        let packed = u32::from_le_bytes([
+            rgba[offset],
+            rgba[offset + 1],
+            rgba[offset + 2],
+            rgba[offset + 3],
+        ]);
+        seen.insert(packed);
+        index += step;
+    }
+
+    let file = File::create(path)
+        .map_err(|error| format!("The rail picture could not be written: {error}"))?;
+    let mut encoder = png::Encoder::new(BufWriter::new(file), width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder
+        .write_header()
+        .map_err(|error| format!("The rail picture could not be encoded: {error}"))?;
+    writer
+        .write_image_data(&rgba)
+        .map_err(|error| format!("The rail picture could not be encoded: {error}"))?;
     drop(writer);
 
     let bytes = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);

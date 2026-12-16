@@ -6,6 +6,7 @@
 
 mod clock;
 mod paint;
+mod rail_paint;
 mod render;
 mod state;
 mod theme;
@@ -16,6 +17,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use norlith_core::rail::{RailLayout, RailPanel, RailVariant, RectF};
+use norlith_core::settings::RailEdge;
 use norlith_core::startup::is_supported_windows_build;
 use norlith_platform::diagnostics::windows_version;
 use norlith_platform::settings_location;
@@ -402,12 +405,83 @@ unsafe extern "system" fn window_proc(
 }
 
 fn folder_from(arguments: &[String]) -> Option<PathBuf> {
+    named_folder(arguments, "--self-check")
+}
+
+fn named_folder(arguments: &[String], flag: &str) -> Option<PathBuf> {
     for index in 0..arguments.len().saturating_sub(1) {
-        if arguments[index] == "--self-check" && !arguments[index + 1].trim().is_empty() {
+        if arguments[index] == flag && !arguments[index + 1].trim().is_empty() {
             return Some(PathBuf::from(&arguments[index + 1]));
         }
     }
     None
+}
+
+/// Renders the rail, its panels and both themes into PNGs for CI inspection.
+fn run_rail_render(folder: &Path) -> u8 {
+    if let Err(error) = std::fs::create_dir_all(folder) {
+        eprintln!("Norlith Cleaner rail render: the folder could not be created: {error}");
+        return 2;
+    }
+    let work = RectF::new(0.0, 0.0, 1280.0, 720.0);
+    let cases = [
+        (
+            "rail-68-dark",
+            RailLayout::compute(work, 96.0, 68, RailEdge::Right),
+            rail_paint::Scene {
+                light: false,
+                variant: RailVariant::Balloon,
+                elapsed_ms: u64::MAX,
+                panel: RailPanel::Card(0),
+                values: [0.34, 0.18, 0.62, 0.41],
+            },
+        ),
+        (
+            "rail-51-dark",
+            RailLayout::compute(work, 96.0, 51, RailEdge::Right),
+            rail_paint::Scene {
+                light: false,
+                variant: RailVariant::Balloon,
+                elapsed_ms: u64::MAX,
+                panel: RailPanel::Music,
+                values: [0.34, 0.18, 0.62, 0.41],
+            },
+        ),
+        (
+            "rail-51-light",
+            RailLayout::compute(work, 96.0, 51, RailEdge::Left),
+            rail_paint::Scene {
+                light: true,
+                variant: RailVariant::Fade,
+                elapsed_ms: u64::MAX,
+                panel: RailPanel::Sheet,
+                values: [0.52, 0.66, 0.79, 0.23],
+            },
+        ),
+    ];
+
+    let mut failed = false;
+    let mut lines = String::new();
+    for (name, layout, scene) in &cases {
+        let path = folder.join(format!("{name}.png"));
+        match render::capture_rail(layout, scene, &path, 1280, 720) {
+            Ok((colours, bytes)) => {
+                let line = format!("rail={name}.png colours={colours} bytes={bytes}\n");
+                print!("{line}");
+                lines.push_str(&line);
+            }
+            Err(error) => {
+                eprintln!("Norlith Cleaner rail render: {name}: {error}");
+                failed = true;
+            }
+        }
+    }
+    let _ = std::fs::write(folder.join("rail-summary.txt"), &lines);
+    if failed {
+        2
+    } else {
+        0
+    }
 }
 
 fn run() -> u8 {
@@ -429,6 +503,9 @@ fn run() -> u8 {
     }
 
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(folder) = named_folder(&arguments, "--rail-render") {
+        return run_rail_render(&folder);
+    }
     let self_check = folder_from(&arguments);
 
     let mut instance = match SingleInstanceGuard::new(INSTANCE_NAME) {

@@ -21,6 +21,33 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  rust-quality:
+    name: Rust formatting and lint
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 1
+
+      - name: Install Rust check components
+        run: rustup component add rustfmt clippy
+
+      # Report formatting drift while the port is active so a one-time reformat
+      # can land separately from functional changes.
+      - name: Check workspace formatting (advisory)
+        id: rustfmt
+        continue-on-error: true
+        run: cargo fmt --all --check
+
+      - name: Report formatting check failure
+        if: steps.rustfmt.outcome == 'failure'
+        run: Write-Output "::warning title=Rust formatting check failed::See the rustfmt step for the diff or error."
+
+      # Report warnings while the port establishes its lint baseline.
+      - name: Lint the workspace
+        run: cargo clippy --workspace --all-targets
+
   core:
     name: Test the core rules
     runs-on: windows-latest
@@ -93,6 +120,15 @@ jobs:
         shell: pwsh
         run: |
           & target\release\norlith-probe.exe page-write target\release\NorlithCleaner.exe "${{ runner.temp }}\page-write"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Draws the rail and its panels into PNGs with the same Direct2D calls the
+      # layered window uses, so the CI artifact shows the silhouette, rings, discs
+      # and panels at both rail sizes and themes.
+      - name: Render the rail pictures
+        shell: pwsh
+        run: |
+          & target\release\NorlithCleaner.exe --rail-render "${{ runner.temp }}\self-check"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Attach the page images
