@@ -7,5 +7,6 @@ pub mod diagnostics;
 pub mod import;
 pub mod memory;
 pub mod operations;
+pub mod rail;
 pub mod settings;
 pub mod startup;

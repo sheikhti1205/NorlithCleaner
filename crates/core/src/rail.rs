@@ -1,0 +1,735 @@
+//! The hidden edge rail's geometry, timing and activation rules.
+//!
+//! Everything here is arithmetic on rectangles and milliseconds, so the
+//! placement, the activator zone and the dwell/grace/retract timing can be
+//! proven without a screen. The app crate turns the placements into physical
+//! window rectangles and draws with the same numbers.
+
+use crate::settings::RailEdge;
+
+/* ── The rail's measured geometry, in rail-DIPs ───────────────────────────── */
+
+pub const SLAB_WIDTH_DIP: f32 = 68.0;
+pub const SLAB_HEIGHT_DIP: f32 = 459.0;
+pub const SLAB_CORNER_DIP: f32 = 30.0;
+pub const EDGE_GAP_DIP: f32 = 16.0;
+pub const FIRST_RING_DIP: f32 = 68.0;
+pub const RING_PITCH_DIP: f32 = 101.0;
+pub const RING_COUNT: usize = 4;
+pub const RING_RADIUS_DIP: f32 = 18.75;
+pub const RING_STROKE_DIP: f32 = 5.5;
+pub const RING_OUTER_DIP: f32 = 43.0;
+pub const GLYPH_SIZE_DIP: f32 = 18.0;
+pub const PERCENT_DROP_DIP: f32 = 40.0;
+pub const PERCENT_SIZE_DIP: f32 = 15.0;
+pub const DISC_DIAMETER_DIP: f32 = 54.0;
+pub const DISC_GAP_SLAB_DIP: f32 = 10.0;
+pub const DISC_GAP_DIP: f32 = 8.0;
+pub const CARD_WIDTH_DIP: f32 = 220.0;
+pub const CARD_HEIGHT_DIP: f32 = 176.0;
+pub const CARD_GAP_DIP: f32 = 26.0;
+pub const MUSIC_WIDTH_DIP: f32 = 264.0;
+pub const MUSIC_HEIGHT_DIP: f32 = 205.0;
+pub const SHEET_WIDTH_DIP: f32 = 200.0;
+pub const SHEET_HEIGHT_DIP: f32 = 172.0;
+pub const DISC_PANEL_GAP_DIP: f32 = 18.0;
+
+/// The whole stack: the slab plus the two discs beneath it.
+pub const STACK_HEIGHT_DIP: f32 =
+    SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP + DISC_DIAMETER_DIP + DISC_GAP_DIP + DISC_DIAMETER_DIP;
+
+/// How far inboard from the screen edge the rail window reaches. Wide enough
+/// for the widest panel plus the slab and the float gap.
+pub const REACH_DIP: f32 = 392.0;
+/// The window's height around the centred stack, with room for the panels.
+pub const WINDOW_HEIGHT_DIP: f32 = 624.0;
+
+/* ── Activation and motion timing, in milliseconds ────────────────────────── */
+
+/// Depth of the invisible activation zone at the work-area edge, in monitor DIPs.
+pub const ACTIVATOR_DEPTH_DIP: f32 = 8.0;
+/// The zone is never shorter than this on screen.
+pub const ACTIVATOR_MIN_HEIGHT_DIP: f32 = 120.0;
+/// The pointer must stay in the zone this long before anything appears.
+pub const DWELL_MS: u64 = 80;
+/// How long the pointer may leave the rail before it starts retracting.
+pub const CLOSE_GRACE_MS: u64 = 350;
+/// The retract takes this long, then the window hides.
+pub const RETRACT_MS: u64 = 140;
+/// Within this distance of the activator the pointer is polled at 30 Hz.
+pub const NEAR_EDGE_DIP: f32 = 160.0;
+/// Cursor poll period while the pointer is far away (10 Hz).
+pub const POLL_FAR_MS: u64 = 100;
+/// Cursor poll period while the pointer is near the edge or the rail is open (30 Hz).
+pub const POLL_NEAR_MS: u64 = 33;
+/// Frame period while something is moving.
+pub const FRAME_MS: u64 = 16;
+
+/// Default glow length for the arrival light, in milliseconds.
+pub const GLOW_LENGTH_MS: u64 = 300;
+/// How long the balloon swell takes.
+pub const BALLOON_MS: u64 = 430;
+/// The four arrival variants the review mock exposes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RailVariant {
+    Balloon,
+    Slide,
+    Fade,
+    GlowOnly,
+}
+
+impl RailVariant {
+    pub const ALL: [RailVariant; 4] = [
+        RailVariant::Balloon,
+        RailVariant::Slide,
+        RailVariant::Fade,
+        RailVariant::GlowOnly,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            RailVariant::Balloon => "Balloon",
+            RailVariant::Slide => "Slide",
+            RailVariant::Fade => "Fade",
+            RailVariant::GlowOnly => "Glow only",
+        }
+    }
+
+    pub fn parse(value: &str) -> RailVariant {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "slide" => RailVariant::Slide,
+            "fade" => RailVariant::Fade,
+            "glowonly" | "glow-only" | "glow only" => RailVariant::GlowOnly,
+            _ => RailVariant::Balloon,
+        }
+    }
+}
+
+/* ── Rectangles ───────────────────────────────────────────────────────────── */
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RectF {
+    pub left: f32,
+    pub top: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl RectF {
+    pub const fn new(left: f32, top: f32, width: f32, height: f32) -> RectF {
+        RectF {
+            left,
+            top,
+            width,
+            height,
+        }
+    }
+
+    pub fn right(&self) -> f32 {
+        self.left + self.width
+    }
+
+    pub fn bottom(&self) -> f32 {
+        self.top + self.height
+    }
+
+    pub fn centre_x(&self) -> f32 {
+        self.left + self.width / 2.0
+    }
+
+    pub fn centre_y(&self) -> f32 {
+        self.top + self.height / 2.0
+    }
+
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.left && x <= self.right() && y >= self.top && y <= self.bottom()
+    }
+
+    pub fn grow(&self, margin: f32) -> RectF {
+        RectF::new(
+            self.left - margin,
+            self.top - margin,
+            self.width + margin * 2.0,
+            self.height + margin * 2.0,
+        )
+    }
+}
+
+/* ── Placement ────────────────────────────────────────────────────────────── */
+
+/// The rail laid out for one monitor's work area.
+///
+/// Fields in rail-DIPs are relative to the work area's top-left corner, so the
+/// drawing code can use them unchanged. Physical fields are screen coordinates
+/// in pixels, ready for `SetWindowPos` and the cursor poll.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RailLayout {
+    pub edge: RailEdge,
+    /// Physical pixels per rail-DIP: monitor DPI scale times the rail size scale.
+    pub scale: f32,
+    /// Monitor DPI / 96.
+    pub dpi_scale: f32,
+    /// Rail size scale: rail width in DIPs divided by 68.
+    pub rail_scale: f32,
+    pub work: RectF,
+    pub slab: RectF,
+    pub ring_centres: [(f32, f32); RING_COUNT],
+    pub music_disc: RectF,
+    pub settings_disc: RectF,
+    /// The window in physical screen pixels.
+    pub window: RectF,
+    /// The 8 DIP activation zone in physical screen pixels.
+    pub activator: RectF,
+    /// The work area's size in rail-DIPs.
+    pub work_width_rail: f32,
+    pub work_height_rail: f32,
+}
+
+impl RailLayout {
+    pub fn compute(work: RectF, dpi: f32, rail_size_dip: u32, edge: RailEdge) -> RailLayout {
+        let dpi_scale = (dpi / 96.0).max(0.5);
+        let rail_scale = rail_size_dip.clamp(34, 68) as f32 / SLAB_WIDTH_DIP;
+        let scale = dpi_scale * rail_scale;
+        let work_width_rail = work.width / scale;
+        let work_height_rail = work.height / scale;
+
+        let fit = work_height_rail - STACK_HEIGHT_DIP;
+        let reserve = 10.0_f32.min(fit.max(0.0));
+        let min_gap = EDGE_GAP_DIP.min((fit.max(0.0) / 2.0).floor());
+        let rail_top = if fit >= 0.0 {
+            let half = (fit / 2.0).round();
+            half.min((fit - reserve).max(min_gap)).max(min_gap)
+        } else {
+            0.0
+        };
+
+        let slab_left = match edge {
+            RailEdge::Right => work_width_rail - EDGE_GAP_DIP - SLAB_WIDTH_DIP,
+            RailEdge::Left => EDGE_GAP_DIP,
+        };
+        let slab = RectF::new(slab_left, rail_top, SLAB_WIDTH_DIP, SLAB_HEIGHT_DIP);
+
+        let ring_x = slab_left + SLAB_WIDTH_DIP / 2.0;
+        let mut ring_centres = [(0.0, 0.0); RING_COUNT];
+        for (index, centre) in ring_centres.iter_mut().enumerate() {
+            *centre = (ring_x, rail_top + FIRST_RING_DIP + RING_PITCH_DIP * index as f32);
+        }
+
+        let disc_left = slab_left + (SLAB_WIDTH_DIP - DISC_DIAMETER_DIP) / 2.0;
+        let music_top = rail_top + SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP;
+        let music_disc = RectF::new(
+            disc_left,
+            music_top,
+            DISC_DIAMETER_DIP,
+            DISC_DIAMETER_DIP,
+        );
+        let settings_disc = RectF::new(
+            disc_left,
+            music_top + DISC_DIAMETER_DIP + DISC_GAP_DIP,
+            DISC_DIAMETER_DIP,
+            DISC_DIAMETER_DIP,
+        );
+
+        // The window covers the reach inboard from the edge and follows the
+        // slab vertically, clamped to the work area.
+        let window_width = (REACH_DIP * scale).round().min(work.width).max(1.0);
+        let window_height = (WINDOW_HEIGHT_DIP * scale)
+            .round()
+            .min(work.height)
+            .max(1.0);
+        let window_left = match edge {
+            RailEdge::Right => work.right() - window_width,
+            RailEdge::Left => work.left,
+        };
+        let anchor_top = work.top + (rail_top - 18.0) * scale;
+        let window_top = anchor_top
+            .min(work.bottom() - window_height)
+            .max(work.top);
+        let window = RectF::new(window_left, window_top, window_width, window_height);
+
+        // The activator sits on the work-area edge itself, never on the slab.
+        let depth = ACTIVATOR_DEPTH_DIP * dpi_scale;
+        let zone_height = (SLAB_HEIGHT_DIP * scale).max(ACTIVATOR_MIN_HEIGHT_DIP * dpi_scale);
+        let zone_top = work.top + slab.top * scale;
+        let activator = match edge {
+            RailEdge::Right => RectF::new(work.right() - depth, zone_top, depth, zone_height),
+            RailEdge::Left => RectF::new(work.left, zone_top, depth, zone_height),
+        };
+
+        RailLayout {
+            edge,
+            scale,
+            dpi_scale,
+            rail_scale,
+            work,
+            slab,
+            ring_centres,
+            music_disc,
+            settings_disc,
+            window,
+            activator,
+            work_width_rail,
+            work_height_rail,
+        }
+    }
+
+    /// Converts a work-area rail-DIP point to physical screen pixels.
+    pub fn to_screen(&self, x: f32, y: f32) -> (f32, f32) {
+        (self.work.left + x * self.scale, self.work.top + y * self.scale)
+    }
+
+    /// Converts a physical screen point to work-area rail-DIPs.
+    pub fn from_screen(&self, x: f32, y: f32) -> (f32, f32) {
+        (
+            (x - self.work.left) / self.scale,
+            (y - self.work.top) / self.scale,
+        )
+    }
+
+    /// How far the pointer is from the open rail, in monitor DIPs.
+    pub fn distance_to_rail(&self, x: f32, y: f32) -> f32 {
+        let nearest_x = x.clamp(self.slab.left, self.slab.right());
+        let nearest_y = y.clamp(self.slab.top, self.settings_disc.bottom());
+        let dx = (x - nearest_x) / self.dpi_scale;
+        let dy = (y - nearest_y) / self.dpi_scale;
+        (dx * dx + dy * dy).sqrt()
+    }
+}
+
+/* ── Panels beside the slab ───────────────────────────────────────────────── */
+
+/// Which panel floats beside the rail, if any.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RailPanel {
+    None,
+    Card(usize),
+    Music,
+    Sheet,
+}
+
+impl RailLayout {
+    /// The card beside a ring, centred on it and clamped inside the work area.
+    pub fn card_rect(&self, ring: usize) -> RectF {
+        let height = CARD_HEIGHT_DIP;
+        let top = (self.ring_centres[ring.min(RING_COUNT - 1)].1 - height / 2.0)
+            .min(self.work_height_rail - height)
+            .max(0.0);
+        let left = match self.edge {
+            RailEdge::Right => self.slab.left - CARD_GAP_DIP - CARD_WIDTH_DIP,
+            RailEdge::Left => self.slab.right() + CARD_GAP_DIP,
+        };
+        RectF::new(left, top, CARD_WIDTH_DIP, height)
+    }
+
+    /// The music panel beside the music disc, offset by the disc gap rule.
+    pub fn music_rect(&self) -> RectF {
+        let height = MUSIC_HEIGHT_DIP;
+        let top = (self.music_disc.centre_y() - height / 2.0)
+            .min(self.work_height_rail - height)
+            .max(0.0);
+        let gap = DISC_PANEL_GAP_DIP;
+        let left = match self.edge {
+            RailEdge::Right => self.music_disc.left - gap - MUSIC_WIDTH_DIP,
+            RailEdge::Left => self.music_disc.right() + gap,
+        };
+        RectF::new(left, top, MUSIC_WIDTH_DIP, height)
+    }
+
+    /// The controls sheet beside the settings disc.
+    pub fn sheet_rect(&self) -> RectF {
+        let height = SHEET_HEIGHT_DIP;
+        let top = (self.settings_disc.centre_y() - height / 2.0)
+            .min(self.work_height_rail - height)
+            .max(0.0);
+        let gap = DISC_PANEL_GAP_DIP;
+        let left = match self.edge {
+            RailEdge::Right => self.settings_disc.left - gap - SHEET_WIDTH_DIP,
+            RailEdge::Left => self.settings_disc.right() + gap,
+        };
+        RectF::new(left, top, SHEET_WIDTH_DIP, height)
+    }
+
+    /// Which ring contains a rail-DIP point, allowing the whole 43 DIP face.
+    pub fn ring_at(&self, x: f32, y: f32) -> Option<usize> {
+        for (index, (cx, cy)) in self.ring_centres.iter().enumerate() {
+            let dx = x - cx;
+            let dy = y - cy;
+            if dx * dx + dy * dy <= (RING_OUTER_DIP / 2.0) * (RING_OUTER_DIP / 2.0) {
+                return Some(index);
+            }
+        }
+        None
+    }
+
+    pub fn in_slab(&self, x: f32, y: f32) -> bool {
+        self.slab.contains(x, y)
+    }
+
+    pub fn in_music_disc(&self, x: f32, y: f32) -> bool {
+        self.music_disc.contains(x, y)
+    }
+
+    pub fn in_settings_disc(&self, x: f32, y: f32) -> bool {
+        self.settings_disc.contains(x, y)
+    }
+
+    /// Whether a rail-DIP point is inside the rail plus its 8 DIP halo.
+    pub fn keeps_open(&self, x: f32, y: f32, panel: RailPanel) -> bool {
+        if self.slab.grow(8.0).contains(x, y)
+            || self.music_disc.grow(8.0).contains(x, y)
+            || self.settings_disc.grow(8.0).contains(x, y)
+        {
+            return true;
+        }
+        match panel {
+            RailPanel::Card(ring) => self.card_rect(ring).contains(x, y),
+            RailPanel::Music => self.music_rect().contains(x, y),
+            RailPanel::Sheet => self.sheet_rect().contains(x, y),
+            RailPanel::None => false,
+        }
+    }
+}
+
+/* ── Activation state machine ─────────────────────────────────────────────── */
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Hidden,
+    Armed,
+    Open,
+    Closing,
+}
+
+/// What one poll of the pointer saw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PointerInput {
+    pub in_zone: bool,
+    pub button_down: bool,
+    pub suppressed: bool,
+    pub over_taskbar: bool,
+    pub keep_open: bool,
+}
+
+impl PointerInput {
+    pub fn idle() -> PointerInput {
+        PointerInput {
+            in_zone: false,
+            button_down: false,
+            suppressed: false,
+            over_taskbar: false,
+            keep_open: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Machine {
+    phase: Phase,
+    phase_since_ms: u64,
+    opened_at_ms: Option<u64>,
+    outside_since_ms: Option<u64>,
+}
+
+impl Machine {
+    pub const fn new() -> Machine {
+        Machine {
+            phase: Phase::Hidden,
+            phase_since_ms: 0,
+            opened_at_ms: None,
+            outside_since_ms: None,
+        }
+    }
+
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    /// When the current Open started, for the entrance animation clock.
+    pub fn opened_at_ms(&self) -> Option<u64> {
+        self.opened_at_ms
+    }
+
+    pub fn phase_since_ms(&self) -> u64 {
+        self.phase_since_ms
+    }
+
+    /// Advances the machine to `now_ms`. The result is the phase afterwards.
+    pub fn tick(&mut self, now_ms: u64, input: PointerInput) -> Phase {
+        if input.suppressed {
+            self.hide(now_ms);
+            return self.phase;
+        }
+
+        match self.phase {
+            Phase::Hidden => {
+                if input.in_zone && !input.button_down && !input.over_taskbar {
+                    self.phase = Phase::Armed;
+                    self.phase_since_ms = now_ms;
+                }
+            }
+            Phase::Armed => {
+                if !input.in_zone || input.button_down || input.over_taskbar {
+                    self.hide(now_ms);
+                } else if now_ms.saturating_sub(self.phase_since_ms) >= DWELL_MS {
+                    self.phase = Phase::Open;
+                    self.phase_since_ms = now_ms;
+                    self.opened_at_ms = Some(now_ms);
+                    self.outside_since_ms = None;
+                }
+            }
+            Phase::Open => {
+                if input.keep_open {
+                    self.outside_since_ms = None;
+                } else {
+                    let since = *self.outside_since_ms.get_or_insert(now_ms);
+                    if now_ms.saturating_sub(since) >= CLOSE_GRACE_MS {
+                        self.phase = Phase::Closing;
+                        self.phase_since_ms = now_ms;
+                    }
+                }
+            }
+            Phase::Closing => {
+                if input.keep_open && now_ms.saturating_sub(self.phase_since_ms) < RETRACT_MS {
+                    self.phase = Phase::Open;
+                    self.phase_since_ms = now_ms;
+                    self.outside_since_ms = None;
+                } else if now_ms.saturating_sub(self.phase_since_ms) >= RETRACT_MS {
+                    self.hide(now_ms);
+                }
+            }
+        }
+
+        self.phase
+    }
+
+    fn hide(&mut self, now_ms: u64) {
+        self.phase = Phase::Hidden;
+        self.phase_since_ms = now_ms;
+        self.opened_at_ms = None;
+        self.outside_since_ms = None;
+    }
+}
+
+impl Default for Machine {
+    fn default() -> Self {
+        Machine::new()
+    }
+}
+
+/* ── Easing ───────────────────────────────────────────────────────────────── */
+
+pub fn clamp01(value: f32) -> f32 {
+    value.clamp(0.0, 1.0)
+}
+
+pub fn lerp(from: f32, to: f32, t: f32) -> f32 {
+    from + (to - from) * t
+}
+
+pub fn ease_out(t: f32) -> f32 {
+    let t = clamp01(t);
+    1.0 - (1.0 - t).powi(3)
+}
+
+pub fn ease_in(t: f32) -> f32 {
+    let t = clamp01(t);
+    t * t * t
+}
+
+pub fn ease_in_out(t: f32) -> f32 {
+    let t = clamp01(t);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
+pub fn ease_out_back(t: f32, overshoot: f32) -> f32 {
+    let t = clamp01(t);
+    1.0 + (overshoot + 1.0) * (t - 1.0).powi(3) + overshoot * (t - 1.0).powi(2)
+}
+
+/* ── Tests ────────────────────────────────────────────────────────────────── */
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn work() -> RectF {
+        RectF::new(0.0, 0.0, 1920.0, 1040.0)
+    }
+
+    #[test]
+    fn the_right_rail_floats_clear_of_the_edge_at_the_scale_in_force() {
+        let layout = RailLayout::compute(work(), 96.0, 51, RailEdge::Right);
+        assert!((layout.scale - 0.75).abs() < 0.0001);
+        assert!((layout.slab.width - 68.0).abs() < 0.001);
+        assert!((layout.slab.height - 459.0).abs() < 0.001);
+        assert!((layout.work_width_rail - layout.slab.right() - EDGE_GAP_DIP).abs() < 0.001);
+
+        let (screen_x, _) = layout.to_screen(layout.slab.left, 0.0);
+        assert!((layout.work.right() - (screen_x + layout.slab.width * layout.scale) - 12.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_left_rail_is_the_mirror_of_the_right_one() {
+        let right = RailLayout::compute(work(), 96.0, 51, RailEdge::Right);
+        let left = RailLayout::compute(work(), 96.0, 51, RailEdge::Left);
+        assert!((left.slab.left - EDGE_GAP_DIP).abs() < 0.001);
+        assert!((right.slab.top - left.slab.top).abs() < 0.001);
+        assert!((left.window.left - 0.0).abs() < 0.001);
+        assert!(right.window.left > 1500.0);
+    }
+
+    #[test]
+    fn rings_and_discs_follow_the_measured_pitch() {
+        let layout = RailLayout::compute(work(), 96.0, 51, RailEdge::Right);
+        for index in 1..RING_COUNT {
+            let step = layout.ring_centres[index].1 - layout.ring_centres[index - 1].1;
+            assert!((step - RING_PITCH_DIP).abs() < 0.001);
+        }
+        assert!((layout.ring_centres[0].1 - layout.slab.top - FIRST_RING_DIP).abs() < 0.001);
+        assert!((layout.music_disc.top - layout.slab.bottom() - DISC_GAP_SLAB_DIP).abs() < 0.001);
+        assert!(
+            (layout.settings_disc.top - layout.music_disc.bottom() - DISC_GAP_DIP).abs() < 0.001
+        );
+        assert!((layout.music_disc.centre_x() - layout.slab.centre_x()).abs() < 0.001);
+    }
+
+    #[test]
+    fn physical_scale_follows_the_monitor_dpi() {
+        let layout = RailLayout::compute(work(), 144.0, 68, RailEdge::Right);
+        assert!((layout.dpi_scale - 1.5).abs() < 0.0001);
+        assert!((layout.scale - 1.5).abs() < 0.0001);
+        assert!((layout.activator.width - 12.0).abs() < 0.01);
+        let (x, _) = layout.to_screen(layout.slab.left, 0.0);
+        assert!((layout.work.right() - (x + layout.slab.width * layout.scale) - 24.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_activator_sits_on_the_work_edge_not_on_the_slab() {
+        let layout = RailLayout::compute(work(), 96.0, 51, RailEdge::Right);
+        assert!((layout.activator.right() - layout.work.right()).abs() < 0.001);
+        assert!((layout.activator.width - 8.0).abs() < 0.001);
+        assert!((layout.activator.top - layout.slab.top * layout.scale).abs() < 0.01);
+        assert!((layout.activator.height - layout.slab.height * layout.scale).abs() < 0.01);
+        assert!(layout.activator.left > layout.to_screen(layout.slab.left, 0.0).0);
+    }
+
+    #[test]
+    fn short_work_areas_keep_the_rail_inside_the_work_area() {
+        let layout = RailLayout::compute(RectF::new(0.0, 0.0, 1366.0, 640.0), 96.0, 51, RailEdge::Right);
+        assert!(layout.slab.top >= 0.0);
+        assert!(layout.slab.bottom() + DISC_GAP_SLAB_DIP + DISC_DIAMETER_DIP * 2.0 + DISC_GAP_DIP <= 640.0 / layout.scale + 0.01);
+        assert!(layout.window.top >= 0.0);
+        assert!(layout.window.bottom() <= 640.0 + 0.01);
+    }
+
+    #[test]
+    fn a_pointer_has_to_dwell_eighty_milliseconds_before_waking_the_rail() {
+        let mut machine = Machine::new();
+        let enter = PointerInput {
+            in_zone: true,
+            ..PointerInput::idle()
+        };
+        assert_eq!(machine.tick(1000, enter), Phase::Armed);
+        assert_eq!(machine.tick(1079, enter), Phase::Armed);
+        assert_eq!(machine.tick(1080, enter), Phase::Open);
+        assert_eq!(machine.opened_at_ms(), Some(1080));
+    }
+
+    #[test]
+    fn leaving_the_zone_before_the_dwell_ends_cancels_with_nothing_shown() {
+        let mut machine = Machine::new();
+        let enter = PointerInput {
+            in_zone: true,
+            ..PointerInput::idle()
+        };
+        assert_eq!(machine.tick(0, enter), Phase::Armed);
+        assert_eq!(machine.tick(40, PointerInput::idle()), Phase::Hidden);
+        assert_eq!(machine.tick(120, enter), Phase::Armed);
+        assert_eq!(machine.tick(240, enter), Phase::Open);
+    }
+
+    #[test]
+    fn a_held_button_or_the_taskbar_never_wakes_the_rail() {
+        let mut machine = Machine::new();
+        let pressed = PointerInput {
+            in_zone: true,
+            button_down: true,
+            ..PointerInput::idle()
+        };
+        assert_eq!(machine.tick(0, pressed), Phase::Hidden);
+        assert_eq!(machine.tick(200, pressed), Phase::Hidden);
+
+        let taskbar = PointerInput {
+            in_zone: true,
+            over_taskbar: true,
+            ..PointerInput::idle()
+        };
+        assert_eq!(machine.tick(300, taskbar), Phase::Hidden);
+    }
+
+    #[test]
+    fn staying_open_keeps_the_rail_and_leaving_retracts_it_after_the_grace() {
+        let mut machine = Machine::new();
+        let enter = PointerInput {
+            in_zone: true,
+            keep_open: true,
+            ..PointerInput::idle()
+        };
+        machine.tick(0, enter);
+        assert_eq!(machine.tick(80, enter), Phase::Open);
+        assert_eq!(machine.tick(2000, enter), Phase::Open);
+
+        let inside = PointerInput {
+            keep_open: true,
+            ..PointerInput::idle()
+        };
+        // Re-entry before the grace ends cancels the close.
+        assert_eq!(machine.tick(1000, PointerInput::idle()), Phase::Open);
+        assert_eq!(machine.tick(1349, PointerInput::idle()), Phase::Open);
+        assert_eq!(machine.tick(1349, inside), Phase::Open);
+        assert_eq!(machine.tick(2000, PointerInput::idle()), Phase::Open);
+        assert_eq!(machine.tick(2349, PointerInput::idle()), Phase::Open);
+        assert_eq!(machine.tick(2350, PointerInput::idle()), Phase::Closing);
+        assert_eq!(machine.tick(2489, PointerInput::idle()), Phase::Closing);
+        assert_eq!(machine.tick(2490, PointerInput::idle()), Phase::Hidden);
+        assert_eq!(machine.opened_at_ms(), None);
+    }
+
+    #[test]
+    fn suppression_hides_the_rail_at_once() {
+        let mut machine = Machine::new();
+        let enter = PointerInput {
+            in_zone: true,
+            keep_open: true,
+            ..PointerInput::idle()
+        };
+        machine.tick(0, enter);
+        assert_eq!(machine.tick(80, enter), Phase::Open);
+        let suppressed = PointerInput {
+            suppressed: true,
+            keep_open: true,
+            ..PointerInput::idle()
+        };
+        assert_eq!(machine.tick(100, suppressed), Phase::Hidden);
+    }
+
+    #[test]
+    fn the_balloon_easing_overshoots_and_returns_to_one() {
+        assert!((ease_out_back(0.0, 1.0) - 0.0).abs() < 0.001);
+        assert!((ease_out_back(1.0, 1.0) - 1.0).abs() < 0.001);
+        assert!(ease_out_back(0.7, 1.0) > 1.0);
+        assert!((ease_out(1.0) - 1.0).abs() < 0.001);
+        assert!((ease_in_out(0.5) - 0.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn the_variants_round_trip_through_their_names() {
+        for variant in RailVariant::ALL {
+            assert_eq!(RailVariant::parse(variant.name()), variant);
+        }
+    }
+}
