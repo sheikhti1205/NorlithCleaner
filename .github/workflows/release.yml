@@ -14,8 +14,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DOTNET_NOLOGO: "true"
-  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  CARGO_TERM_COLOR: always
 
 jobs:
   release:
@@ -112,10 +111,6 @@ jobs:
 
           "CI passed on $sha and it is part of main"
 
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
-        with:
-          dotnet-version: "11.0.x"
-
       # The tag is the version. "v1.2.3" is a release, "v1.2.3-beta.1" is a pre-release,
       # and no other shape is accepted: a version that is guessed from a commit count is
       # one nobody can predict from the repository.
@@ -143,38 +138,20 @@ jobs:
           "archive=NorlithCleaner-$version-win-x64.zip" >> $env:GITHUB_OUTPUT
           Write-Host "version $version, pre-release: $prerelease"
 
-      - name: Restore
-        run: dotnet restore NorlithCleaner.slnx
-
-      - name: Build
-        run: >-
-          dotnet build NorlithCleaner.slnx --configuration Release --no-restore
-          -p:Version=${{ steps.version.outputs.version }}
-          -p:ContinuousIntegrationBuild=true
-
       # A release build that has not had the tests run against it is not a release.
-      - name: Test
-        run: >-
-          dotnet test --project tests/NorlithCleaner.Core.Tests/NorlithCleaner.Core.Tests.csproj
-          --configuration Release --no-build
+      - name: Test the core and platform crates
+        run: cargo test -p norlith-core -p norlith-platform
+
+      - name: Build the release executable and probe
+        run: cargo build --release -p norlith-app -p norlith-probe
 
       - name: Check the sign-in task registration
-        run: >-
-          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
-          --configuration Release --no-build -- auto-start
+        run: target\release\norlith-probe.exe auto-start
 
       # The operations are the product. A release is not built from a commit whose native
       # calls have only been compiled.
       - name: Run every memory operation once
-        run: >-
-          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
-          --configuration Release --no-build -- operations
-
-      - name: Publish
-        run: >-
-          dotnet publish src/NorlithCleaner.App/NorlithCleaner.App.csproj
-          --configuration Release -p:PublishProfile=SingleFile
-          -p:Version=${{ steps.version.outputs.version }}
+        run: target\release\norlith-probe.exe operations
 
       # The archive is built from an executable that has been started. A window that never
       # appears, or a page that never draws, is not something a tag push should find out about
@@ -182,10 +159,8 @@ jobs:
       - name: Start the published program and render its pages
         shell: pwsh
         run: |
-          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj `
-            --configuration Release --no-build -- ui `
-            src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe `
-            "${{ runner.temp }}\self-check"
+          & target\release\norlith-probe.exe ui target\release\NorlithCleaner.exe "${{ runner.temp }}\self-check"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           # The render opens Settings on a machine with no sign-in task, so the page has nothing
           # to write and the settings file must not exist afterwards. The page-write check below
@@ -200,31 +175,16 @@ jobs:
       # settings file; this proves the Settings page is wired to it.
       - name: Check that opening Settings records the machine's sign-in answer
         shell: pwsh
-        run: >
-          dotnet run --project tools/NorlithCleaner.Probe/NorlithCleaner.Probe.csproj
-          --configuration Release --no-build -- page-write
-          src/NorlithCleaner.App/bin/publish/singlefile/NorlithCleaner.exe
-          "${{ runner.temp }}\page-write"
+        run: |
+          & target\release\norlith-probe.exe page-write target\release\NorlithCleaner.exe "${{ runner.temp }}\page-write"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # The same measurement CI makes, so a release log carries the figure README quotes.
-      - name: Measure the unpacked runtime
+      - name: Report the executable size
         shell: pwsh
         run: |
-          $root = Join-Path $env:TEMP ".net\NorlithCleaner"
-
-          if (-not (Test-Path -LiteralPath $root)) {
-            throw "The program did not unpack itself under $root."
-          }
-
-          $files = @(Get-ChildItem -LiteralPath $root -File -Recurse)
-          $total = ($files | Measure-Object -Property Length -Sum).Sum
-          "unpacked: {0} files, {1:N1} MB" -f $files.Count, ($total / 1MB)
-
-          foreach ($build in @(Get-ChildItem -LiteralPath $root -Directory)) {
-            $size = (@(Get-ChildItem -LiteralPath $build.FullName -File -Recurse) |
-              Measure-Object -Property Length -Sum).Sum
-            "  build {0}: {1:N1} MB" -f $build.Name, ($size / 1MB)
-          }
+          $exe = Get-Item "target\release\NorlithCleaner.exe"
+          "executable: {0:N1} MB" -f ($exe.Length / 1MB)
 
       - name: Attach the page images
         if: always()
@@ -240,7 +200,7 @@ jobs:
       - name: Assemble the archive
         shell: pwsh
         run: |
-          $publish = "src/NorlithCleaner.App/bin/publish/singlefile"
+          $publish = "target\release"
           $stage = "artifacts/release"
 
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
@@ -248,19 +208,18 @@ jobs:
           $exe = Join-Path $publish "NorlithCleaner.exe"
 
           if (-not (Test-Path $exe)) {
-            $found = (Get-ChildItem -Path $publish -File) -join ", "
-            throw "NorlithCleaner.exe was not published. Found: $found"
-          }
-
-          $published = @(Get-ChildItem -Path $publish -File)
-
-          if ($published.Count -ne 1) {
-            throw "The single-file publish produced $($published.Count) files, not one."
+            throw "NorlithCleaner.exe was not built."
           }
 
           Copy-Item $exe -Destination $stage
           Copy-Item LICENSE -Destination $stage
           Copy-Item NOTICE -Destination $stage
+
+          $staged = @(Get-ChildItem -Path $stage -File)
+
+          if ($staged.Count -ne 3) {
+            throw "The release archive was assembled with $($staged.Count) files, not three."
+          }
 
           $size = (Get-Item $exe).Length / 1MB
           "{0:N1} MB executable" -f $size
