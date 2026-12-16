@@ -38,5 +38,5 @@ jobs:
           $os = (Get-CimInstance Win32_OperatingSystem).Caption
           Write-Host ("os: " + $os + " " + [System.Environment]::OSVersion.Version)
 
-      - name: Test the core crate
-        run: cargo test -p norlith-core
+      - name: Test the core and platform crates
+        run: cargo test -p norlith-core -p norlith-platform
