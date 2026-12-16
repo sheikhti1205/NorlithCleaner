@@ -127,7 +127,7 @@ fn draw_page(
         page.title(),
         28.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(CONTENT_LEFT, 34.0, right, 42.0),
+        rect(CONTENT_LEFT, 30.0, right, 70.0),
         &ink,
     )?;
     text(
@@ -136,7 +136,7 @@ fn draw_page(
         page.subtitle(),
         12.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(CONTENT_LEFT, 72.0, right, 30.0),
+        rect(CONTENT_LEFT, 72.0, right, 34.0),
         &secondary,
     )?;
 
@@ -300,7 +300,7 @@ fn draw_overview(
     }
 
     let running = shell.is_running();
-    let clean_rect = rect(CONTENT_LEFT + 24.0, 274.0, CONTENT_LEFT + 174.0, 310.0);
+    let clean_rect = rect(CONTENT_LEFT + 24.0, 268.0, CONTENT_LEFT + 174.0, 304.0);
     button(target, clean_rect, accent, 8.0);
     text(
         target,
@@ -311,7 +311,7 @@ fn draw_overview(
         rect(clean_rect.left, clean_rect.top + 8.0, clean_rect.right, 26.0),
         on_accent,
     )?;
-    let refresh_rect = rect(CONTENT_LEFT + 186.0, 274.0, CONTENT_LEFT + 304.0, 310.0);
+    let refresh_rect = rect(CONTENT_LEFT + 186.0, 268.0, CONTENT_LEFT + 304.0, 304.0);
     button(target, refresh_rect, track, 8.0);
     text(
         target,
@@ -326,9 +326,9 @@ fn draw_overview(
         target,
         write,
         "Clean now (Ctrl+Enter)   Read again (Ctrl+R)",
-        11.0,
+        10.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(CONTENT_LEFT + 320.0, 288.0, right - 10.0, 20.0),
+        rect(CONTENT_LEFT + 24.0, 310.0, right - 24.0, 22.0),
         secondary,
     )?;
 
@@ -395,8 +395,8 @@ fn draw_cleanup(
         (CleanupPreset::Advanced, "Advanced"),
     ];
     for (index, (preset, label)) in presets.iter().enumerate() {
-        let x = CONTENT_LEFT + index as f32 * 116.0;
-        let r = rect(x, 108.0, x + 108.0, 140.0);
+        let x = CONTENT_LEFT + index as f32 * 106.0;
+        let r = rect(x, 108.0, x + 100.0, 140.0);
         let selected = *preset == current;
         button(target, r, if selected { accent } else { panel_alt }, 9.0);
         text(
@@ -409,7 +409,7 @@ fn draw_cleanup(
             if selected { on_accent } else { ink },
         )?;
     }
-    let restore_rect = rect(right - 154.0, 108.0, right, 140.0);
+    let restore_rect = rect(right - 144.0, 108.0, right, 140.0);
     button(target, restore_rect, hover, 9.0);
     text(
         target,
@@ -464,7 +464,7 @@ fn draw_cleanup(
             info.display_name,
             13.0,
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            rect(CONTENT_LEFT + 44.0, y + 5.0, right - 140.0, 20.0),
+            rect(CONTENT_LEFT + 44.0, y + 5.0, right - 196.0, 20.0),
             ink,
         )?;
         let risk = match info.risk {
@@ -478,7 +478,7 @@ fn draw_cleanup(
             risk,
             10.0,
             DWRITE_FONT_WEIGHT_NORMAL,
-            rect(right - 180.0, y + 7.0, right - 12.0, 18.0),
+            rect(right - 190.0, y + 7.0, right - 12.0, 18.0),
             secondary,
         )?;
         let detail = shorten(&format!("{} {}", info.description, info.trade_off), 92);
@@ -524,61 +524,62 @@ fn draw_settings(
     track: &ID2D1Brush,
     panel: &ID2D1Brush,
 ) -> Result<()> {
-    let section = |label: &str, y: f32| -> Result<()> {
+    let layout = settings_layout(width_for(right));
+    let section = |label: &str, x: f32, y: f32, end: f32| -> Result<()> {
         text(
             target,
             write,
             label,
             13.0,
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            rect(CONTENT_LEFT, y, right, 20.0),
+            rect(x, y, end, 20.0),
             ink,
         )
     };
 
-    section("Appearance", 104.0)?;
-    let themes = [
-        (AppTheme::System, "Follow Windows", 142.0),
-        (AppTheme::Light, "Light", 84.0),
-        (AppTheme::Dark, "Dark", 76.0),
-    ];
-    let mut x = CONTENT_LEFT;
-    for (value, label, width) in themes {
-        let r = rect(x, 128.0, x + width, 158.0);
-        let selected = settings.theme == value;
+    // Left column: appearance, sign-in, notification area, diagnostics.
+    section("Appearance", layout.left_x, 104.0, layout.left_right)?;
+    for (index, (value, label)) in [
+        (AppTheme::System, "Follow Windows"),
+        (AppTheme::Light, "Light"),
+        (AppTheme::Dark, "Dark"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let r = layout.themes[index];
+        let selected = settings.theme == *value;
         button(target, r, if selected { accent } else { panel_alt }, 8.0);
         text(
             target,
             write,
             label,
-            12.0,
+            11.0,
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            rect(r.left, r.top + 8.0, r.right, 22.0),
+            rect(r.left + 8.0, r.top + 9.0, r.right, 22.0),
             if selected { on_accent } else { ink },
         )?;
-        x += width + 8.0;
     }
 
-    section("Starting with Windows", 174.0)?;
+    section("Starting with Windows", layout.left_x, 172.0, layout.left_right)?;
     let sign_in = shell.sign_in_registered();
-    let sign_rect = rect(CONTENT_LEFT, 198.0, CONTENT_LEFT + 116.0, 230.0);
-    button(target, sign_rect, if sign_in { accent } else { panel_alt }, 8.0);
+    button(target, layout.sign, if sign_in { accent } else { panel_alt }, 8.0);
     text(
         target,
         write,
         if sign_in { "On" } else { "Off" },
         13.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(sign_rect.left, sign_rect.top + 8.0, sign_rect.right, 24.0),
+        rect(layout.sign.left, layout.sign.top + 8.0, layout.sign.right, 24.0),
         if sign_in { on_accent } else { ink },
     )?;
     text(
         target,
         write,
         "Start when I sign in",
-        13.0,
+        12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(CONTENT_LEFT + 128.0, 198.0, right, 20.0),
+        rect(layout.sign.right + 8.0, layout.sign.top + 2.0, layout.left_right, 22.0),
         ink,
     )?;
     text(
@@ -587,7 +588,7 @@ fn draw_settings(
         "On an administrator account it starts with the permissions it already asks for.",
         10.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(CONTENT_LEFT + 128.0, 216.0, right, 18.0),
+        rect(layout.left_x, 232.0, layout.left_right, 270.0),
         secondary,
     )?;
     let sign_note = shell
@@ -596,118 +597,136 @@ fn draw_settings(
     text(
         target,
         write,
-        &shorten(&sign_note, 96),
-        11.0,
+        &sign_note,
+        10.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(CONTENT_LEFT, 238.0, right, 20.0),
+        rect(layout.left_x, 272.0, layout.left_right, 294.0),
         secondary,
     )?;
 
-    section("From Windows Memory Cleaner", 266.0)?;
-    let import_rect = rect(CONTENT_LEFT, 290.0, CONTENT_LEFT + 208.0, 322.0);
-    button(target, import_rect, hover, 8.0);
-    text(
+    section("Notification area", layout.left_x, 304.0, layout.left_right)?;
+    button(
         target,
-        write,
-        "Review what would be imported",
-        12.0,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(import_rect.left, import_rect.top + 8.0, import_rect.right, 24.0),
-        ink,
-    )?;
-    let import_note = match &shell.import_preview {
-        Some(preview) => format!(
-            "{} operation(s) found; start with Windows: {}.",
-            preview.operations.len(),
-            crate::state::registered_word(preview.run_at_logon)
-        ),
-        None => "No Windows Memory Cleaner settings were found on this PC.".to_string(),
-    };
-    text(
-        target,
-        write,
-        &import_note,
-        11.0,
-        DWRITE_FONT_WEIGHT_NORMAL,
-        rect(CONTENT_LEFT, 330.0, right, 20.0),
-        secondary,
-    )?;
-
-    section("Notification area", 356.0)?;
-    let close_rect = rect(CONTENT_LEFT, 380.0, CONTENT_LEFT + 116.0, 412.0);
-    button(target, close_rect, if settings.close_to_tray { accent } else { panel_alt }, 8.0);
+        layout.close,
+        if settings.close_to_tray { accent } else { panel_alt },
+        8.0,
+    );
     text(
         target,
         write,
         if settings.close_to_tray { "On" } else { "Off" },
         13.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(close_rect.left, close_rect.top + 8.0, close_rect.right, 24.0),
+        rect(layout.close.left, layout.close.top + 8.0, layout.close.right, 24.0),
         if settings.close_to_tray { on_accent } else { ink },
     )?;
     text(
         target,
         write,
         "Keep running when the window is closed",
-        13.0,
+        12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(CONTENT_LEFT + 128.0, 388.0, right, 22.0),
+        rect(layout.close.right + 8.0, layout.close.top + 2.0, layout.left_right, 40.0),
+        ink,
+    )?;
+    text(
+        target,
+        write,
+        "Closing the window leaves the icon in the notification area.",
+        10.0,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        rect(layout.left_x, 360.0, layout.left_right, 388.0),
+        secondary,
+    )?;
+
+    section("Diagnostics", layout.left_x, 402.0, layout.left_right)?;
+    text(
+        target,
+        write,
+        "Copies the version, the settings and the last cleanup. It contains no name, path or program list.",
+        10.0,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        rect(layout.left_x, 424.0, layout.left_right, 454.0),
+        secondary,
+    )?;
+    button(target, layout.diagnostics, hover, 8.0);
+    text(
+        target,
+        write,
+        "Copy diagnostics",
+        12.0,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        rect(layout.diagnostics.left + 10.0, layout.diagnostics.top + 8.0, layout.diagnostics.right, 24.0),
         ink,
     )?;
 
-    section("Edge rail", 424.0)?;
-    let rail_rect = rect(CONTENT_LEFT, 448.0, CONTENT_LEFT + 116.0, 480.0);
-    button(target, rail_rect, if settings.rail_enabled { accent } else { panel_alt }, 8.0);
+    // Right column: edge rail, legacy import, about.
+    section("Edge rail", layout.right_x, 104.0, layout.right_right)?;
+    button(
+        target,
+        layout.rail,
+        if settings.rail_enabled { accent } else { panel_alt },
+        8.0,
+    );
     text(
         target,
         write,
         if settings.rail_enabled { "On" } else { "Off" },
         13.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(rail_rect.left, rail_rect.top + 8.0, rail_rect.right, 24.0),
+        rect(layout.rail.left, layout.rail.top + 8.0, layout.rail.right, 24.0),
         if settings.rail_enabled { on_accent } else { ink },
     )?;
-    let left_rect = rect(CONTENT_LEFT + 128.0, 448.0, CONTENT_LEFT + 200.0, 480.0);
-    let right_rect = rect(CONTENT_LEFT + 208.0, 448.0, CONTENT_LEFT + 280.0, 480.0);
-    button(
-        target,
-        left_rect,
-        if settings.rail_edge == RailEdge::Left { accent } else { panel_alt },
-        8.0,
-    );
-    button(
-        target,
-        right_rect,
-        if settings.rail_edge == RailEdge::Right { accent } else { panel_alt },
-        8.0,
-    );
     text(
         target,
         write,
-        "Left",
+        "Show the edge rail",
         12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(left_rect.left, left_rect.top + 8.0, left_rect.right, 22.0),
-        if settings.rail_edge == RailEdge::Left { on_accent } else { ink },
-    )?;
-    text(
-        target,
-        write,
-        "Right",
-        12.0,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(right_rect.left, right_rect.top + 8.0, right_rect.right, 22.0),
-        if settings.rail_edge == RailEdge::Right { on_accent } else { ink },
+        rect(layout.rail.right + 8.0, layout.rail.top + 2.0, layout.right_right, 22.0),
+        ink,
     )?;
 
-    let slider = slider_rect(right).unwrap_or(rect(CONTENT_LEFT + 300.0, 452.0, right - 8.0, 476.0));
+    let left_selected = settings.rail_edge == RailEdge::Left;
+    button(
+        target,
+        layout.edge_left,
+        if left_selected { accent } else { panel_alt },
+        8.0,
+    );
+    button(
+        target,
+        layout.edge_right,
+        if left_selected { panel_alt } else { accent },
+        8.0,
+    );
+    text(
+        target,
+        write,
+        "Left edge",
+        12.0,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        rect(layout.edge_left.left + 10.0, layout.edge_left.top + 8.0, layout.edge_left.right, 22.0),
+        if left_selected { on_accent } else { ink },
+    )?;
+    text(
+        target,
+        write,
+        "Right edge",
+        12.0,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        rect(layout.edge_right.left + 10.0, layout.edge_right.top + 8.0, layout.edge_right.right, 22.0),
+        if left_selected { ink } else { on_accent },
+    )?;
+
+    let slider = layout.slider;
     text(
         target,
         write,
         "Rail size",
         12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(slider.left, 432.0, right, 18.0),
+        rect(slider.left, 212.0, layout.right_right, 18.0),
         ink,
     )?;
     let dip = shell.slider_value();
@@ -724,14 +743,14 @@ fn draw_settings(
     );
     let knob_x = slider.left + (slider.right - slider.left) * fraction;
     let knob = D2D1_ROUNDED_RECT {
-        rect: rect(knob_x - 8.0, slider.top + 4.0, knob_x + 8.0, slider.top + 24.0),
+        rect: rect(knob_x - 8.0, slider.top + 3.0, knob_x + 8.0, slider.top + 23.0),
         radiusX: 8.0,
         radiusY: 8.0,
     };
     let _ = unsafe { target.FillRoundedRectangle(&knob, panel) };
     let _ = unsafe { target.DrawRoundedRectangle(&knob, accent, 2.0, None) };
     let size_text = format!(
-        "{dip} DIP ({:.2}×) — range {RAIL_SIZE_MIN_DIP}–{RAIL_SIZE_MAX_DIP}",
+        "{dip} DIP ({:.2}×) — {RAIL_SIZE_MIN_DIP}–{RAIL_SIZE_MAX_DIP}",
         dip as f32 / norlith_core::settings::RAIL_WIDTH_DIP as f32
     );
     text(
@@ -740,22 +759,45 @@ fn draw_settings(
         &size_text,
         11.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(slider.left, 482.0, right, 20.0),
+        rect(slider.left, 268.0, layout.right_right, 286.0),
         secondary,
     )?;
 
-    let diagnostics_rect = rect(CONTENT_LEFT, 526.0, CONTENT_LEFT + 164.0, 558.0);
-    button(target, diagnostics_rect, hover, 8.0);
+    section(
+        "From Windows Memory Cleaner",
+        layout.right_x,
+        300.0,
+        layout.right_right,
+    )?;
+    button(target, layout.import, hover, 8.0);
     text(
         target,
         write,
-        "Copy diagnostics",
-        12.0,
+        "Review what would be imported",
+        11.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(diagnostics_rect.left, diagnostics_rect.top + 8.0, diagnostics_rect.right, 24.0),
+        rect(layout.import.left + 10.0, layout.import.top + 9.0, layout.import.right, 24.0),
         ink,
     )?;
+    let import_note = match &shell.import_preview {
+        Some(preview) => format!(
+            "{} operation(s) found; start with Windows: {}.",
+            preview.operations.len(),
+            crate::state::registered_word(preview.run_at_logon)
+        ),
+        None => "No Windows Memory Cleaner settings were found on this PC.".to_string(),
+    };
+    text(
+        target,
+        write,
+        &import_note,
+        10.0,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        rect(layout.right_x, 364.0, layout.right_right, 388.0),
+        secondary,
+    )?;
 
+    section("About", layout.right_x, 402.0, layout.right_right)?;
     let version = format!("Norlith Cleaner {}", env!("CARGO_PKG_VERSION"));
     text(
         target,
@@ -763,57 +805,101 @@ fn draw_settings(
         &version,
         12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(CONTENT_LEFT, 574.0, right, 20.0),
+        rect(layout.right_x, 424.0, layout.right_right, 20.0),
         ink,
     )?;
     text(
         target,
         write,
-        "Successor to Windows Memory Cleaner. GPL-3.0.",
+        "A successor to WinMemoryCleaner under GPL-3.0. The original's notices are kept with it.",
         10.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(CONTENT_LEFT, 594.0, right, 18.0),
+        rect(layout.right_x, 444.0, layout.right_right, 480.0),
         secondary,
     )?;
     let settings_path = shell.settings_path.to_string_lossy();
+    let path_text = format!("Settings: {settings_path}");
     text(
         target,
         write,
-        &shorten(&format!("Settings: {settings_path}"), 104),
+        &path_text,
         10.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(CONTENT_LEFT, 612.0, right, 18.0),
+        rect(layout.right_x, 484.0, layout.right_right, 524.0),
         secondary,
     )?;
     let _ = border;
     Ok(())
 }
 
-fn slider_rect(right: f32) -> Option<D2D_RECT_F> {
-    let left = CONTENT_LEFT + 306.0;
-    if right - left < 90.0 {
-        return None;
+/// Where a setting control sits in the two-column Settings layout.
+struct SettingsLayout {
+    left_x: f32,
+    left_right: f32,
+    right_x: f32,
+    right_right: f32,
+    themes: [D2D_RECT_F; 3],
+    sign: D2D_RECT_F,
+    close: D2D_RECT_F,
+    diagnostics: D2D_RECT_F,
+    rail: D2D_RECT_F,
+    edge_left: D2D_RECT_F,
+    edge_right: D2D_RECT_F,
+    slider: D2D_RECT_F,
+    import: D2D_RECT_F,
+}
+
+fn width_for(right: f32) -> f32 {
+    right + 32.0
+}
+
+fn settings_layout(width: f32) -> SettingsLayout {
+    let right = (width - 32.0).max(CONTENT_LEFT + 280.0);
+    let gap = 20.0;
+    let column = ((right - CONTENT_LEFT) - gap).max(180.0) / 2.0;
+    let left_x = CONTENT_LEFT;
+    let left_right = left_x + column;
+    let right_x = left_right + gap;
+    let right_right = right;
+
+    let usable = column - 12.0;
+    let follow = (usable * 0.46).floor();
+    let light = (usable * 0.27).floor();
+    let themes = [
+        rect(left_x, 128.0, left_x + follow, 158.0),
+        rect(left_x + follow + 6.0, 128.0, left_x + follow + 6.0 + light, 158.0),
+        rect(left_x + follow + 12.0 + light, 128.0, left_right, 158.0),
+    ];
+    let edge_width = (column - 6.0) / 2.0;
+
+    SettingsLayout {
+        left_x,
+        left_right,
+        right_x,
+        right_right,
+        themes,
+        sign: rect(left_x, 196.0, left_x + 84.0, 226.0),
+        close: rect(left_x, 324.0, left_x + 84.0, 354.0),
+        diagnostics: rect(left_x, 460.0, left_x + 140.0, 490.0),
+        rail: rect(right_x, 128.0, right_x + 84.0, 158.0),
+        edge_left: rect(right_x, 170.0, right_x + edge_width, 198.0),
+        edge_right: rect(right_x + edge_width + 6.0, 170.0, right_right, 198.0),
+        slider: rect(right_x, 234.0, right_right, 262.0),
+        import: rect(right_x, 324.0, right_right, 356.0),
     }
-    Some(rect(left, 448.0, right - 8.0, 480.0))
 }
 
 /// Maps a pointer x in the rail-size slider to a DIP value.
 pub fn slider_value_at(width: f32, x: f32) -> u32 {
-    let right = (width - 32.0).max(CONTENT_LEFT + 280.0);
-    let Some(slider) = slider_rect(right) else {
-        return norlith_core::settings::RAIL_SIZE_DEFAULT_DIP;
-    };
+    let slider = settings_layout(width).slider;
     let fraction = ((x - slider.left) / (slider.right - slider.left)).clamp(0.0, 1.0);
     (RAIL_SIZE_MIN_DIP as f32 + (RAIL_SIZE_MAX_DIP - RAIL_SIZE_MIN_DIP) as f32 * fraction).round() as u32
 }
 
 /// Returns whether a point is on the rail-size slider.
 pub fn on_slider(width: f32, x: f32, y: f32) -> bool {
-    let right = (width - 32.0).max(CONTENT_LEFT + 280.0);
-    let Some(slider) = slider_rect(right) else {
-        return false;
-    };
-    x >= slider.left - 10.0 && x <= slider.right + 10.0 && y >= slider.top - 6.0 && y <= slider.bottom + 6.0
+    let slider = settings_layout(width).slider;
+    x >= slider.left - 10.0 && x <= slider.right + 10.0 && y >= slider.top - 8.0 && y <= slider.bottom + 8.0
 }
 
 /// What control is under a pointer, with the current width of the window.
@@ -830,15 +916,15 @@ pub fn hit(shell: &Shell, width: f32, x: f32, y: f32) -> Option<Action> {
         Page::Overview => {
             if x >= CONTENT_LEFT + 24.0
                 && x <= CONTENT_LEFT + 174.0
-                && y >= 274.0
-                && y <= 310.0
+                && y >= 268.0
+                && y <= 304.0
             {
                 return Some(Action::Clean);
             }
             if x >= CONTENT_LEFT + 186.0
                 && x <= CONTENT_LEFT + 304.0
-                && y >= 274.0
-                && y <= 310.0
+                && y >= 268.0
+                && y <= 304.0
             {
                 return Some(Action::Refresh);
             }
@@ -852,12 +938,12 @@ pub fn hit(shell: &Shell, width: f32, x: f32, y: f32) -> Option<Action> {
             .iter()
             .enumerate()
             {
-                let left = CONTENT_LEFT + index as f32 * 116.0;
-                if x >= left && x <= left + 108.0 && y >= 108.0 && y <= 140.0 {
+                let left = CONTENT_LEFT + index as f32 * 106.0;
+                if x >= left && x <= left + 100.0 && y >= 108.0 && y <= 140.0 {
                     return Some(Action::ApplyPreset(*preset));
                 }
             }
-            if x >= right - 154.0 && x <= right && y >= 108.0 && y <= 140.0 {
+            if x >= right - 144.0 && x <= right && y >= 108.0 && y <= 140.0 {
                 return Some(Action::ApplyPreset(CleanupPreset::Conservative));
             }
             let operations = MemoryOperationCatalog::all();
@@ -869,49 +955,40 @@ pub fn hit(shell: &Shell, width: f32, x: f32, y: f32) -> Option<Action> {
             }
         }
         Page::Settings => {
-            let theme_hits = [
-                (AppTheme::System, 0.0, 142.0),
-                (AppTheme::Light, 150.0, 234.0),
-                (AppTheme::Dark, 242.0, 318.0),
-            ];
-            if y >= 128.0 && y <= 158.0 {
-                for (theme, left, end) in theme_hits {
-                    if x >= CONTENT_LEFT + left && x <= CONTENT_LEFT + end {
-                        return Some(Action::SetTheme(theme));
-                    }
+            let layout = settings_layout(width);
+            let inside = |r: D2D_RECT_F| x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+            for (theme, r) in [
+                (AppTheme::System, layout.themes[0]),
+                (AppTheme::Light, layout.themes[1]),
+                (AppTheme::Dark, layout.themes[2]),
+            ] {
+                if inside(r) {
+                    return Some(Action::SetTheme(theme));
                 }
             }
-            if x >= CONTENT_LEFT && x <= CONTENT_LEFT + 116.0 && y >= 198.0 && y <= 230.0 {
+            if inside(layout.sign) {
                 return Some(Action::ToggleAutoStart);
             }
-            if x >= CONTENT_LEFT
-                && x <= CONTENT_LEFT + 208.0
-                && y >= 290.0
-                && y <= 322.0
-            {
-                return Some(Action::ImportLegacy);
-            }
-            if x >= CONTENT_LEFT && x <= CONTENT_LEFT + 116.0 && y >= 380.0 && y <= 412.0 {
+            if inside(layout.close) {
                 return Some(Action::ToggleCloseToTray);
             }
-            if x >= CONTENT_LEFT && x <= CONTENT_LEFT + 116.0 && y >= 448.0 && y <= 480.0 {
+            if inside(layout.diagnostics) {
+                return Some(Action::CopyDiagnostics);
+            }
+            if inside(layout.import) {
+                return Some(Action::ImportLegacy);
+            }
+            if inside(layout.rail) {
                 return Some(Action::ToggleRail);
             }
-            if x >= CONTENT_LEFT + 128.0 && x <= CONTENT_LEFT + 200.0 && y >= 448.0 && y <= 480.0 {
+            if inside(layout.edge_left) {
                 return Some(Action::SetRailEdge(RailEdge::Left));
             }
-            if x >= CONTENT_LEFT + 208.0 && x <= CONTENT_LEFT + 280.0 && y >= 448.0 && y <= 480.0 {
+            if inside(layout.edge_right) {
                 return Some(Action::SetRailEdge(RailEdge::Right));
             }
             if on_slider(width, x, y) {
                 return Some(Action::SetRailSize(slider_value_at(width, x)));
-            }
-            if x >= CONTENT_LEFT
-                && x <= CONTENT_LEFT + 164.0
-                && y >= 526.0
-                && y <= 558.0
-            {
-                return Some(Action::CopyDiagnostics);
             }
         }
     }
@@ -940,9 +1017,11 @@ fn draw_page_checked(
     height: f32,
 ) -> Result<()> {
     let write: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+    eprintln!("trace: write factory ok");
     unsafe {
         target.Clear(Some(&palette.bg as *const D2D1_COLOR_F));
     }
+    eprintln!("trace: cleared");
     draw_page(target, &write, palette, shell, settings, width, height)
 }
 

@@ -116,6 +116,7 @@ pub fn capture_page(
         let target: ID2D1DCRenderTarget = factory
             .CreateDCRenderTarget(&properties())
             .map_err(|error| format!("The picture target could not be created: {error}"))?;
+        eprintln!("trace: render target created");
         let bounds = RECT {
             left: 0,
             top: 0,

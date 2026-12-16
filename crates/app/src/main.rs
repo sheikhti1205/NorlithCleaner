@@ -58,8 +58,8 @@ const WINDOW_CLASS: PCWSTR = w!("NorlithCleanerMainWindow");
 const WINDOW_TITLE: PCWSTR = w!("Norlith Cleaner");
 const WM_APP_BRING_TO_FRONT: u32 = WM_APP + 20;
 
-const SELF_CHECK_WIDTH: u32 = 900;
-const SELF_CHECK_HEIGHT: u32 = 640;
+const SELF_CHECK_WIDTH: u32 = 760;
+const SELF_CHECK_HEIGHT: u32 = 620;
 
 /// What the window owns while it is open.
 struct App {
@@ -92,9 +92,12 @@ impl App {
         let width = (client.right - client.left).max(1) as f32;
         let height = (client.bottom - client.top).max(1) as f32;
         unsafe {
+            eprintln!("trace: paint begin");
             self.target.BeginDraw();
             paint::draw(&self.target, &self.shell, width, height);
+            eprintln!("trace: paint drawn");
             let _ = self.target.EndDraw(None, None);
+            eprintln!("trace: paint end");
         }
     }
 
@@ -440,6 +443,7 @@ fn run() -> u8 {
         return 0;
     }
 
+    eprintln!("trace: instance ok");
     let instance_handle = unsafe { GetModuleHandleW(None) };
     let instance_module = match instance_handle {
         Ok(module) => module,
@@ -466,6 +470,7 @@ fn run() -> u8 {
         return 1;
     }
 
+    eprintln!("trace: class registered {atom}");
     let window = match unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -474,8 +479,8 @@ fn run() -> u8 {
             WS_OVERLAPPEDWINDOW,
             120,
             70,
-            800,
-            700,
+            760,
+            620,
             None,
             None,
             Some(HINSTANCE(instance_module.0)),
@@ -489,8 +494,11 @@ fn run() -> u8 {
         }
     };
 
+    eprintln!("trace: window created");
+    eprintln!("trace: shell starting");
     let shell = Shell::new(settings_location::default_path());
     shell.set_hwnd(window);
+    eprintln!("trace: shell ready");
 
     let factory: ID2D1Factory =
         match unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) } {
@@ -503,6 +511,7 @@ fn run() -> u8 {
                 return 1;
             }
         };
+    eprintln!("trace: factory ok");
 
     let mut client = RECT::default();
     let _ = unsafe { GetClientRect(window, &mut client) };
@@ -530,6 +539,7 @@ fn run() -> u8 {
 
     // The icon exists before the window appears, so closing the window never
     // finds itself without a place to go.
+    eprintln!("trace: starting tray");
     let tray = match Tray::create(window, &shell.tray_tooltip()) {
         Ok(tray) => Some(tray),
         Err(error) => {
@@ -537,6 +547,7 @@ fn run() -> u8 {
             None
         }
     };
+    eprintln!("trace: tray done");
     let tray_created = tray.as_ref().map_or(false, |tray| tray.is_showing());
     let tray_setup_failure = tray.as_ref().and_then(|tray| tray.setup_failure());
     shell.set_tray_present(tray_created);
@@ -572,8 +583,11 @@ fn run() -> u8 {
     }
 
     unsafe {
+        eprintln!("trace: showing");
         let _ = ShowWindow(window, SW_SHOW);
+        eprintln!("trace: updating");
         let _ = UpdateWindow(window);
+        eprintln!("trace: shown");
     }
 
     let mut exit_code = 0u8;
