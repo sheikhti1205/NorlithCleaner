@@ -116,7 +116,6 @@ pub fn capture_page(
         let target: ID2D1DCRenderTarget = factory
             .CreateDCRenderTarget(&properties())
             .map_err(|error| format!("The picture target could not be created: {error}"))?;
-        eprintln!("trace: render target created");
         let bounds = RECT {
             left: 0,
             top: 0,
@@ -138,9 +137,11 @@ pub fn capture_page(
     let rgba = dib.rgba(width_i, height_i);
 
     let mut seen: HashSet<u32> = HashSet::new();
-    let mut offset = 0usize;
-    let mut samples = 0usize;
-    while offset + 4 <= rgba.len() && samples < 512 {
+    let total = rgba.len() / 4;
+    let step = (total / 4096).max(1);
+    let mut index = 0usize;
+    while index < total && seen.len() < 512 {
+        let offset = index * 4;
         let packed = u32::from_le_bytes([
             rgba[offset],
             rgba[offset + 1],
@@ -148,8 +149,7 @@ pub fn capture_page(
             rgba[offset + 3],
         ]);
         seen.insert(packed);
-        offset += 4 * 16;
-        samples += 1;
+        index += step;
     }
 
     let file = File::create(path)

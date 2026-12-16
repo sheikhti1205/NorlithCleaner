@@ -23,11 +23,15 @@ use norlith_platform::single_instance::{SingleInstanceGuard, DEFAULT_NAME as INS
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_ALPHA_MODE_UNKNOWN, D2D1_PIXEL_FORMAT, D2D_SIZE_U,
+};
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
+    D2D1_FEATURE_LEVEL_DEFAULT, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
 };
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_UNKNOWN;
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, EndPaint, InvalidateRect, UpdateWindow, PAINTSTRUCT,
 };
@@ -92,12 +96,9 @@ impl App {
         let width = (client.right - client.left).max(1) as f32;
         let height = (client.bottom - client.top).max(1) as f32;
         unsafe {
-            eprintln!("trace: paint begin");
             self.target.BeginDraw();
             paint::draw(&self.target, &self.shell, width, height);
-            eprintln!("trace: paint drawn");
             let _ = self.target.EndDraw(None, None);
-            eprintln!("trace: paint end");
         }
     }
 
@@ -443,7 +444,6 @@ fn run() -> u8 {
         return 0;
     }
 
-    eprintln!("trace: instance ok");
     let instance_handle = unsafe { GetModuleHandleW(None) };
     let instance_module = match instance_handle {
         Ok(module) => module,
@@ -470,7 +470,6 @@ fn run() -> u8 {
         return 1;
     }
 
-    eprintln!("trace: class registered {atom}");
     let window = match unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -494,11 +493,8 @@ fn run() -> u8 {
         }
     };
 
-    eprintln!("trace: window created");
-    eprintln!("trace: shell starting");
     let shell = Shell::new(settings_location::default_path());
     shell.set_hwnd(window);
-    eprintln!("trace: shell ready");
 
     let factory: ID2D1Factory =
         match unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) } {
@@ -524,8 +520,19 @@ fn run() -> u8 {
         pixelSize: size,
         presentOptions: D2D1_PRESENT_OPTIONS_NONE,
     };
+    let render_properties = D2D1_RENDER_TARGET_PROPERTIES {
+        r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_UNKNOWN,
+            alphaMode: D2D1_ALPHA_MODE_UNKNOWN,
+        },
+        dpiX: 96.0,
+        dpiY: 96.0,
+        usage: D2D1_RENDER_TARGET_USAGE_NONE,
+        minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+    };
     let target: ID2D1HwndRenderTarget = match unsafe {
-        factory.CreateHwndRenderTarget(std::ptr::null(), &properties)
+        factory.CreateHwndRenderTarget(&render_properties, &properties)
     } {
         Ok(target) => target,
         Err(error) => {
@@ -539,7 +546,6 @@ fn run() -> u8 {
 
     // The icon exists before the window appears, so closing the window never
     // finds itself without a place to go.
-    eprintln!("trace: starting tray");
     let tray = match Tray::create(window, &shell.tray_tooltip()) {
         Ok(tray) => Some(tray),
         Err(error) => {
@@ -547,7 +553,6 @@ fn run() -> u8 {
             None
         }
     };
-    eprintln!("trace: tray done");
     let tray_created = tray.as_ref().map_or(false, |tray| tray.is_showing());
     let tray_setup_failure = tray.as_ref().and_then(|tray| tray.setup_failure());
     shell.set_tray_present(tray_created);
@@ -583,11 +588,8 @@ fn run() -> u8 {
     }
 
     unsafe {
-        eprintln!("trace: showing");
         let _ = ShowWindow(window, SW_SHOW);
-        eprintln!("trace: updating");
         let _ = UpdateWindow(window);
-        eprintln!("trace: shown");
     }
 
     let mut exit_code = 0u8;

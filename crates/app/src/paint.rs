@@ -1017,11 +1017,9 @@ fn draw_page_checked(
     height: f32,
 ) -> Result<()> {
     let write: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
-    eprintln!("trace: write factory ok");
     unsafe {
         target.Clear(Some(&palette.bg as *const D2D1_COLOR_F));
     }
-    eprintln!("trace: cleared");
     draw_page(target, &write, palette, shell, settings, width, height)
 }
 
