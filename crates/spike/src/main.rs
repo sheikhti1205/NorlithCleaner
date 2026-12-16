@@ -16,7 +16,7 @@ use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1Brush, ID2D1DeviceContext, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
+    ID2D1Brush, ID2D1DeviceContext, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0,
@@ -39,11 +39,12 @@ use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
     SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HGDIOBJ, SRCCOPY,
 };
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetModuleHandleW,
-    GetWindowRect, PeekMessageW, PostQuitMessage, RegisterClassW, ShowWindow, TranslateMessage,
-    MSG, PM_REMOVE, SW_SHOW, WM_DESTROY, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowRect, PeekMessageW,
+    PostQuitMessage, RegisterClassW, ShowWindow, TranslateMessage, MSG, PM_REMOVE, SW_SHOW,
+    WM_DESTROY, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
 type AnyResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -226,9 +227,13 @@ fn draw(context: &ID2D1DeviceContext) -> AnyResult<()> {
     let write: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
 
     unsafe {
-        let background = rgba(0.0, 0.0, 0.0, 1.0);
-        context.Clear(Some(&background as *const D2D1_COLOR_F))?;
+        // Clear to nothing so the desktop shows through the corners; the capsule
+        // is then the only thing painted. A black clear would make the rounded
+        // silhouette indistinguishable from a plain rectangle.
+        let empty = rgba(0.0, 0.0, 0.0, 0.0);
+        context.Clear(Some(&empty as *const D2D1_COLOR_F));
 
+        let background = rgba(0.0, 0.0, 0.0, 1.0);
         let surface_brush: ID2D1Brush = context
             .CreateSolidColorBrush(&background, None)?
             .cast()?;
@@ -275,18 +280,16 @@ fn draw(context: &ID2D1DeviceContext) -> AnyResult<()> {
             let units: Vec<u16> = label.encode_utf16().collect();
             let frame = D2D_RECT_F {
                 left: 0.0,
-                top: centre.Y + PERCENT_BELOW - (PERCENT_SIZE / 2.0),
+                top: centre.y + PERCENT_BELOW - (PERCENT_SIZE / 2.0),
                 right: WIDTH as f32,
-                bottom: centre.Y + PERCENT_BELOW + (PERCENT_SIZE / 2.0) + 4.0,
+                bottom: centre.y + PERCENT_BELOW + (PERCENT_SIZE / 2.0) + 4.0,
             };
             context.DrawText(
                 &units,
                 &style,
                 &frame,
                 &ink,
-                None,
-                0,
-                Default::default(),
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
                 DWRITE_MEASURING_MODE_NATURAL,
             );
         }
@@ -321,8 +324,8 @@ fn arc(context: &ID2D1DeviceContext, brush: &ID2D1Brush, centre: Vector2, share:
 fn point_on(centre: Vector2, degrees: f32) -> Vector2 {
     let radians = degrees * std::f32::consts::PI / 180.0;
     Vector2::new(
-        centre.X + (RING_RADIUS * radians.cos()),
-        centre.Y + (RING_RADIUS * radians.sin()),
+        centre.x + (RING_RADIUS * radians.cos()),
+        centre.y + (RING_RADIUS * radians.sin()),
     )
 }
 
@@ -390,7 +393,7 @@ fn capture(hwnd: HWND, path: &str) -> AnyResult<()> {
         info.bmiHeader.biHeight = -height;
         info.bmiHeader.biPlanes = 1;
         info.bmiHeader.biBitCount = 32;
-        info.bmiHeader.biCompression = BI_RGB;
+        info.bmiHeader.biCompression = BI_RGB.0;
 
         let mut bits: *mut c_void = std::ptr::null_mut();
         let bitmap = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
@@ -423,9 +426,64 @@ fn capture(hwnd: HWND, path: &str) -> AnyResult<()> {
         let _ = DeleteObject(HGDIOBJ(bitmap.0));
         let _ = DeleteDC(memory);
         ReleaseDC(None, screen);
+
+        // A GDI copy of the desktop is how the product itself photographs the
+        // rail, so this is the same route CI has used before. If the visual never
+        // reached the screen the copy is wallpaper or black, and saying so here
+        // is worth more than a PNG nobody can read.
+        let strip = rail_strip(&rgba, width, height);
+        println!(
+            "norlith spike: capture {width}x{height}, rail column {:.1}% opaque black, {} saturated pixels",
+            strip.black_share * 100.0,
+            strip.coloured
+        );
+        if strip.black_share < 0.6 || strip.coloured < 200 {
+            return Err(format!(
+                "the rail is not in the photograph: {:.1}% of its column is black, {} saturated pixels. \
+                 The layered window did not reach the screen.",
+                strip.black_share * 100.0,
+                strip.coloured
+            )
+            .into());
+        }
     }
 
     Ok(())
+}
+
+struct Strip {
+    black_share: f32,
+    coloured: usize,
+}
+
+/// Reads the middle column of the window, where the capsule's surface runs from
+/// the first ring to the last label with only ink and stroke drawn over it.
+fn rail_strip(rgba: &[u8], width: i32, height: i32) -> Strip {
+    let mut sampled = 0usize;
+    let mut black = 0usize;
+    let mut coloured = 0usize;
+
+    for y in 24..height - 24 {
+        for x in (width / 2 - 4)..(width / 2 + 4) {
+            let at = ((y * width) + x) as usize * 4;
+            let (r, g, b) = (rgba[at], rgba[at + 1], rgba[at + 2]);
+            sampled += 1;
+
+            if r < 24 && g < 24 && b < 24 {
+                black += 1;
+            }
+            let high = r.max(g).max(b);
+            let low = r.min(g).min(b);
+            if high - low > 60 {
+                coloured += 1;
+            }
+        }
+    }
+
+    Strip {
+        black_share: black as f32 / sampled.max(1) as f32,
+        coloured,
+    }
 }
 
 fn write_png(path: &str, width: u32, height: u32, rgba: &[u8]) -> AnyResult<()> {
