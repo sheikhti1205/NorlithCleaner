@@ -9,6 +9,7 @@ defect.
 | Topic | The plan said | What this project does | Why |
 |---|---|---|---|
 | Name | Public name TBD; "Project Lucent" as a codename | **Norlith Cleaner** | Chosen by the project owner |
+| Stack | WinUI 3 and .NET 11 | **Rust**, Direct2D with DirectComposition, DirectWrite | A cleaner's core is hand-declared native calls that run elevated. Rust checks the structure layout, buffer length and lifetime at compile time, and ships no runtime |
 | Elevation | App runs unelevated; elevate per operation; optional broker process | **Whole app elevates once at launch** (`requireAdministrator`) | Reading RAM and watching the tray need no rights; every memory operation does. One prompt at launch beats one per operation |
 | Elevated helper | Optional `MemoryCleaner.Broker` with a named pipe | **Dropped** | With one elevated process there is nothing to broker. Removes the pipe, its ACLs and the per-operation privilege matrix |
 | Auto-start | Packaged startup task | **Logon scheduled task with highest privileges** | The only way to start elevated at sign-in without a UAC prompt. A `Run` registry entry cannot do it |
@@ -23,6 +24,42 @@ defect.
 | Windows App SDK package | The metapackage | **`Microsoft.WindowsAppSDK.WinUI`** | The metapackage carries the AI, search and widget components and their native payloads. Measured below |
 | Default selection | Upstream selects several operations | **Every Low-risk operation**, which is the Conservative preset | The others change how other programs behave. A cleaning tool should not do that until it is asked. Selecting exactly what the Conservative preset holds means the first launch names its own selection instead of labelling it "Custom" |
 | Supported Windows | Windows 11 25H2 build 26200 minimum | **Windows 11 build 22000 and later**, and the program refuses to start below 22000 | 22000 is the first Windows 11 release and the floor the APIs used here provide. Saying so once and leaving beats starting and failing partway through a change to the machine. On a machine too old to load the Windows App SDK at all the program cannot even show that message, because it never starts |
+
+## Stack
+
+The program is written in Rust: one language for the window, the rail, the probe and the
+tests, in one Cargo workspace. Drawing is Direct2D, composition is DirectComposition, text is
+DirectWrite, all through the `windows` crate. WinUI 3, XAML and .NET are gone.
+
+Three reasons decided it, in order of weight.
+
+The core of this program is a set of native calls that run elevated, and one of them,
+`NtSetSystemInformation`, is undocumented and therefore hand-declared. A wrong structure size
+or buffer length there is a fault in an elevated process, not a cosmetic one. Rust checks the
+layout, the length and the lifetime at compile time and still lets the exact call be written
+inside `unsafe`. C# checks none of it.
+
+Nothing ships but the executable. Rust links its C runtime statically, so the download is one
+small file with no .NET runtime, and the first launch no longer extracts runtime components to
+`%TEMP%\.net`. The sizes below belong to the retired build; the Rust build is measured when it
+exists.
+
+Every check in this repository is a GitHub Actions run, so a fault the compiler catches costs
+seconds and the same fault costs a CI round trip or a manual test on a desktop. That makes
+compile-time checking worth more here than in a project with a local debug loop.
+
+What leaving a framework costs is worth stating once. DirectWrite covers measuring, wrapping and
+trimming text, so no layout engine is lost, and the rectangles the rail uses are already
+computed in its specification. UI Automation has to be provided per element instead of arriving
+with a control framework, and that is the real price.
+
+The rail's silhouette is a rounded rectangle, so nothing arbitrary has to be clipped. This
+matters because WinUI's `UIElement.Clip` accepts only a rectangle, which is why the outline had
+to be a filled path rather than a clip; Direct2D has no such limit.
+
+The rest of this file still describes the retired build in places. The behaviour it records —
+one elevated process, a logon task, the tray, the rail's sampling — is still the design; its
+sentences about XAML, .NET packaging and framework internals are replaced as the port lands.
 
 ## Measured package size
 
