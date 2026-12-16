@@ -79,7 +79,7 @@ fn main() -> std::process::ExitCode {
 
     let Some(command) = arguments.first() else {
         eprintln!(
-            "usage: norlith-probe <auto-start|operations|soak> [seconds]"
+            "usage: norlith-probe <auto-start|operations|soak|ui|page-write> [seconds or paths]"
         );
         return std::process::ExitCode::from(2);
     };
@@ -88,6 +88,22 @@ fn main() -> std::process::ExitCode {
         "auto-start" => check_auto_start(),
         "operations" => check_operations(),
         "soak" => soak_check(seconds(&arguments)),
+        "ui" => {
+            if arguments.len() < 3 {
+                eprintln!("usage: norlith-probe ui <published executable> <folder for the page images>");
+                2
+            } else {
+                check_ui(&arguments[1], &arguments[2])
+            }
+        }
+        "page-write" => {
+            if arguments.len() < 3 {
+                eprintln!("usage: norlith-probe page-write <published executable> <folder for the page images>");
+                2
+            } else {
+                check_page_write(&arguments[1], &arguments[2])
+            }
+        }
         other => {
             eprintln!("unknown check: {other}");
             2
@@ -684,4 +700,489 @@ impl MemoryOperationExecutor for NoOperationExecutor {
     fn execute(&self, operation: MemoryOperation) -> OperationOutcome {
         OperationOutcome::success(operation)
     }
+}
+
+/* ── Desktop UI and page-write checks ─────────────────────────────────────── */
+
+#[link(name = "user32")]
+extern "system" {
+    fn FindWindowW(class_name: *const u16, window_name: *const u16) -> isize;
+    fn IsWindowVisible(window: isize) -> i32;
+    fn GetWindowThreadProcessId(window: isize, process_id: *mut u32) -> u32;
+    fn SendMessageTimeoutW(
+        window: isize,
+        message: u32,
+        wparam: usize,
+        lparam: isize,
+        flags: u32,
+        timeout: u32,
+        result: *mut usize,
+    ) -> isize;
+    fn PostMessageW(window: isize, message: u32, wparam: usize, lparam: isize) -> i32;
+}
+
+fn wide(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn spawn_program(executable: &str, arguments: &[&str], working_dir: Option<&std::path::Path>) -> std::io::Result<std::process::Child> {
+    let mut command = Command::new(executable);
+    command.args(arguments);
+    if let Some(directory) = working_dir {
+        command.current_dir(directory);
+    }
+    command.spawn()
+}
+
+fn wait_for_exit(process: &mut std::process::Child, limit: Duration) -> Option<std::process::ExitStatus> {
+    let deadline = Instant::now() + limit;
+    loop {
+        match process.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) => {}
+            Err(_) => return None,
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn kill_tree(process: &mut std::process::Child) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    if matches!(process.try_wait(), Ok(Some(_))) {
+        return;
+    }
+    let pid = process.id().to_string();
+    let _ = Command::new("taskkill.exe")
+        .args(["/PID", pid.as_str(), "/T", "/F"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+fn check_ui(executable: &str, folder: &str) -> u8 {
+    if !std::path::Path::new(executable).exists() {
+        eprintln!("ui: no executable at {executable}");
+        return 2;
+    }
+
+    let problems = check_window(executable) + check_pages(executable, folder);
+    if problems == 0 { 0 } else { 1 }
+}
+
+fn check_window(executable: &str) -> u32 {
+    println!("window: starting {executable}");
+    let directory = std::path::Path::new(executable)
+        .parent()
+        .map(|path| path.to_path_buf());
+    let mut process = match spawn_program(executable, &[], directory.as_deref()) {
+        Ok(process) => process,
+        Err(error) => {
+            eprintln!(
+                "window: the program could not be started: {error}. This check needs a desktop and an elevated account."
+            );
+            return 1;
+        }
+    };
+
+    let result = (|| -> u32 {
+        let title = wide("Norlith Cleaner");
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let mut window = 0isize;
+
+        loop {
+            if let Ok(Some(status)) = process.try_wait() {
+                eprintln!(
+                    "window: the program exited before showing a window, with code {}",
+                    status.code().unwrap_or(-1)
+                );
+                return 1;
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            let candidate = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
+            if candidate != 0 && unsafe { IsWindowVisible(candidate) } != 0 {
+                let mut owner = 0u32;
+                unsafe { GetWindowThreadProcessId(candidate, &mut owner) };
+                if owner == process.id() {
+                    window = candidate;
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+
+        if window == 0 {
+            eprintln!("window: no visible window appeared");
+            return 1;
+        }
+
+        let mut answer = 0usize;
+        let answered = unsafe {
+            SendMessageTimeoutW(window, 0, 0, 0, 0x0001 | 0x0002, 5000, &mut answer)
+        };
+        if answered == 0 {
+            eprintln!("window: the window is visible but does not answer");
+            return 1;
+        }
+        println!("window: appeared, is visible and answers");
+
+        if unsafe { PostMessageW(window, 0x0010, 0, 0) } == 0 {
+            eprintln!("window: the close request could not be posted");
+            return 1;
+        }
+
+        let Some(status) = wait_for_exit(&mut process, Duration::from_secs(60)) else {
+            eprintln!("window: the program did not exit after being closed");
+            return 1;
+        };
+        let code = status.code().unwrap_or(-1);
+        if code != 0 {
+            eprintln!("window: the program exited with code {code} after being closed");
+            return 1;
+        }
+        println!("window: closed and exited with code 0");
+        0
+    })();
+
+    kill_tree(&mut process);
+    result
+}
+
+fn check_pages(executable: &str, folder: &str) -> u32 {
+    println!("pages: rendering into {folder}");
+    let path = std::path::Path::new(folder);
+    if path.exists() {
+        if let Err(error) = std::fs::remove_dir_all(path) {
+            eprintln!("pages: the folder could not be cleared: {error}");
+            return 1;
+        }
+    }
+    if let Err(error) = std::fs::create_dir_all(path) {
+        eprintln!("pages: the folder could not be created: {error}");
+        return 1;
+    }
+
+    let directory = std::path::Path::new(executable)
+        .parent()
+        .map(|value| value.to_path_buf());
+    let mut process = match spawn_program(
+        executable,
+        &["--self-check", folder],
+        directory.as_deref(),
+    ) {
+        Ok(process) => process,
+        Err(error) => {
+            eprintln!("pages: the program could not be started: {error}");
+            return 1;
+        }
+    };
+
+    let result = (|| -> u32 {
+        let Some(status) = wait_for_exit(&mut process, Duration::from_secs(180)) else {
+            eprintln!("pages: the program did not finish rendering");
+            return 1;
+        };
+        let mut problems = read_summary(path);
+        let code = status.code().unwrap_or(-1);
+        if code != 0 {
+            eprintln!("pages: the render exited with code {code}");
+            problems += 1;
+        }
+        problems
+    })();
+
+    kill_tree(&mut process);
+    result
+}
+
+fn read_summary(folder: &std::path::Path) -> u32 {
+    let summary_path = folder.join("summary.txt");
+    let Ok(text) = std::fs::read_to_string(&summary_path) else {
+        eprintln!("pages: no summary was written");
+        return 1;
+    };
+
+    let mut problems = 0u32;
+    let mut rendered: Vec<String> = Vec::new();
+    let mut succeeded = false;
+    let mut tray_reported = false;
+    let mut tray_added = false;
+    let mut tray_restart_reported = false;
+    let mut tray_restart_ok = false;
+
+    for line in text.lines() {
+        println!("  {line}");
+        if line.starts_with("result=ok") {
+            succeeded = true;
+            continue;
+        }
+        if line.starts_with("tray=") {
+            tray_reported = true;
+            tray_added = line.ends_with("added");
+            continue;
+        }
+        if line.starts_with("tray-restart=") {
+            tray_restart_reported = true;
+            tray_restart_ok = line.ends_with("ok");
+            continue;
+        }
+        if line.starts_with("problem=") {
+            problems += 1;
+            continue;
+        }
+        if !line.starts_with("page=") {
+            continue;
+        }
+
+        let mut page_name: Option<String> = None;
+        let mut width: Option<i64> = None;
+        let mut height: Option<i64> = None;
+        let mut colours: Option<i64> = None;
+        for part in line.split(' ').filter(|part| !part.is_empty()) {
+            if let Some(index) = part.find('=') {
+                if index > 0 && index < part.len() - 1 {
+                    let key = &part[..index];
+                    let value = &part[index + 1..];
+                    match key {
+                        "page" => page_name = Some(value.to_string()),
+                        "width" => width = value.parse::<i64>().ok(),
+                        "height" => height = value.parse::<i64>().ok(),
+                        "colours" => colours = value.parse::<i64>().ok(),
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        let Some(name) = page_name else {
+            continue;
+        };
+        rendered.push(name.clone());
+        if width.map_or(true, |value| value < 600)
+            || height.map_or(true, |value| value < 400)
+            || colours.map_or(true, |value| value < 8)
+        {
+            eprintln!("pages: {name} rendered too little to be a page");
+            problems += 1;
+        }
+    }
+
+    for expected in ["overview", "cleanup", "settings"] {
+        if !rendered.iter().any(|name| name == expected) {
+            eprintln!("pages: {expected} was not rendered");
+            problems += 1;
+        }
+        let image = folder.join(format!("{expected}.png"));
+        let size = std::fs::metadata(&image).map(|meta| meta.len()).unwrap_or(0);
+        if size < 4096 {
+            eprintln!("pages: {expected}.png is missing or empty");
+            problems += 1;
+        }
+    }
+
+    if !succeeded {
+        eprintln!("pages: the render did not report success");
+        problems += 1;
+    }
+    if !tray_reported {
+        eprintln!("pages: the render did not report the notification-area icon");
+        problems += 1;
+    } else if !tray_added {
+        eprintln!("pages: the notification-area icon was not created on the runner");
+        problems += 1;
+    }
+    if !tray_restart_reported {
+        eprintln!("pages: the render did not report the icon's restart recovery");
+        problems += 1;
+    } else if tray_added && !tray_restart_ok {
+        eprintln!("pages: the icon did not come back after the Explorer-restart message");
+        problems += 1;
+    }
+    if problems == 0 {
+        println!("pages: every page rendered");
+    }
+    problems
+}
+
+fn check_page_write(executable: &str, folder: &str) -> u8 {
+    if !std::path::Path::new(executable).exists() {
+        eprintln!("page-write: no executable at {executable}");
+        return 2;
+    }
+
+    let executable_path = std::path::absolute(executable)
+        .unwrap_or_else(|_| std::path::PathBuf::from(executable));
+    let executable_text = executable_path.to_string_lossy().to_string();
+
+    let settings_path = norlith_platform::settings_location::SettingsFileLocation::default_path();
+    if settings_path.exists() {
+        eprintln!(
+            "page-write: a settings file is already there, and this check needs a machine without one because it deletes the file it creates: {}",
+            settings_path.display()
+        );
+        return 2;
+    }
+
+    let Some(user) = norlith_platform::startup::current_user_name() else {
+        eprintln!("page-write: the current account name could not be read");
+        return 2;
+    };
+    let registration = WindowsAutoStartRegistration::new(executable_text, user, None);
+    let label = format!("[{}] ", registration.task_name());
+
+    match registration.get_state() {
+        Ok(AutoStartState::NotRegistered) => {}
+        Ok(_) => {
+            eprintln!(
+                "{label}a sign-in task is already registered, and this check needs a machine without one because it removes the task it creates"
+            );
+            return 2;
+        }
+        Err(error) => {
+            eprintln!("{label}the sign-in task could not be read: {error}");
+            return 2;
+        }
+    }
+
+    let outcome = (|| -> u32 {
+        if let Err(error) = registration.set_enabled(true) {
+            eprintln!("{label}the sign-in task could not be registered: {error}");
+            return 1;
+        }
+        if registration.get_state() != Ok(AutoStartState::Registered) {
+            eprintln!("{label}the sign-in task was not registered, so the check cannot run");
+            return 1;
+        }
+        if render_and_read("with the task registered", executable, folder, &settings_path, true) != 0 {
+            return 1;
+        }
+        if let Err(error) = registration.set_enabled(false) {
+            eprintln!("{label}the sign-in task could not be removed: {error}");
+            return 1;
+        }
+        if registration.get_state() != Ok(AutoStartState::NotRegistered) {
+            eprintln!("{label}the sign-in task is still there, so the second half cannot run");
+            return 1;
+        }
+        render_and_read("with the task removed", executable, folder, &settings_path, false)
+    })();
+
+    let mut problems = 0u32;
+    match registration.get_state() {
+        Ok(AutoStartState::NotRegistered) => {}
+        Ok(_) => {
+            if let Err(error) = registration.set_enabled(false) {
+                eprintln!("{label}the task could not be removed: {error}");
+                problems += 1;
+            }
+        }
+        Err(error) => {
+            eprintln!("{label}the task could not be removed: {error}");
+            problems += 1;
+        }
+    }
+
+    let temporary = std::path::PathBuf::from(format!("{}.tmp", settings_path.display()));
+    for path in [settings_path, temporary] {
+        if path.exists() {
+            if let Err(error) = std::fs::remove_file(&path) {
+                eprintln!("page-write: {} could not be removed: {error}", path.display());
+                problems += 1;
+            }
+        }
+    }
+
+    if problems == 0 && outcome == 0 {
+        println!("page-write: ok");
+        0
+    } else {
+        1
+    }
+}
+
+fn render_and_read(
+    context: &str,
+    executable: &str,
+    folder: &str,
+    settings_path: &std::path::Path,
+    expected: bool,
+) -> u32 {
+    let mut process = match spawn_program(executable, &["--self-check", folder], None) {
+        Ok(process) => process,
+        Err(error) => {
+            eprintln!("page-write: {context}, the program could not be started: {error}");
+            return 1;
+        }
+    };
+
+    let exit_code = match wait_for_exit(&mut process, Duration::from_secs(180)) {
+        Some(status) => status.code().unwrap_or(-1),
+        None => {
+            kill_tree(&mut process);
+            -1
+        }
+    };
+    kill_tree(&mut process);
+
+    if exit_code != 0 {
+        eprintln!(
+            "page-write: {context}, the program exited with {exit_code} (0x{:08X})",
+            exit_code as u32
+        );
+        return 1;
+    }
+    if !settings_path.exists() {
+        eprintln!(
+            "page-write: {context}, the program wrote no settings file at {}",
+            settings_path.display()
+        );
+        return 1;
+    }
+
+    let contents = match std::fs::read_to_string(settings_path) {
+        Ok(contents) => contents,
+        Err(error) => {
+            eprintln!("page-write: {context}, the settings file could not be read: {error}");
+            return 1;
+        }
+    };
+    let json: serde_json::Value = match serde_json::from_str(&contents) {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("page-write: {context}, the settings file could not be read: {error}");
+            return 1;
+        }
+    };
+    let saved = json.as_object().and_then(|map| {
+        map.iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("runAtLogon"))
+            .and_then(|(_, value)| value.as_bool())
+    });
+    let Some(value) = saved else {
+        eprintln!("page-write: {context}, the settings file records no run at logon value");
+        return 1;
+    };
+    println!(
+        "page-write: {context}, the file says run at logon: {}",
+        if value { "yes" } else { "no" }
+    );
+    if value == expected {
+        return 0;
+    }
+    match std::fs::read_to_string(settings_path) {
+        Ok(contents) => eprintln!(
+            "page-write: {context}, the file should say {} and it holds: {contents}",
+            if expected { "yes" } else { "no" }
+        ),
+        Err(error) => eprintln!(
+            "page-write: {context}, and the file could not be read to show why: {error}"
+        ),
+    }
+    1
 }

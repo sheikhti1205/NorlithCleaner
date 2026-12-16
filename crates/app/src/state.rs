@@ -63,9 +63,11 @@ impl Page {
 
     pub fn subtitle(self) -> &'static str {
         match self {
-            Page::Overview => "Your PC's memory at a glance.",
-            Page::Cleanup => "Choose the operations a cleanup runs.",
-            Page::Settings => "How Norlith Cleaner looks, starts and floats its rail.",
+            Page::Overview => "In use, out of the memory installed on this PC.",
+            Page::Cleanup => {
+                "Choose what the Clean button does. Every operation says what it costs the programs that are already running."
+            }
+            Page::Settings => "These settings belong to this PC and this account.",
         }
     }
 }
@@ -258,18 +260,16 @@ impl Shell {
 
     /// A short tooltip for the notification-area icon, from the last reading.
     pub fn tray_tooltip(&self) -> String {
-        let settings = self.current_settings();
-        let selected = settings.operations.len();
         let memory = self.memory.lock().unwrap();
         if let Some(snapshot) = memory.snapshot {
-            let percent = norlith_core::memory::MemoryDisplay::percent_of(
-                snapshot.used_physical_bytes(),
-                snapshot.total_physical_bytes,
+            format!(
+                "Norlith Cleaner — {} in use of {} at {}",
+                MemoryDisplay::format_bytes(snapshot.used_physical_bytes()),
+                MemoryDisplay::format_bytes(snapshot.total_physical_bytes),
+                crate::clock::local_hhmm()
             )
-            .round() as i32;
-            format!("Norlith Cleaner — {percent}% of memory in use, {selected} operations selected")
         } else {
-            format!("Norlith Cleaner — {selected} operations selected")
+            "Norlith Cleaner".to_string()
         }
     }
 

@@ -1,0 +1,169 @@
+//! Renders one page into a DIB and writes it as a PNG for the self-check.
+
+use std::collections::HashSet;
+use std::ffi::c_void;
+use std::fs::File;
+use std::io::BufWriter;
+
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1RenderTarget,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_RENDER_TARGET_PROPERTIES,
+    D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HDC, HGDIOBJ,
+};
+
+use crate::paint;
+use crate::state::Shell;
+
+struct Dib {
+    memory: HDC,
+    bitmap: windows::Win32::Graphics::Gdi::HBITMAP,
+    previous: HGDIOBJ,
+    bits: *mut c_void,
+}
+
+impl Dib {
+    fn new(width: i32, height: i32) -> Result<Dib, String> {
+        unsafe {
+            let screen = GetDC(None);
+            let memory = CreateCompatibleDC(Some(screen));
+
+            let mut info = BITMAPINFO::default();
+            info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            info.bmiHeader.biWidth = width;
+            info.bmiHeader.biHeight = -height;
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            info.bmiHeader.biCompression = BI_RGB.0;
+
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            let created =
+                CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0);
+            ReleaseDC(None, screen);
+
+            let bitmap = created.map_err(|error| format!("The picture bitmap could not be created: {error}"))?;
+            let previous = SelectObject(memory, HGDIOBJ(bitmap.0));
+            Ok(Dib {
+                memory,
+                bitmap,
+                previous,
+                bits,
+            })
+        }
+    }
+
+    fn rgba(&self, width: i32, height: i32) -> Vec<u8> {
+        let pixels = unsafe {
+            std::slice::from_raw_parts(self.bits as *const u8, (width * height * 4) as usize)
+        };
+        let mut out = Vec::with_capacity(pixels.len());
+        for pixel in pixels.chunks_exact(4) {
+            out.push(pixel[2]);
+            out.push(pixel[1]);
+            out.push(pixel[0]);
+            out.push(255);
+        }
+        out
+    }
+}
+
+impl Drop for Dib {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.memory, self.previous);
+            let _ = DeleteObject(HGDIOBJ(self.bitmap.0));
+            let _ = DeleteDC(self.memory);
+        }
+    }
+}
+
+fn properties() -> D2D1_RENDER_TARGET_PROPERTIES {
+    D2D1_RENDER_TARGET_PROPERTIES {
+        r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+        },
+        dpiX: 96.0,
+        dpiY: 96.0,
+        usage: D2D1_RENDER_TARGET_USAGE_NONE,
+        minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+    }
+}
+
+/// Draws one page into a top-down DIB, writes it as a PNG, and reports its
+/// distinct-colour count and file size.
+pub fn capture_page(
+    shell: &Shell,
+    path: &std::path::Path,
+    width: u32,
+    height: u32,
+) -> Result<(u32, u64), String> {
+    let width_i = width as i32;
+    let height_i = height as i32;
+    let dib = Dib::new(width_i, height_i)?;
+
+    unsafe {
+        let factory: ID2D1Factory =
+            D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)
+                .map_err(|error| format!("The drawing factory could not be created: {error}"))?;
+        let target: ID2D1DCRenderTarget = factory
+            .CreateDCRenderTarget(&properties())
+            .map_err(|error| format!("The picture target could not be created: {error}"))?;
+        let bounds = RECT {
+            left: 0,
+            top: 0,
+            right: width_i,
+            bottom: height_i,
+        };
+        target
+            .BindDC(dib.memory, &bounds)
+            .map_err(|error| format!("The picture target could not bind the bitmap: {error}"))?;
+
+        target.BeginDraw();
+        let base: &ID2D1RenderTarget = &target;
+        paint::draw(base, shell, width as f32, height as f32);
+        target
+            .EndDraw(None, None)
+            .map_err(|error| format!("The page could not be drawn: {error}"))?;
+    }
+
+    let rgba = dib.rgba(width_i, height_i);
+
+    let mut seen: HashSet<u32> = HashSet::new();
+    let mut offset = 0usize;
+    let mut samples = 0usize;
+    while offset + 4 <= rgba.len() && samples < 512 {
+        let packed = u32::from_le_bytes([
+            rgba[offset],
+            rgba[offset + 1],
+            rgba[offset + 2],
+            rgba[offset + 3],
+        ]);
+        seen.insert(packed);
+        offset += 4 * 16;
+        samples += 1;
+    }
+
+    let file = File::create(path)
+        .map_err(|error| format!("The picture could not be written: {error}"))?;
+    let mut encoder = png::Encoder::new(BufWriter::new(file), width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder
+        .write_header()
+        .map_err(|error| format!("The picture could not be encoded: {error}"))?;
+    writer
+        .write_image_data(&rgba)
+        .map_err(|error| format!("The picture could not be encoded: {error}"))?;
+    drop(writer);
+
+    let bytes = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+    Ok((seen.len() as u32, bytes))
+}
