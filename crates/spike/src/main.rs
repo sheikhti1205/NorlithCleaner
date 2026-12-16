@@ -26,14 +26,16 @@ use windows::core::{w, Interface};
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
+    D2D_RECT_F, D2D_SIZE_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW,
+    D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateDevice, D2D1CreateFactory, ID2D1Brush, ID2D1DCRenderTarget, ID2D1Device,
-    ID2D1DeviceContext, ID2D1Factory, ID2D1RenderTarget, D2D1_DRAW_TEXT_OPTIONS_NONE,
-    D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
-    D2D1_ROUNDED_RECT,
+    ID2D1DeviceContext, ID2D1Factory, ID2D1PathGeometry, ID2D1RenderTarget,
+    D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_SMALL, D2D1_ELLIPSE,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_RENDER_TARGET_PROPERTIES,
+    D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
+    D2D1_SWEEP_DIRECTION_CLOCKWISE,
 };
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0,
@@ -380,7 +382,7 @@ fn draw(target: &ID2D1RenderTarget) -> AnyResult<()> {
             let load = target
                 .CreateSolidColorBrush(&ramp(*share), None)?
                 .cast()?;
-            arc(target, &load, centre, *share);
+            arc(target, &load, centre, *share)?;
 
             let label = format!("{}%", (share * 100.0).round() as i32);
             let units: Vec<u16> = label.encode_utf16().collect();
@@ -404,27 +406,53 @@ fn draw(target: &ID2D1RenderTarget) -> AnyResult<()> {
     Ok(())
 }
 
-/// The arc is drawn as short chords from 12 o'clock, clockwise. A path geometry
-/// would be exact; forty-eight chords on a 43 DIP ring are not distinguishable
-/// from an arc, and they keep this spike to the smallest surface that proves the
-/// pipeline. The real rail uses a geometry sink with round caps.
-fn arc(target: &ID2D1RenderTarget, brush: &ID2D1Brush, centre: Vector2, share: f32) {
-    const STEPS: i32 = 48;
-    let start = -90.0f32;
+/// The load arc: a path geometry starting at 12 o'clock and running clockwise,
+/// cut into pieces of at most a quarter turn so each is a small arc. This is the
+/// geometry the product keeps; the first version drew short chords and the
+/// antialiased seams read as hatching.
+fn arc(
+    target: &ID2D1RenderTarget,
+    brush: &ID2D1Brush,
+    centre: Vector2,
+    share: f32,
+) -> AnyResult<()> {
     let sweep = 360.0 * share.clamp(0.0, 1.0);
     if sweep <= 0.0 {
-        return;
+        return Ok(());
     }
 
-    let mut previous = point_on(centre, start);
-    for step in 1..=STEPS {
-        let angle = start + (sweep * (step as f32 / STEPS as f32));
-        let next = point_on(centre, angle);
-        unsafe {
-            let _ = target.DrawLine(previous, next, brush, RING_STROKE, None);
+    let factory: ID2D1Factory = unsafe { target.GetFactory()? };
+    let path: ID2D1PathGeometry = unsafe { factory.CreatePathGeometry()? };
+    let sink = unsafe { path.Open()? };
+
+    unsafe {
+        sink.BeginFigure(point_on(centre, -90.0), D2D1_FIGURE_BEGIN_HOLLOW);
+
+        let mut angle = -90.0f32;
+        let mut remaining = sweep;
+        while remaining > 0.0 {
+            let step = remaining.min(90.0);
+            angle += step;
+            let arc = D2D1_ARC_SEGMENT {
+                point: point_on(centre, angle),
+                size: D2D_SIZE_F {
+                    width: RING_RADIUS,
+                    height: RING_RADIUS,
+                },
+                rotationAngle: 0.0,
+                sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                arcSize: D2D1_ARC_SIZE_SMALL,
+            };
+            sink.AddArc(&arc);
+            remaining -= step;
         }
-        previous = next;
+
+        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+        sink.Close()?;
+        target.DrawGeometry(&path, brush, RING_STROKE, None)?;
     }
+
+    Ok(())
 }
 
 fn point_on(centre: Vector2, degrees: f32) -> Vector2 {
