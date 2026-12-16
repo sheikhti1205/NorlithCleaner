@@ -467,6 +467,50 @@ fn run_rail_render(folder: &Path) -> u8 {
                 values: [0.52, 0.66, 0.79, 0.23],
             },
         ),
+        (
+            "rail-balloon-260",
+            RailLayout::compute(work, 96.0, 68, RailEdge::Right),
+            rail_paint::Scene {
+                light: false,
+                variant: RailVariant::Balloon,
+                elapsed_ms: 260,
+                panel: RailPanel::None,
+                values: [0.34, 0.18, 0.62, 0.41],
+            },
+        ),
+        (
+            "rail-balloon-540",
+            RailLayout::compute(work, 96.0, 68, RailEdge::Right),
+            rail_paint::Scene {
+                light: false,
+                variant: RailVariant::Balloon,
+                elapsed_ms: 540,
+                panel: RailPanel::None,
+                values: [0.34, 0.18, 0.62, 0.41],
+            },
+        ),
+        (
+            "rail-slide-110",
+            RailLayout::compute(work, 96.0, 51, RailEdge::Right),
+            rail_paint::Scene {
+                light: false,
+                variant: RailVariant::Slide,
+                elapsed_ms: 110,
+                panel: RailPanel::None,
+                values: [0.34, 0.18, 0.62, 0.41],
+            },
+        ),
+        (
+            "rail-glow-140",
+            RailLayout::compute(work, 96.0, 51, RailEdge::Left),
+            rail_paint::Scene {
+                light: true,
+                variant: RailVariant::GlowOnly,
+                elapsed_ms: 140,
+                panel: RailPanel::None,
+                values: [0.34, 0.18, 0.62, 0.41],
+            },
+        ),
     ];
 
     let mut failed = false;
