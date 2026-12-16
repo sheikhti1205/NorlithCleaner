@@ -12,13 +12,11 @@ use norlith_core::rail::{
     Machine, Phase, PointerInput, RailLayout, RailPanel, RailVariant, RectF, FRAME_MS,
     NEAR_EDGE_DIP, POLL_FAR_MS, POLL_NEAR_MS,
 };
-use norlith_core::settings::CleanerSettings;
-
 use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::{
     HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, WPARAM,
 };
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_PIXEL_FORMAT};
+use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateDevice, D2D1CreateFactory, ID2D1Device, ID2D1DeviceContext, ID2D1Factory,
     ID2D1RenderTarget, D2D1_FACTORY_TYPE_SINGLE_THREADED,
@@ -40,7 +38,9 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
@@ -51,7 +51,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetAncestor, GetClassNameW, GetCursorPos,
     KillTimer, PostMessageW, RegisterClassW, SetTimer, SetWindowPos, ShowWindow, WindowFromPoint,
-    GA_ROOT, MONITOR_DEFAULTTONEAREST, SWP_NOACTIVATE, SWP_NOZORDER,
+    GA_ROOT, SWP_NOACTIVATE, SWP_NOZORDER,
     SW_HIDE, SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_DISPLAYCHANGE, WM_DPICHANGED,
     WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_NCHITTEST, WM_RBUTTONDOWN, WM_SETTINGCHANGE, WM_TIMER,
     WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
