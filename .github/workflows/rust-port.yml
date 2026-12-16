@@ -41,6 +41,11 @@ jobs:
       - name: Test the core and platform crates
         run: cargo test -p norlith-core -p norlith-platform
 
+      # The app is the program itself. This builds its release executable before the
+      # native checks, so a change in the shell fails at the earliest clear point.
+      - name: Build the app
+        run: cargo build --release -p norlith-app
+
       # Creating the sign-in task is the one thing a compiler cannot check: either Task
       # Scheduler accepts the definition or it does not. The probe registers a task with a
       # unique name, reads it back, removes it, and checks that it is gone.
