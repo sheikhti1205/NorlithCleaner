@@ -8,7 +8,7 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL,
     DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
     DWRITE_TEXT_ALIGNMENT_LEADING,
 };
@@ -138,12 +138,12 @@ fn draw_window(target: &ID2D1HwndRenderTarget) -> Result<()> {
     Ok(())
 }
 
-fn text(write: &IDWriteFactory, size: f32, weight: i32) -> Result<IDWriteTextFormat> {
+fn text(write: &IDWriteFactory, size: f32, weight: DWRITE_FONT_WEIGHT) -> Result<IDWriteTextFormat> {
     unsafe {
         let format = write.CreateTextFormat(
             w!("Segoe UI"),
             None,
-            windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT(weight),
+            weight,
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
             size,

@@ -15,14 +15,15 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, D2D1_FACTORY_TYPE_SINGLE_THREADED,
     D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
 };
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    BeginPaint, CreateWindowExW, DefWindowProcW, DispatchMessageW, EndPaint, GetClientRect,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect,
     GetMessageW, LoadIconW, PostQuitMessage, RegisterClassW, ShowWindow, TranslateMessage,
-    UpdateWindow, IDI_APPLICATION, MSG, PAINTSTRUCT, SW_SHOW, WINDOW_EX_STYLE, WM_DESTROY,
+    UpdateWindow, IDI_APPLICATION, MSG, SW_SHOW, WINDOW_EX_STYLE, WM_DESTROY,
     WM_ERASEBKGND, WM_PAINT, WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
