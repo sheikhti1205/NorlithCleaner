@@ -6,8 +6,10 @@
 //! layered DirectComposition window and the CI picture.
 
 use norlith_core::rail::{
-    RailLayout, RailPanel, RailVariant, RectF, RING_COUNT, RING_RADIUS_DIP, RING_STROKE_DIP,
-    SLAB_CORNER_DIP,
+    clamp01, ease_in_out, ease_out, ease_out_back, lerp, RailLayout, RailPanel, RailVariant,
+    RectF, BALLOON_MS, EDGE_GAP_DIP, FIRST_RING_DIP, GLOW_LENGTH_MS, RING_COUNT,
+    RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP, SLAB_CORNER_DIP, SLAB_HEIGHT_DIP,
+    SLAB_WIDTH_DIP,
 };
 use norlith_core::settings::RailEdge;
 
@@ -68,6 +70,61 @@ fn color(r: u8, g: u8, b: u8, a: f32) -> D2D1_COLOR_F {
     }
 }
 
+fn faded(color: D2D1_COLOR_F, opacity: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        a: color.a * opacity.clamp(0.0, 1.0),
+        ..color
+    }
+}
+
+/// The entry animation's clock, in milliseconds after the edge is woken.
+struct Timings {
+    glow_in: f32,
+    glow_hold: f32,
+    glow_out: f32,
+    glow_total: f32,
+    balloon_start: f32,
+    balloon_dur: f32,
+    balloon_end: f32,
+    rail_in: f32,
+    row_start: f32,
+    row_stagger: f32,
+    row_dur: f32,
+    wash_in: f32,
+    wash_dur: f32,
+    settled: f32,
+}
+
+impl Timings {
+    fn approved() -> Timings {
+        let glow_ms = GLOW_LENGTH_MS as f32;
+        let glow_in = (glow_ms * 0.3).min(240.0);
+        let glow_hold = glow_ms * 0.45;
+        let glow_out = glow_ms * 0.25;
+        let balloon_start = (glow_ms * 0.55).round();
+        let balloon_dur = BALLOON_MS as f32;
+        let balloon_end = balloon_start + balloon_dur;
+        let wash_in = balloon_start + 290.0;
+        let wash_dur = 300.0;
+        Timings {
+            glow_in,
+            glow_hold,
+            glow_out,
+            glow_total: glow_in + glow_hold + glow_out,
+            balloon_start,
+            balloon_dur,
+            balloon_end,
+            rail_in: balloon_start + 170.0,
+            row_start: balloon_start + 300.0,
+            row_stagger: 22.0,
+            row_dur: 170.0,
+            wash_in,
+            wash_dur,
+            settled: (wash_in + wash_dur).max(glow_ms + 120.0),
+        }
+    }
+}
+
 impl RailPalette {
     fn new(light: bool) -> RailPalette {
         if light {
@@ -106,6 +163,25 @@ impl RailPalette {
             }
         }
     }
+
+    fn faded(&self, opacity: f32) -> RailPalette {
+        RailPalette {
+            island: faded(self.island, opacity),
+            face: faded(self.face, opacity),
+            ink: faded(self.ink, opacity),
+            ink2: faded(self.ink2, opacity),
+            ink3: faded(self.ink3, opacity),
+            track: faded(self.track, opacity),
+            bar_track: faded(self.bar_track, opacity),
+            light: faded(self.light, opacity),
+            panel: faded(self.panel, opacity),
+            music: faded(self.music, opacity),
+            music_dim: faded(self.music_dim, opacity),
+            music_card: faded(self.music_card, opacity),
+            island_line: faded(self.island_line, opacity),
+            face_line: faded(self.face_line, opacity),
+        }
+    }
 }
 
 /// Maps work-area rail-DIPs onto the rail window's own pixels.
@@ -122,6 +198,41 @@ pub fn work_transform(layout: &RailLayout) -> Matrix3x2 {
 
 fn identity() -> Matrix3x2 {
     Matrix3x2::identity()
+}
+
+/// Multiplies two row-vector matrices: the first is applied, then the second.
+fn multiply(first: Matrix3x2, second: Matrix3x2) -> Matrix3x2 {
+    Matrix3x2 {
+        m11: first.m11 * second.m11 + first.m12 * second.m21,
+        m12: first.m11 * second.m12 + first.m12 * second.m22,
+        m21: first.m21 * second.m11 + first.m22 * second.m21,
+        m22: first.m21 * second.m12 + first.m22 * second.m22,
+        m31: first.m31 * second.m11 + first.m32 * second.m21 + second.m31,
+        m32: first.m31 * second.m12 + first.m32 * second.m22 + second.m32,
+    }
+}
+
+fn translated(dx: f32, dy: f32) -> Matrix3x2 {
+    Matrix3x2 {
+        m11: 1.0,
+        m12: 0.0,
+        m21: 0.0,
+        m22: 1.0,
+        m31: dx,
+        m32: dy,
+    }
+}
+
+/// Scales about `(cx, cy)`, then translates by `(dx, dy)`.
+fn scaled_about(cx: f32, cy: f32, dx: f32, dy: f32, scale: f32) -> Matrix3x2 {
+    Matrix3x2 {
+        m11: scale,
+        m12: 0.0,
+        m21: 0.0,
+        m22: scale,
+        m31: cx * (1.0 - scale) + dx,
+        m32: cy * (1.0 - scale) + dy,
+    }
 }
 
 fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
@@ -410,7 +521,9 @@ fn draw_ring(
     index: usize,
     value: f32,
     style: &ID2D1StrokeStyle,
+    opacity: f32,
 ) -> Result<()> {
+    let palette = palette.faded(opacity);
     let (cx, cy) = layout.ring_centres[index];
     let track = brush(target, palette.track)?;
     let light = brush(target, palette.light)?;
@@ -448,34 +561,20 @@ fn draw_ring(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn draw_slab(
     target: &ID2D1RenderTarget,
-    factory: &ID2D1Factory,
-    write: &IDWriteFactory,
     palette: &RailPalette,
     layout: &RailLayout,
-    values: [f32; 4],
-    style: &ID2D1StrokeStyle,
-) -> Result<()> {
+    opacity: f32,
+) {
+    let palette = palette.faded(opacity);
     let slab = rounded_rect(layout.slab, SLAB_CORNER_DIP);
-    let island = brush(target, palette.island)?;
-    let line_brush = brush(target, palette.island_line)?;
-    fill_rr(target, &slab, &island);
-    stroke_rr(target, &slab, &line_brush, 1.0);
-    for index in 0..RING_COUNT {
-        draw_ring(
-            target,
-            factory,
-            write,
-            palette,
-            layout,
-            index,
-            values[index],
-            style,
-        )?;
+    if let Ok(island) = brush(target, palette.island) {
+        fill_rr(target, &slab, &island);
     }
-    Ok(())
+    if let Ok(line_brush) = brush(target, palette.island_line) {
+        stroke_rr(target, &slab, &line_brush, 1.0);
+    }
 }
 
 fn draw_discs(
@@ -484,7 +583,9 @@ fn draw_discs(
     palette: &RailPalette,
     layout: &RailLayout,
     style: &ID2D1StrokeStyle,
+    opacity: f32,
 ) -> Result<()> {
+    let palette = palette.faded(opacity);
     let music = layout.music_disc;
     let settings = layout.settings_disc;
 
@@ -503,8 +604,8 @@ fn draw_discs(
     );
     let art_shape = rounded_rect(art, 13.0);
     fill_rr(target, &art_shape, &card);
-    let purple = brush(target, color(0x7b, 0x4b, 0xd8, 1.0))?;
-    let orange = brush(target, color(0xe8, 0x87, 0x3c, 1.0))?;
+    let purple = brush(target, faded(color(0x7b, 0x4b, 0xd8, 1.0), opacity))?;
+    let orange = brush(target, faded(color(0xe8, 0x87, 0x3c, 1.0), opacity))?;
     circle(target, music.centre_x() - 3.0, music.centre_y() - 3.0, 11.0, &purple);
     circle(target, music.centre_x() + 3.0, music.centre_y() + 3.0, 8.0, &orange);
     ring_ellipse(
@@ -759,6 +860,43 @@ fn draw_sheet(
     Ok(())
 }
 
+fn set_transform(target: &ID2D1RenderTarget, matrix: Matrix3x2) {
+    unsafe {
+        target.SetTransform(&matrix);
+    }
+}
+
+/// The light on the screen edge at the pointer's row.
+fn draw_cue(
+    target: &ID2D1RenderTarget,
+    palette: &RailPalette,
+    layout: &RailLayout,
+    height: f32,
+    opacity: f32,
+    scale_x: f32,
+) {
+    let centre_x = match layout.edge {
+        RailEdge::Right => layout.work_width_rail,
+        RailEdge::Left => 0.0,
+    };
+    let half = 3.0 * scale_x;
+    let origin_y = layout.slab.top + FIRST_RING_DIP + RING_PITCH_DIP;
+    if let Ok(glow) = brush(target, faded(palette.light, 0.24 * opacity)) {
+        let halo = rr(
+            centre_x - half - 4.0,
+            origin_y - height / 2.0 - 6.0,
+            half * 2.0 + 8.0,
+            height + 12.0,
+            (half + 4.0).min(7.0),
+        );
+        fill_rr(target, &halo, &glow);
+    }
+    if let Ok(core) = brush(target, faded(palette.light, opacity)) {
+        let bar = rr(centre_x - half, origin_y - height / 2.0, half * 2.0, height, half.min(3.0));
+        fill_rr(target, &bar, &core);
+    }
+}
+
 /// Draws the full rail scene at `scene.elapsed_ms` into the current target.
 pub fn draw_scene(
     target: &ID2D1RenderTarget,
@@ -769,14 +907,212 @@ pub fn draw_scene(
 ) -> Result<()> {
     let palette = RailPalette::new(scene.light);
     let style = stroke_style(factory)?;
-    unsafe {
-        target.SetTransform(&work_transform(layout));
+    let base = work_transform(layout);
+    let settled_scene = scene.elapsed_ms == u64::MAX;
+    let timings = Timings::approved();
+    let dir = match layout.edge {
+        RailEdge::Right => 1.0_f32,
+        RailEdge::Left => -1.0_f32,
+    };
+    let origin_y = layout.slab.top + FIRST_RING_DIP + RING_PITCH_DIP;
+    let u = if settled_scene {
+        f32::MAX
+    } else {
+        scene.elapsed_ms as f32
+    };
+
+    let mut slab_present = true;
+    let mut slab_shift = 0.0_f32;
+    let mut ring_enter = [1.0_f32; RING_COUNT];
+    let mut ring_dx = [0.0_f32; RING_COUNT];
+    let mut ring_dy = [0.0_f32; RING_COUNT];
+    let mut ring_scale = [1.0_f32; RING_COUNT];
+    let mut discs_opacity = 1.0_f32;
+
+    if !settled_scene {
+        match scene.variant {
+            RailVariant::Balloon => {
+                slab_present = u >= timings.rail_in;
+                for index in 0..RING_COUNT {
+                    let start = timings.row_start
+                        + timings.row_stagger * (index as f32 - 1.0).abs();
+                    let enter = if u < 0.0 {
+                        0.0
+                    } else {
+                        ease_out((u - start) / timings.row_dur)
+                    };
+                    ring_enter[index] = enter;
+                    ring_dy[index] = (1.0 - enter) * 16.0;
+                    ring_scale[index] = 0.93 + 0.07 * enter;
+                }
+            }
+            RailVariant::Slide => {
+                slab_present = u >= 30.0;
+                if u >= 0.0 && u < 240.0 {
+                    slab_shift =
+                        (1.0 - ease_out(u / 240.0)) * (SLAB_WIDTH_DIP + 14.0) * dir;
+                }
+                for index in 0..RING_COUNT {
+                    let enter = if u < 0.0 {
+                        0.0
+                    } else {
+                        ease_out((u - (40.0 + 14.0 * index as f32)) / 160.0)
+                    };
+                    ring_enter[index] = enter;
+                    ring_dx[index] = (1.0 - enter) * 14.0 * dir;
+                    ring_scale[index] = 0.9 + 0.1 * enter;
+                }
+            }
+            RailVariant::Fade => {
+                for index in 0..RING_COUNT {
+                    let enter = if u < 0.0 {
+                        0.0
+                    } else {
+                        ease_out(u / 160.0)
+                    };
+                    ring_enter[index] = enter;
+                    ring_dx[index] = (1.0 - enter) * 14.0 * dir;
+                    ring_scale[index] = 0.9 + 0.1 * enter;
+                }
+            }
+            RailVariant::GlowOnly => {
+                slab_present = u >= timings.glow_total;
+                for index in 0..RING_COUNT {
+                    let enter = if u < 0.0 {
+                        0.0
+                    } else {
+                        ease_out((u - timings.glow_total) / 120.0)
+                    };
+                    ring_enter[index] = enter;
+                    ring_dx[index] = (1.0 - enter) * 14.0 * dir;
+                    ring_scale[index] = 0.9 + 0.1 * enter;
+                }
+            }
+        }
+        discs_opacity = ease_out((u - timings.settled) / 140.0);
     }
 
-    let _ = (scene.variant, scene.elapsed_ms);
-    draw_slab(target, factory, write, &palette, layout, scene.values, &style)?;
-    draw_discs(target, factory, &palette, layout, &style)?;
+    set_transform(target, base);
 
+    // The light on the screen edge at the pointer's row.
+    if !settled_scene
+        && scene.variant != RailVariant::Fade
+        && u >= 0.0
+        && u < timings.glow_total
+    {
+        let grow = ease_out(u / timings.glow_in);
+        let dim = if u > timings.glow_in + timings.glow_hold {
+            1.0 - ((u - (timings.glow_in + timings.glow_hold)) / timings.glow_out)
+        } else {
+            1.0
+        };
+        let opacity = clamp01(grow * dim);
+        let height = lerp(40.0, 132.0, grow);
+        let scale_x = 0.6 + 0.4 * grow;
+        draw_cue(target, &palette, layout, height, opacity, scale_x);
+    }
+
+    // The balloon: the slab's own rectangle swelling out of the light.
+    if !settled_scene
+        && scene.variant == RailVariant::Balloon
+        && u >= timings.balloon_start
+        && u < timings.balloon_end + 60.0
+    {
+        let bu = clamp01((u - timings.balloon_start) / timings.balloon_dur);
+        let be = ease_out_back(ease_in_out(bu), 1.0);
+        let width = lerp(10.0, SLAB_WIDTH_DIP, be);
+        let height = lerp(66.0, SLAB_HEIGHT_DIP, be);
+        let centre = lerp(
+            origin_y,
+            layout.slab.top + SLAB_HEIGHT_DIP / 2.0,
+            ease_out(bu),
+        );
+        let radius = (height / 2.0).min(lerp(33.0, SLAB_CORNER_DIP, ease_in_out(bu)));
+        let anchor = match layout.edge {
+            RailEdge::Right => lerp(
+                layout.work_width_rail,
+                layout.work_width_rail - EDGE_GAP_DIP,
+                ease_in_out(bu),
+            ),
+            RailEdge::Left => lerp(0.0, EDGE_GAP_DIP, ease_in_out(bu)),
+        };
+        let left = match layout.edge {
+            RailEdge::Right => anchor - width,
+            RailEdge::Left => anchor,
+        };
+        let top = centre - height / 2.0;
+        let fade_out = 1.0 - ease_in_out(((bu - 0.86) / 0.14).clamp(0.0, 1.0));
+
+        let margin = lerp(13.0, 4.0, ease_out(bu));
+        let halo_alpha = 0.72 * (1.0 - bu).powf(1.1);
+        if let Ok(halo) = brush(target, faded(palette.light, halo_alpha)) {
+            let halo_radius = (height / 2.0 + margin).min(radius + margin);
+            fill_rr(
+                target,
+                &rr(
+                    left - margin,
+                    top - margin,
+                    width + 2.0 * margin,
+                    height + 2.0 * margin,
+                    halo_radius,
+                ),
+                &halo,
+            );
+        }
+        if let Ok(island) = brush(target, faded(palette.island, fade_out)) {
+            fill_rr(target, &rr(left, top, width, height, radius), &island);
+        }
+        let glow_alpha =
+            fade_out * (1.0 - ease_in_out(((bu - 0.42) / 0.34).clamp(0.0, 1.0))) * 0.55;
+        if let Ok(glow) = brush(target, faded(palette.light, glow_alpha)) {
+            stroke_rr(target, &rr(left, top, width, height, radius), &glow, 1.5);
+        }
+    }
+
+    // The slab and its rings.
+    if slab_present {
+        let slab_matrix = multiply(translated(slab_shift, 0.0), base);
+        set_transform(target, slab_matrix);
+        draw_slab(target, &palette, layout, 1.0);
+        for index in 0..RING_COUNT {
+            if ring_enter[index] <= 0.001 {
+                continue;
+            }
+            let (cx, cy) = layout.ring_centres[index];
+            let local = scaled_about(cx, cy, ring_dx[index], ring_dy[index], ring_scale[index]);
+            set_transform(target, multiply(local, slab_matrix));
+            draw_ring(
+                target,
+                factory,
+                write,
+                &palette,
+                layout,
+                index,
+                scene.values[index],
+                &style,
+                ring_enter[index],
+            )?;
+            set_transform(target, slab_matrix);
+        }
+        if !settled_scene
+            && scene.variant == RailVariant::Balloon
+            && u >= timings.wash_in
+            && u < timings.wash_in + timings.wash_dur
+        {
+            let p = (u - timings.wash_in) / timings.wash_dur;
+            let wash_alpha = 0.16 * 0.75 * (1.0 - ease_out(p));
+            if let Ok(wash) = brush(target, faded(palette.light, wash_alpha)) {
+                fill_rr(target, &rounded_rect(layout.slab, SLAB_CORNER_DIP), &wash);
+            }
+        }
+        set_transform(target, base);
+    }
+
+    if discs_opacity > 0.001 {
+        draw_discs(target, factory, &palette, layout, &style, discs_opacity)?;
+    }
+
+    set_transform(target, base);
     match scene.panel {
         RailPanel::Card(ring) => {
             let area = layout.card_rect(ring);
@@ -799,9 +1135,7 @@ pub fn draw_scene(
         }
         RailPanel::None => {}
     }
-    unsafe {
-        target.SetTransform(&identity());
-    }
+    set_transform(target, identity());
     Ok(())
 }
 
