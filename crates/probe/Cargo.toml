@@ -1,0 +1,21 @@
+[package]
+name = "norlith-probe"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Checks the parts of Norlith Cleaner that a compiler cannot: native calls, the sign-in task and a soak run"
+
+[[bin]]
+name = "norlith-probe"
+path = "src/main.rs"
+
+[dependencies]
+norlith-core = { path = "../core" }
+norlith-platform = { path = "../platform" }
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
