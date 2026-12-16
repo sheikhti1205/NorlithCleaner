@@ -1,0 +1,42 @@
+name: Rust port
+
+# The port's gate. The pure rules are tested here first; the native checks join the
+# same workflow as their crates land.
+
+on:
+  push:
+    branches: [port/rust-spike]
+  pull_request:
+    branches: [port/rust-spike]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-port-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  core:
+    name: Test the core rules
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 1
+
+      - name: Report the toolchain
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo --version
+          $os = (Get-CimInstance Win32_OperatingSystem).Caption
+          Write-Host ("os: " + $os + " " + [System.Environment]::OSVersion.Version)
+
+      - name: Test the core crate
+        run: cargo test -p norlith-core

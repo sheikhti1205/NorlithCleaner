@@ -1,0 +1,10 @@
+[package]
+name = "norlith-core"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Norlith Cleaner's platform-independent rules: operations, coordination, settings and diagnostics"
+
+[dependencies]
+serde_json = "=1.0.140"
