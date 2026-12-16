@@ -16,7 +16,8 @@ use norlith_core::settings::{
     RAIL_SIZE_MIN_DIP,
 };
 use norlith_core::startup::{
-    capture_sign_in, reconcile_sign_in, AutoStartState, SignInCaptureProblem, SignInProblem,
+    capture_sign_in, reconcile_sign_in, AutoStartRegistration, AutoStartState,
+    SignInCaptureProblem, SignInProblem,
 };
 use norlith_platform::diagnostics::diagnostics_input;
 use norlith_platform::import::RegistryLegacySettingsSource;
