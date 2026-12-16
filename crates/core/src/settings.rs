@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use serde_json::{json, Map, Value};
 
 use crate::operations::{CleanupPresetCatalog, MemoryOperation, MemoryOperationCatalog};
+use crate::rail::RailVariant;
 
 /// Which colour scheme the window uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +95,7 @@ pub struct CleanerSettings {
     pub rail_enabled: bool,
     pub rail_edge: RailEdge,
     pub rail_size_dip: u32,
+    pub rail_variant: RailVariant,
 }
 
 impl CleanerSettings {
@@ -106,6 +108,7 @@ impl CleanerSettings {
             rail_enabled: true,
             rail_edge: RailEdge::Right,
             rail_size_dip: RAIL_SIZE_DEFAULT_DIP,
+            rail_variant: RailVariant::Balloon,
         }
     }
 
@@ -312,6 +315,11 @@ impl SettingsStore for JsonSettingsStore {
             .unwrap_or(RAIL_SIZE_DEFAULT_DIP)
             .clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP);
 
+        let rail_variant = get_ci(&document, "railVariant")
+            .and_then(Value::as_str)
+            .map(RailVariant::parse)
+            .unwrap_or(RailVariant::Balloon);
+
         SettingsLoadResult {
             settings: CleanerSettings {
                 operations: selected,
@@ -321,6 +329,7 @@ impl SettingsStore for JsonSettingsStore {
                 rail_enabled,
                 rail_edge,
                 rail_size_dip,
+                rail_variant,
             },
             warning: if warnings.is_empty() {
                 None
@@ -353,6 +362,10 @@ impl SettingsStore for JsonSettingsStore {
             json!(settings
                 .rail_size_dip
                 .clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP)),
+        );
+        document.insert(
+            "railVariant".to_string(),
+            json!(settings.rail_variant.name()),
         );
 
         let json_text = serde_json::to_string_pretty(&Value::Object(document))
@@ -992,6 +1005,37 @@ mod tests {
         assert_eq!(result.settings.rail_edge, RailEdge::Left);
         assert_eq!(result.settings.rail_size_dip, 68);
         assert!((result.settings.rail_scale() - 1.0).abs() < 0.0001);
+    }
+
+    #[test]
+    fn the_rail_variant_defaults_to_balloon_and_survives_a_round_trip() {
+        assert_eq!(
+            CleanerSettings::default_settings().rail_variant,
+            RailVariant::Balloon
+        );
+        let dir = TempDir::new();
+        let store = JsonSettingsStore::new(dir.file());
+        store
+            .save(&CleanerSettings {
+                rail_variant: RailVariant::GlowOnly,
+                ..CleanerSettings::default_settings()
+            })
+            .unwrap();
+        let result = store.load();
+        assert_eq!(result.settings.rail_variant, RailVariant::GlowOnly);
+    }
+
+    #[test]
+    fn an_unknown_rail_variant_falls_back_to_balloon() {
+        let dir = TempDir::new();
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["LowPriorityStandbyList"], "railVariant": "Comet" }"#,
+        )
+        .unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        let result = store.load();
+        assert_eq!(result.settings.rail_variant, RailVariant::Balloon);
     }
 
     #[test]

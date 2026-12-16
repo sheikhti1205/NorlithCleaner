@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use norlith_core::rail::{
-    Machine, Phase, PointerInput, RailLayout, RailPanel, RailVariant, RectF, FRAME_MS,
+    Machine, Phase, PointerInput, RailLayout, RailPanel, RectF, FRAME_MS,
     NEAR_EDGE_DIP, POLL_FAR_MS, POLL_NEAR_MS,
 };
 use windows::core::{w, Interface, PCWSTR};
@@ -522,7 +522,7 @@ impl RailRuntime {
         };
         let scene = Scene {
             light,
-            variant: RailVariant::Balloon,
+            variant: settings.rail_variant,
             elapsed_ms: elapsed,
             panel: self.panel,
             values: self.values,
