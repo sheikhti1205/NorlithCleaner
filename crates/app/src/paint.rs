@@ -88,7 +88,7 @@ fn draw_page(
         "Norlith Cleaner",
         22.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(36.0, 34.0, 212.0, 38.0),
+        rect(36.0, 32.0, 212.0, 64.0),
         &ink,
     )?;
     text(
@@ -97,7 +97,7 @@ fn draw_page(
         "Memory, with care.",
         12.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(36.0, 70.0, 212.0, 22.0),
+        rect(36.0, 68.0, 212.0, 90.0),
         &secondary,
     )?;
 
@@ -115,7 +115,7 @@ fn draw_page(
             item.title(),
             15.0,
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            rect(48.0, y + 12.0, 200.0, 24.0),
+            rect(48.0, y + 11.0, 200.0, y + 35.0),
             brush,
         )?;
     }
@@ -127,7 +127,7 @@ fn draw_page(
         page.title(),
         28.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(CONTENT_LEFT, 30.0, right, 70.0),
+        rect(CONTENT_LEFT, 24.0, right, 64.0),
         &ink,
     )?;
     text(
@@ -136,7 +136,7 @@ fn draw_page(
         page.subtitle(),
         12.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(CONTENT_LEFT, 72.0, right, 34.0),
+        rect(CONTENT_LEFT, 68.0, right, 106.0),
         &secondary,
     )?;
 
@@ -163,7 +163,7 @@ fn draw_page(
             &status,
             12.0,
             DWRITE_FONT_WEIGHT_NORMAL,
-            rect(CONTENT_LEFT, height - 42.0, right, 24.0),
+            rect(CONTENT_LEFT, height - 42.0, right, height - 16.0),
             &secondary,
         )?;
     }
@@ -186,7 +186,7 @@ fn draw_overview(
     track: &ID2D1Brush,
     border: &ID2D1Brush,
 ) -> Result<()> {
-    let card = rect(CONTENT_LEFT, 110.0, right, 334.0);
+    let card = rect(CONTENT_LEFT, 118.0, right, 342.0);
     button(target, card, panel, 14.0);
     let _ = unsafe {
         target.DrawRoundedRectangle(
@@ -207,7 +207,7 @@ fn draw_overview(
         "PHYSICAL MEMORY",
         11.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(CONTENT_LEFT + 24.0, 128.0, right - 24.0, 20.0),
+        rect(CONTENT_LEFT + 24.0, 134.0, right - 24.0, 154.0),
         secondary,
     )?;
 
@@ -222,7 +222,7 @@ fn draw_overview(
             &figure,
             44.0,
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            rect(CONTENT_LEFT + 24.0, 148.0, CONTENT_LEFT + 230.0, 62.0),
+            rect(CONTENT_LEFT + 24.0, 152.0, CONTENT_LEFT + 230.0, 214.0),
             ink,
         )?;
         let used_line = format!(
@@ -236,7 +236,7 @@ fn draw_overview(
             &used_line,
             15.0,
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            rect(CONTENT_LEFT + 236.0, 154.0, right - 24.0, 24.0),
+            rect(CONTENT_LEFT + 236.0, 160.0, right - 24.0, 184.0),
             ink,
         )?;
         let available = format!(
@@ -249,7 +249,7 @@ fn draw_overview(
             &available,
             12.0,
             DWRITE_FONT_WEIGHT_NORMAL,
-            rect(CONTENT_LEFT + 236.0, 180.0, right - 24.0, 22.0),
+            rect(CONTENT_LEFT + 236.0, 188.0, right - 24.0, 210.0),
             secondary,
         )?;
         let commit_used = snapshot.commit_charge_bytes.min(snapshot.commit_limit_bytes);
@@ -264,15 +264,15 @@ fn draw_overview(
             &commit,
             12.0,
             DWRITE_FONT_WEIGHT_NORMAL,
-            rect(CONTENT_LEFT + 236.0, 202.0, right - 24.0, 22.0),
+            rect(CONTENT_LEFT + 236.0, 210.0, right - 24.0, 232.0),
             secondary,
         )?;
 
         let bar_x = CONTENT_LEFT + 24.0;
         let bar_width = (right - CONTENT_LEFT - 48.0).max(40.0);
-        line(target, bar_x, 238.0, bar_width, 10.0, track);
+        line(target, bar_x, 246.0, bar_width, 10.0, track);
         let fill = unsafe { target.CreateSolidColorBrush(&theme::ramp(share), None)? };
-        line(target, bar_x, 238.0, bar_width * share, 10.0, &fill);
+        line(target, bar_x, 246.0, bar_width * share, 10.0, &fill);
         let _ = palette;
     } else {
         text(
@@ -281,7 +281,7 @@ fn draw_overview(
             "Reading the machine",
             28.0,
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            rect(CONTENT_LEFT + 24.0, 152.0, right - 24.0, 40.0),
+            rect(CONTENT_LEFT + 24.0, 160.0, right - 24.0, 200.0),
             ink,
         )?;
         let message = reading
@@ -294,13 +294,13 @@ fn draw_overview(
             &message,
             13.0,
             DWRITE_FONT_WEIGHT_NORMAL,
-            rect(CONTENT_LEFT + 24.0, 198.0, right - 24.0, 24.0),
+            rect(CONTENT_LEFT + 24.0, 206.0, right - 24.0, 230.0),
             secondary,
         )?;
     }
 
     let running = shell.is_running();
-    let clean_rect = rect(CONTENT_LEFT + 24.0, 268.0, CONTENT_LEFT + 174.0, 304.0);
+    let clean_rect = rect(CONTENT_LEFT + 24.0, 274.0, CONTENT_LEFT + 174.0, 310.0);
     button(target, clean_rect, accent, 8.0);
     text(
         target,
@@ -308,10 +308,10 @@ fn draw_overview(
         if running { "Cleaning…" } else { "Clean now" },
         14.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(clean_rect.left, clean_rect.top + 8.0, clean_rect.right, 26.0),
+        rect(clean_rect.left + 14.0, clean_rect.top + 8.0, clean_rect.right - 4.0, clean_rect.top + 30.0),
         on_accent,
     )?;
-    let refresh_rect = rect(CONTENT_LEFT + 186.0, 268.0, CONTENT_LEFT + 304.0, 304.0);
+    let refresh_rect = rect(CONTENT_LEFT + 186.0, 274.0, CONTENT_LEFT + 304.0, 310.0);
     button(target, refresh_rect, track, 8.0);
     text(
         target,
@@ -319,7 +319,7 @@ fn draw_overview(
         "Refresh",
         14.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(refresh_rect.left, refresh_rect.top + 8.0, refresh_rect.right, 26.0),
+        rect(refresh_rect.left + 14.0, refresh_rect.top + 8.0, refresh_rect.right - 4.0, refresh_rect.top + 30.0),
         ink,
     )?;
     text(
@@ -328,7 +328,7 @@ fn draw_overview(
         "Clean now (Ctrl+Enter)   Read again (Ctrl+R)",
         10.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(CONTENT_LEFT + 24.0, 310.0, right - 24.0, 22.0),
+        rect(CONTENT_LEFT + 24.0, 316.0, right - 24.0, 338.0),
         secondary,
     )?;
 
@@ -339,7 +339,7 @@ fn draw_overview(
         &format!("Selection: {}.", crate::state::preset_name(selection)),
         13.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(CONTENT_LEFT, 352.0, right, 24.0),
+        rect(CONTENT_LEFT, 362.0, right, 386.0),
         secondary,
     )?;
     if let Some(report) = shell.last_run() {
@@ -355,7 +355,7 @@ fn draw_overview(
             &format!("Last cleanup changed available memory by {signed}."),
             13.0,
             DWRITE_FONT_WEIGHT_NORMAL,
-            rect(CONTENT_LEFT, 378.0, right, 24.0),
+            rect(CONTENT_LEFT, 388.0, right, 412.0),
             secondary,
         )?;
     }
@@ -366,7 +366,7 @@ fn draw_overview(
             &warning,
             12.0,
             DWRITE_FONT_WEIGHT_NORMAL,
-            rect(CONTENT_LEFT, 408.0, right, 44.0),
+            rect(CONTENT_LEFT, 418.0, right, 466.0),
             secondary,
         )?;
     }
@@ -396,7 +396,7 @@ fn draw_cleanup(
     ];
     for (index, (preset, label)) in presets.iter().enumerate() {
         let x = CONTENT_LEFT + index as f32 * 106.0;
-        let r = rect(x, 108.0, x + 100.0, 140.0);
+        let r = rect(x, 114.0, x + 100.0, 146.0);
         let selected = *preset == current;
         button(target, r, if selected { accent } else { panel_alt }, 9.0);
         text(
@@ -405,11 +405,11 @@ fn draw_cleanup(
             label,
             13.0,
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            rect(r.left, r.top + 8.0, r.right, 24.0),
+            rect(r.left + 8.0, r.top + 8.0, r.right - 2.0, r.top + 31.0),
             if selected { on_accent } else { ink },
         )?;
     }
-    let restore_rect = rect(right - 144.0, 108.0, right, 140.0);
+    let restore_rect = rect(right - 144.0, 114.0, right, 146.0);
     button(target, restore_rect, hover, 9.0);
     text(
         target,
@@ -417,13 +417,13 @@ fn draw_cleanup(
         "Restore recommended",
         12.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(restore_rect.left, restore_rect.top + 9.0, restore_rect.right, 24.0),
+        rect(restore_rect.left + 10.0, restore_rect.top + 9.0, restore_rect.right - 2.0, restore_rect.top + 31.0),
         ink,
     )?;
 
     let operations = MemoryOperationCatalog::all();
     for (index, info) in operations.iter().enumerate() {
-        let y = 152.0 + index as f32 * 50.0;
+        let y = 158.0 + index as f32 * 50.0;
         let row = rect(CONTENT_LEFT, y, right, y + 44.0);
         button(target, row, panel_alt, 9.0);
         let _ = unsafe {
@@ -454,7 +454,7 @@ fn draw_cleanup(
                 "x",
                 12.0,
                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                rect(CONTENT_LEFT + 18.0, y + 13.0, CONTENT_LEFT + 36.0, 20.0),
+                rect(CONTENT_LEFT + 20.0, y + 12.0, CONTENT_LEFT + 34.0, y + 32.0),
                 on_accent,
             )?;
         }
@@ -464,7 +464,7 @@ fn draw_cleanup(
             info.display_name,
             13.0,
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            rect(CONTENT_LEFT + 44.0, y + 5.0, right - 196.0, 20.0),
+            rect(CONTENT_LEFT + 44.0, y + 6.0, right - 196.0, y + 26.0),
             ink,
         )?;
         let risk = match info.risk {
@@ -478,7 +478,7 @@ fn draw_cleanup(
             risk,
             10.0,
             DWRITE_FONT_WEIGHT_NORMAL,
-            rect(right - 190.0, y + 7.0, right - 12.0, 18.0),
+            rect(right - 190.0, y + 8.0, right - 12.0, y + 26.0),
             secondary,
         )?;
         let detail = shorten(&format!("{} {}", info.description, info.trade_off), 92);
@@ -488,7 +488,7 @@ fn draw_cleanup(
             &detail,
             10.0,
             DWRITE_FONT_WEIGHT_NORMAL,
-            rect(CONTENT_LEFT + 44.0, y + 23.0, right - 12.0, 18.0),
+            rect(CONTENT_LEFT + 44.0, y + 25.0, right - 12.0, y + 42.0),
             secondary,
         )?;
     }
@@ -500,7 +500,7 @@ fn draw_cleanup(
             "Running the selected operations…",
             12.0,
             DWRITE_FONT_WEIGHT_NORMAL,
-            rect(CONTENT_LEFT, 560.0, right, 22.0),
+            rect(CONTENT_LEFT, 572.0, right, 596.0),
             secondary,
         )?;
     }
@@ -532,7 +532,7 @@ fn draw_settings(
             label,
             13.0,
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            rect(x, y, end, 20.0),
+            rect(x, y, end, y + 20.0),
             ink,
         )
     };
@@ -556,7 +556,7 @@ fn draw_settings(
             label,
             11.0,
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            rect(r.left + 8.0, r.top + 9.0, r.right, 22.0),
+            rect(r.left + 8.0, r.top + 9.0, r.right - 2.0, r.top + 31.0),
             if selected { on_accent } else { ink },
         )?;
     }
@@ -570,7 +570,7 @@ fn draw_settings(
         if sign_in { "On" } else { "Off" },
         13.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.sign.left, layout.sign.top + 8.0, layout.sign.right, 24.0),
+        rect(layout.sign.left + 16.0, layout.sign.top + 8.0, layout.sign.right, layout.sign.top + 30.0),
         if sign_in { on_accent } else { ink },
     )?;
     text(
@@ -579,7 +579,7 @@ fn draw_settings(
         "Start when I sign in",
         12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.sign.right + 8.0, layout.sign.top + 2.0, layout.left_right, 22.0),
+        rect(layout.sign.right + 8.0, layout.sign.top + 6.0, layout.left_right, layout.sign.top + 28.0),
         ink,
     )?;
     text(
@@ -588,7 +588,7 @@ fn draw_settings(
         "On an administrator account it starts with the permissions it already asks for.",
         10.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(layout.left_x, 232.0, layout.left_right, 270.0),
+        rect(layout.left_x, 232.0, layout.left_right, 262.0),
         secondary,
     )?;
     let sign_note = shell
@@ -600,11 +600,11 @@ fn draw_settings(
         &sign_note,
         10.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(layout.left_x, 272.0, layout.left_right, 294.0),
+        rect(layout.left_x, 264.0, layout.left_right, 288.0),
         secondary,
     )?;
 
-    section("Notification area", layout.left_x, 304.0, layout.left_right)?;
+    section("Notification area", layout.left_x, 300.0, layout.left_right)?;
     button(
         target,
         layout.close,
@@ -617,7 +617,7 @@ fn draw_settings(
         if settings.close_to_tray { "On" } else { "Off" },
         13.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.close.left, layout.close.top + 8.0, layout.close.right, 24.0),
+        rect(layout.close.left + 16.0, layout.close.top + 8.0, layout.close.right, layout.close.top + 30.0),
         if settings.close_to_tray { on_accent } else { ink },
     )?;
     text(
@@ -626,7 +626,7 @@ fn draw_settings(
         "Keep running when the window is closed",
         12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.close.right + 8.0, layout.close.top + 2.0, layout.left_right, 40.0),
+        rect(layout.close.right + 8.0, layout.close.top + 4.0, layout.left_right, layout.close.top + 38.0),
         ink,
     )?;
     text(
@@ -646,7 +646,7 @@ fn draw_settings(
         "Copies the version, the settings and the last cleanup. It contains no name, path or program list.",
         10.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(layout.left_x, 424.0, layout.left_right, 454.0),
+        rect(layout.left_x, 426.0, layout.left_right, 458.0),
         secondary,
     )?;
     button(target, layout.diagnostics, hover, 8.0);
@@ -656,7 +656,7 @@ fn draw_settings(
         "Copy diagnostics",
         12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.diagnostics.left + 10.0, layout.diagnostics.top + 8.0, layout.diagnostics.right, 24.0),
+        rect(layout.diagnostics.left + 10.0, layout.diagnostics.top + 8.0, layout.diagnostics.right - 2.0, layout.diagnostics.top + 30.0),
         ink,
     )?;
 
@@ -674,7 +674,7 @@ fn draw_settings(
         if settings.rail_enabled { "On" } else { "Off" },
         13.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.rail.left, layout.rail.top + 8.0, layout.rail.right, 24.0),
+        rect(layout.rail.left + 16.0, layout.rail.top + 8.0, layout.rail.right, layout.rail.top + 30.0),
         if settings.rail_enabled { on_accent } else { ink },
     )?;
     text(
@@ -683,7 +683,7 @@ fn draw_settings(
         "Show the edge rail",
         12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.rail.right + 8.0, layout.rail.top + 2.0, layout.right_right, 22.0),
+        rect(layout.rail.right + 8.0, layout.rail.top + 6.0, layout.right_right, layout.rail.top + 28.0),
         ink,
     )?;
 
@@ -706,7 +706,7 @@ fn draw_settings(
         "Left edge",
         12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.edge_left.left + 10.0, layout.edge_left.top + 8.0, layout.edge_left.right, 22.0),
+        rect(layout.edge_left.left + 10.0, layout.edge_left.top + 8.0, layout.edge_left.right - 2.0, layout.edge_left.top + 30.0),
         if left_selected { on_accent } else { ink },
     )?;
     text(
@@ -715,7 +715,7 @@ fn draw_settings(
         "Right edge",
         12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.edge_right.left + 10.0, layout.edge_right.top + 8.0, layout.edge_right.right, 22.0),
+        rect(layout.edge_right.left + 10.0, layout.edge_right.top + 8.0, layout.edge_right.right - 2.0, layout.edge_right.top + 30.0),
         if left_selected { ink } else { on_accent },
     )?;
 
@@ -726,7 +726,7 @@ fn draw_settings(
         "Rail size",
         12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(slider.left, 212.0, layout.right_right, 18.0),
+        rect(slider.left, 212.0, layout.right_right, 232.0),
         ink,
     )?;
     let dip = shell.slider_value();
@@ -759,7 +759,7 @@ fn draw_settings(
         &size_text,
         11.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(slider.left, 268.0, layout.right_right, 286.0),
+        rect(slider.left, 270.0, layout.right_right, 291.0),
         secondary,
     )?;
 
@@ -776,7 +776,7 @@ fn draw_settings(
         "Review what would be imported",
         11.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.import.left + 10.0, layout.import.top + 9.0, layout.import.right, 24.0),
+        rect(layout.import.left + 10.0, layout.import.top + 9.0, layout.import.right - 2.0, layout.import.top + 31.0),
         ink,
     )?;
     let import_note = match &shell.import_preview {
@@ -793,7 +793,7 @@ fn draw_settings(
         &import_note,
         10.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(layout.right_x, 364.0, layout.right_right, 388.0),
+        rect(layout.right_x, 366.0, layout.right_right, 392.0),
         secondary,
     )?;
 
@@ -805,7 +805,7 @@ fn draw_settings(
         &version,
         12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.right_x, 424.0, layout.right_right, 20.0),
+        rect(layout.right_x, 426.0, layout.right_right, 446.0),
         ink,
     )?;
     text(
@@ -814,7 +814,7 @@ fn draw_settings(
         "A successor to WinMemoryCleaner under GPL-3.0. The original's notices are kept with it.",
         10.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(layout.right_x, 444.0, layout.right_right, 480.0),
+        rect(layout.right_x, 450.0, layout.right_right, 486.0),
         secondary,
     )?;
     let settings_path = shell.settings_path.to_string_lossy();
@@ -825,7 +825,7 @@ fn draw_settings(
         &path_text,
         10.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(layout.right_x, 484.0, layout.right_right, 524.0),
+        rect(layout.right_x, 490.0, layout.right_right, 530.0),
         secondary,
     )?;
     let _ = border;
@@ -880,12 +880,12 @@ fn settings_layout(width: f32) -> SettingsLayout {
         themes,
         sign: rect(left_x, 196.0, left_x + 84.0, 226.0),
         close: rect(left_x, 324.0, left_x + 84.0, 354.0),
-        diagnostics: rect(left_x, 460.0, left_x + 140.0, 490.0),
+        diagnostics: rect(left_x, 464.0, left_x + 140.0, 494.0),
         rail: rect(right_x, 128.0, right_x + 84.0, 158.0),
-        edge_left: rect(right_x, 170.0, right_x + edge_width, 198.0),
-        edge_right: rect(right_x + edge_width + 6.0, 170.0, right_right, 198.0),
-        slider: rect(right_x, 234.0, right_right, 262.0),
-        import: rect(right_x, 324.0, right_right, 356.0),
+        edge_left: rect(right_x, 172.0, right_x + edge_width, 200.0),
+        edge_right: rect(right_x + edge_width + 6.0, 172.0, right_right, 200.0),
+        slider: rect(right_x, 236.0, right_right, 264.0),
+        import: rect(right_x, 328.0, right_right, 360.0),
     }
 }
 
@@ -916,15 +916,15 @@ pub fn hit(shell: &Shell, width: f32, x: f32, y: f32) -> Option<Action> {
         Page::Overview => {
             if x >= CONTENT_LEFT + 24.0
                 && x <= CONTENT_LEFT + 174.0
-                && y >= 268.0
-                && y <= 304.0
+                && y >= 274.0
+                && y <= 310.0
             {
                 return Some(Action::Clean);
             }
             if x >= CONTENT_LEFT + 186.0
                 && x <= CONTENT_LEFT + 304.0
-                && y >= 268.0
-                && y <= 304.0
+                && y >= 274.0
+                && y <= 310.0
             {
                 return Some(Action::Refresh);
             }
@@ -939,16 +939,16 @@ pub fn hit(shell: &Shell, width: f32, x: f32, y: f32) -> Option<Action> {
             .enumerate()
             {
                 let left = CONTENT_LEFT + index as f32 * 106.0;
-                if x >= left && x <= left + 100.0 && y >= 108.0 && y <= 140.0 {
+                if x >= left && x <= left + 100.0 && y >= 114.0 && y <= 146.0 {
                     return Some(Action::ApplyPreset(*preset));
                 }
             }
-            if x >= right - 144.0 && x <= right && y >= 108.0 && y <= 140.0 {
+            if x >= right - 144.0 && x <= right && y >= 114.0 && y <= 146.0 {
                 return Some(Action::ApplyPreset(CleanupPreset::Conservative));
             }
             let operations = MemoryOperationCatalog::all();
             for (index, info) in operations.iter().enumerate() {
-                let top = 152.0 + index as f32 * 50.0;
+                let top = 158.0 + index as f32 * 50.0;
                 if x >= CONTENT_LEFT && x <= right && y >= top && y <= top + 44.0 {
                     return Some(Action::ToggleOperation(info.operation));
                 }
