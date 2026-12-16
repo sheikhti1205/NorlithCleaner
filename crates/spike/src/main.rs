@@ -612,7 +612,7 @@ fn photograph_window(layered: bool, path: &str) -> AnyResult<Strip> {
     pump_for(600);
 
     match &composition {
-        Some(composition) => stage("Commit", composition.Commit())?,
+        Some(composition) => stage("Commit", unsafe { composition.Commit() })?,
         None => present_gdi(hwnd)?,
     }
 
