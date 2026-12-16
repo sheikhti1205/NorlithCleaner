@@ -113,14 +113,16 @@ impl SingleInstanceGuard {
             return Ok(());
         }
 
-        let activation = self.activation;
-        let stop = self.stop;
+        let activation = self.activation.0 as isize;
+        let stop = self.stop.0 as isize;
         let disposed = Arc::clone(&self.disposed);
         let handler: Arc<dyn Fn() + Send + Sync> = Arc::new(handler);
 
         let join = thread::Builder::new()
             .name("Norlith Cleaner activation listener".to_string())
             .spawn(move || {
+                let activation = HANDLE(activation as *mut std::ffi::c_void);
+                let stop = HANDLE(stop as *mut std::ffi::c_void);
                 loop {
                     let handles = [activation, stop];
                     let signalled = unsafe { WaitForMultipleObjects(&handles, false, 1000) };
@@ -143,7 +145,7 @@ impl SingleInstanceGuard {
         Ok(())
     }
 
-    fn dispose(&self) -> Option<(ThreadId, JoinHandle<()>)> {
+    fn dispose(&mut self) -> Option<(ThreadId, JoinHandle<()>)> {
         if self.disposed.swap(true, Ordering::SeqCst) {
             return None;
         }
