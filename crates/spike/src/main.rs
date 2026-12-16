@@ -679,9 +679,11 @@ struct Strip {
 
 impl Strip {
     /// The capsule is opaque black at its middle, and its rings put strong colour
-    /// on the column. Both together are hard to get by accident.
+    /// on the column. Both together are hard to get by accident: the desktop
+    /// underneath had none of the colour, and the column only meets each arc at
+    /// its top or bottom, so a count in the tens is already the rings.
     fn is_rail(&self) -> bool {
-        self.black_share >= 0.6 && self.coloured >= 200
+        self.black_share >= 0.6 && self.coloured >= 40
     }
 }
 
