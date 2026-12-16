@@ -6,8 +6,10 @@
 
 mod clock;
 mod paint;
+mod rail;
 mod rail_paint;
 mod render;
+mod sampler;
 mod state;
 mod theme;
 mod tray;
@@ -322,6 +324,11 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_SETTINGCHANGE => {
+            APP.with(|state| {
+                if let Some(app) = state.borrow().as_ref() {
+                    rail::apply_settings(hwnd, &app.shell);
+                }
+            });
             invalidate(hwnd);
             LRESULT(0)
         }
@@ -329,6 +336,7 @@ unsafe extern "system" fn window_proc(
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
                     app.refresh_tooltip();
+                    rail::apply_settings(hwnd, &app.shell);
                 }
             });
             invalidate(hwnd);
@@ -394,6 +402,7 @@ unsafe extern "system" fn window_proc(
             }
         }
         WM_DESTROY => {
+            rail::shutdown();
             APP.with(|state| {
                 state.borrow_mut().take();
             });
@@ -584,7 +593,6 @@ fn run() -> u8 {
                 return 1;
             }
         };
-    eprintln!("trace: factory ok");
 
     let mut client = RECT::default();
     let _ = unsafe { GetClientRect(window, &mut client) };
@@ -668,6 +676,8 @@ fn run() -> u8 {
         let _ = ShowWindow(window, SW_SHOW);
         let _ = UpdateWindow(window);
     }
+
+    rail::apply_settings(window, &shell);
 
     let mut exit_code = 0u8;
     if let Some(folder) = self_check {
