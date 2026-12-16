@@ -63,3 +63,42 @@ jobs:
       # handles and live bytes before and after; private bytes are printed but not asserted.
       - name: Check that the plumbing settles under load
         run: cargo run -p norlith-probe -- soak 60
+
+      - name: Build the probe
+        run: cargo build --release -p norlith-probe
+
+      # A hosted runner has a desktop, so the program can be started here. This starts the
+      # release executable, waits for a window with the product's title, proves it answers,
+      # closes it, and then runs the program's own page render.
+      - name: Start the program and render its pages
+        shell: pwsh
+        run: |
+          & target\release\norlith-probe.exe ui target\release\NorlithCleaner.exe "${{ runner.temp }}\self-check"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # The render opens Settings on a machine with no sign-in task, so the page has nothing
+          # to write and the settings file must not exist afterwards. The page-write check below
+          # needs that: it refuses to start on a machine that already holds one.
+          $settings = Join-Path $env:LOCALAPPDATA "Norlith Cleaner\settings.json"
+
+          if (Test-Path -LiteralPath $settings) {
+            throw "The page render wrote $settings, so the page-write check cannot start."
+          }
+
+      # The Settings page records the machine's sign-in answer in the settings file. This starts
+      # with no settings file and opens the program twice: first with a sign-in task registered,
+      # so the file has to say yes; then with the task removed while the file still says yes, so
+      # the same page has to write it back to no.
+      - name: Check that opening Settings records the machine's sign-in answer
+        shell: pwsh
+        run: |
+          & target\release\norlith-probe.exe page-write target\release\NorlithCleaner.exe "${{ runner.temp }}\page-write"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Attach the page images
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: norlithcleaner-pages
+          path: ${{ runner.temp }}\self-check
+          if-no-files-found: warn

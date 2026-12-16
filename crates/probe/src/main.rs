@@ -1020,7 +1020,7 @@ fn check_page_write(executable: &str, folder: &str) -> u8 {
         .unwrap_or_else(|_| std::path::PathBuf::from(executable));
     let executable_text = executable_path.to_string_lossy().to_string();
 
-    let settings_path = norlith_platform::settings_location::SettingsFileLocation::default_path();
+    let settings_path = norlith_platform::settings_location::default_path();
     if settings_path.exists() {
         eprintln!(
             "page-write: a settings file is already there, and this check needs a machine without one because it deletes the file it creates: {}",
