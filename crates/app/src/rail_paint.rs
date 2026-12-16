@@ -13,19 +13,21 @@ use norlith_core::settings::RailEdge;
 
 use windows::core::{w, Result};
 use windows::Foundation::Numerics::{Matrix3x2, Vector2};
-use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_F, D2D1_COLOR_F};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D_RECT_F, D2D_SIZE_F, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN,
+};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Brush, ID2D1Factory, ID2D1PathGeometry, ID2D1RenderTarget, ID2D1SolidColorBrush,
     ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
     D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
-    D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT,
-    D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1_SWEEP_DIRECTION_CLOCKWISE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
     DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER,
-    DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
 };
 
 /// What the rail shows at one instant.
@@ -109,24 +111,17 @@ impl RailPalette {
 /// Maps work-area rail-DIPs onto the rail window's own pixels.
 pub fn work_transform(layout: &RailLayout) -> Matrix3x2 {
     Matrix3x2 {
-        M11: layout.scale,
-        M12: 0.0,
-        M21: 0.0,
-        M22: layout.scale,
-        M31: layout.work.left - layout.window.left,
-        M32: layout.work.top - layout.window.top,
+        m11: layout.scale,
+        m12: 0.0,
+        m21: 0.0,
+        m22: layout.scale,
+        m31: layout.work.left - layout.window.left,
+        m32: layout.work.top - layout.window.top,
     }
 }
 
 fn identity() -> Matrix3x2 {
-    Matrix3x2 {
-        M11: 1.0,
-        M12: 0.0,
-        M21: 0.0,
-        M22: 1.0,
-        M31: 0.0,
-        M32: 0.0,
-    }
+    Matrix3x2::identity()
 }
 
 fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
@@ -187,7 +182,7 @@ fn fill_rect(
 
 fn circle(target: &ID2D1RenderTarget, cx: f32, cy: f32, radius: f32, fill: &ID2D1Brush) {
     let shape = D2D1_ELLIPSE {
-        point: Vector2 { X: cx, Y: cy },
+        point: Vector2 { x: cx, y: cy },
         radiusX: radius,
         radiusY: radius,
     };
@@ -203,7 +198,7 @@ fn ring_ellipse(
     stroke: &ID2D1Brush,
 ) {
     let shape = D2D1_ELLIPSE {
-        point: Vector2 { X: cx, Y: cy },
+        point: Vector2 { x: cx, y: cy },
         radiusX: radius,
         radiusY: radius,
     };
@@ -222,8 +217,8 @@ fn line(
 ) {
     let _ = unsafe {
         target.DrawLine(
-            Vector2 { X: x1, Y: y1 },
-            Vector2 { X: x2, Y: y2 },
+            Vector2 { x: x1, y: y1 },
+            Vector2 { x: x2, y: y2 },
             stroke_brush,
             width,
             Some(style),
@@ -255,15 +250,15 @@ fn arc(
     unsafe {
         sink.BeginFigure(
             Vector2 {
-                X: cx + radius * start.cos(),
-                Y: cy + radius * start.sin(),
+                x: cx + radius * start.cos(),
+                y: cy + radius * start.sin(),
             },
             D2D1_FIGURE_BEGIN_HOLLOW,
         );
         sink.AddArc(&D2D1_ARC_SEGMENT {
             point: Vector2 {
-                X: cx + radius * end.cos(),
-                Y: cy + radius * end.sin(),
+                x: cx + radius * end.cos(),
+                y: cy + radius * end.sin(),
             },
             size: D2D_SIZE_F {
                 width: radius,
@@ -280,7 +275,8 @@ fn arc(
         sink.EndFigure(D2D1_FIGURE_END_OPEN);
         sink.Close()?;
     }
-    unsafe { target.DrawGeometry(&path, stroke_brush, width, Some(style)) }
+    unsafe { target.DrawGeometry(&path, stroke_brush, width, Some(style)) };
+    Ok(())
 }
 
 fn text(
@@ -774,7 +770,7 @@ pub fn draw_scene(
     let palette = RailPalette::new(scene.light);
     let style = stroke_style(factory)?;
     unsafe {
-        target.SetTransform(&work_transform(layout))?;
+        target.SetTransform(&work_transform(layout));
     }
 
     let _ = (scene.variant, scene.elapsed_ms);
@@ -804,7 +800,7 @@ pub fn draw_scene(
         RailPanel::None => {}
     }
     unsafe {
-        target.SetTransform(&identity())?;
+        target.SetTransform(&identity());
     }
     Ok(())
 }
