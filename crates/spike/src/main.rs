@@ -16,7 +16,8 @@ use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1Brush, ID2D1DeviceContext, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
+    D2D1CreateDevice, ID2D1Brush, ID2D1Device, ID2D1DeviceContext, D2D1_DRAW_TEXT_OPTIONS_NONE,
+    D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0,
@@ -211,8 +212,13 @@ fn draw_rail(hwnd: HWND) -> AnyResult<IDCompositionDevice> {
         let device = device.ok_or("D3D11 created no device")?;
         let dxgi: IDXGIDevice = stage("QueryInterface IDXGIDevice", device.cast())?;
 
+        // DirectComposition hands out a Direct2D device context from
+        // BeginDraw only when the composition device was built from a Direct2D
+        // device. Built from the DXGI device it hands out a DXGI surface
+        // instead, and asking for ID2D1DeviceContext fails with E_NOINTERFACE.
+        let d2d: ID2D1Device = stage("D2D1CreateDevice", D2D1CreateDevice(&dxgi, None))?;
         let composition: IDCompositionDevice =
-            stage("DCompositionCreateDevice2", DCompositionCreateDevice2(&dxgi))?;
+            stage("DCompositionCreateDevice2", DCompositionCreateDevice2(&d2d))?;
         let target = stage(
             "CreateTargetForHwnd",
             composition.CreateTargetForHwnd(hwnd, true),
