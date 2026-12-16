@@ -829,9 +829,10 @@ mod tests {
     fn a_change_that_cannot_be_written_is_not_applied() {
         let store = RecordingStore::failing("The disk is full.");
         let session = SettingsSession::new(Box::new(store));
-        let raised = AtomicUsize::new(0);
-        session.subscribe(|_| {
-            raised.fetch_add(1, Ordering::SeqCst);
+        let raised = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&raised);
+        session.subscribe(move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
         });
 
         let result = session.change(|settings| CleanerSettings {
