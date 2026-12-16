@@ -832,6 +832,36 @@ fn check_window(executable: &str) -> u32 {
         }
         println!("window: appeared, is visible and answers");
 
+        // The rail starts hidden behind its 8 DIP edge activator: the window must
+        // exist in this process and must not be visible before the edge is touched.
+        let rail_class = wide("NorlithCleanerRailWindow");
+        let rail_deadline = Instant::now() + Duration::from_secs(10);
+        let mut rail = 0isize;
+        loop {
+            let candidate = unsafe { FindWindowW(rail_class.as_ptr(), std::ptr::null()) };
+            if candidate != 0 {
+                let mut owner = 0u32;
+                unsafe { GetWindowThreadProcessId(candidate, &mut owner) };
+                if owner == process.id() {
+                    rail = candidate;
+                    break;
+                }
+            }
+            if Instant::now() >= rail_deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if rail == 0 {
+            eprintln!("window: the hidden rail window did not appear");
+            return 1;
+        }
+        if unsafe { IsWindowVisible(rail) } != 0 {
+            eprintln!("window: the rail started visible before the edge was touched");
+            return 1;
+        }
+        println!("window: rail window exists and starts hidden");
+
         if unsafe { PostMessageW(window, 0x0010, 0, 0) } == 0 {
             eprintln!("window: the close request could not be posted");
             return 1;
