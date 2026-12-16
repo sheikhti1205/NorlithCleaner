@@ -214,8 +214,7 @@ fn draw_overview(
     let reading = shell.memory_snapshot();
     if let Some(snapshot) = reading.snapshot {
         let used = snapshot.used_physical_bytes();
-        let share = MemoryDisplay::percent_of(used, snapshot.total_physical_bytes) / 100.0;
-        let share = share.clamp(0.0, 1.0);
+        let share = (MemoryDisplay::percent_of(used, snapshot.total_physical_bytes) / 100.0).clamp(0.0, 1.0) as f32;
         let figure = format!("{:.0}%", share * 100.0);
         text(
             target,
@@ -845,7 +844,7 @@ pub fn hit(shell: &Shell, width: f32, x: f32, y: f32) -> Option<Action> {
             }
         }
         Page::Cleanup => {
-            for (index, (preset, _)) in [
+            for (index, preset) in [
                 CleanupPreset::Conservative,
                 CleanupPreset::Custom,
                 CleanupPreset::Advanced,

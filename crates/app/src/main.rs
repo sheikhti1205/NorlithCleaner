@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use norlith_core::startup::is_supported_windows_build;
 use norlith_platform::diagnostics::windows_version;
-use norlith_platform::settings_location::SettingsFileLocation;
+use norlith_platform::settings_location;
 use norlith_platform::single_instance::{SingleInstanceGuard, DEFAULT_NAME as INSTANCE_NAME};
 
 use windows::core::{w, PCWSTR};
@@ -489,7 +489,7 @@ fn run() -> u8 {
         }
     };
 
-    let shell = Shell::new(SettingsFileLocation::default_path());
+    let shell = Shell::new(settings_location::default_path());
     shell.set_hwnd(window);
 
     let factory: ID2D1Factory =

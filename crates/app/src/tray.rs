@@ -267,7 +267,7 @@ impl Tray {
             };
 
             let atom = RegisterClassExW(&description);
-            let mut class_owned = atom != 0;
+            let class_owned = atom != 0;
             if atom == 0 {
                 let code = GetLastError();
                 if code.0 != 1410 {
