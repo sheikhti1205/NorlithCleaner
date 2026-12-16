@@ -449,7 +449,7 @@ fn arc(
 
         sink.EndFigure(D2D1_FIGURE_END_OPEN);
         sink.Close()?;
-        target.DrawGeometry(&path, brush, RING_STROKE, None)?;
+        target.DrawGeometry(&path, brush, RING_STROKE, None);
     }
 
     Ok(())
