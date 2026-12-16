@@ -42,14 +42,15 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
 };
 use windows::Win32::Graphics::DirectComposition::{
-    DCompositionCreateDevice2, IDCompositionDevice, IDCompositionSurface,
+    DCompositionCreateDevice2, IDCompositionDevice, IDCompositionSurface, IDCompositionTarget,
+    IDCompositionVisual,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
     DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
 };
-use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Dwm::{DwmFlush, DwmIsCompositionEnabled};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM};
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::{
@@ -223,7 +224,21 @@ fn stage<T>(what: &str, result: Result<T, windows::core::Error>) -> AnyResult<T>
     result.map_err(|error| format!("{what} failed: {error}").into())
 }
 
-fn draw_rail(hwnd: HWND) -> AnyResult<IDCompositionDevice> {
+/// Every interface the composition rests on, held until the photograph is
+/// taken. Releasing the Direct2D or Direct3D device while the visual is on
+/// screen is the kind of lifetime mistake that shows as a window that simply
+/// never appears, and holding them costs a few handles.
+struct Composed {
+    _device: ID3D11Device,
+    _dxgi: IDXGIDevice,
+    _d2d: ID2D1Device,
+    device: IDCompositionDevice,
+    _target: IDCompositionTarget,
+    _visual: IDCompositionVisual,
+    _surface: IDCompositionSurface,
+}
+
+fn draw_rail(hwnd: HWND) -> AnyResult<Composed> {
     unsafe {
         let mut device: Option<ID3D11Device> = None;
         let mut attempt = D3D11CreateDevice(
@@ -300,7 +315,15 @@ fn draw_rail(hwnd: HWND) -> AnyResult<IDCompositionDevice> {
         stage("SetRoot", target.SetRoot(&visual))?;
         stage("Commit", composition.Commit())?;
 
-        Ok(composition)
+        Ok(Composed {
+            _device: device,
+            _dxgi: dxgi,
+            _d2d: d2d,
+            device: composition,
+            _target: target,
+            _visual: visual,
+            _surface: surface,
+        })
     }
 }
 
@@ -612,13 +635,21 @@ fn photograph_window(layered: bool, path: &str) -> AnyResult<Strip> {
     pump_for(600);
 
     match &composition {
-        Some(composition) => stage("Commit", unsafe { composition.Commit() })?,
+        Some(composition) => stage("Commit", unsafe { composition.device.Commit() })?,
         None => present_gdi(hwnd)?,
     }
 
     pump_for(600);
     unsafe { DwmFlush()? };
     pump_for(300);
+
+    match unsafe { DwmIsCompositionEnabled() } {
+        Ok(enabled) => println!(
+            "norlith spike: desktop composition enabled: {}",
+            enabled.as_bool()
+        ),
+        Err(error) => println!("norlith spike: desktop composition state failed: {error}"),
+    }
 
     let mut bounds = RECT::default();
     unsafe { GetWindowRect(hwnd, &mut bounds)? };
