@@ -158,12 +158,10 @@ impl SingleInstanceGuard {
 
 impl Drop for SingleInstanceGuard {
     fn drop(&mut self) {
-        let Some((thread_id, join)) = self.dispose() else {
-            return;
-        };
-
-        if thread_id != thread::current().id() {
-            let _ = join.join();
+        if let Some((thread_id, join)) = self.dispose() {
+            if thread_id != thread::current().id() {
+                let _ = join.join();
+            }
         }
 
         let _ = unsafe { CloseHandle(self.activation) };
