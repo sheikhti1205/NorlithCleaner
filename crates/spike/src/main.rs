@@ -163,6 +163,14 @@ fn pump_for(milliseconds: u64) {
 
 /* ── Composition and drawing ──────────────────────────────────────────────── */
 
+/// Names the call that failed. A bare HRESULT says nothing about which step of a
+/// composition setup went wrong, and the next run is always cheaper than a guess.
+fn stage<T>(what: &str, result: Result<T, windows::core::Error>) -> AnyResult<T> {
+    // `windows::core::Error`'s own Display already carries the HRESULT, so the
+    // message only has to name the call.
+    result.map_err(|error| format!("{what} failed: {error}").into())
+}
+
 fn draw_rail(hwnd: HWND) -> AnyResult<IDCompositionDevice> {
     unsafe {
         let mut device: Option<ID3D11Device> = None;
@@ -180,7 +188,8 @@ fn draw_rail(hwnd: HWND) -> AnyResult<IDCompositionDevice> {
 
         // A build machine may have no hardware adapter, so fall back to the
         // software rasteriser rather than failing the run.
-        if attempt.is_err() {
+        let driver = if attempt.is_err() {
+            println!("norlith spike: no hardware adapter, using WARP");
             attempt = D3D11CreateDevice(
                 None,
                 D3D_DRIVER_TYPE_WARP,
@@ -192,32 +201,47 @@ fn draw_rail(hwnd: HWND) -> AnyResult<IDCompositionDevice> {
                 None,
                 None,
             );
-        }
-        attempt?;
+            "WARP"
+        } else {
+            "hardware"
+        };
+        stage("D3D11CreateDevice", attempt)?;
+        println!("norlith spike: {driver} Direct3D device");
 
         let device = device.ok_or("D3D11 created no device")?;
-        let dxgi: IDXGIDevice = device.cast()?;
+        let dxgi: IDXGIDevice = stage("QueryInterface IDXGIDevice", device.cast())?;
 
-        let composition: IDCompositionDevice = DCompositionCreateDevice2(&dxgi)?;
-        let target = composition.CreateTargetForHwnd(hwnd, true)?;
-        let visual = composition.CreateVisual()?;
+        let composition: IDCompositionDevice =
+            stage("DCompositionCreateDevice2", DCompositionCreateDevice2(&dxgi))?;
+        let target = stage(
+            "CreateTargetForHwnd",
+            composition.CreateTargetForHwnd(hwnd, true),
+        )?;
+        let visual = stage("CreateVisual", composition.CreateVisual())?;
 
-        let surface: IDCompositionSurface = composition.CreateSurface(
-            WIDTH as u32,
-            HEIGHT as u32,
-            DXGI_FORMAT_B8G8R8A8_UNORM,
-            DXGI_ALPHA_MODE_PREMULTIPLIED,
+        let surface: IDCompositionSurface = stage(
+            "CreateSurface",
+            composition.CreateSurface(
+                WIDTH as u32,
+                HEIGHT as u32,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+                DXGI_ALPHA_MODE_PREMULTIPLIED,
+            ),
         )?;
 
-        let context: ID2D1DeviceContext = surface.BeginDraw(None, &mut POINT::default())?;
+        let context: ID2D1DeviceContext = stage(
+            "BeginDraw",
+            surface.BeginDraw(None, &mut POINT::default()),
+        )?;
+        println!("norlith spike: surface acquired, drawing");
         let drawn = draw(&context);
-        let closed = surface.EndDraw();
+        let closed = stage("EndDraw", surface.EndDraw());
         drawn?;
         closed?;
 
-        visual.SetContent(&surface)?;
-        target.SetRoot(&visual)?;
-        composition.Commit()?;
+        stage("SetContent", visual.SetContent(&surface))?;
+        stage("SetRoot", target.SetRoot(&visual))?;
+        stage("Commit", composition.Commit())?;
 
         Ok(composition)
     }
