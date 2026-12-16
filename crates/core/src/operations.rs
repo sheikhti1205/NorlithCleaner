@@ -8,7 +8,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::memory::{MemorySnapshot, MemorySnapshotProvider};
+use crate::memory::{MemorySnapshot, MemorySnapshotProvider, MemorySnapshotUnavailable};
 
 /// One unit of memory work this program can perform. Members are declared in run order;
 /// settings store the name, never the number.

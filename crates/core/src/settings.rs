@@ -109,6 +109,17 @@ pub trait SettingsStore: Send + Sync {
     fn save(&self, settings: &CleanerSettings) -> Result<(), SettingsStoreError>;
 }
 
+/// A shared store can be handed to a session like an owned one.
+impl<T: SettingsStore + ?Sized> SettingsStore for std::sync::Arc<T> {
+    fn load(&self) -> SettingsLoadResult {
+        (**self).load()
+    }
+
+    fn save(&self, settings: &CleanerSettings) -> Result<(), SettingsStoreError> {
+        (**self).save(settings)
+    }
+}
+
 /// Stores the settings as JSON in one file.
 pub struct JsonSettingsStore {
     path: PathBuf,
@@ -773,7 +784,7 @@ mod tests {
     #[test]
     fn two_changes_at_once_both_survive() {
         let store = RecordingStore::holding_first();
-        let session = Arc::new(SettingsSession::new(Box::new(ArcStore(Arc::clone(&store)))));
+        let session = Arc::new(SettingsSession::new(Box::new(Arc::clone(&store))));
 
         let first = {
             let session = Arc::clone(&session);
@@ -812,16 +823,6 @@ mod tests {
         let last = store.saves.lock().unwrap().last().unwrap().clone();
         assert_eq!(last.theme, AppTheme::Dark);
         assert!(last.close_to_tray);
-    }
-
-    struct ArcStore(Arc<RecordingStore>);
-    impl SettingsStore for ArcStore {
-        fn load(&self) -> SettingsLoadResult {
-            self.0.load()
-        }
-        fn save(&self, settings: &CleanerSettings) -> Result<(), SettingsStoreError> {
-            self.0.save(settings)
-        }
     }
 
     #[test]
