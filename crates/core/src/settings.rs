@@ -45,6 +45,45 @@ impl fmt::Display for AppTheme {
     }
 }
 
+/// Which side of the screen the rail sits on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RailEdge {
+    Left,
+    Right,
+}
+
+impl RailEdge {
+    pub fn name(self) -> &'static str {
+        match self {
+            RailEdge::Left => "Left",
+            RailEdge::Right => "Right",
+        }
+    }
+
+    pub fn parse(value: &str) -> RailEdge {
+        if value.trim().eq_ignore_ascii_case("Left") {
+            RailEdge::Left
+        } else {
+            RailEdge::Right
+        }
+    }
+}
+
+impl fmt::Display for RailEdge {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+/// The rail slab's width at its reviewed size, in DIPs.
+pub const RAIL_WIDTH_DIP: u32 = 68;
+/// The smallest rail size the slider offers, in DIPs.
+pub const RAIL_SIZE_MIN_DIP: u32 = 34;
+/// The largest rail size the slider offers, in DIPs.
+pub const RAIL_SIZE_MAX_DIP: u32 = 68;
+/// The rail size a fresh install uses, in DIPs (0.75 of the reviewed size).
+pub const RAIL_SIZE_DEFAULT_DIP: u32 = 51;
+
 /// What the program remembers between launches. A valid instance is always usable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CleanerSettings {
@@ -52,6 +91,9 @@ pub struct CleanerSettings {
     pub run_at_logon: bool,
     pub theme: AppTheme,
     pub close_to_tray: bool,
+    pub rail_enabled: bool,
+    pub rail_edge: RailEdge,
+    pub rail_size_dip: u32,
 }
 
 impl CleanerSettings {
@@ -61,7 +103,15 @@ impl CleanerSettings {
             run_at_logon: false,
             theme: AppTheme::System,
             close_to_tray: false,
+            rail_enabled: true,
+            rail_edge: RailEdge::Right,
+            rail_size_dip: RAIL_SIZE_DEFAULT_DIP,
         }
+    }
+
+    /// The single scale factor the rail is drawn through.
+    pub fn rail_scale(&self) -> f32 {
+        self.rail_size_dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP) as f32 / RAIL_WIDTH_DIP as f32
     }
 }
 
@@ -247,12 +297,30 @@ impl SettingsStore for JsonSettingsStore {
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
+        let rail_enabled = get_ci(&document, "railEnabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+
+        let rail_edge = get_ci(&document, "railEdge")
+            .and_then(Value::as_str)
+            .map(RailEdge::parse)
+            .unwrap_or(RailEdge::Right);
+
+        let rail_size_dip = get_ci(&document, "railSizeDip")
+            .and_then(Value::as_u64)
+            .map(|value| value as u32)
+            .unwrap_or(RAIL_SIZE_DEFAULT_DIP)
+            .clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP);
+
         SettingsLoadResult {
             settings: CleanerSettings {
                 operations: selected,
                 run_at_logon,
                 theme,
                 close_to_tray,
+                rail_enabled,
+                rail_edge,
+                rail_size_dip,
             },
             warning: if warnings.is_empty() {
                 None
@@ -278,6 +346,14 @@ impl SettingsStore for JsonSettingsStore {
         document.insert("runAtLogon".to_string(), json!(settings.run_at_logon));
         document.insert("theme".to_string(), json!(settings.theme.name()));
         document.insert("closeToTray".to_string(), json!(settings.close_to_tray));
+        document.insert("railEnabled".to_string(), json!(settings.rail_enabled));
+        document.insert("railEdge".to_string(), json!(settings.rail_edge.name()));
+        document.insert(
+            "railSizeDip".to_string(),
+            json!(settings
+                .rail_size_dip
+                .clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP)),
+        );
 
         let json_text = serde_json::to_string_pretty(&Value::Object(document))
             .map_err(|error| SettingsStoreError::new(error.to_string()))?;
@@ -555,6 +631,7 @@ mod tests {
                 run_at_logon: true,
                 theme: AppTheme::Dark,
                 close_to_tray: true,
+                ..CleanerSettings::default_settings()
             })
             .unwrap();
 
@@ -582,6 +659,7 @@ mod tests {
                 run_at_logon: false,
                 theme: AppTheme::System,
                 close_to_tray: false,
+                ..CleanerSettings::default_settings()
             })
             .unwrap();
 
@@ -888,5 +966,44 @@ mod tests {
 
         assert_eq!(session.current().operations, vec![MemoryOperation::WorkingSets]);
         assert_eq!(session.current().theme, AppTheme::Dark);
+    }
+
+    #[test]
+    fn the_rail_opens_at_the_product_default_and_keeps_its_size_and_edge() {
+        let defaults = CleanerSettings::default_settings();
+        assert!(defaults.rail_enabled);
+        assert_eq!(defaults.rail_edge, RailEdge::Right);
+        assert_eq!(defaults.rail_size_dip, RAIL_SIZE_DEFAULT_DIP);
+        assert!((defaults.rail_scale() - 0.75).abs() < 0.0001);
+
+        let dir = TempDir::new();
+        let store = JsonSettingsStore::new(dir.file());
+        store
+            .save(&CleanerSettings {
+                rail_enabled: false,
+                rail_edge: RailEdge::Left,
+                rail_size_dip: 68,
+                ..CleanerSettings::default_settings()
+            })
+            .unwrap();
+
+        let result = store.load();
+        assert!(!result.settings.rail_enabled);
+        assert_eq!(result.settings.rail_edge, RailEdge::Left);
+        assert_eq!(result.settings.rail_size_dip, 68);
+        assert!((result.settings.rail_scale() - 1.0).abs() < 0.0001);
+    }
+
+    #[test]
+    fn a_rail_size_outside_the_slider_is_clamped() {
+        let dir = TempDir::new();
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["LowPriorityStandbyList"], "railSizeDip": 900 }"#,
+        )
+        .unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        let result = store.load();
+        assert_eq!(result.settings.rail_size_dip, RAIL_SIZE_MAX_DIP);
     }
 }

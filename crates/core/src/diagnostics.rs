@@ -202,6 +202,7 @@ mod tests {
                 run_at_logon: false,
                 theme: AppTheme::System,
                 close_to_tray: false,
+                ..CleanerSettings::default_settings()
             },
             auto_start_state: "Not registered.".to_string(),
             memory: Some(snapshot(8_000)),

@@ -5,6 +5,8 @@
 //! `norlith-platform`, and this crate draws and drives them.
 
 mod paint;
+mod state;
+mod theme;
 
 use std::cell::RefCell;
 use std::error::Error;

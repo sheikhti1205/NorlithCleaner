@@ -1,0 +1,665 @@
+//! The state every surface of the program works through: settings, memory readings,
+//! the cleanup coordinator, the sign-in entry and the legacy import.
+
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
+
+use norlith_core::diagnostics::build_report;
+use norlith_core::import::{try_read as read_legacy, LegacyImportPreview};
+use norlith_core::memory::{MemoryDisplay, MemorySnapshot, MemorySnapshotProvider};
+use norlith_core::operations::{
+    CleanupCoordinator, CleanupPreset, CleanupPresetCatalog, CleanupReport, MemoryOperation,
+    MemoryOperationCatalog,
+};
+use norlith_core::settings::{
+    AppTheme, CleanerSettings, JsonSettingsStore, RailEdge, SettingsSession, RAIL_SIZE_MAX_DIP,
+    RAIL_SIZE_MIN_DIP,
+};
+use norlith_core::startup::{
+    capture_sign_in, reconcile_sign_in, AutoStartState, SignInCaptureProblem, SignInProblem,
+};
+use norlith_platform::diagnostics::diagnostics_input;
+use norlith_platform::import::RegistryLegacySettingsSource;
+use norlith_platform::memory::{WindowsMemoryOperationExecutor, WindowsMemorySnapshotProvider};
+use norlith_platform::startup::WindowsAutoStartRegistration;
+
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::Ole::CF_UNICODETEXT;
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+
+/// Posted to the window when a cleanup run has finished.
+pub const WM_APP_CLEAN_DONE: u32 = WM_APP + 1;
+
+/// Which page the main window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Page {
+    Overview = 0,
+    Cleanup = 1,
+    Settings = 2,
+}
+
+impl Page {
+    pub fn from_u8(value: u8) -> Page {
+        match value {
+            1 => Page::Cleanup,
+            2 => Page::Settings,
+            _ => Page::Overview,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Page::Overview => "Overview",
+            Page::Cleanup => "Cleanup",
+            Page::Settings => "Settings",
+        }
+    }
+
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            Page::Overview => "Your PC's memory at a glance.",
+            Page::Cleanup => "Choose the operations a cleanup runs.",
+            Page::Settings => "How Norlith Cleaner looks, starts and floats its rail.",
+        }
+    }
+}
+
+/// The sign-in registration, or the reason one could not be created.
+pub enum AutoStart {
+    Ready(WindowsAutoStartRegistration),
+    Unavailable(String),
+}
+
+impl AutoStart {
+    pub fn get_state(&self) -> Result<AutoStartState, String> {
+        match self {
+            AutoStart::Ready(registration) => registration.get_state(),
+            AutoStart::Unavailable(message) => Err(message.clone()),
+        }
+    }
+
+    pub fn set_enabled(&self, enabled: bool) -> Result<(), String> {
+        match self {
+            AutoStart::Ready(registration) => registration.set_enabled(enabled),
+            AutoStart::Unavailable(message) => Err(message.clone()),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct MemoryState {
+    pub snapshot: Option<MemorySnapshot>,
+    pub error: Option<String>,
+}
+
+pub struct Shell {
+    pub settings: SettingsSession,
+    pub settings_path: std::path::PathBuf,
+    pub snapshots: Arc<WindowsMemorySnapshotProvider>,
+    pub coordinator: Arc<CleanupCoordinator>,
+    pub auto_start: AutoStart,
+    pub import_preview: Option<LegacyImportPreview>,
+    page: AtomicU8,
+    running: AtomicBool,
+    hwnd: AtomicIsize,
+    pub memory: Mutex<MemoryState>,
+    last_run: Mutex<Option<CleanupReport>>,
+    status: Mutex<String>,
+    load_warning: Mutex<Option<String>>,
+    sign_in_machine: Mutex<Option<AutoStartState>>,
+    sign_in_message: Mutex<Option<String>>,
+    slider_preview: Mutex<Option<u32>>,
+    tray_present: AtomicBool,
+    rail_visible: AtomicBool,
+}
+
+impl Shell {
+    pub fn new(settings_path: std::path::PathBuf) -> Arc<Self> {
+        let store = JsonSettingsStore::new(settings_path.clone());
+        let settings = SettingsSession::new(Box::new(store));
+        settings.load();
+        let load_warning = settings.load_warning();
+
+        let snapshots = Arc::new(WindowsMemorySnapshotProvider::new());
+        let snapshot_port: Arc<dyn MemorySnapshotProvider> = snapshots.clone();
+        let executor = Arc::new(WindowsMemoryOperationExecutor::new());
+        let coordinator = Arc::new(CleanupCoordinator::new(snapshot_port, executor));
+
+        let auto_start = match WindowsAutoStartRegistration::for_current_process(None) {
+            Ok(registration) => AutoStart::Ready(registration),
+            Err(message) => AutoStart::Unavailable(message),
+        };
+
+        let import_preview = read_legacy(&RegistryLegacySettingsSource::new());
+
+        let shell = Arc::new(Self {
+            settings,
+            settings_path,
+            snapshots,
+            coordinator,
+            auto_start,
+            import_preview,
+            page: AtomicU8::new(Page::Overview as u8),
+            running: AtomicBool::new(false),
+            hwnd: AtomicIsize::new(0),
+            memory: Mutex::new(MemoryState::default()),
+            last_run: Mutex::new(None),
+            status: Mutex::new(String::new()),
+            load_warning: Mutex::new(load_warning),
+            sign_in_machine: Mutex::new(None),
+            sign_in_message: Mutex::new(None),
+            slider_preview: Mutex::new(None),
+            tray_present: AtomicBool::new(false),
+            rail_visible: AtomicBool::new(false),
+        });
+
+        shell.refresh_memory();
+        shell
+    }
+
+    pub fn set_hwnd(&self, hwnd: HWND) {
+        self.hwnd.store(hwnd.0 as isize, Ordering::SeqCst);
+    }
+
+    pub fn main_hwnd(&self) -> Option<HWND> {
+        let raw = self.hwnd.load(Ordering::SeqCst);
+        if raw == 0 {
+            None
+        } else {
+            Some(HWND(raw as *mut std::ffi::c_void))
+        }
+    }
+
+    pub fn post(&self, message: u32) {
+        if let Some(hwnd) = self.main_hwnd() {
+            let _ = unsafe { PostMessageW(Some(hwnd), message, WPARAM(0), LPARAM(0)) };
+        }
+    }
+
+    pub fn set_tray_present(&self, present: bool) {
+        self.tray_present.store(present, Ordering::SeqCst);
+    }
+
+    pub fn tray_present(&self) -> bool {
+        self.tray_present.load(Ordering::SeqCst)
+    }
+
+    pub fn set_rail_visible(&self, visible: bool) {
+        self.rail_visible.store(visible, Ordering::SeqCst);
+    }
+
+    pub fn rail_visible(&self) -> bool {
+        self.rail_visible.load(Ordering::SeqCst)
+    }
+
+    pub fn current_settings(&self) -> CleanerSettings {
+        self.settings.current()
+    }
+
+    pub fn current_page(&self) -> Page {
+        Page::from_u8(self.page.load(Ordering::SeqCst))
+    }
+
+    pub fn navigate(&self, page: Page) {
+        self.page.store(page as u8, Ordering::SeqCst);
+        match page {
+            Page::Settings => self.capture_sign_in(),
+            Page::Overview | Page::Cleanup => self.refresh_memory(),
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+
+    pub fn status_text(&self) -> String {
+        self.status.lock().unwrap().clone()
+    }
+
+    pub fn set_status(&self, message: impl Into<String>) {
+        *self.status.lock().unwrap() = message.into();
+    }
+
+    pub fn load_warning(&self) -> Option<String> {
+        self.load_warning.lock().unwrap().clone()
+    }
+
+    pub fn last_run(&self) -> Option<CleanupReport> {
+        self.last_run.lock().unwrap().clone()
+    }
+
+    pub fn memory_snapshot(&self) -> MemoryState {
+        let state = self.memory.lock().unwrap();
+        MemoryState {
+            snapshot: state.snapshot,
+            error: state.error.clone(),
+        }
+    }
+
+    pub fn refresh_memory(&self) {
+        match self.snapshots.get_snapshot() {
+            Ok(snapshot) => {
+                let mut state = self.memory.lock().unwrap();
+                state.snapshot = Some(snapshot);
+                state.error = None;
+            }
+            Err(error) => {
+                let mut state = self.memory.lock().unwrap();
+                state.error = Some(error.message);
+            }
+        }
+    }
+
+    /// A short tooltip for the notification-area icon, from the last reading.
+    pub fn tray_tooltip(&self) -> String {
+        let settings = self.current_settings();
+        let selected = settings.operations.len();
+        let memory = self.memory.lock().unwrap();
+        if let Some(snapshot) = memory.snapshot {
+            let percent = norlith_core::memory::MemoryDisplay::percent_of(
+                snapshot.used_physical_bytes(),
+                snapshot.total_physical_bytes,
+            )
+            .round() as i32;
+            format!("Norlith Cleaner — {percent}% of memory in use, {selected} operations selected")
+        } else {
+            format!("Norlith Cleaner — {selected} operations selected")
+        }
+    }
+
+    pub fn capture_sign_in(&self) {
+        let saved = self.settings.current().run_at_logon;
+        let session = &self.settings;
+
+        let result = match &self.auto_start {
+            AutoStart::Unavailable(message) => {
+                *self.sign_in_machine.lock().unwrap() = None;
+                *self.sign_in_message.lock().unwrap() = Some(message.clone());
+                return;
+            }
+            AutoStart::Ready(registration) => capture_sign_in(
+                registration,
+                saved,
+                |registered| {
+                    session
+                        .change(|settings| CleanerSettings {
+                            run_at_logon: registered,
+                            ..settings.clone()
+                        })
+                        .map_err(|error| error.to_string())
+                },
+            ),
+        };
+
+        *self.sign_in_machine.lock().unwrap() = result.machine;
+        let message = match result.problem {
+            SignInCaptureProblem::None => None,
+            SignInCaptureProblem::MachineUnreadable => Some(
+                result
+                    .detail
+                    .unwrap_or_else(|| "The sign-in entry could not be read.".to_string()),
+            ),
+            SignInCaptureProblem::SaveFailed => Some(format!(
+                "The machine says {}, but the settings file could not be brought in line: {}",
+                registered_word(result.machine == Some(AutoStartState::Registered)),
+                result.detail.unwrap_or_default()
+            )),
+        };
+        *self.sign_in_message.lock().unwrap() = message;
+    }
+
+    /// Whether the sign-in switch shows on: the machine's answer when known.
+    pub fn sign_in_registered(&self) -> bool {
+        match *self.sign_in_machine.lock().unwrap() {
+            Some(state) => state == AutoStartState::Registered,
+            None => self.settings.current().run_at_logon,
+        }
+    }
+
+    pub fn sign_in_message(&self) -> Option<String> {
+        self.sign_in_message.lock().unwrap().clone()
+    }
+
+    pub fn toggle_auto_start(&self) {
+        let before = self.settings.current().run_at_logon;
+        let effective = self.sign_in_registered();
+        let wanted = !effective;
+
+        let registration = match &self.auto_start {
+            AutoStart::Ready(registration) => registration,
+            AutoStart::Unavailable(message) => {
+                *self.sign_in_message.lock().unwrap() = Some(message.clone());
+                return;
+            }
+        };
+
+        let outcome = reconcile_sign_in(registration, wanted, before);
+
+        if outcome.run_at_logon != before {
+            let _ = self.settings.change(|settings| CleanerSettings {
+                run_at_logon: outcome.run_at_logon,
+                ..settings.clone()
+            });
+        }
+
+        *self.sign_in_machine.lock().unwrap() = registration.get_state().ok();
+
+        let message = match outcome.problem {
+            SignInProblem::None => None,
+            SignInProblem::MachineUnreadable => Some(
+                outcome
+                    .detail
+                    .unwrap_or_else(|| "The sign-in entry could not be read.".to_string()),
+            ),
+            SignInProblem::ChangeRefused => Some(format!(
+                "Windows refused the change: {}",
+                outcome.detail.unwrap_or_default()
+            )),
+            SignInProblem::MachineUnreadableAfterRefusal => Some(format!(
+                "Windows refused the change and the entry could not be read afterwards: {}",
+                outcome.detail.unwrap_or_default()
+            )),
+        };
+        *self.sign_in_message.lock().unwrap() = message;
+
+        if outcome.problem == SignInProblem::None {
+            self.set_status(format!(
+                "Start with Windows is {}.",
+                if outcome.run_at_logon { "on" } else { "off" }
+            ));
+        }
+    }
+
+    pub fn toggle_operation(&self, operation: MemoryOperation) {
+        let result = self.settings.change(|settings| {
+            let mut operations = settings.operations.clone();
+            if operations.contains(&operation) {
+                operations.retain(|item| *item != operation);
+            } else {
+                operations.push(operation);
+            }
+            CleanerSettings {
+                operations: MemoryOperationCatalog::in_execution_order(&operations),
+                ..settings.clone()
+            }
+        });
+        match result {
+            Ok(()) => {
+                let selection = self.settings.current().operations;
+                let name = preset_name(CleanupPresetCatalog::name_for(&selection));
+                self.set_status(format!("Selection: {name}."));
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn apply_preset(&self, preset: CleanupPreset) {
+        let operations = CleanupPresetCatalog::selection_for(preset);
+        match self.settings.change(|settings| CleanerSettings {
+            operations: operations.clone(),
+            ..settings.clone()
+        }) {
+            Ok(()) => self.set_status(format!("Selection: {}.", preset_name(preset))),
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn set_theme(&self, theme: AppTheme) {
+        match self.settings.change(|settings| CleanerSettings {
+            theme,
+            ..settings.clone()
+        }) {
+            Ok(()) => self.set_status(format!("Theme: {}.", theme.name())),
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn toggle_close_to_tray(&self) {
+        let next = !self.settings.current().close_to_tray;
+        match self.settings.change(|settings| CleanerSettings {
+            close_to_tray: next,
+            ..settings.clone()
+        }) {
+            Ok(()) => self.set_status(format!(
+                "Close to tray is {}.",
+                if next { "on" } else { "off" }
+            )),
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn toggle_rail_enabled(&self) {
+        let next = !self.settings.current().rail_enabled;
+        match self.settings.change(|settings| CleanerSettings {
+            rail_enabled: next,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!(
+                    "The edge rail is {}.",
+                    if next { "on" } else { "off" }
+                ));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn set_rail_edge(&self, edge: RailEdge) {
+        match self.settings.change(|settings| CleanerSettings {
+            rail_edge: edge,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!("Rail edge: {}.", edge.name()));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn set_rail_size(&self, dip: u32) {
+        let dip = dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP);
+        match self.settings.change(|settings| CleanerSettings {
+            rail_size_dip: dip,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!(
+                    "Rail size: {dip} DIP ({:.2}×).",
+                    dip as f32 / norlith_core::settings::RAIL_WIDTH_DIP as f32
+                ));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn set_slider_preview(&self, dip: Option<u32>) {
+        *self.slider_preview.lock().unwrap() =
+            dip.map(|value| value.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP));
+    }
+
+    pub fn slider_value(&self) -> u32 {
+        self.slider_preview
+            .lock()
+            .unwrap()
+            .unwrap_or_else(|| self.settings.current().rail_size_dip)
+    }
+
+    pub fn start_cleanup(self: &Arc<Self>) {
+        if self.running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+
+        let operations = self.settings.current().operations;
+        if operations.is_empty() {
+            self.running.store(false, Ordering::SeqCst);
+            self.set_status("Select at least one operation to run.");
+            return;
+        }
+
+        self.set_status("Cleaning…");
+
+        let shell = Arc::clone(self);
+        let coordinator = Arc::clone(&self.coordinator);
+        let started = std::thread::Builder::new()
+            .name("Norlith Cleaner cleanup".to_string())
+            .spawn(move || {
+                let result = coordinator.run(&operations, None, None);
+                match result {
+                    Ok(report) => {
+                        *shell.last_run.lock().unwrap() = Some(report.clone());
+                        {
+                            let mut memory = shell.memory.lock().unwrap();
+                            memory.snapshot = Some(report.after);
+                            memory.error = None;
+                        }
+                        shell.set_status(summarize_report(&report));
+                    }
+                    Err(error) => shell.set_status(error.to_string()),
+                }
+                shell.running.store(false, Ordering::SeqCst);
+                shell.post(WM_APP_CLEAN_DONE);
+            });
+
+        if let Err(error) = started {
+            self.running.store(false, Ordering::SeqCst);
+            self.set_status(format!("The cleanup could not start: {error}"));
+        }
+    }
+
+    pub fn import_legacy(&self) {
+        let Some(preview) = self.import_preview.clone() else {
+            return;
+        };
+
+        if let Err(error) = self.settings.change(|settings| CleanerSettings {
+            operations: preview.operations.clone(),
+            ..settings.clone()
+        }) {
+            self.set_status(format!("The import could not be saved: {error}"));
+            return;
+        }
+
+        let before = self.settings.current().run_at_logon;
+        let mut note = String::from("Imported the other program's selection.");
+        if let AutoStart::Ready(registration) = &self.auto_start {
+            let outcome = reconcile_sign_in(registration, preview.run_at_logon, before);
+            if outcome.run_at_logon != before {
+                let _ = self.settings.change(|settings| CleanerSettings {
+                    run_at_logon: outcome.run_at_logon,
+                    ..settings.clone()
+                });
+            }
+            *self.sign_in_machine.lock().unwrap() = registration.get_state().ok();
+            if outcome.problem != SignInProblem::None {
+                note = format!(
+                    "Imported the selection; the sign-in entry could not be brought in line: {}",
+                    outcome.detail.unwrap_or_default()
+                );
+            }
+        }
+        self.set_status(note);
+        self.post(WM_APP_SETTINGS_CHANGED);
+    }
+
+    pub fn diagnostics_text(&self) -> String {
+        let state = match self.auto_start.get_state() {
+            Ok(AutoStartState::NotRegistered) => "Not registered.".to_string(),
+            Ok(AutoStartState::Registered) => "Registered.".to_string(),
+            Ok(AutoStartState::RegisteredElsewhere) => {
+                "Registered for another copy of the program.".to_string()
+            }
+            Err(error) => format!("Could not be read: {error}"),
+        };
+
+        let input = diagnostics_input(
+            self.settings.current(),
+            state,
+            self.memory.lock().unwrap().snapshot,
+            self.last_run(),
+        );
+        build_report(&input)
+    }
+
+    pub fn copy_diagnostics(&self) {
+        let text = self.diagnostics_text();
+        let hwnd = self.main_hwnd();
+        let result = (|| -> Result<(), String> {
+            let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+            let bytes = wide.len() * std::mem::size_of::<u16>();
+            unsafe {
+                OpenClipboard(hwnd).map_err(|error| error.to_string())?;
+                let _ = EmptyClipboard();
+                let handle = GlobalAlloc(GMEM_MOVEABLE, bytes).map_err(|error| {
+                    let _ = CloseClipboard();
+                    error.to_string()
+                })?;
+                let pointer = GlobalLock(handle);
+                if pointer.is_null() {
+                    let _ = GlobalUnlock(handle);
+                    let _ = CloseClipboard();
+                    return Err("The clipboard could not be written.".to_string());
+                }
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), pointer as *mut u16, wide.len());
+                let _ = GlobalUnlock(handle);
+                if SetClipboardData(
+                    CF_UNICODETEXT.0 as u32,
+                    Some(HANDLE(handle.0)),
+                )
+                .is_err()
+                {
+                    let _ = CloseClipboard();
+                    return Err("The clipboard refused the diagnostics report.".to_string());
+                }
+                let _ = CloseClipboard();
+            }
+            Ok(())
+        })();
+
+        match result {
+            Ok(()) => self.set_status("Diagnostics copied to the clipboard."),
+            Err(error) => self.set_status(format!("Diagnostics could not be copied: {error}")),
+        }
+    }
+}
+
+/// Posted to the window when a setting that the rail follows has changed.
+pub const WM_APP_SETTINGS_CHANGED: u32 = WM_APP + 2;
+
+pub fn registered_word(registered: bool) -> &'static str {
+    if registered {
+        "on"
+    } else {
+        "off"
+    }
+}
+
+pub fn preset_name(preset: CleanupPreset) -> &'static str {
+    match preset {
+        CleanupPreset::Conservative => "Conservative",
+        CleanupPreset::Advanced => "Advanced",
+        CleanupPreset::Custom => "Custom",
+    }
+}
+
+pub fn summarize_report(report: &CleanupReport) -> String {
+    let succeeded = report.outcomes.iter().filter(|item| item.succeeded).count();
+    let total = report.outcomes.len();
+    let change = report.available_bytes_change();
+    let signed = if change >= 0 {
+        format!("+{}", MemoryDisplay::format_bytes(change as u64))
+    } else {
+        format!("-{}", MemoryDisplay::format_bytes(change.unsigned_abs()))
+    };
+    format!(
+        "Cleaned: {succeeded} of {total} operations succeeded; available memory changed by {signed} in {:.0} ms.",
+        report.duration().as_secs_f64() * 1000.0
+    )
+}
