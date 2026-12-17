@@ -19,8 +19,9 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
 };
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1Brush, ID2D1Factory, ID2D1PathGeometry, ID2D1RenderTarget, ID2D1SolidColorBrush,
-    ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_BEZIER_SEGMENT,
+    ID2D1Brush, ID2D1Factory, ID2D1GeometrySink, ID2D1PathGeometry, ID2D1RenderTarget,
+    ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
+    D2D1_ARC_SIZE_SMALL,
     D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
     D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
     D2D1_SWEEP_DIRECTION_CLOCKWISE,
@@ -1213,6 +1214,32 @@ fn draw_card(
     Ok(())
 }
 
+/// Adds a cubic Bézier curve as short line segments (14 steps).
+fn curve_to(
+    sink: &ID2D1GeometrySink,
+    from: Vector2,
+    control1: Vector2,
+    control2: Vector2,
+    to: Vector2,
+) {
+    let steps = 14;
+    for step in 1..=steps {
+        let t = step as f32 / steps as f32;
+        let u = 1.0 - t;
+        let point = Vector2 {
+            x: u * u * u * from.x
+                + 3.0 * u * u * t * control1.x
+                + 3.0 * u * t * t * control2.x
+                + t * t * t * to.x,
+            y: u * u * u * from.y
+                + 3.0 * u * u * t * control1.y
+                + 3.0 * u * t * t * control2.y
+                + t * t * t * to.y,
+        };
+        let _ = unsafe { sink.AddLine(point) };
+    }
+}
+
 /// The music panel traced from the reference: a 264 by 205 body whose top
 /// edge steps down into the green clock through a concave fillet, the clock's
 /// top runs to a flare that falls into the panel's right edge, and the track
@@ -1244,41 +1271,17 @@ fn draw_music(
         unsafe {
             sink.BeginFigure(point(28.0, 0.0), D2D1_FIGURE_BEGIN_FILLED);
             sink.AddLine(point(138.0, 0.0));
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: point(146.0, 2.0),
-                point2: point(158.0, 9.0),
-                point3: point(165.0, 17.0),
-            });
+            curve_to(&sink, point(138.0, 0.0), point(146.0, 2.0), point(158.0, 9.0), point(165.0, 17.0));
             sink.AddLine(point(222.0, 17.0));
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: point(231.0, 17.0),
-                point2: point(237.0, 22.0),
-                point3: point(241.0, 29.0),
-            });
+            curve_to(&sink, point(222.0, 17.0), point(231.0, 17.0), point(237.0, 22.0), point(241.0, 29.0));
             sink.AddLine(point(258.0, 55.0));
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: point(261.0, 59.0),
-                point2: point(264.0, 60.0),
-                point3: point(264.0, 63.0),
-            });
+            curve_to(&sink, point(258.0, 55.0), point(261.0, 59.0), point(264.0, 60.0), point(264.0, 63.0));
             sink.AddLine(point(264.0, 177.0));
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: point(264.0, 194.0),
-                point2: point(250.0, 205.0),
-                point3: point(232.0, 205.0),
-            });
+            curve_to(&sink, point(264.0, 177.0), point(264.0, 194.0), point(250.0, 205.0), point(232.0, 205.0));
             sink.AddLine(point(32.0, 205.0));
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: point(14.0, 205.0),
-                point2: point(0.0, 194.0),
-                point3: point(0.0, 177.0),
-            });
+            curve_to(&sink, point(32.0, 205.0), point(14.0, 205.0), point(0.0, 194.0), point(0.0, 177.0));
             sink.AddLine(point(0.0, 28.0));
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: point(0.0, 12.0),
-                point2: point(14.0, 0.0),
-                point3: point(28.0, 0.0),
-            });
+            curve_to(&sink, point(0.0, 28.0), point(0.0, 12.0), point(14.0, 0.0), point(28.0, 0.0));
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             sink.Close()?;
         }
@@ -1295,18 +1298,10 @@ fn draw_music(
         unsafe {
             sink.BeginFigure(point(165.0, 17.0), D2D1_FIGURE_BEGIN_FILLED);
             sink.AddLine(point(222.0, 17.0));
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: point(234.0, 14.0),
-                point2: point(244.0, 21.0),
-                point3: point(252.0, 34.0),
-            });
+            curve_to(&sink, point(222.0, 17.0), point(234.0, 14.0), point(244.0, 21.0), point(252.0, 34.0));
             sink.AddLine(point(264.0, 46.0));
             sink.AddLine(point(195.0, 46.0));
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: point(181.0, 39.0),
-                point2: point(168.0, 28.0),
-                point3: point(165.0, 17.0),
-            });
+            curve_to(&sink, point(195.0, 46.0), point(181.0, 39.0), point(168.0, 28.0), point(165.0, 17.0));
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             sink.Close()?;
         }
@@ -1332,9 +1327,9 @@ fn draw_music(
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
         rect(
             area.right() - 58.0,
-            area.top() + 23.0,
+            area.top + 23.0,
             area.right() - 27.0,
-            area.top() + 42.0,
+            area.top + 42.0,
         ),
         &time_ink,
         DWRITE_TEXT_ALIGNMENT_TRAILING,
@@ -1347,9 +1342,9 @@ fn draw_music(
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
         rect(
             area.right() - 26.0,
-            area.top() + 27.0,
+            area.top + 27.0,
             area.right() - 8.0,
-            area.top() + 40.0,
+            area.top + 40.0,
         ),
         &time_ink,
         DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -1367,7 +1362,7 @@ fn draw_music(
             area.left + 68.0,
             area.top + 9.0,
             area.left + 170.0,
-            area.top() + 40.0,
+            area.top + 40.0,
         ),
         &green,
         DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -1389,7 +1384,7 @@ fn draw_music(
             area.left + 106.0,
             area.top + 55.0,
             area.left + 226.0,
-            area.top() + 69.0,
+            area.top + 69.0,
         ),
         &ink,
         DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -1416,7 +1411,7 @@ fn draw_music(
             area.left + 100.0,
             area.top + 67.0,
             area.right() - 18.0,
-            area.top() + 79.0,
+            area.top + 79.0,
         ),
         &green_dim,
         DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -1431,7 +1426,7 @@ fn draw_music(
             area.left + 100.0,
             area.top + 78.0,
             area.right() - 18.0,
-            area.top() + 90.0,
+            area.top + 90.0,
         ),
         &green,
         DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -1446,7 +1441,7 @@ fn draw_music(
             area.left + 100.0,
             area.top + 89.0,
             area.right() - 18.0,
-            area.top() + 102.0,
+            area.top + 102.0,
         ),
         &green_dim,
         DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -1463,7 +1458,7 @@ fn draw_music(
             area.left + 16.0,
             area.top + 118.0,
             area.right() - 16.0,
-            area.top() + 137.0,
+            area.top + 137.0,
         ),
         &ink,
         DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -1478,7 +1473,7 @@ fn draw_music(
             area.left + 16.0,
             area.top + 137.0,
             area.right() - 16.0,
-            area.top() + 154.0,
+            area.top + 154.0,
         ),
         &ink2,
         DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -1490,14 +1485,14 @@ fn draw_music(
     let bar_right = area.right() - 24.0;
     fill_rr(
         target,
-        &rr(bar_left, area.top() + 161.0, bar_right - bar_left, 3.0, 1.5),
+        &rr(bar_left, area.top + 161.0, bar_right - bar_left, 3.0, 1.5),
         &bar_track,
     );
     fill_rr(
         target,
         &rr(
             bar_left,
-            area.top() + 161.0,
+            area.top + 161.0,
             (bar_right - bar_left) * progress,
             3.0,
             1.5,
@@ -1507,7 +1502,7 @@ fn draw_music(
     circle(
         target,
         bar_left + (bar_right - bar_left) * progress,
-        area.top() + 162.5,
+        area.top + 162.5,
         3.5,
         &green,
     );
@@ -1520,9 +1515,9 @@ fn draw_music(
         DWRITE_FONT_WEIGHT_NORMAL,
         rect(
             bar_left,
-            area.top() + 167.0,
+            area.top + 167.0,
             middle,
-            area.top() + 179.0,
+            area.top + 179.0,
         ),
         &ink2,
         DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -1535,9 +1530,9 @@ fn draw_music(
         DWRITE_FONT_WEIGHT_NORMAL,
         rect(
             middle,
-            area.top() + 167.0,
+            area.top + 167.0,
             bar_right,
-            area.top() + 179.0,
+            area.top + 179.0,
         ),
         &ink2,
         DWRITE_TEXT_ALIGNMENT_TRAILING,
