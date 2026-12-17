@@ -389,7 +389,9 @@ impl Capture {
         let stage = self.stage;
         let attempts = self.attempts;
         if let Some(trace) = self.trace.as_mut() {
-            trace.write(&format!("armed+{elapsed}ms stage={stage} attempts={attempts} {marker}"));
+            trace.write(&format!(
+                "armed+{elapsed}ms stage={stage} attempts={attempts} {marker}"
+            ));
         }
     }
 }
@@ -771,7 +773,10 @@ impl RailRuntime {
             let path = folder.join("rail-window.png");
             capture.mark("photograph capture_screen begin");
             let captured = crate::render::capture_screen(self.work, &path);
-            capture.mark(&format!("photograph capture_screen end ok={}", captured.is_ok()));
+            capture.mark(&format!(
+                "photograph capture_screen end ok={}",
+                captured.is_ok()
+            ));
             match captured {
                 Ok((colours, bytes)) => line.push_str(&format!(
                     "rail-window=rail-window.png colours={colours} bytes={bytes}\n"
@@ -818,7 +823,9 @@ impl RailRuntime {
                 return;
             }
             capture.traced_due = Some(due);
-            capture.mark(&format!("tick enter at/after due late={late}ms timer={timer_ms}ms"));
+            capture.mark(&format!(
+                "tick enter at/after due late={late}ms timer={timer_ms}ms"
+            ));
         }
     }
 
@@ -984,10 +991,9 @@ impl RailRuntime {
             _ => false,
         };
         if self.dirty || animating || phase != self.last_phase || self.panel != self.last_panel {
-            let tracing_draw = self
-                .capture
-                .as_ref()
-                .map_or(false, |capture| capture.stage != 0 && capture.trace.is_some());
+            let tracing_draw = self.capture.as_ref().map_or(false, |capture| {
+                capture.stage != 0 && capture.trace.is_some()
+            });
             if tracing_draw {
                 let marker = format!(
                     "tick draw begin dirty={} animating={animating} phase_changed={} panel_changed={}",
