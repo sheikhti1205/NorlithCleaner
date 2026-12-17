@@ -294,6 +294,67 @@ impl Composed {
         }
         Ok(())
     }
+
+    /// Diagnostic probe: one BeginDraw/fill/EndDraw/Commit round with an
+    /// optional translation set through the `ID2D1RenderTarget` reference.
+    fn probe_frame(
+        &self,
+        translation: Option<(f32, f32)>,
+        color: D2D1_COLOR_F,
+        area: (f32, f32, f32, f32),
+    ) -> String {
+        let mut report = String::new();
+        unsafe {
+            let mut offset = POINT::default();
+            let drawn: windows::core::Result<ID2D1DeviceContext> =
+                self.surface.BeginDraw(None, &mut offset);
+            let context = match drawn {
+                Ok(context) => {
+                    report.push_str("begin=ok");
+                    context
+                }
+                Err(error) => return format!("begin=ERR({error})"),
+            };
+            let target: &ID2D1RenderTarget = &context;
+            if let Some((dx, dy)) = translation {
+                let matrix = windows::Foundation::Numerics::Matrix3x2 {
+                    m11: 1.0,
+                    m12: 0.0,
+                    m21: 0.0,
+                    m22: 1.0,
+                    m31: dx,
+                    m32: dy,
+                };
+                target.SetTransform(&matrix);
+                report.push_str(" transform=call");
+            }
+            match target.CreateSolidColorBrush(&color, None) {
+                Ok(brush) => {
+                    let shape = D2D_RECT_F {
+                        left: area.0,
+                        top: area.1,
+                        right: area.2,
+                        bottom: area.3,
+                    };
+                    target.FillRectangle(&shape, &brush);
+                    report.push_str(" brush=ok");
+                }
+                Err(error) => report.push_str(&format!(" brush=ERR({error})")),
+            }
+            match self.surface.EndDraw() {
+                Ok(()) => report.push_str(" end=ok"),
+                Err(error) => report.push_str(&format!(" end=ERR({error})")),
+            }
+            match self.composition.Commit() {
+                Ok(()) => report.push_str(" commit=ok"),
+                Err(error) => report.push_str(&format!(" commit=ERR({error})")),
+            }
+            let _ = DwmFlush();
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let _ = DwmFlush();
+        }
+        report
+    }
 }
 
 struct RailRuntime {
@@ -318,6 +379,7 @@ struct RailRuntime {
     timer_ms: u32,
     dirty: bool,
     reported_error: bool,
+    last_draw: String,
 }
 
 fn cursor_point() -> POINT {
@@ -483,6 +545,7 @@ impl RailRuntime {
             timer_ms: 0,
             dirty: true,
             reported_error: false,
+            last_draw: "none".to_string(),
         };
         unsafe {
             SetTimer(Some(hwnd), TIMER_ID, POLL_FAR_MS as u32, None);
@@ -566,6 +629,7 @@ impl RailRuntime {
                 rect.right,
                 rect.bottom
             ));
+            line.push_str(&format!("last-draw={}\n", self.last_draw));
             let sx = (self.work.left + (self.layout.slab.left + 34.0) * self.layout.scale) as i32;
             let sy = (self.work.top + (self.layout.slab.top + 30.0) * self.layout.scale) as i32;
             let (pixel, top_class) = unsafe {
@@ -616,161 +680,51 @@ impl RailRuntime {
             line.push_str(&format!(
                 "slab-screen=({area_left},{area_top},{area_width},{area_height}) saturated={saturated} light={light}\n"
             ));
-            // Diagnostic: three probe rectangles straight on the composition
-            // surface. Identity magenta at the origin, green through a
-            // translation, and cyan at the real slab coordinates through the
-            // scene's own base matrix. Where each lands tells whether the window
-            // presents, whether SetTransform applies, and whether the mapping is
-            // at fault.
-            let mut magic_offset = POINT::default();
-            let magic_draw: windows::core::Result<ID2D1DeviceContext> =
-                unsafe { self.composed.surface.BeginDraw(None, &mut magic_offset) };
-            if let Ok(context) = magic_draw {
-                let target: &ID2D1RenderTarget = &context;
-                let fill = |left: f32, top: f32, right: f32, bottom: f32, color: D2D1_COLOR_F| {
-                    if let Ok(brush) = unsafe { target.CreateSolidColorBrush(&color, None) } {
-                        let area = D2D_RECT_F {
-                            left,
-                            top,
-                            right,
-                            bottom,
-                        };
-                        unsafe {
-                            target.FillRectangle(&area, &brush);
-                        }
-                    }
-                };
-                let magenta = D2D1_COLOR_F {
-                    r: 1.0,
-                    g: 0.0,
-                    b: 1.0,
-                    a: 1.0,
-                };
-                let green = D2D1_COLOR_F {
-                    r: 0.0,
-                    g: 1.0,
-                    b: 0.0,
-                    a: 1.0,
-                };
-                let cyan = D2D1_COLOR_F {
-                    r: 0.0,
-                    g: 1.0,
-                    b: 1.0,
-                    a: 1.0,
-                };
-                let identity = windows::Foundation::Numerics::Matrix3x2::identity();
-                unsafe {
-                    target.SetTransform(&identity);
-                }
-                fill(0.0, 0.0, 40.0, 40.0, magenta);
-                let shifted = windows::Foundation::Numerics::Matrix3x2 {
-                    m11: 1.0,
-                    m12: 0.0,
-                    m21: 0.0,
-                    m22: 1.0,
-                    m31: 60.0,
-                    m32: 80.0,
-                };
-                unsafe {
-                    target.SetTransform(&shifted);
-                }
-                fill(0.0, 0.0, 20.0, 20.0, green);
-                let base = windows::Foundation::Numerics::Matrix3x2 {
-                    m11: self.layout.scale,
-                    m12: 0.0,
-                    m21: 0.0,
-                    m22: self.layout.scale,
-                    m31: self.layout.work.left - self.layout.window.left,
-                    m32: self.layout.work.top - self.layout.window.top,
-                };
-                unsafe {
-                    target.SetTransform(&base);
-                }
-                fill(
-                    self.layout.slab.left,
-                    self.layout.slab.top,
-                    self.layout.slab.right(),
-                    self.layout.slab.bottom(),
-                    cyan,
-                );
-                let _ = unsafe { self.composed.surface.EndDraw() };
-                let _ = unsafe { self.composed.composition.Commit() };
-                unsafe {
-                    let _ = DwmFlush();
-                }
-                std::thread::sleep(std::time::Duration::from_millis(120));
-                unsafe {
-                    let _ = DwmFlush();
-                }
-            }
-            let magic_x = rect.left + 10;
-            let magic_y = rect.top + 10;
-            let (magic_pixel, inside_class) = unsafe {
-                let dc = GetDC(None);
-                let pixel = GetPixel(dc, magic_x, magic_y);
-                ReleaseDC(None, dc);
-                let mut buffer = [0u16; 64];
-                let at = WindowFromPoint(POINT { x: magic_x, y: magic_y });
-                let class = if at.0.is_null() {
-                    String::new()
-                } else {
-                    let length = GetClassNameW(at, &mut buffer).max(0) as usize;
-                    String::from_utf16_lossy(&buffer[..length.min(buffer.len())])
-                };
-                (pixel, class)
+            // Diagnostic probes on the composition surface, one commit each:
+            // identity fill without a transform call, a translation through the
+            // render-target interface, then identity again.
+            let magenta = D2D1_COLOR_F {
+                r: 1.0,
+                g: 0.0,
+                b: 1.0,
+                a: 1.0,
             };
-            let shifted_pixel = unsafe {
-                let dc = GetDC(None);
-                let pixel = GetPixel(dc, rect.left + 65, rect.top + 85);
-                ReleaseDC(None, dc);
-                pixel
+            let green = D2D1_COLOR_F {
+                r: 0.0,
+                g: 1.0,
+                b: 0.0,
+                a: 1.0,
             };
-            let untransformed_pixel = unsafe {
-                let dc = GetDC(None);
-                let pixel = GetPixel(dc, rect.left + 5, rect.top + 5);
-                ReleaseDC(None, dc);
-                pixel
+            let cyan = D2D1_COLOR_F {
+                r: 0.0,
+                g: 1.0,
+                b: 1.0,
+                a: 1.0,
             };
-            let (cyan_pixel, cyan_saturated) = unsafe {
-                let dc = GetDC(None);
-                let pixel = GetPixel(dc, sx, sy);
-                let mut saturated = 0i32;
-                for y in (area_top..area_top + area_height).step_by(2) {
-                    for x in (area_left..area_left + area_width).step_by(2) {
-                        let p = GetPixel(dc, x, y).0;
-                        let (r, g, b) = (
-                            (p & 0xff) as i32,
-                            ((p >> 8) & 0xff) as i32,
-                            ((p >> 16) & 0xff) as i32,
-                        );
-                        if r.max(g).max(b) - r.min(g).min(b) > 60 {
-                            saturated += 1;
-                        }
-                    }
+            let read_pixel = |x: i32, y: i32| -> u32 {
+                unsafe {
+                    let dc = GetDC(None);
+                    let pixel = GetPixel(dc, x, y).0;
+                    ReleaseDC(None, dc);
+                    pixel
                 }
-                ReleaseDC(None, dc);
-                (pixel, saturated)
             };
+            let r1 = self.composed.probe_frame(None, magenta, (0.0, 0.0, 40.0, 40.0));
+            let p1 = read_pixel(rect.left + 10, rect.top + 10);
+            line.push_str(&format!("probe1 identity {r1} pixel={p1:#08x}\n"));
+            let r2 = self
+                .composed
+                .probe_frame(Some((60.0, 80.0)), green, (0.0, 0.0, 20.0, 20.0));
+            let p2_target = read_pixel(rect.left + 65, rect.top + 85);
+            let p2_origin = read_pixel(rect.left + 5, rect.top + 5);
             line.push_str(&format!(
-                "magic-probe=({magic_x},{magic_y}) pixel={:#08x} class={inside_class}\n",
-                magic_pixel.0
+                "probe2 translated {r2} at-target={p2_target:#08x} at-origin={p2_origin:#08x}\n"
             ));
-            line.push_str(&format!(
-                "shifted-probe=({},{}) pixel={:#08x}\n",
-                rect.left + 65,
-                rect.top + 85,
-                shifted_pixel.0
-            ));
-            line.push_str(&format!(
-                "untransformed-probe=({},{}) pixel={:#08x}\n",
-                rect.left + 5,
-                rect.top + 5,
-                untransformed_pixel.0
-            ));
-            line.push_str(&format!(
-                "cyan-probe=({sx},{sy}) pixel={:#08x} slab-saturated={cyan_saturated}\n",
-                cyan_pixel.0
-            ));
+            let r3 = self
+                .composed
+                .probe_frame(Some((0.0, 0.0)), cyan, (0.0, 0.0, 40.0, 40.0));
+            let p3 = read_pixel(rect.left + 10, rect.top + 10);
+            line.push_str(&format!("probe3 identity-again {r3} pixel={p3:#08x}\n"));
             let path = folder.join("rail-window.png");
             match crate::render::capture_screen(self.work, &path) {
                 Ok((colours, bytes)) => line.push_str(&format!(
@@ -822,8 +776,12 @@ impl RailRuntime {
             panel: self.panel,
             values: self.values,
         };
-        if let Err(error) = self.composed.draw(&self.factory, &self.write, &self.layout, &scene) {
-            self.report(error);
+        match self.composed.draw(&self.factory, &self.write, &self.layout, &scene) {
+            Ok(()) => self.last_draw = "ok".to_string(),
+            Err(error) => {
+                self.last_draw = error.clone();
+                self.report(error);
+            }
         }
     }
 
