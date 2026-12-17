@@ -203,3 +203,20 @@ jobs:
           name: norlithcleaner-preview
           path: target/release/NorlithCleaner.exe
           if-no-files-found: error
+
+  diagnostic-gate:
+    name: Verify the diagnostic artifact boundary
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 1
+
+      # Independent of the build job and of the ui and page-write checks. Nothing
+      # builds here yet, so a fresh checkout fails at the missing diagnostic before
+      # the missing product; the green step supplies both files in this job. This
+      # reads the files only; it starts neither the diagnostic nor the product.
+      - name: Verify the diagnostic artifact boundary
+        shell: pwsh
+        run: ./.github/scripts/verify-diagnostic-artifact.ps1
