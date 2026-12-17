@@ -20,8 +20,9 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
-    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HDC, HGDIOBJ,
+    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
+    SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HDC,
+    HGDIOBJ, ROP_CODE, SRCCOPY,
 };
 
 use crate::paint;
@@ -255,6 +256,65 @@ pub fn capture_rail(
     writer
         .write_image_data(&rgba)
         .map_err(|error| format!("The rail picture could not be encoded: {error}"))?;
+    drop(writer);
+
+    let bytes = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+    Ok((seen.len() as u32, bytes))
+}
+
+/// Photographs the composed desktop over `area` (physical screen pixels) into
+/// a PNG. CAPTUREBLT includes layered and DirectComposition windows, so this
+/// shows what the rail window actually presents, not just what it drew.
+pub fn capture_screen(area: RectF, path: &std::path::Path) -> Result<(u32, u64), String> {
+    let width = area.width.max(1.0) as i32;
+    let height = area.height.max(1.0) as i32;
+    let dib = Dib::new(width, height)?;
+
+    unsafe {
+        let screen = GetDC(None);
+        let copied = BitBlt(
+            dib.memory,
+            0,
+            0,
+            width,
+            height,
+            Some(screen),
+            area.left as i32,
+            area.top as i32,
+            ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0),
+        );
+        ReleaseDC(None, screen);
+        copied.map_err(|error| format!("The screen could not be copied: {error}"))?;
+    }
+
+    let rgba = dib.rgba(width, height);
+    let mut seen: HashSet<u32> = HashSet::new();
+    let total = rgba.len() / 4;
+    let step = (total / 4096).max(1);
+    let mut index = 0usize;
+    while index < total && seen.len() < 512 {
+        let offset = index * 4;
+        let packed = u32::from_le_bytes([
+            rgba[offset],
+            rgba[offset + 1],
+            rgba[offset + 2],
+            rgba[offset + 3],
+        ]);
+        seen.insert(packed);
+        index += step;
+    }
+
+    let file = File::create(path)
+        .map_err(|error| format!("The screen picture could not be written: {error}"))?;
+    let mut encoder = png::Encoder::new(BufWriter::new(file), width as u32, height as u32);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder
+        .write_header()
+        .map_err(|error| format!("The screen picture could not be encoded: {error}"))?;
+    writer
+        .write_image_data(&rgba)
+        .map_err(|error| format!("The screen picture could not be encoded: {error}"))?;
     drop(writer);
 
     let bytes = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);

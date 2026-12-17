@@ -126,6 +126,25 @@ jobs:
           & target\release\NorlithCleaner.exe --rail-render "${{ runner.temp }}\self-check"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # Starts the program, parks the pointer on the 8 DIP edge activator, lets the
+      # real layered window open, and photographs the composed desktop. The rail
+      # must be visible on screen for the picture to be taken.
+      - name: Photograph the open rail window
+        shell: pwsh
+        run: |
+          & target\release\NorlithCleaner.exe --rail-show "${{ runner.temp }}\self-check"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $capture = Join-Path "${{ runner.temp }}\self-check" "rail-window.txt"
+          if (-not (Test-Path -LiteralPath $capture)) { throw "The rail capture wrote no report." }
+          Get-Content -LiteralPath $capture
+          if (-not (Select-String -LiteralPath $capture -Pattern '^visible=true')) {
+            throw "The rail window was not visible when the screen was photographed."
+          }
+          if (-not (Select-String -LiteralPath $capture -Pattern 'rail-window=rail-window\.png colours=[1-9]')) {
+            throw "The rail capture produced no screen picture."
+          }
+
       - name: Attach the page images
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5

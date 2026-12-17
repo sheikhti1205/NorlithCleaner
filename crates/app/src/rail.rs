@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::mem::size_of;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -50,12 +51,13 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetAncestor, GetClassNameW, GetCursorPos,
-    KillTimer, PostMessageW, RegisterClassW, SetTimer, SetWindowPos, ShowWindow, WindowFromPoint,
+    IsWindowVisible, KillTimer, PostMessageW, RegisterClassW, SetCursorPos, SetTimer, SetWindowPos,
+    ShowWindow, WindowFromPoint,
     GA_ROOT, SWP_NOACTIVATE, SWP_NOZORDER,
-    SW_HIDE, SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_DISPLAYCHANGE, WM_DPICHANGED,
-    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_NCHITTEST, WM_RBUTTONDOWN, WM_SETTINGCHANGE, WM_TIMER,
-    WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    SW_HIDE, SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_CLOSE, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_NCHITTEST, WM_RBUTTONDOWN, WM_SETTINGCHANGE,
+    WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::rail_paint::{draw_scene, Scene};
@@ -68,6 +70,8 @@ use crate::WM_APP_BRING_TO_FRONT;
 const RAIL_CLASS: PCWSTR = w!("NorlithCleanerRailWindow");
 const RAIL_TITLE: PCWSTR = w!("Norlith Cleaner Rail");
 const TIMER_ID: usize = 1;
+const CAPTURE_TIMER: usize = 2;
+const CAPTURE_DELAY_MS: u32 = 2600;
 const ENTRANCE_MS: u64 = 1400;
 const SAMPLE_MS: u64 = 500;
 const HTTRANSPARENT: isize = -1;
@@ -75,6 +79,7 @@ const HTCLIENT: isize = 1;
 
 thread_local! {
     static RAIL: RefCell<Option<RailRuntime>> = const { RefCell::new(None) };
+    static CAPTURE_FOLDER: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 static CLASS_READY: AtomicBool = AtomicBool::new(false);
 
@@ -99,6 +104,25 @@ pub fn apply_settings(main: HWND, shell: &Arc<Shell>) {
         if let Some(runtime) = state.borrow_mut().as_mut() {
             runtime.refresh_layout();
             runtime.redraw_now();
+        }
+    });
+}
+
+/// Drives the real edge activation for CI: parks the pointer on the activator,
+/// lets the rail open, photographs the composed screen into `folder` and then
+/// closes the main window.
+pub fn capture_after_activation(folder: &Path) {
+    CAPTURE_FOLDER.with(|state| *state.borrow_mut() = Some(folder.to_path_buf()));
+    RAIL.with(|state| {
+        if let Some(runtime) = state.borrow_mut().as_mut() {
+            let x = runtime.layout.activator.left + runtime.layout.activator.width / 2.0;
+            let y = runtime.layout.activator.top + runtime.layout.activator.height / 2.0;
+            unsafe {
+                let _ = SetCursorPos(x as i32, y as i32);
+                SetTimer(Some(runtime.hwnd), CAPTURE_TIMER, CAPTURE_DELAY_MS, None);
+            }
+        } else {
+            eprintln!("Norlith Cleaner rail capture: the rail window is not running.");
         }
     });
 }
@@ -493,6 +517,31 @@ impl RailRuntime {
         self.dirty = true;
     }
 
+    fn capture(&mut self) {
+        let folder = CAPTURE_FOLDER.with(|state| state.borrow_mut().take());
+        let Some(folder) = folder else {
+            return;
+        };
+        let visible = unsafe { IsWindowVisible(self.hwnd).as_bool() };
+        let mut line = format!("visible={visible}\n");
+        if visible {
+            let path = folder.join("rail-window.png");
+            match crate::render::capture_screen(self.work, &path) {
+                Ok((colours, bytes)) => line.push_str(&format!(
+                    "rail-window=rail-window.png colours={colours} bytes={bytes}\n"
+                )),
+                Err(error) => {
+                    eprintln!("Norlith Cleaner rail capture: {error}");
+                    line.push_str(&format!("error={error}\n"));
+                }
+            }
+        }
+        let _ = std::fs::write(folder.join("rail-window.txt"), line);
+        unsafe {
+            let _ = PostMessageW(Some(self.main), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+
     fn report(&mut self, error: String) {
         if !self.reported_error {
             self.reported_error = true;
@@ -773,6 +822,19 @@ unsafe extern "system" fn rail_window_proc(
 ) -> LRESULT {
     match message {
         WM_TIMER => {
+            if wparam.0 == CAPTURE_TIMER {
+                RAIL.with(|state| {
+                    if let Some(runtime) = state.borrow_mut().as_mut() {
+                        if runtime.hwnd == hwnd {
+                            unsafe {
+                                let _ = KillTimer(Some(runtime.hwnd), CAPTURE_TIMER);
+                            }
+                            runtime.capture();
+                        }
+                    }
+                });
+                return LRESULT(0);
+            }
             RAIL.with(|state| {
                 if let Some(runtime) = state.borrow_mut().as_mut() {
                     if runtime.hwnd == hwnd {

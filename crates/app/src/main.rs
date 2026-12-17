@@ -560,6 +560,13 @@ fn run() -> u8 {
         return run_rail_render(&folder);
     }
     let self_check = folder_from(&arguments);
+    let rail_capture = named_folder(&arguments, "--rail-show");
+    if let Some(folder) = &rail_capture {
+        if let Err(error) = std::fs::create_dir_all(folder) {
+            eprintln!("Norlith Cleaner rail capture: the folder could not be created: {error}");
+            return 2;
+        }
+    }
 
     let mut instance = match SingleInstanceGuard::new(INSTANCE_NAME) {
         Ok(instance) => instance,
@@ -722,6 +729,10 @@ fn run() -> u8 {
     }
 
     rail::apply_settings(window, &shell);
+
+    if let Some(folder) = &rail_capture {
+        rail::capture_after_activation(folder);
+    }
 
     let mut exit_code = 0u8;
     if let Some(folder) = self_check {
