@@ -3,8 +3,7 @@
 
 use windows::Foundation::{AsyncStatus, IAsyncOperation, TimeSpan};
 use windows::Media::Control::{
-    GlobalSystemMediaTransportControlsSession,
-    GlobalSystemMediaTransportControlsSessionManager,
+    GlobalSystemMediaTransportControlsSession, GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
 
@@ -60,10 +59,7 @@ impl Media {
         let mut info = MediaInfo::default();
         if let Some(session) = self.session() {
             info.has_session = true;
-            if let Ok(properties) = session
-                .TryGetMediaPropertiesAsync()
-                .and_then(wait)
-            {
+            if let Ok(properties) = session.TryGetMediaPropertiesAsync().and_then(wait) {
                 info.title = text(properties.Title());
                 info.artist = text(properties.Artist());
                 info.album = text(properties.AlbumTitle());
@@ -95,42 +91,36 @@ impl Media {
 
     pub fn toggle_play_pause(&mut self) {
         if let Some(session) = self.session() {
-            let _ = session
-                .TryTogglePlayPauseAsync()
-                .and_then(wait);
+            let _ = session.TryTogglePlayPauseAsync().and_then(wait);
         }
         let _ = self.refresh();
     }
 
     pub fn next(&mut self) {
         if let Some(session) = self.session() {
-            let _ = session
-                .TrySkipNextAsync()
-                .and_then(wait);
+            let _ = session.TrySkipNextAsync().and_then(wait);
         }
         let _ = self.refresh();
     }
 
     pub fn previous(&mut self) {
         if let Some(session) = self.session() {
-            let _ = session
-                .TrySkipPreviousAsync()
-                .and_then(wait);
+            let _ = session.TrySkipPreviousAsync().and_then(wait);
         }
         let _ = self.refresh();
     }
 }
 
-fn wait<T: windows::core::RuntimeType>(
-    operation: IAsyncOperation<T>,
-) -> windows::core::Result<T> {
+fn wait<T: windows::core::RuntimeType>(operation: IAsyncOperation<T>) -> windows::core::Result<T> {
     loop {
         let status = unsafe { operation.Status() }?;
         if status == AsyncStatus::Completed {
             return unsafe { operation.GetResults() };
         }
         if status != AsyncStatus::Started {
-            return Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL));
+            return Err(windows::core::Error::from(
+                windows::Win32::Foundation::E_FAIL,
+            ));
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }

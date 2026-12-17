@@ -755,14 +755,7 @@ fn gear(
     Ok(())
 }
 
-fn ellipse_fill(
-    target: &ID2D1RenderTarget,
-    cx: f32,
-    cy: f32,
-    rx: f32,
-    ry: f32,
-    fill: &ID2D1Brush,
-) {
+fn ellipse_fill(target: &ID2D1RenderTarget, cx: f32, cy: f32, rx: f32, ry: f32, fill: &ID2D1Brush) {
     let shape = D2D1_ELLIPSE {
         point: Vector2 { x: cx, y: cy },
         radiusX: rx,
@@ -1208,9 +1201,7 @@ fn draw_music(
     let background = brush(target, palette.island)?;
     let border = brush(target, palette.island_line)?;
     let _ = unsafe { target.FillGeometry(&body, &background, None::<&ID2D1Brush>) };
-    let _ = unsafe {
-        target.DrawGeometry(&body, &border, 1.0, None::<&ID2D1StrokeStyle>)
-    };
+    let _ = unsafe { target.DrawGeometry(&body, &border, 1.0, None::<&ID2D1StrokeStyle>) };
 
     // The green clock flare.
     let tab: ID2D1PathGeometry = unsafe { factory.CreatePathGeometry()? };
@@ -1303,9 +1294,19 @@ fn draw_music(
     )?;
 
     // Track band: art tile with the note, state tagline and context.
-    let band = rounded_rect(RectF::new(area.left + 28.0, area.top + 46.0, 236.0, 70.0), 24.0);
+    let band = rounded_rect(
+        RectF::new(area.left + 28.0, area.top + 46.0, 236.0, 70.0),
+        24.0,
+    );
     fill_rr(target, &band, &card);
-    fill_rect(target, area.right() - 24.0, area.top + 46.0, 24.0, 70.0, &card);
+    fill_rect(
+        target,
+        area.right() - 24.0,
+        area.top + 46.0,
+        24.0,
+        70.0,
+        &card,
+    );
     let art = rr(area.left + 36.0, area.top + 54.0, 54.0, 54.0, 10.0);
     fill_rr(target, &art, &face);
     music_note(
@@ -1336,11 +1337,7 @@ fn draw_music(
             area.right() - 18.0,
             area.top + 68.0,
         ),
-        if music_state.playing {
-            &green
-        } else {
-            &ink2
-        },
+        if music_state.playing { &green } else { &ink2 },
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
     let context = if music_state.has_session {
@@ -1412,11 +1409,7 @@ fn draw_music(
             area.right() - 16.0,
             area.top + 139.0,
         ),
-        if music_state.has_session {
-            &ink
-        } else {
-            &ink2
-        },
+        if music_state.has_session { &ink } else { &ink2 },
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
     let artist = if music_state.has_session {
@@ -1426,7 +1419,7 @@ fn draw_music(
             music_state.artist.clone()
         }
     } else {
-        "Play something and its controls appear here".to_string()
+        "Play something to control it here".to_string()
     };
     text(
         target,
@@ -1475,12 +1468,7 @@ fn draw_music(
             &music_state.elapsed,
             9.5,
             DWRITE_FONT_WEIGHT_NORMAL,
-            rect(
-                bar_left,
-                area.top + 169.0,
-                middle,
-                area.top + 181.0,
-            ),
+            rect(bar_left, area.top + 169.0, middle, area.top + 181.0),
             &ink2,
             DWRITE_TEXT_ALIGNMENT_LEADING,
         )?;
@@ -1490,12 +1478,7 @@ fn draw_music(
             &music_state.total,
             9.5,
             DWRITE_FONT_WEIGHT_NORMAL,
-            rect(
-                middle,
-                area.top + 169.0,
-                bar_right,
-                area.top + 181.0,
-            ),
+            rect(middle, area.top + 169.0, bar_right, area.top + 181.0),
             &ink2,
             DWRITE_TEXT_ALIGNMENT_TRAILING,
         )?;
@@ -1913,7 +1896,16 @@ pub fn draw_scene(
         }
         RailPanel::Music => {
             let area = layout.music_rect();
-            draw_music(target, factory, write, &palette, layout, area, &style, &scene.music)?;
+            draw_music(
+                target,
+                factory,
+                write,
+                &palette,
+                layout,
+                area,
+                &style,
+                &scene.music,
+            )?;
         }
         RailPanel::Sheet => {
             let area = layout.sheet_rect();

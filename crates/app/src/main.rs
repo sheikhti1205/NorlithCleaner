@@ -443,8 +443,8 @@ fn run_rail_render(folder: &Path) -> u8 {
     let mut media = crate::media::Media::new();
     let _ = media.refresh();
     let music = media.info().clone();
-    let scene = |light: bool, variant: RailVariant, elapsed_ms: u64, panel: RailPanel| {
-        rail_paint::Scene {
+    let scene =
+        |light: bool, variant: RailVariant, elapsed_ms: u64, panel: RailPanel| rail_paint::Scene {
             light,
             variant,
             elapsed_ms,
@@ -452,8 +452,7 @@ fn run_rail_render(folder: &Path) -> u8 {
             values: readings.values,
             cards: readings.cards.clone(),
             music: music.clone(),
-        }
-    };
+        };
     let work = RectF::new(0.0, 0.0, 1280.0, 720.0);
     let cases = [
         (
@@ -490,7 +489,8 @@ fn run_rail_render(folder: &Path) -> u8 {
             "rail-glow-140",
             RailLayout::compute(work, 96.0, 51, RailEdge::Left),
             scene(true, RailVariant::GlowOnly, 140, RailPanel::None),
-        ),    ];
+        ),
+    ];
 
     let mut failed = false;
     let mut lines = String::new();
