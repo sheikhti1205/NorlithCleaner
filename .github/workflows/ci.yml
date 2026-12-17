@@ -124,10 +124,12 @@ jobs:
       - name: Photograph the open rail window
         shell: pwsh
         run: |
-          & target\release\NorlithCleaner.exe --rail-show "${{ runner.temp }}\self-check"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $folder = "${{ runner.temp }}\self-check"
+          Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $folder "rail-window.txt"), (Join-Path $folder "rail-window.png")
+          $app = Start-Process -FilePath "target\release\NorlithCleaner.exe" -ArgumentList @("--rail-show", $folder) -PassThru -Wait
+          if ($app.ExitCode -ne 0) { exit $app.ExitCode }
 
-          $capture = Join-Path "${{ runner.temp }}\self-check" "rail-window.txt"
+          $capture = Join-Path $folder "rail-window.txt"
           if (-not (Test-Path -LiteralPath $capture)) { throw "The rail capture wrote no report." }
           Get-Content -LiteralPath $capture
           if (-not (Select-String -LiteralPath $capture -Pattern '^visible=true')) {
