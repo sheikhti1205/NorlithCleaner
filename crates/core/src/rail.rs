@@ -26,12 +26,12 @@ pub const DISC_DIAMETER_DIP: f32 = 54.0;
 pub const DISC_GAP_SLAB_DIP: f32 = 10.0;
 pub const DISC_GAP_DIP: f32 = 8.0;
 pub const CARD_WIDTH_DIP: f32 = 220.0;
-pub const CARD_HEIGHT_DIP: f32 = 176.0;
-pub const CARD_GAP_DIP: f32 = 26.0;
+pub const CARD_HEIGHT_DIP: f32 = 138.0;
+pub const CARD_GAP_DIP: f32 = 12.0;
 pub const MUSIC_WIDTH_DIP: f32 = 264.0;
 pub const MUSIC_HEIGHT_DIP: f32 = 205.0;
 pub const SHEET_WIDTH_DIP: f32 = 200.0;
-pub const SHEET_HEIGHT_DIP: f32 = 172.0;
+pub const SHEET_HEIGHT_DIP: f32 = 114.0;
 pub const DISC_PANEL_GAP_DIP: f32 = 18.0;
 
 /// The whole stack: the slab plus the two discs beneath it.

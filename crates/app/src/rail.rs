@@ -57,7 +57,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::rail_paint::{draw_scene, Scene};
-use crate::sampler::Sampler;
+use crate::sampler::{Readings, Sampler};
 use crate::state::{Page, Shell};
 use crate::theme;
 use crate::tray::WM_APP_TRAY_EXIT;
@@ -340,7 +340,7 @@ struct RailRuntime {
     last_panel: RailPanel,
     last_phase: Phase,
     shown: bool,
-    values: [f32; 4],
+    readings: Readings,
     sampler: Sampler,
     last_sample_ms: u64,
     started: Instant,
@@ -499,7 +499,7 @@ impl RailRuntime {
             .map_err(|error| format!("the rail text factory failed: {error}"))?;
 
         let mut sampler = Sampler::new();
-        let values = sampler.sample();
+        let readings = sampler.sample();
         let mut runtime = RailRuntime {
             hwnd,
             main,
@@ -515,7 +515,7 @@ impl RailRuntime {
             last_panel: RailPanel::None,
             last_phase: Phase::Hidden,
             shown: false,
-            values,
+            readings,
             sampler,
             last_sample_ms: 0,
             started: Instant::now(),
@@ -694,7 +694,7 @@ impl RailRuntime {
 
     fn redraw_now(&mut self) {
         let now = self.started.elapsed().as_millis() as u64;
-        self.values = self.sampler.sample();
+        self.readings = self.sampler.sample();
         self.last_sample_ms = now;
         self.dirty = true;
         self.draw(now);
@@ -717,7 +717,8 @@ impl RailRuntime {
             variant: settings.rail_variant,
             elapsed_ms: elapsed,
             panel: self.panel,
-            values: self.values,
+            values: self.readings.values,
+            cards: self.readings.cards.clone(),
         };
         match self
             .composed
@@ -745,8 +746,8 @@ impl RailRuntime {
         if now.saturating_sub(self.last_sample_ms) >= SAMPLE_MS {
             self.last_sample_ms = now;
             let sample = self.sampler.sample();
-            if sample != self.values {
-                self.values = sample;
+            if sample != self.readings {
+                self.readings = sample;
                 self.dirty = true;
             }
         }
@@ -971,7 +972,7 @@ impl RailRuntime {
                 } else if self.panel == RailPanel::Sheet {
                     let area = self.layout.sheet_rect();
                     if area.contains(rx, ry) {
-                        let row = ((ry - (area.top + 16.0)) / 46.0).floor() as i32;
+                        let row = ((ry - (area.top + 6.0)) / 34.0).floor() as i32;
                         match row {
                             0 | 1 => {
                                 self.shell.navigate(Page::Settings);

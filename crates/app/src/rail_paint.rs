@@ -15,21 +15,115 @@ use norlith_core::settings::RailEdge;
 use windows::core::{w, Result};
 use windows::Foundation::Numerics::{Matrix3x2, Vector2};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN, D2D_RECT_F, D2D_SIZE_F,
+    D2D_RECT_F, D2D_SIZE_F, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW,
+    D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
 };
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Brush, ID2D1Factory, ID2D1PathGeometry, ID2D1RenderTarget, ID2D1SolidColorBrush,
-    ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
+    ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_BEZIER_SEGMENT,
     D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
     D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
     D2D1_SWEEP_DIRECTION_CLOCKWISE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT,
-    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+    DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_TEXT_ALIGNMENT_TRAILING,
 };
+
+/// One row of a ring's card: label and meta on the top line, a thin bar and
+/// the reading under it.
+#[derive(Clone, PartialEq)]
+pub struct CardRow {
+    pub label: &'static str,
+    pub meta: String,
+    pub share: f32,
+    pub figure: String,
+}
+
+/// The two rows a ring's card shows.
+#[derive(Clone, PartialEq)]
+pub struct CardMetric {
+    pub title: &'static str,
+    pub rows: [CardRow; 2],
+}
+
+/// Example card text for the CI pictures, derived from their ring values.
+pub fn sample_cards(values: [f32; 4]) -> [CardMetric; 4] {
+    let percent = |value: f32| format!("{:.0}%", value.clamp(0.0, 1.0) * 100.0);
+    [
+        CardMetric {
+            title: "Processor",
+            rows: [
+                CardRow {
+                    label: "Processor",
+                    meta: "14 logical processors".to_string(),
+                    share: values[0],
+                    figure: format!("{} used", percent(values[0])),
+                },
+                CardRow {
+                    label: "Kernel",
+                    meta: "user 34%".to_string(),
+                    share: values[0] * 0.4,
+                    figure: format!("{} kernel", percent(values[0] * 0.4)),
+                },
+            ],
+        },
+        CardMetric {
+            title: "Graphics",
+            rows: [
+                CardRow {
+                    label: "Graphics",
+                    meta: "GPU engines".to_string(),
+                    share: values[1],
+                    figure: format!("{} used", percent(values[1])),
+                },
+                CardRow {
+                    label: "Memory",
+                    meta: "512 MB of 4096 MB".to_string(),
+                    share: values[1] * 0.6,
+                    figure: format!("{} used", percent(values[1] * 0.6)),
+                },
+            ],
+        },
+        CardMetric {
+            title: "Memory Usage",
+            rows: [
+                CardRow {
+                    label: "In use",
+                    meta: "11.2 GB of 15.7 GB".to_string(),
+                    share: values[2],
+                    figure: format!("{} used", percent(values[2])),
+                },
+                CardRow {
+                    label: "Available",
+                    meta: "4.5 GB".to_string(),
+                    share: 1.0 - values[2],
+                    figure: format!("{} free", percent(1.0 - values[2])),
+                },
+            ],
+        },
+        CardMetric {
+            title: "Disk",
+            rows: [
+                CardRow {
+                    label: "Used space",
+                    meta: "582 GB of 931 GB".to_string(),
+                    share: values[3],
+                    figure: format!("{} used", percent(values[3])),
+                },
+                CardRow {
+                    label: "Activity",
+                    meta: "Read 12.4 MB/s, write 3.1 MB/s".to_string(),
+                    share: values[3],
+                    figure: format!("{} busy", percent(values[3])),
+                },
+            ],
+        },
+    ]
+}
 
 /// What the rail shows at one instant.
 #[allow(dead_code)]
@@ -41,6 +135,27 @@ pub struct Scene {
     pub panel: RailPanel,
     /// CPU, GPU, memory and disk share, each 0..=1.
     pub values: [f32; 4],
+    pub cards: [CardMetric; 4],
+}
+
+impl Scene {
+    /// A settled or animated frame with example cards for the CI pictures.
+    pub fn still(
+        light: bool,
+        variant: RailVariant,
+        elapsed_ms: u64,
+        panel: RailPanel,
+        values: [f32; 4],
+    ) -> Scene {
+        Scene {
+            light,
+            variant,
+            elapsed_ms,
+            panel,
+            values,
+            cards: sample_cards(values),
+        }
+    }
 }
 
 struct RailPalette {
@@ -58,6 +173,9 @@ struct RailPalette {
     music_card: D2D1_COLOR_F,
     island_line: D2D1_COLOR_F,
     face_line: D2D1_COLOR_F,
+    on_music: D2D1_COLOR_F,
+    time_ink: D2D1_COLOR_F,
+    time_tab: D2D1_COLOR_F,
 }
 
 fn color(r: u8, g: u8, b: u8, a: f32) -> D2D1_COLOR_F {
@@ -142,6 +260,9 @@ impl RailPalette {
                 music_card: color(0xff, 0xff, 0xff, 1.0),
                 island_line: color(0x00, 0x00, 0x00, 0.10),
                 face_line: color(0x00, 0x00, 0x00, 0.07),
+                on_music: color(0xff, 0xff, 0xff, 1.0),
+                time_ink: color(0x00, 0x00, 0x00, 1.0),
+                time_tab: color(0x39, 0xdf, 0x78, 1.0),
             }
         } else {
             RailPalette {
@@ -159,6 +280,9 @@ impl RailPalette {
                 music_card: color(0x18, 0x18, 0x18, 1.0),
                 island_line: color(0xff, 0xff, 0xff, 0.10),
                 face_line: color(0xff, 0xff, 0xff, 0.07),
+                on_music: color(0x06, 0x21, 0x0f, 1.0),
+                time_ink: color(0x00, 0x00, 0x00, 1.0),
+                time_tab: color(0x1e, 0xd7, 0x60, 1.0),
             }
         }
     }
@@ -179,6 +303,9 @@ impl RailPalette {
             music_card: faded(self.music_card, opacity),
             island_line: faded(self.island_line, opacity),
             face_line: faded(self.face_line, opacity),
+            on_music: faded(self.on_music, opacity),
+            time_ink: faded(self.time_ink, opacity),
+            time_tab: faded(self.time_tab, opacity),
         }
     }
 }
@@ -439,148 +566,396 @@ fn stroke_style(factory: &ID2D1Factory) -> Result<ID2D1StrokeStyle> {
     unsafe { factory.CreateStrokeStyle(&props, None) }
 }
 
+/// A reading's colour on the good-to-bad ramp: green under half load, amber
+/// near it and red at full load, matching the reference's ring colours.
+fn ramp(share: f32) -> D2D1_COLOR_F {
+    let low = color(0x5f, 0xd3, 0x9a, 1.0);
+    let mid = color(0xff, 0xc2, 0x4d, 1.0);
+    let high = color(0xff, 0x6b, 0x5e, 1.0);
+    let value = share.clamp(0.0, 1.0);
+    let (from, to, amount) = if value <= 0.5 {
+        (low, mid, value * 2.0)
+    } else {
+        (mid, high, value * 2.0 - 1.0)
+    };
+    D2D1_COLOR_F {
+        r: from.r + (to.r - from.r) * amount,
+        g: from.g + (to.g - from.g) * amount,
+        b: from.b + (to.b - from.b) * amount,
+        a: 1.0,
+    }
+}
+
+fn polyline(
+    target: &ID2D1RenderTarget,
+    points: &[(f32, f32)],
+    width: f32,
+    brush: &ID2D1Brush,
+    style: &ID2D1StrokeStyle,
+) {
+    for pair in points.windows(2) {
+        line(
+            target,
+            pair[0].0,
+            pair[0].1,
+            pair[1].0,
+            pair[1].1,
+            width,
+            brush,
+            style,
+        );
+    }
+}
+
+fn fill_polygon(
+    target: &ID2D1RenderTarget,
+    factory: &ID2D1Factory,
+    points: &[Vector2],
+    fill: &ID2D1Brush,
+) -> Result<()> {
+    let path: ID2D1PathGeometry = unsafe { factory.CreatePathGeometry()? };
+    let sink = unsafe { path.Open()? };
+    unsafe {
+        if let Some(first) = points.first() {
+            sink.BeginFigure(*first, D2D1_FIGURE_BEGIN_FILLED);
+            for point in points.iter().skip(1) {
+                sink.AddLine(*point);
+            }
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close()?;
+        }
+    }
+    let _ = unsafe { target.FillGeometry(&path, fill, None::<&ID2D1Brush>) };
+    Ok(())
+}
+
+/// A 24-unit line icon drawn into a `size` box at `(cx, cy)`: processor,
+/// graphics card, memory module and disk, traced from the reference mock.
+#[allow(clippy::too_many_arguments)]
 fn mark(
     target: &ID2D1RenderTarget,
     index: usize,
     cx: f32,
     cy: f32,
-    glyph: &ID2D1Brush,
-    hole: &ID2D1Brush,
+    size: f32,
+    ink: &ID2D1Brush,
     style: &ID2D1StrokeStyle,
 ) {
+    let u = size / 24.0;
+    let stroke = (1.55 * u).max(0.9);
+    let px = |x: f32| cx + (x - 12.0) * u;
+    let py = |y: f32| cy + (y - 12.0) * u;
+    let shape = |left: f32, top: f32, width: f32, height: f32, radius: f32| {
+        rr(px(left), py(top), width * u, height * u, radius * u)
+    };
     match index {
         0 => {
-            fill_rr(target, &rr(cx - 6.5, cy - 6.5, 13.0, 13.0, 2.5), glyph);
-            fill_rr(target, &rr(cx - 4.0, cy - 4.0, 8.0, 8.0, 1.4), hole);
-            for offset in [-3.5_f32, 0.0, 3.5] {
+            stroke_rr(target, &shape(5.0, 5.0, 14.0, 14.0, 3.0), ink, stroke);
+            stroke_rr(target, &shape(9.0, 9.0, 6.0, 6.0, 1.0), ink, stroke);
+            for offset in [9.0_f32, 15.0] {
                 line(
                     target,
-                    cx - 9.5,
-                    cy + offset,
-                    cx - 6.5,
-                    cy + offset,
-                    1.5,
-                    glyph,
+                    px(offset),
+                    py(2.5),
+                    px(offset),
+                    py(5.0),
+                    stroke,
+                    ink,
                     style,
                 );
                 line(
                     target,
-                    cx + 6.5,
-                    cy + offset,
-                    cx + 9.5,
-                    cy + offset,
-                    1.5,
-                    glyph,
+                    px(offset),
+                    py(19.0),
+                    px(offset),
+                    py(21.5),
+                    stroke,
+                    ink,
                     style,
                 );
                 line(
                     target,
-                    cx + offset,
-                    cy - 9.5,
-                    cx + offset,
-                    cy - 6.5,
-                    1.5,
-                    glyph,
+                    px(2.5),
+                    py(offset),
+                    px(5.0),
+                    py(offset),
+                    stroke,
+                    ink,
                     style,
                 );
                 line(
                     target,
-                    cx + offset,
-                    cy + 6.5,
-                    cx + offset,
-                    cy + 9.5,
-                    1.5,
-                    glyph,
+                    px(19.0),
+                    py(offset),
+                    px(21.5),
+                    py(offset),
+                    stroke,
+                    ink,
                     style,
                 );
             }
         }
         1 => {
-            stroke_rr(target, &rr(cx - 8.0, cy - 6.0, 16.0, 10.0, 2.5), glyph, 1.6);
-            ring_ellipse(target, cx + 1.0, cy - 1.0, 3.0, 1.5, glyph);
-            circle(target, cx + 1.0, cy - 1.0, 1.0, glyph);
-            line(
+            polyline(
                 target,
-                cx - 5.5,
-                cy - 6.0,
-                cx - 5.5,
-                cy + 6.5,
-                1.6,
-                glyph,
+                &[(px(2.0), py(5.0)), (px(4.0), py(5.0)), (px(4.0), py(19.0))],
+                stroke,
+                ink,
+                style,
+            );
+            polyline(
+                target,
+                &[
+                    (px(4.0), py(7.0)),
+                    (px(20.0), py(7.0)),
+                    (px(21.0), py(8.0)),
+                    (px(21.0), py(16.0)),
+                    (px(4.0), py(16.0)),
+                ],
+                stroke,
+                ink,
+                style,
+            );
+            polyline(
+                target,
+                &[
+                    (px(7.0), py(16.0)),
+                    (px(7.0), py(18.0)),
+                    (px(14.0), py(18.0)),
+                    (px(14.0), py(16.0)),
+                ],
+                stroke,
+                ink,
                 style,
             );
             line(
                 target,
-                cx - 5.5,
-                cy + 6.5,
-                cx - 2.0,
-                cy + 6.5,
-                1.6,
-                glyph,
+                px(17.0),
+                py(10.0),
+                px(18.0),
+                py(10.0),
+                stroke,
+                ink,
                 style,
             );
+            line(
+                target,
+                px(17.0),
+                py(13.0),
+                px(18.0),
+                py(13.0),
+                stroke,
+                ink,
+                style,
+            );
+            ring_ellipse(target, px(10.0), py(11.5), 3.0 * u, stroke, ink);
+            circle(target, px(10.0), py(11.5), 0.75 * u, ink);
         }
         2 => {
-            stroke_rr(target, &rr(cx - 8.5, cy - 5.5, 17.0, 10.0, 2.2), glyph, 1.6);
-            for x in [-4.2_f32, 0.0, 4.2] {
-                fill_rr(target, &rr(cx + x - 1.5, cy - 3.0, 3.0, 4.2, 0.8), glyph);
+            stroke_rr(target, &shape(2.5, 6.0, 19.0, 10.0, 1.5), ink, stroke);
+            for x in [6.0_f32, 10.0, 14.0, 18.0] {
+                line(
+                    target,
+                    px(x),
+                    py(9.5),
+                    px(x),
+                    py(12.5),
+                    stroke,
+                    ink,
+                    style,
+                );
             }
+            for x in [5.0_f32, 8.0, 11.0, 16.0, 19.0] {
+                line(
+                    target,
+                    px(x),
+                    py(16.0),
+                    px(x),
+                    py(18.0),
+                    stroke,
+                    ink,
+                    style,
+                );
+            }
+        }
+        3 => {
+            polyline(
+                target,
+                &[
+                    (px(3.0), py(14.0)),
+                    (px(5.7), py(6.3)),
+                    (px(6.8), py(5.0)),
+                    (px(17.2), py(5.0)),
+                    (px(18.3), py(6.3)),
+                    (px(21.0), py(14.0)),
+                ],
+                stroke,
+                ink,
+                style,
+            );
+            stroke_rr(target, &shape(3.0, 13.0, 18.0, 6.0, 2.0), ink, stroke);
             line(
                 target,
-                cx - 6.0,
-                cy + 6.0,
-                cx - 6.0,
-                cy + 8.0,
-                1.6,
-                glyph,
+                px(6.0),
+                py(16.0),
+                px(7.6),
+                py(16.0),
+                stroke,
+                ink,
                 style,
             );
             line(
                 target,
-                cx + 6.0,
-                cy + 6.0,
-                cx + 6.0,
-                cy + 8.0,
-                1.6,
-                glyph,
+                px(10.0),
+                py(16.0),
+                px(11.6),
+                py(16.0),
+                stroke,
+                ink,
                 style,
             );
         }
-        _ => {
-            ring_ellipse(target, cx, cy + 0.5, 7.4, 1.6, glyph);
-            ring_ellipse(target, cx, cy + 0.5, 2.2, 1.5, glyph);
-            line(
-                target,
-                cx + 5.6,
-                cy - 4.8,
-                cx + 1.2,
-                cy - 0.8,
-                1.8,
-                glyph,
-                style,
-            );
-            circle(target, cx + 5.8, cy - 5.0, 1.2, glyph);
-        }
+        _ => {}
     }
 }
 
-fn gear(target: &ID2D1RenderTarget, cx: f32, cy: f32, fill: &ID2D1Brush, style: &ID2D1StrokeStyle) {
-    ring_ellipse(target, cx, cy, 7.2, 2.0, fill);
-    circle(target, cx, cy, 2.1, fill);
-    for index in 0..8 {
-        let angle = (index as f32) * 45.0_f32.to_radians();
-        let (sin, cos) = angle.sin_cos();
-        line(
+/// The eight-toothed cog for the settings disc, 24 units across.
+fn gear(
+    target: &ID2D1RenderTarget,
+    factory: &ID2D1Factory,
+    cx: f32,
+    cy: f32,
+    unit: f32,
+    fill: &ID2D1Brush,
+    style: &ID2D1StrokeStyle,
+) -> Result<()> {
+    let u = unit / 24.0;
+    let teeth = 8.0_f32;
+    let step = 360.0 / teeth;
+    let outer = 9.2_f32;
+    let inner = 6.4_f32;
+    let half = 8.0_f32;
+    let at = |angle: f32, radius: f32| -> Vector2 {
+        let a = (angle - 90.0).to_radians();
+        Vector2 {
+            x: cx + a.cos() * radius * u,
+            y: cy + a.sin() * radius * u,
+        }
+    };
+    let path: ID2D1PathGeometry = unsafe { factory.CreatePathGeometry()? };
+    let sink = unsafe { path.Open()? };
+    unsafe {
+        for tooth in 0..8 {
+            let base = tooth as f32 * step;
+            let corners = [
+                (base - half, outer),
+                (base + half, outer),
+                (base + half + 4.0, inner),
+                (base + step - half - 4.0, inner),
+            ];
+            for (corner, (angle, radius)) in corners.iter().enumerate() {
+                let point = at(*angle, *radius);
+                if tooth == 0 && corner == 0 {
+                    sink.BeginFigure(point, D2D1_FIGURE_BEGIN_HOLLOW);
+                } else {
+                    sink.AddLine(point);
+                }
+            }
+        }
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close()?;
+    }
+    unsafe {
+        target.DrawGeometry(&path, fill, 1.7 * u, Some(style));
+    }
+    ring_ellipse(target, cx, cy, 2.6 * u, 1.7 * u, fill);
+    Ok(())
+}
+
+/// The three-wave mark inside the music logo.
+fn music_logo(
+    target: &ID2D1RenderTarget,
+    palette: &RailPalette,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    style: &ID2D1StrokeStyle,
+) -> Result<()> {
+    let disc = brush(target, palette.music)?;
+    let stroke = brush(target, palette.on_music)?;
+    circle(target, cx, cy, radius, &disc);
+    let u = radius / 11.0;
+    let px = |x: f32| cx + (x - 12.0) * u;
+    let py = |y: f32| cy + (y - 12.0) * u;
+    let width = (1.9 * u).max(0.9);
+    for wave in [
+        [
+            (6.6_f32, 9.1_f32),
+            (11.4, 8.35),
+            (15.2, 8.7),
+            (17.5, 10.2),
+        ],
+        [
+            (7.4, 12.3),
+            (11.6, 11.65),
+            (14.9, 11.95),
+            (16.6, 13.1),
+        ],
+        [
+            (8.2, 15.4),
+            (11.5, 14.85),
+            (13.9, 15.1),
+            (15.3, 16.2),
+        ],
+    ] {
+        polyline(
             target,
-            cx + cos * 7.4,
-            cy + sin * 7.4,
-            cx + cos * 10.2,
-            cy + sin * 10.2,
-            2.2,
-            fill,
+            &[
+                (px(wave[0].0), py(wave[0].1)),
+                (px(wave[1].0), py(wave[1].1)),
+                (px(wave[2].0), py(wave[2].1)),
+                (px(wave[3].0), py(wave[3].1)),
+            ],
+            width,
+            &stroke,
             style,
         );
     }
+    Ok(())
+}
+
+/// The warm album gradient stand-in: purple with magenta, orange and a light
+/// highlight, kept inside a circle of `radius`.
+fn album_circle(
+    target: &ID2D1RenderTarget,
+    opacity: f32,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+) -> Result<()> {
+    let base = brush(target, faded(color(0x7b, 0x4b, 0xd8, 1.0), opacity))?;
+    circle(target, cx, cy, radius, &base);
+    let magenta = brush(target, faded(color(0xc9, 0x43, 0x8a, 0.85), opacity))?;
+    circle(target, cx - radius * 0.30, cy + radius * 0.05, radius * 0.62, &magenta);
+    let orange = brush(target, faded(color(0xe8, 0x87, 0x3c, 0.92), opacity))?;
+    circle(target, cx + radius * 0.32, cy + radius * 0.30, radius * 0.38, &orange);
+    let warm = brush(target, faded(color(0xff, 0xd2, 0xa0, 0.35), opacity))?;
+    circle(target, cx - radius * 0.42, cy - radius * 0.45, radius * 0.30, &warm);
+    Ok(())
+}
+
+/// The square album art for the music panel's track band.
+fn album_square(target: &ID2D1RenderTarget, left: f32, top: f32, size: f32) -> Result<()> {
+    let base = brush(target, color(0x7b, 0x4b, 0xd8, 1.0))?;
+    let shape = rr(left, top, size, size, 10.0);
+    fill_rr(target, &shape, &base);
+    let magenta = brush(target, color(0xc9, 0x43, 0x8a, 0.85))?;
+    circle(target, left + size * 0.36, top + size * 0.58, size * 0.31, &magenta);
+    let orange = brush(target, color(0xe8, 0x87, 0x3c, 0.92))?;
+    circle(target, left + size * 0.66, top + size * 0.62, size * 0.24, &orange);
+    let warm = brush(target, color(0xff, 0xd2, 0xa0, 0.35))?;
+    circle(target, left + size * 0.30, top + size * 0.30, size * 0.24, &warm);
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -592,16 +967,18 @@ fn draw_ring(
     layout: &RailLayout,
     index: usize,
     value: f32,
+    active: bool,
     style: &ID2D1StrokeStyle,
     opacity: f32,
 ) -> Result<()> {
     let palette = palette.faded(opacity);
     let (cx, cy) = layout.ring_centres[index];
+    let share = value.clamp(0.0, 1.0);
     let track = brush(target, palette.track)?;
-    let light = brush(target, palette.light)?;
+    let accent = brush(target, faded(ramp(share), opacity))?;
+    let ink = brush(target, palette.ink)?;
 
     ring_ellipse(target, cx, cy, RING_RADIUS_DIP, RING_STROKE_DIP, &track);
-    let share = value.clamp(0.0, 1.0);
     if share > 0.004 {
         arc(
             target,
@@ -612,13 +989,16 @@ fn draw_ring(
             -90.0,
             360.0 * share,
             RING_STROKE_DIP,
-            &light,
+            &accent,
             style,
         )?;
     }
-
-    let hole = brush(target, palette.island)?;
-    mark(target, index, cx, cy, &light, &hole, style);
+    if active {
+        if let Ok(face) = brush(target, palette.face) {
+            circle(target, cx, cy, 14.5, &face);
+        }
+    }
+    mark(target, index, cx, cy, GLYPH_SIZE_DIP, &ink, style);
     let label = format!("{:.0}%", share * 100.0);
     text(
         target,
@@ -626,8 +1006,8 @@ fn draw_ring(
         &label,
         15.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(cx - 30.0, cy + 21.0, cx + 30.0, cy + 43.0),
-        &light,
+        rect(cx - 30.0, cy + 21.0, cx + 30.0, cy + 44.0),
+        &ink,
         DWRITE_TEXT_ALIGNMENT_CENTER,
     )?;
     Ok(())
@@ -655,240 +1035,435 @@ fn draw_discs(
     let palette = palette.faded(opacity);
     let music = layout.music_disc;
     let settings = layout.settings_disc;
-
-    let face = brush(target, palette.face)?;
-    let edge = brush(target, palette.face_line)?;
-    let card = brush(target, palette.music_card)?;
+    let circle_brush = brush(target, palette.island)?;
+    let border = brush(target, palette.island_line)?;
+    let ink = brush(target, palette.ink)?;
+    let track = brush(target, palette.track)?;
     let green = brush(target, palette.music)?;
 
-    // Music disc: album art inside a green progress ring.
-    circle(target, music.centre_x(), music.centre_y(), 27.0, &face);
-    let art = RectF::new(
-        music.left + 10.0,
-        music.top + 10.0,
-        music.width - 20.0,
-        music.height - 20.0,
-    );
-    let art_shape = rounded_rect(art, 13.0);
-    fill_rr(target, &art_shape, &card);
-    let purple = brush(target, faded(color(0x7b, 0x4b, 0xd8, 1.0), opacity))?;
-    let orange = brush(target, faded(color(0xe8, 0x87, 0x3c, 1.0), opacity))?;
+    // Music disc: the album gradient inside a green progress ring.
     circle(
         target,
-        music.centre_x() - 3.0,
-        music.centre_y() - 3.0,
-        11.0,
-        &purple,
+        music.centre_x(),
+        music.centre_y(),
+        27.0,
+        &circle_brush,
     );
-    circle(
+    ring_ellipse(
         target,
-        music.centre_x() + 3.0,
-        music.centre_y() + 3.0,
-        8.0,
-        &orange,
+        music.centre_x(),
+        music.centre_y(),
+        26.5,
+        1.0,
+        &border,
     );
-    ring_ellipse(target, music.centre_x(), music.centre_y(), 25.6, 2.0, &edge);
+    album_circle(
+        target,
+        opacity,
+        music.centre_x(),
+        music.centre_y(),
+        20.0,
+    )?;
+    ring_ellipse(
+        target,
+        music.centre_x(),
+        music.centre_y(),
+        22.75,
+        1.75,
+        &track,
+    );
     arc(
         target,
         factory,
         music.centre_x(),
         music.centre_y(),
-        25.6,
+        22.75,
         -90.0,
         360.0 * (74.0 / 202.0),
-        2.0,
+        1.75,
         &green,
         style,
     )?;
 
-    // Settings disc: face with a gear.
+    // Settings disc: a circle with the cog mark.
     circle(
         target,
         settings.centre_x(),
         settings.centre_y(),
         27.0,
-        &face,
+        &circle_brush,
     );
     ring_ellipse(
         target,
         settings.centre_x(),
         settings.centre_y(),
-        25.6,
-        2.0,
-        &edge,
+        26.5,
+        1.0,
+        &border,
     );
-    let gear_brush = brush(target, palette.ink2)?;
     gear(
         target,
+        factory,
         settings.centre_x(),
         settings.centre_y(),
-        &gear_brush,
+        24.0,
+        &ink,
         style,
-    );
+    )?;
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_card(
     target: &ID2D1RenderTarget,
     write: &IDWriteFactory,
     palette: &RailPalette,
     area: RectF,
     ring: usize,
+    metric: &CardMetric,
     value: f32,
+    style: &ID2D1StrokeStyle,
 ) -> Result<()> {
-    let panel = brush(target, palette.panel)?;
+    let background = brush(target, palette.island)?;
     let border = brush(target, palette.island_line)?;
     let shape = rounded_rect(area, 14.0);
-    fill_rr(target, &shape, &panel);
+    fill_rr(target, &shape, &background);
     stroke_rr(target, &shape, &border, 1.0);
 
-    let title = ["CPU", "GPU", "Memory", "Disk"][ring.min(3)];
+    let accent = brush(target, ramp(value))?;
     let ink = brush(target, palette.ink)?;
     let ink2 = brush(target, palette.ink2)?;
-    let ink3 = brush(target, palette.ink3)?;
+    let bar_track = brush(target, palette.bar_track)?;
+
+    mark(
+        target,
+        ring,
+        area.left + 21.0,
+        area.top + 21.0,
+        14.0,
+        &accent,
+        style,
+    );
     text(
         target,
         write,
-        title,
+        metric.title,
         13.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
         rect(
-            area.left + 16.0,
-            area.top + 14.0,
-            area.right() - 16.0,
-            area.top + 34.0,
+            area.left + 36.0,
+            area.top + 12.0,
+            area.right() - 12.0,
+            area.top + 31.0,
         ),
         &ink,
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
-    let big = format!("{:.0}%", value.clamp(0.0, 1.0) * 100.0);
-    text(
-        target,
-        write,
-        &big,
-        26.0,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(
-            area.left + 16.0,
-            area.top + 38.0,
-            area.right() - 16.0,
-            area.top + 74.0,
-        ),
-        &ink,
-        DWRITE_TEXT_ALIGNMENT_LEADING,
-    )?;
-    text(
-        target,
-        write,
-        "Live, over the last second",
-        11.0,
-        DWRITE_FONT_WEIGHT_NORMAL,
-        rect(
-            area.left + 16.0,
-            area.top + 74.0,
-            area.right() - 16.0,
-            area.top + 92.0,
-        ),
-        &ink2,
-        DWRITE_TEXT_ALIGNMENT_LEADING,
-    )?;
-
-    let row_track = brush(target, palette.bar_track)?;
-    let row_fill = brush(target, palette.light)?;
-    for row in 0..2 {
-        let top = area.top + 106.0 + row as f32 * 30.0;
-        let label = if row == 0 { "Usage" } else { "Peak" };
+    for (row, data) in metric.rows.iter().enumerate() {
+        let top = area.top + 40.0 + row as f32 * 47.0;
         text(
             target,
             write,
-            label,
-            11.0,
+            data.label,
+            12.0,
             DWRITE_FONT_WEIGHT_NORMAL,
-            rect(area.left + 16.0, top, area.left + 90.0, top + 16.0),
-            &ink3,
+            rect(area.left + 14.0, top, area.left + 110.0, top + 15.0),
+            &ink,
             DWRITE_TEXT_ALIGNMENT_LEADING,
         )?;
-        let track = rounded_rect(
-            RectF::new(area.left + 16.0, top + 20.0, area.width - 32.0, 6.0),
-            3.0,
-        );
-        fill_rr(target, &track, &row_track);
-        let share = if row == 0 {
-            value
-        } else {
-            (value * 1.08).min(1.0)
-        };
-        let fill = rounded_rect(
-            RectF::new(
-                area.left + 16.0,
-                top + 20.0,
-                (area.width - 32.0) * share.clamp(0.02, 1.0),
-                6.0,
+        text(
+            target,
+            write,
+            &data.meta,
+            10.0,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            rect(area.left + 82.0, top + 2.0, area.right() - 14.0, top + 15.0),
+            &ink2,
+            DWRITE_TEXT_ALIGNMENT_TRAILING,
+        )?;
+        let track = rr(area.left + 14.0, top + 18.0, area.width - 28.0, 3.0, 1.5);
+        fill_rr(target, &track, &bar_track);
+        let share = data.share.clamp(0.0, 1.0);
+        if share > 0.002 {
+            let fill = rr(
+                area.left + 14.0,
+                top + 18.0,
+                ((area.width - 28.0) * share).max(3.0),
+                3.0,
+                1.5,
+            );
+            fill_rr(target, &fill, &accent);
+        }
+        text(
+            target,
+            write,
+            &data.figure,
+            10.0,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            rect(
+                area.left + 14.0,
+                top + 25.0,
+                area.right() - 14.0,
+                top + 37.0,
             ),
-            3.0,
-        );
-        fill_rr(target, &fill, &row_fill);
+            &ink2,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+        )?;
     }
     Ok(())
 }
 
+/// The music panel traced from the reference: a 264 by 205 body whose top
+/// edge steps down into the green clock through a concave fillet, the clock's
+/// top runs to a flare that falls into the panel's right edge, and the track
+/// band runs off that edge with only its left corners rounded.
 fn draw_music(
     target: &ID2D1RenderTarget,
+    factory: &ID2D1Factory,
     write: &IDWriteFactory,
     palette: &RailPalette,
     layout: &RailLayout,
     area: RectF,
+    style: &ID2D1StrokeStyle,
 ) -> Result<()> {
-    let panel = brush(target, palette.music_card)?;
-    let edge = brush(target, palette.face_line)?;
-    let shape = rounded_rect(area, 14.0);
-    fill_rr(target, &shape, &panel);
-    stroke_rr(target, &shape, &edge, 1.0);
-
-    // Green time tab tucked into the inboard edge.
-    let tab_x = match layout.edge {
-        RailEdge::Right => area.right() - 2.0,
-        RailEdge::Left => area.left - 8.0,
+    let mirror = layout.edge == RailEdge::Left;
+    let width = area.width;
+    let point = |x: f32, y: f32| Vector2 {
+        x: if mirror {
+            area.left + width - x
+        } else {
+            area.left + x
+        },
+        y: area.top + y,
     };
-    let tab = rr(tab_x, area.top + 18.0, 10.0, 44.0, 4.0);
-    let green = brush(target, palette.music)?;
-    fill_rr(target, &tab, &green);
 
-    let art_rect = RectF::new(area.left + 16.0, area.top + 18.0, 64.0, 64.0);
-    let art = brush(target, palette.music_dim)?;
-    let art_shape = rounded_rect(art_rect, 10.0);
-    fill_rr(target, &art_shape, &art);
-    let purple = brush(target, color(0x7b, 0x4b, 0xd8, 1.0))?;
-    let orange = brush(target, color(0xe8, 0x87, 0x3c, 1.0))?;
-    circle(
-        target,
-        art_rect.left + 24.0,
-        art_rect.top + 24.0,
-        20.0,
-        &purple,
-    );
-    circle(
-        target,
-        art_rect.left + 34.0,
-        art_rect.top + 32.0,
-        14.0,
-        &orange,
-    );
+    // The body silhouette.
+    let body: ID2D1PathGeometry = unsafe { factory.CreatePathGeometry()? };
+    {
+        let sink = unsafe { body.Open()? };
+        unsafe {
+            sink.BeginFigure(point(28.0, 0.0), D2D1_FIGURE_BEGIN_FILLED);
+            sink.AddLine(point(138.0, 0.0));
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: point(146.0, 2.0),
+                point2: point(158.0, 9.0),
+                point3: point(165.0, 17.0),
+            });
+            sink.AddLine(point(222.0, 17.0));
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: point(231.0, 17.0),
+                point2: point(237.0, 22.0),
+                point3: point(241.0, 29.0),
+            });
+            sink.AddLine(point(258.0, 55.0));
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: point(261.0, 59.0),
+                point2: point(264.0, 60.0),
+                point3: point(264.0, 63.0),
+            });
+            sink.AddLine(point(264.0, 177.0));
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: point(264.0, 194.0),
+                point2: point(250.0, 205.0),
+                point3: point(232.0, 205.0),
+            });
+            sink.AddLine(point(32.0, 205.0));
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: point(14.0, 205.0),
+                point2: point(0.0, 194.0),
+                point3: point(0.0, 177.0),
+            });
+            sink.AddLine(point(0.0, 28.0));
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: point(0.0, 12.0),
+                point2: point(14.0, 0.0),
+                point3: point(28.0, 0.0),
+            });
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close()?;
+        }
+    }
+    let background = brush(target, palette.island)?;
+    let border = brush(target, palette.island_line)?;
+    let _ = unsafe { target.FillGeometry(&body, &background, None::<&ID2D1Brush>) };
+    let _ = unsafe { target.DrawGeometry(&body, &border, 1.0, None::<&ID2D1StrokeStyle>) };
+
+    // The green clock flare.
+    let tab: ID2D1PathGeometry = unsafe { factory.CreatePathGeometry()? };
+    {
+        let sink = unsafe { tab.Open()? };
+        unsafe {
+            sink.BeginFigure(point(165.0, 17.0), D2D1_FIGURE_BEGIN_FILLED);
+            sink.AddLine(point(222.0, 17.0));
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: point(234.0, 14.0),
+                point2: point(244.0, 21.0),
+                point3: point(252.0, 34.0),
+            });
+            sink.AddLine(point(264.0, 46.0));
+            sink.AddLine(point(195.0, 46.0));
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: point(181.0, 39.0),
+                point2: point(168.0, 28.0),
+                point3: point(165.0, 17.0),
+            });
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close()?;
+        }
+    }
+    let tab_fill = brush(target, palette.time_tab)?;
+    let _ = unsafe { target.FillGeometry(&tab, &tab_fill, None::<&ID2D1Brush>) };
 
     let ink = brush(target, palette.ink)?;
     let ink2 = brush(target, palette.ink2)?;
-    let ink3 = brush(target, palette.ink3)?;
+    let green = brush(target, palette.music)?;
+    let green_dim = brush(target, palette.music_dim)?;
+    let time_ink = brush(target, palette.time_ink)?;
+    let on_music = brush(target, palette.on_music)?;
+    let card = brush(target, palette.music_card)?;
+    let bar_track = brush(target, palette.bar_track)?;
+
+    // Clock.
     text(
         target,
         write,
-        "Slow Motion",
+        "6:46",
+        11.0,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        rect(
+            area.right() - 58.0,
+            area.top() + 23.0,
+            area.right() - 27.0,
+            area.top() + 42.0,
+        ),
+        &time_ink,
+        DWRITE_TEXT_ALIGNMENT_TRAILING,
+    )?;
+    text(
+        target,
+        write,
+        "PM",
+        8.5,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        rect(
+            area.right() - 26.0,
+            area.top() + 27.0,
+            area.right() - 8.0,
+            area.top() + 40.0,
+        ),
+        &time_ink,
+        DWRITE_TEXT_ALIGNMENT_LEADING,
+    )?;
+
+    // Header.
+    music_logo(target, palette, area.left + 51.0, area.top + 24.0, 11.0, style)?;
+    text(
+        target,
+        write,
+        "Spotify",
+        18.0,
+        DWRITE_FONT_WEIGHT_BOLD,
+        rect(
+            area.left + 68.0,
+            area.top + 9.0,
+            area.left + 170.0,
+            area.top() + 40.0,
+        ),
+        &green,
+        DWRITE_TEXT_ALIGNMENT_LEADING,
+    )?;
+
+    // The track band, running off the right edge with left corners only.
+    let band = rounded_rect(RectF::new(area.left + 28.0, area.top + 46.0, 236.0, 70.0), 24.0);
+    fill_rr(target, &band, &card);
+    fill_rect(target, area.right() - 24.0, area.top + 46.0, 24.0, 70.0, &card);
+    album_square(target, area.left + 36.0, area.top + 54.0, 54.0)?;
+    circle(target, area.left + 102.5, area.top + 62.5, 1.5, &green);
+    text(
+        target,
+        write,
+        "NEW RELEASE",
+        8.0,
+        DWRITE_FONT_WEIGHT_BOLD,
+        rect(
+            area.left + 106.0,
+            area.top + 55.0,
+            area.left + 226.0,
+            area.top() + 69.0,
+        ),
+        &ink,
+        DWRITE_TEXT_ALIGNMENT_LEADING,
+    )?;
+    circle(target, area.left + 239.5, area.top + 61.5, 5.0, &green);
+    polyline(
+        target,
+        &[
+            (area.left + 237.0, area.top + 61.5),
+            (area.left + 239.0, area.top + 63.7),
+            (area.left + 242.4, area.top + 59.5),
+        ],
+        1.3,
+        &on_music,
+        style,
+    );
+    text(
+        target,
+        write,
+        "I can't lose you, babe",
+        10.0,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        rect(
+            area.left + 100.0,
+            area.top + 67.0,
+            area.right() - 18.0,
+            area.top() + 79.0,
+        ),
+        &green_dim,
+        DWRITE_TEXT_ALIGNMENT_LEADING,
+    )?;
+    text(
+        target,
+        write,
+        "I can't lose you, babe\u{2026}",
+        10.0,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        rect(
+            area.left + 100.0,
+            area.top + 78.0,
+            area.right() - 18.0,
+            area.top() + 90.0,
+        ),
+        &green,
+        DWRITE_TEXT_ALIGNMENT_LEADING,
+    )?;
+    text(
+        target,
+        write,
+        "I would lose you, babe\u{2026}",
+        10.0,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        rect(
+            area.left + 100.0,
+            area.top + 89.0,
+            area.right() - 18.0,
+            area.top() + 102.0,
+        ),
+        &green_dim,
+        DWRITE_TEXT_ALIGNMENT_LEADING,
+    )?;
+
+    // Track title and artist.
+    text(
+        target,
+        write,
+        "Lost in the Fire",
         15.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
         rect(
-            area.left + 94.0,
-            area.top + 20.0,
-            area.right() - 22.0,
-            area.top + 40.0,
+            area.left + 16.0,
+            area.top + 118.0,
+            area.right() - 16.0,
+            area.top() + 137.0,
         ),
         &ink,
         DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -896,14 +1471,58 @@ fn draw_music(
     text(
         target,
         write,
-        "Norlith focus mix",
-        11.0,
+        "Gesaffelstein feat. The Weeknd",
+        12.5,
         DWRITE_FONT_WEIGHT_NORMAL,
         rect(
-            area.left + 94.0,
-            area.top + 41.0,
-            area.right() - 22.0,
-            area.top + 58.0,
+            area.left + 16.0,
+            area.top + 137.0,
+            area.right() - 16.0,
+            area.top() + 154.0,
+        ),
+        &ink2,
+        DWRITE_TEXT_ALIGNMENT_LEADING,
+    )?;
+
+    // Progress.
+    let progress = 74.0 / 202.0_f32;
+    let bar_left = area.left + 24.0;
+    let bar_right = area.right() - 24.0;
+    fill_rr(
+        target,
+        &rr(bar_left, area.top() + 161.0, bar_right - bar_left, 3.0, 1.5),
+        &bar_track,
+    );
+    fill_rr(
+        target,
+        &rr(
+            bar_left,
+            area.top() + 161.0,
+            (bar_right - bar_left) * progress,
+            3.0,
+            1.5,
+        ),
+        &green,
+    );
+    circle(
+        target,
+        bar_left + (bar_right - bar_left) * progress,
+        area.top() + 162.5,
+        3.5,
+        &green,
+    );
+    let middle = (bar_left + bar_right) / 2.0;
+    text(
+        target,
+        write,
+        "1:14",
+        9.5,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        rect(
+            bar_left,
+            area.top() + 167.0,
+            middle,
+            area.top() + 179.0,
         ),
         &ink2,
         DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -911,47 +1530,86 @@ fn draw_music(
     text(
         target,
         write,
-        "1:12 / 3:24",
-        10.0,
+        "3:22",
+        9.5,
         DWRITE_FONT_WEIGHT_NORMAL,
         rect(
-            area.left + 94.0,
-            area.top + 62.0,
-            area.right() - 22.0,
-            area.top + 78.0,
+            middle,
+            area.top() + 167.0,
+            bar_right,
+            area.top() + 179.0,
         ),
-        &ink3,
-        DWRITE_TEXT_ALIGNMENT_LEADING,
+        &ink2,
+        DWRITE_TEXT_ALIGNMENT_TRAILING,
     )?;
 
-    let track = rounded_rect(
-        RectF::new(area.left + 16.0, area.top + 100.0, area.width - 32.0, 4.0),
-        2.0,
-    );
-    let bar_track = brush(target, palette.bar_track)?;
-    fill_rr(target, &track, &bar_track);
-    let progress = rounded_rect(
-        RectF::new(
-            area.left + 16.0,
-            area.top + 100.0,
-            (area.width - 32.0) * 0.36,
-            4.0,
-        ),
-        2.0,
-    );
-    fill_rr(target, &progress, &green);
-
-    // Transport controls: previous, play, next.
-    let cy = area.top + 142.0;
+    // Transport controls.
+    let cy = area.top + 186.5;
     let cx = area.centre_x();
-    circle(target, cx, cy, 17.0, &ink);
-    let play_mark = brush(target, palette.music_card)?;
-    let tri = rr(cx - 3.0, cy - 6.0, 10.0, 12.0, 2.0);
-    fill_rr(target, &tri, &play_mark);
-    let prev = rr(cx - 44.0, cy - 6.0, 10.0, 12.0, 2.0);
-    let next = rr(cx + 34.0, cy - 6.0, 10.0, 12.0, 2.0);
-    fill_rr(target, &prev, &ink2);
-    fill_rr(target, &next, &ink2);
+    let u = 21.0 / 24.0;
+    let prev = cx - 49.5;
+    let next = cx + 49.5;
+    let icon = |bx: f32, by: f32, centre: f32| Vector2 {
+        x: centre + (bx - 12.0) * u,
+        y: cy + (by - 12.0) * u,
+    };
+    fill_polygon(
+        target,
+        factory,
+        &[
+            icon(18.5, 6.2, prev),
+            icon(18.5, 17.8, prev),
+            icon(9.8, 12.0, prev),
+        ],
+        &ink2,
+    )?;
+    fill_rr(
+        target,
+        &rr(
+            prev + (5.6 - 12.0) * u,
+            cy + (5.4 - 12.0) * u,
+            2.4 * u,
+            13.2 * u,
+            1.2 * u,
+        ),
+        &ink2,
+    );
+    fill_polygon(
+        target,
+        factory,
+        &[
+            icon(5.5, 6.2, next),
+            icon(5.5, 17.8, next),
+            icon(14.2, 12.0, next),
+        ],
+        &ink2,
+    )?;
+    fill_rr(
+        target,
+        &rr(
+            next + (16.0 - 12.0) * u,
+            cy + (5.4 - 12.0) * u,
+            2.4 * u,
+            13.2 * u,
+            1.2 * u,
+        ),
+        &ink2,
+    );
+    circle(target, cx, cy, 12.5, &green);
+    let p = 14.0 / 24.0;
+    for bx in [6.0_f32, 14.0] {
+        fill_rr(
+            target,
+            &rr(
+                cx + (bx - 12.0) * p,
+                cy + (4.0 - 12.0) * p,
+                4.0 * p,
+                16.0 * p,
+                1.5 * p,
+            ),
+            &on_music,
+        );
+    }
     Ok(())
 }
 
@@ -961,36 +1619,28 @@ fn draw_sheet(
     palette: &RailPalette,
     area: RectF,
 ) -> Result<()> {
-    let panel = brush(target, palette.panel)?;
+    let background = brush(target, palette.island)?;
     let border = brush(target, palette.island_line)?;
     let shape = rounded_rect(area, 14.0);
-    fill_rr(target, &shape, &panel);
+    fill_rr(target, &shape, &background);
     stroke_rr(target, &shape, &border, 1.0);
 
     let ink = brush(target, palette.ink)?;
-    let ink2 = brush(target, palette.ink2)?;
-    let separator = brush(target, palette.face_line)?;
-    let rows = ["Settings", "Show rail controls", "Exit"];
-    for (index, row) in rows.iter().enumerate() {
-        let top = area.top + 16.0 + index as f32 * 46.0;
-        if index > 0 {
-            fill_rect(
-                target,
-                area.left + 14.0,
-                top - 6.0,
-                area.width - 28.0,
-                1.0,
-                &separator,
-            );
-        }
+    for (index, row) in ["Settings", "Show rail controls", "Exit"].iter().enumerate() {
+        let top = area.top + 6.0 + index as f32 * 34.0;
         text(
             target,
             write,
             row,
-            13.0,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            rect(area.left + 16.0, top + 8.0, area.right() - 16.0, top + 30.0),
-            if index == 0 { &ink } else { &ink2 },
+            12.5,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            rect(
+                area.left + 16.0,
+                top + 7.0,
+                area.right() - 16.0,
+                top + 27.0,
+            ),
+            &ink,
             DWRITE_TEXT_ALIGNMENT_LEADING,
         )?;
     }
@@ -1223,6 +1873,7 @@ pub fn draw_scene(
                 layout,
                 index,
                 scene.values[index],
+                matches!(scene.panel, RailPanel::Card(active) if active == index),
                 &style,
                 ring_enter[index],
             )?;
@@ -1250,18 +1901,21 @@ pub fn draw_scene(
     match scene.panel {
         RailPanel::Card(ring) => {
             let area = layout.card_rect(ring);
+            let index = ring.min(RING_COUNT - 1);
             draw_card(
                 target,
                 write,
                 &palette,
                 area,
-                ring,
-                scene.values[ring.min(RING_COUNT - 1)],
+                index,
+                &scene.cards[index],
+                scene.values[index],
+                &style,
             )?;
         }
         RailPanel::Music => {
             let area = layout.music_rect();
-            draw_music(target, write, &palette, layout, area)?;
+            draw_music(target, factory, write, &palette, layout, area, &style)?;
         }
         RailPanel::Sheet => {
             let area = layout.sheet_rect();
