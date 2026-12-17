@@ -538,6 +538,7 @@ fn run_rail_render(folder: &Path) -> u8 {
 }
 
 fn run() -> u8 {
+    crate::rail::mark_process_start();
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }

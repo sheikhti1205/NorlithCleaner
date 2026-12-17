@@ -81,6 +81,12 @@ thread_local! {
     static RAIL: RefCell<Option<RailRuntime>> = const { RefCell::new(None) };
 }
 static CLASS_READY: AtomicBool = AtomicBool::new(false);
+static PROCESS_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+/// Marks when `main` began, so the rail photograph can report its own timings.
+pub fn mark_process_start() {
+    let _ = PROCESS_START.set(Instant::now());
+}
 
 /// Creates, updates or removes the rail in step with the saved setting.
 pub fn apply_settings(main: HWND, shell: &Arc<Shell>) {
@@ -120,8 +126,10 @@ pub fn capture_after_activation(folder: &Path) {
             }
             runtime.capture = Some(Capture {
                 folder: folder.to_path_buf(),
+                armed: Instant::now(),
                 due: Instant::now() + Duration::from_millis(CAPTURE_DELAY_MS),
                 stage: 0,
+                drawn_at: None,
             });
         } else {
             eprintln!("Norlith Cleaner rail capture: the rail window is not running.");
@@ -325,8 +333,10 @@ struct RailRuntime {
 
 struct Capture {
     folder: PathBuf,
+    armed: Instant,
     due: Instant,
     stage: u8,
+    drawn_at: Option<Instant>,
 }
 
 fn cursor_point() -> POINT {
@@ -545,10 +555,25 @@ impl RailRuntime {
         self.dirty = true;
     }
 
-    fn photograph(&self, folder: &Path) {
+    fn photograph(&self, capture: &Capture) {
+        let folder = capture.folder.as_path();
         let visible = unsafe { IsWindowVisible(self.hwnd).as_bool() };
         let mut line = format!("visible={visible}\n");
         if visible {
+            let process_ms = PROCESS_START
+                .get()
+                .map(|start| start.elapsed().as_millis())
+                .unwrap_or(0);
+            let runtime_ms = self.started.elapsed().as_millis();
+            let armed_ms = capture.armed.elapsed().as_millis();
+            let drawn_ago_ms = capture
+                .drawn_at
+                .map(|at| at.elapsed().as_millis())
+                .unwrap_or(0);
+            line.push_str(&format!(
+                "elapsed: process={process_ms}ms runtime={runtime_ms}ms armed-ago={armed_ms}ms drawn-ago={drawn_ago_ms}ms opened-at={:?}ms\n",
+                self.machine.opened_at_ms()
+            ));
             let mut rect = RECT::default();
             let got_rect = unsafe { GetWindowRect(self.hwnd, &mut rect).is_ok() };
             line.push_str(&format!(
@@ -800,12 +825,13 @@ impl RailRuntime {
             self.redraw_now();
             if let Some(capture) = self.capture.as_mut() {
                 capture.stage = 1;
+                capture.drawn_at = Some(Instant::now());
                 capture.due = Instant::now() + Duration::from_millis(150);
             }
             return;
         }
         if let Some(capture) = self.capture.take() {
-            self.photograph(&capture.folder);
+            self.photograph(&capture);
             unsafe {
                 let _ = PostMessageW(Some(self.main), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
