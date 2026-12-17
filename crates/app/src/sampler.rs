@@ -480,6 +480,7 @@ mod tests {
     /// memory it does not own.
     fn record(name: &str, percent: f64) -> (Vec<u16>, PdhItem) {
         let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        let name_pointer = wide.as_ptr();
         let value = PdhValue {
             status: 0,
             _padding: 0,
@@ -488,7 +489,7 @@ mod tests {
         (
             wide,
             PdhItem {
-                _name: wide.as_ptr(),
+                _name: name_pointer,
                 value,
             },
         )
