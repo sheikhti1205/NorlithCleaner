@@ -13,6 +13,8 @@ use norlith_core::rail::{
 };
 use norlith_core::settings::RailEdge;
 
+use crate::media::MediaInfo;
+
 use windows::core::{w, Result};
 use windows::Foundation::Numerics::{Matrix3x2, Vector2};
 use windows::Win32::Graphics::Direct2D::Common::{

@@ -1,6 +1,7 @@
 //! Live media session for the rail's music panel, through the Windows System
 //! Media Transport Controls session manager.
 
+use windows::Foundation::{AsyncStatus, IAsyncOperation, TimeSpan};
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession,
     GlobalSystemMediaTransportControlsSessionManager,
@@ -39,7 +40,8 @@ impl Media {
             let _ = RoInitialize(1);
         }
         let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-            .and_then(|operation| operation.get())
+            .ok()
+            .and_then(wait)
             .ok();
         Media {
             manager,
@@ -66,7 +68,7 @@ impl Media {
             info.has_session = true;
             if let Ok(properties) = session
                 .TryGetMediaPropertiesAsync()
-                .and_then(|operation| operation.get())
+                .and_then(wait)
             {
                 info.title = text(properties.Title());
                 info.artist = text(properties.Artist());
@@ -81,8 +83,8 @@ impl Media {
                 status.0 == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing.0;
             info.app = friendly_app(&text(session.SourceAppUserModelId()));
             if let Ok(timeline) = session.GetTimelineProperties() {
-                let position = timeline.Position().map(|time| time.Duration).unwrap_or(0);
-                let end = timeline.EndTime().map(|time| time.Duration).unwrap_or(0);
+                let position = timeline.Position().map(ticks).unwrap_or(0);
+                let end = timeline.EndTime().map(ticks).unwrap_or(0);
                 if end > 0 {
                     let position = position.clamp(0, end) as f64 / 10_000_000.0;
                     let end_seconds = end as f64 / 10_000_000.0;
@@ -101,7 +103,7 @@ impl Media {
         if let Some(session) = self.session() {
             let _ = session
                 .TryTogglePlayPauseAsync()
-                .and_then(|operation| operation.get());
+                .and_then(wait);
         }
         let _ = self.refresh();
     }
@@ -110,7 +112,7 @@ impl Media {
         if let Some(session) = self.session() {
             let _ = session
                 .TrySkipNextAsync()
-                .and_then(|operation| operation.get());
+                .and_then(wait);
         }
         let _ = self.refresh();
     }
@@ -119,13 +121,36 @@ impl Media {
         if let Some(session) = self.session() {
             let _ = session
                 .TrySkipPreviousAsync()
-                .and_then(|operation| operation.get());
+                .and_then(wait);
         }
         let _ = self.refresh();
     }
 }
 
-fn text(value: windows::core::Result<windows::HSTRING>) -> String {
+fn wait<T: windows::core::RuntimeType>(
+    operation: IAsyncOperation<T>,
+) -> windows::core::Result<T> {
+    loop {
+        let status = unsafe { operation.Status() }?;
+        if status == AsyncStatus::Completed {
+            return unsafe { operation.GetResults() };
+        }
+        if status != AsyncStatus::Started {
+            return Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+fn ticks(time: TimeSpan) -> i64 {
+    if std::mem::size_of::<TimeSpan>() == 8 {
+        unsafe { std::mem::transmute_copy(&time) }
+    } else {
+        0
+    }
+}
+
+fn text(value: windows::core::Result<windows::core::HSTRING>) -> String {
     value.map(|text| text.to_string()).unwrap_or_default()
 }
 
