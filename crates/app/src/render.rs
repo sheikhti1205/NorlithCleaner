@@ -29,15 +29,26 @@ use crate::paint;
 use crate::rail_paint::{self, Scene};
 use crate::state::Shell;
 
-struct Dib {
+pub(crate) struct Dib {
     memory: HDC,
     bitmap: windows::Win32::Graphics::Gdi::HBITMAP,
     previous: HGDIOBJ,
     bits: *mut c_void,
+    width: i32,
+    height: i32,
+    len: usize,
 }
 
 impl Dib {
-    fn new(width: i32, height: i32) -> Result<Dib, String> {
+    pub(crate) fn new(width: i32, height: i32) -> Result<Dib, String> {
+        if width <= 0 || height <= 0 {
+            return Err(format!("The picture bitmap size ({width}x{height}) must be positive"));
+        }
+        let len = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .filter(|len| *len <= isize::MAX as usize)
+            .ok_or_else(|| format!("The picture bitmap size ({width}x{height}) is too large"))?;
         unsafe {
             let screen = GetDC(None);
             let memory = CreateCompatibleDC(Some(screen));
@@ -54,22 +65,59 @@ impl Dib {
             let created = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0);
             ReleaseDC(None, screen);
 
-            let bitmap = created
-                .map_err(|error| format!("The picture bitmap could not be created: {error}"))?;
+            let bitmap = match created {
+                Ok(bitmap) => bitmap,
+                Err(error) => {
+                    let _ = DeleteDC(memory);
+                    return Err(format!("The picture bitmap could not be created: {error}"));
+                }
+            };
+            if bits.is_null() {
+                let _ = DeleteObject(HGDIOBJ(bitmap.0));
+                let _ = DeleteDC(memory);
+                return Err("The picture bitmap has no pixel memory".to_string());
+            }
             let previous = SelectObject(memory, HGDIOBJ(bitmap.0));
             Ok(Dib {
                 memory,
                 bitmap,
                 previous,
                 bits,
+                width,
+                height,
+                len,
             })
         }
     }
 
-    fn rgba(&self, width: i32, height: i32) -> Vec<u8> {
-        let pixels = unsafe {
-            std::slice::from_raw_parts(self.bits as *const u8, (width * height * 4) as usize)
-        };
+    /// Copies a physical screen rectangle into this DIB. CAPTUREBLT includes
+    /// layered and DirectComposition windows.
+    pub(crate) fn copy_from_screen(&mut self, left: i32, top: i32) -> Result<(), String> {
+        unsafe {
+            let screen = GetDC(None);
+            let copied = BitBlt(
+                self.memory,
+                0,
+                0,
+                self.width,
+                self.height,
+                Some(screen),
+                left,
+                top,
+                ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0),
+            );
+            ReleaseDC(None, screen);
+            copied.map_err(|error| format!("The screen could not be copied: {error}"))
+        }
+    }
+
+    /// Top-down 32bpp DIB pixels: B, G, R, unused bytes per pixel.
+    pub(crate) fn pixels(&self) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(self.bits as *const u8, self.len) }
+    }
+
+    fn rgba(&self) -> Vec<u8> {
+        let pixels = self.pixels();
         let mut out = Vec::with_capacity(pixels.len());
         for pixel in pixels.chunks_exact(4) {
             out.push(pixel[2]);
@@ -141,7 +189,7 @@ pub fn capture_page(
             .map_err(|error| format!("The page could not be drawn: {error}"))?;
     }
 
-    let rgba = dib.rgba(width_i, height_i);
+    let rgba = dib.rgba();
 
     let mut seen: HashSet<u32> = HashSet::new();
     let total = rgba.len() / 4;
@@ -227,7 +275,7 @@ pub fn capture_rail(
             .map_err(|error| format!("The rail picture could not be finished: {error}"))?;
     }
 
-    let rgba = dib.rgba(width_i, height_i);
+    let rgba = dib.rgba();
     let mut seen: HashSet<u32> = HashSet::new();
     let total = rgba.len() / 4;
     let step = (total / 4096).max(1);
@@ -267,26 +315,11 @@ pub fn capture_rail(
 pub fn capture_screen(area: RectF, path: &std::path::Path) -> Result<(u32, u64), String> {
     let width = area.width.max(1.0) as i32;
     let height = area.height.max(1.0) as i32;
-    let dib = Dib::new(width, height)?;
+    let mut dib = Dib::new(width, height)?;
 
-    unsafe {
-        let screen = GetDC(None);
-        let copied = BitBlt(
-            dib.memory,
-            0,
-            0,
-            width,
-            height,
-            Some(screen),
-            area.left as i32,
-            area.top as i32,
-            ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0),
-        );
-        ReleaseDC(None, screen);
-        copied.map_err(|error| format!("The screen could not be copied: {error}"))?;
-    }
+    dib.copy_from_screen(area.left as i32, area.top as i32)?;
 
-    let rgba = dib.rgba(width, height);
+    let rgba = dib.rgba();
     let mut seen: HashSet<u32> = HashSet::new();
     let total = rgba.len() / 4;
     let step = (total / 4096).max(1);

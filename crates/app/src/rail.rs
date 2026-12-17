@@ -37,8 +37,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::{
-    GetDC, GetMonitorInfoW, GetPixel, MonitorFromPoint, ReleaseDC, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST,
+    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
@@ -687,41 +686,50 @@ impl RailRuntime {
 
     /// Reads the slab's screen pixels: the probe colour, and counts of
     /// saturated (ring colour) and near-white (text or light slab) samples.
-    fn screen_slab(&self) -> (u32, i32, i32) {
+    fn screen_slab(&self) -> Result<(u32, i32, i32), String> {
         let (area_left, area_top, area_width, area_height) = self.slab_screen_rect();
         let sx = (self.work.left + (self.layout.slab.left + 34.0) * self.layout.scale) as i32;
         let sy = (self.work.top + (self.layout.slab.top + 30.0) * self.layout.scale) as i32;
-        unsafe {
-            let dc = GetDC(None);
-            let pixel = GetPixel(dc, sx, sy).0;
-            let (mut saturated, mut light) = (0i32, 0i32);
-            for y in (area_top..area_top + area_height).step_by(2) {
-                for x in (area_left..area_left + area_width).step_by(2) {
-                    let p = GetPixel(dc, x, y).0;
-                    let (r, g, b) = (
-                        (p & 0xff) as i32,
-                        ((p >> 8) & 0xff) as i32,
-                        ((p >> 16) & 0xff) as i32,
-                    );
-                    if r.max(g).max(b) - r.min(g).min(b) > 60 {
-                        saturated += 1;
-                    }
-                    if r > 220 && g > 220 && b > 220 {
-                        light += 1;
-                    }
+        let mut dib = crate::render::Dib::new(area_width, area_height)?;
+        dib.copy_from_screen(area_left, area_top)?;
+        let pixels = dib.pixels();
+        let probe_x = sx - area_left;
+        let probe_y = sy - area_top;
+        if probe_x < 0 || probe_y < 0 || probe_x >= area_width || probe_y >= area_height {
+            return Err(format!(
+                "the rail slab probe ({sx},{sy}) is outside the copied slab ({area_left},{area_top},{area_width},{area_height})"
+            ));
+        }
+        let probe = ((probe_y as usize) * (area_width as usize) + (probe_x as usize)) * 4;
+        let pixel = (pixels[probe + 2] as u32)
+            | ((pixels[probe + 1] as u32) << 8)
+            | ((pixels[probe] as u32) << 16);
+        let (mut saturated, mut light) = (0i32, 0i32);
+        for y in (0..area_height).step_by(2) {
+            for x in (0..area_width).step_by(2) {
+                let offset = ((y as usize) * (area_width as usize) + (x as usize)) * 4;
+                let (b, g, r) = (
+                    pixels[offset] as i32,
+                    pixels[offset + 1] as i32,
+                    pixels[offset + 2] as i32,
+                );
+                if r.max(g).max(b) - r.min(g).min(b) > 60 {
+                    saturated += 1;
+                }
+                if r > 220 && g > 220 && b > 220 {
+                    light += 1;
                 }
             }
-            ReleaseDC(None, dc);
-            (pixel, saturated, light)
         }
+        Ok((pixel, saturated, light))
     }
 
     /// Whether the slab is showing on screen: a light slab fills the area with
     /// near-white samples; a dark slab and its coloured rings bring saturated
     /// samples. Plain desktop underneath has neither in these numbers.
-    fn rail_on_screen(&self) -> bool {
-        let (_, saturated, light) = self.screen_slab();
-        light > 500 || saturated > 10
+    fn rail_on_screen(&self) -> Result<bool, String> {
+        let (_, saturated, light) = self.screen_slab()?;
+        Ok(light > 500 || saturated > 10)
     }
 
     fn photograph(&self, capture: &mut Capture) {
@@ -762,14 +770,22 @@ impl RailRuntime {
             let sx = (self.work.left + (self.layout.slab.left + 34.0) * self.layout.scale) as i32;
             let sy = (self.work.top + (self.layout.slab.top + 30.0) * self.layout.scale) as i32;
             capture.mark("photograph screen_slab begin");
-            let (pixel, saturated, light) = self.screen_slab();
-            capture.mark(&format!(
-                "photograph screen_slab end saturated={saturated} light={light}"
-            ));
-            line.push_str(&format!("slab-probe=({sx},{sy}) pixel={pixel:#08x}\n"));
-            line.push_str(&format!(
-                "slab-screen=({area_left},{area_top},{area_width},{area_height}) saturated={saturated} light={light}\n"
-            ));
+            match self.screen_slab() {
+                Ok((pixel, saturated, light)) => {
+                    capture.mark(&format!(
+                        "photograph screen_slab end saturated={saturated} light={light}"
+                    ));
+                    line.push_str(&format!("slab-probe=({sx},{sy}) pixel={pixel:#08x}\n"));
+                    line.push_str(&format!(
+                        "slab-screen=({area_left},{area_top},{area_width},{area_height}) saturated={saturated} light={light}\n"
+                    ));
+                }
+                Err(error) => {
+                    capture.mark("photograph screen_slab end ok=false");
+                    eprintln!("Norlith Cleaner rail capture: {error}");
+                    line.push_str(&format!("error={error}\n"));
+                }
+            }
             let path = folder.join("rail-window.png");
             capture.mark("photograph capture_screen begin");
             let captured = crate::render::capture_screen(self.work, &path);
@@ -1059,7 +1075,14 @@ impl RailRuntime {
         // display wake can drop the committed frame), draw the settled frame
         // again before giving up.
         self.mark_capture("rail_on_screen begin");
-        let on_screen = self.rail_on_screen();
+        let checked = self.rail_on_screen();
+        let on_screen = match checked {
+            Ok(on_screen) => on_screen,
+            Err(error) => {
+                eprintln!("Norlith Cleaner rail capture: the rail on-screen check failed: {error}");
+                false
+            }
+        };
         self.mark_capture(&format!("rail_on_screen end on_screen={on_screen}"));
         let (needs_retry, retries_left) = match &self.capture {
             Some(capture) => (!on_screen, capture.attempts < 8),
