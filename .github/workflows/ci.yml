@@ -110,13 +110,60 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # Draws the rail and its panels into PNGs with the same Direct2D calls the
-      # layered window uses, so the CI artifact shows the silhouette, rings, discs
-      # and panels at both rail sizes, both themes and the entrance frames.
+      # layered window uses. These off-screen drawings prove the drawing, not the
+      # on-screen window; the live capture below proves that.
       - name: Render the rail pictures
         shell: pwsh
+        timeout-minutes: 5
         run: |
-          & target\release\NorlithCleaner.exe --rail-render "${{ runner.temp }}\self-check"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $folder = Join-Path "${{ runner.temp }}\self-check" "rail-render"
+
+          # Stale pictures from an earlier run must never pass as this run's.
+          if (Test-Path -LiteralPath $folder) {
+            throw "The rail render folder already exists at $folder. Refusing to reuse stale pictures."
+          }
+          New-Item -ItemType Directory -Path $folder | Out-Null
+
+          # GUI process: -Wait blocks until it exits; the quotes keep a folder with
+          # spaces as one argument, and the step timeout bounds the wait.
+          $app = Start-Process -FilePath "target\release\NorlithCleaner.exe" -ArgumentList @("--rail-render", "`"$folder`"") -PassThru -Wait
+          if ($null -eq $app) { throw "The rail render did not start." }
+          if ($app.ExitCode -ne 0) { throw "The rail render exited with code $($app.ExitCode)." }
+
+          $summary = Join-Path $folder "rail-summary.txt"
+          if (-not (Test-Path -LiteralPath $summary -PathType Leaf)) {
+            throw "The rail render wrote no report at $summary."
+          }
+          Get-Content -LiteralPath $summary
+
+          $expected = @(
+            "rail-68-dark.png", "rail-51-dark.png", "rail-51-light.png",
+            "rail-balloon-260.png", "rail-balloon-540.png",
+            "rail-slide-110.png", "rail-glow-140.png"
+          )
+
+          $entries = @{}
+          foreach ($line in @(Get-Content -LiteralPath $summary)) {
+            if ($line -notmatch '^rail=(?<frame>[^ ]+) colours=(?<colours>\d+) bytes=(?<bytes>\d+)$') {
+              throw "Invalid rail report entry: '$line'"
+            }
+            $frame = $Matches.frame
+            if ($expected -notcontains $frame) { throw "Unexpected frame in the rail report: $frame" }
+            if ($entries.ContainsKey($frame)) { throw "The rail report lists $frame more than once." }
+            $entries[$frame] = @{ Colours = [int]$Matches.colours; Bytes = [long]$Matches.bytes }
+          }
+
+          foreach ($frame in $expected) {
+            if (-not $entries.ContainsKey($frame)) { throw "The rail report is missing the frame $frame." }
+            $entry = $entries[$frame]
+            if ($entry.Bytes -le 0) { throw "The frame $frame reports no bytes." }
+            # A solid background is one sampled colour; a drawn rail is at least two.
+            if ($entry.Colours -lt 2) { throw "The frame $frame is blank: $($entry.Colours) sampled colour(s)." }
+            $picture = Join-Path $folder $frame
+            if (-not (Test-Path -LiteralPath $picture -PathType Leaf)) { throw "The frame $frame is missing from $folder." }
+            $length = (Get-Item -LiteralPath $picture).Length
+            if ($length -ne $entry.Bytes) { throw "The frame $frame is $length bytes on disk but the report says $($entry.Bytes)." }
+          }
 
       # Starts the program, parks the pointer on the 8 DIP edge activator, lets the
       # real layered window open, and photographs the composed desktop. The rail
