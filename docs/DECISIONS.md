@@ -29,7 +29,8 @@ defect.
 
 The program is written in Rust: one language for the window, the rail, the probe and the
 tests, in one Cargo workspace. Drawing is Direct2D, composition is DirectComposition, text is
-DirectWrite, all through the `windows` crate. WinUI 3, XAML and .NET are gone.
+DirectWrite, all through the `windows` crate. WinUI 3, XAML and .NET are gone from the build;
+the retired .NET source tree is still tracked until the port merges.
 
 Three reasons decided it, in order of weight.
 
@@ -40,9 +41,10 @@ layout, the length and the lifetime at compile time and still lets the exact cal
 inside `unsafe`. C# checks none of it.
 
 Nothing ships but the executable. Rust links its C runtime statically, so the download is one
-small file with no .NET runtime, and the first launch no longer extracts runtime components to
-`%TEMP%\.net`. The Rust build is one executable of 735,744 bytes (0.70 MB), measured in CI run
-`49902163400`; the table below is kept for the retired build's comparison.
+small file with no .NET runtime, and the first launch extracts no runtime components to
+`%TEMP%\.net`. The Rust build is one executable: 751,616 bytes (0.72 MB) at commit `6e74e12`,
+measured in CI run `49983210635` (the earlier build at `c277119` measured 735,744 bytes in run
+`49902163400`); the table below is kept for the retired build's comparison.
 
 Every check in this repository is a GitHub Actions run, so a fault the compiler catches costs
 seconds and the same fault costs a CI round trip or a manual test on a desktop. That makes
@@ -63,9 +65,9 @@ sentences about XAML, .NET packaging and framework internals are replaced as the
 
 ## Measured package size
 
-The shipped Rust build is one file: `NorlithCleaner.exe`, 735,744 bytes in CI run
-`49902163400`, with `LICENSE` and `NOTICE` beside it in the ZIP. It needs no runtime, unpacks
-nothing and extracts nothing on first launch.
+The shipped Rust build is one file: `NorlithCleaner.exe`, 751,616 bytes at commit `6e74e12`
+(CI run `49983210635`), with `LICENSE` and `NOTICE` beside it in the ZIP. It needs no runtime,
+unpacks nothing and extracts nothing on first launch.
 
 The rows below record the retired WinUI build for comparison. Every row is a self-contained
 `win-x64` publish, measured in CI on `windows-2025-vs2026`.
@@ -89,9 +91,9 @@ The 63 MB difference is not this program. It is `onnxruntime.dll` (22.5 MB),
 that the metapackage references and nothing here uses. The Windows App SDK maintainers
 confirm the split is supported for exactly this reason.
 
-The first launch still extracts the native Windows App SDK components to a temporary
-folder, so "single file" describes what is downloaded, not a process that never writes to
-disk. The 70.4 MB is the file on disk as CI publishes it; the download is whatever the
+In the retired WinUI build, the first launch extracted the native Windows App SDK components to
+a temporary folder, so "single file" described what was downloaded, not a process that never
+wrote to disk. The 70.4 MB is the file on disk as CI published it; the download is whatever the
 transport compresses that to. That unpacked folder measured 454 files and 160.7 MB in run
 `48929304459` on `368c3c1`, which is the figure README quotes; the folder publish at the same
 commit is 460 files and 178.6 MB, a different measurement.
@@ -154,7 +156,6 @@ Can be proven in CI:
   window; the filter is set when the window is created and a refusal is reported as
   `tray-setup=` in the summary rather than passed over. What is still manual is the icon's
   menu and clicks, and a restart of the Explorer process itself.
-- The size of the runtime folder the first start unpacks, measured on every build.
 - Opening Settings on a machine with no settings file: in both directions. With a sign-in task
   registered the file is written to say yes; with the task removed and the file still saying
   yes, the same page writes no. `NorlithCleaner.Probe page-write` runs both halves and fails
@@ -166,12 +167,6 @@ Can be proven in CI:
   The self-check waits for the Settings page's own read to finish before it takes the picture
   and closes the window, so a run that succeeds cannot end with that write still in flight. A
   read that does not finish inside the wait is a failed page, and the build stops there.
-
-Not yet exercised anywhere:
-
-- The probe's rejection branch for C# 15. The installed SDK accepts the language version, so
-  only the branch that records acceptance has run; a comment and a cleared exit code are what
-  the rejected branch has instead.
 
 What the first release run proved is `48964705080`, on tag `v1.0.0-beta.1`. It is the one that
 has executed the part only a tag can reach: it read the version from the tag, passed its own
@@ -246,14 +241,12 @@ Control, where it is on and has no reputation for the file, can block it with no
 exception. The README tells a reader both, including that Smart App Control can be turned off
 for the installation and turned back on afterwards.
 
-First launch costs something. `IncludeAllContentForSelfExtract` is set, which extracts the
-bundled Windows App SDK components and the managed assemblies to a folder under `%TEMP%\.net`
-before the window appears, and the SDK warns that this is a compatibility mode. The runtime
-does not remove that folder when the program exits, and each build gets a folder of its own,
-so the README's removal steps delete it. It stays because the WinUI framework expects its
-native components and resource files on disk, and nothing here has been run on a desktop to
-prove the alternative works. A release candidate that starts cleanly without it is the
-evidence that would remove the line, and the warning with it.
+In the retired WinUI build, first launch cost something: `IncludeAllContentForSelfExtract` was
+set, which extracted the bundled Windows App SDK components and the managed assemblies to a
+folder under `%TEMP%\.net` before the window appeared, and the SDK warned that this was a
+compatibility mode. The runtime did not remove that folder when the program exited, and each
+build got a folder of its own. The Rust build has none of this: it is one executable that
+extracts nothing on first launch.
 
 ## Notification area
 

@@ -179,7 +179,7 @@ jobs:
           & target\release\norlith-probe.exe page-write target\release\NorlithCleaner.exe "${{ runner.temp }}\page-write"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # The same measurement CI makes, so a release log carries the figure README quotes.
+      # Record the published executable's size in the release log.
       - name: Report the executable size
         shell: pwsh
         run: |
