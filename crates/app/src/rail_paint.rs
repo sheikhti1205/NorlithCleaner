@@ -16,15 +16,14 @@ use norlith_core::settings::RailEdge;
 use windows::core::{w, Result};
 use windows::Foundation::Numerics::{Matrix3x2, Vector2};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D_SIZE_F, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW,
-    D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
+    D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
+    D2D1_FIGURE_END_OPEN, D2D_RECT_F, D2D_SIZE_F,
 };
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Brush, ID2D1Factory, ID2D1GeometrySink, ID2D1PathGeometry, ID2D1RenderTarget,
     ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
-    D2D1_ARC_SIZE_SMALL,
-    D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
-    D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+    D2D1_ELLIPSE, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
     D2D1_SWEEP_DIRECTION_CLOCKWISE,
 };
 use windows::Win32::Graphics::DirectWrite::{
@@ -597,14 +596,7 @@ fn polyline(
 ) {
     for pair in points.windows(2) {
         line(
-            target,
-            pair[0].0,
-            pair[0].1,
-            pair[1].0,
-            pair[1].1,
-            width,
-            brush,
-            style,
+            target, pair[0].0, pair[0].1, pair[1].0, pair[1].1, width, brush, style,
         );
     }
 }
@@ -756,28 +748,10 @@ fn mark(
         2 => {
             stroke_rr(target, &shape(2.5, 6.0, 19.0, 10.0, 1.5), ink, stroke);
             for x in [6.0_f32, 10.0, 14.0, 18.0] {
-                line(
-                    target,
-                    px(x),
-                    py(9.5),
-                    px(x),
-                    py(12.5),
-                    stroke,
-                    ink,
-                    style,
-                );
+                line(target, px(x), py(9.5), px(x), py(12.5), stroke, ink, style);
             }
             for x in [5.0_f32, 8.0, 11.0, 16.0, 19.0] {
-                line(
-                    target,
-                    px(x),
-                    py(16.0),
-                    px(x),
-                    py(18.0),
-                    stroke,
-                    ink,
-                    style,
-                );
+                line(target, px(x), py(16.0), px(x), py(18.0), stroke, ink, style);
             }
         }
         3 => {
@@ -891,24 +865,9 @@ fn music_logo(
     let py = |y: f32| cy + (y - 12.0) * u;
     let width = (1.9 * u).max(0.9);
     for wave in [
-        [
-            (6.6_f32, 9.1_f32),
-            (11.4, 8.35),
-            (15.2, 8.7),
-            (17.5, 10.2),
-        ],
-        [
-            (7.4, 12.3),
-            (11.6, 11.65),
-            (14.9, 11.95),
-            (16.6, 13.1),
-        ],
-        [
-            (8.2, 15.4),
-            (11.5, 14.85),
-            (13.9, 15.1),
-            (15.3, 16.2),
-        ],
+        [(6.6_f32, 9.1_f32), (11.4, 8.35), (15.2, 8.7), (17.5, 10.2)],
+        [(7.4, 12.3), (11.6, 11.65), (14.9, 11.95), (16.6, 13.1)],
+        [(8.2, 15.4), (11.5, 14.85), (13.9, 15.1), (15.3, 16.2)],
     ] {
         polyline(
             target,
@@ -938,11 +897,29 @@ fn album_circle(
     let base = brush(target, faded(color(0x7b, 0x4b, 0xd8, 1.0), opacity))?;
     circle(target, cx, cy, radius, &base);
     let magenta = brush(target, faded(color(0xc9, 0x43, 0x8a, 0.85), opacity))?;
-    circle(target, cx - radius * 0.30, cy + radius * 0.05, radius * 0.62, &magenta);
+    circle(
+        target,
+        cx - radius * 0.30,
+        cy + radius * 0.05,
+        radius * 0.62,
+        &magenta,
+    );
     let orange = brush(target, faded(color(0xe8, 0x87, 0x3c, 0.92), opacity))?;
-    circle(target, cx + radius * 0.32, cy + radius * 0.30, radius * 0.38, &orange);
+    circle(
+        target,
+        cx + radius * 0.32,
+        cy + radius * 0.30,
+        radius * 0.38,
+        &orange,
+    );
     let warm = brush(target, faded(color(0xff, 0xd2, 0xa0, 0.35), opacity))?;
-    circle(target, cx - radius * 0.42, cy - radius * 0.45, radius * 0.30, &warm);
+    circle(
+        target,
+        cx - radius * 0.42,
+        cy - radius * 0.45,
+        radius * 0.30,
+        &warm,
+    );
     Ok(())
 }
 
@@ -952,11 +929,29 @@ fn album_square(target: &ID2D1RenderTarget, left: f32, top: f32, size: f32) -> R
     let shape = rr(left, top, size, size, 10.0);
     fill_rr(target, &shape, &base);
     let magenta = brush(target, color(0xc9, 0x43, 0x8a, 0.85))?;
-    circle(target, left + size * 0.36, top + size * 0.58, size * 0.31, &magenta);
+    circle(
+        target,
+        left + size * 0.36,
+        top + size * 0.58,
+        size * 0.31,
+        &magenta,
+    );
     let orange = brush(target, color(0xe8, 0x87, 0x3c, 0.92))?;
-    circle(target, left + size * 0.66, top + size * 0.62, size * 0.24, &orange);
+    circle(
+        target,
+        left + size * 0.66,
+        top + size * 0.62,
+        size * 0.24,
+        &orange,
+    );
     let warm = brush(target, color(0xff, 0xd2, 0xa0, 0.35))?;
-    circle(target, left + size * 0.30, top + size * 0.30, size * 0.24, &warm);
+    circle(
+        target,
+        left + size * 0.30,
+        top + size * 0.30,
+        size * 0.24,
+        &warm,
+    );
     Ok(())
 }
 
@@ -1059,13 +1054,7 @@ fn draw_discs(
         1.0,
         &border,
     );
-    album_circle(
-        target,
-        opacity,
-        music.centre_x(),
-        music.centre_y(),
-        20.0,
-    )?;
+    album_circle(target, opacity, music.centre_x(), music.centre_y(), 20.0)?;
     ring_ellipse(
         target,
         music.centre_x(),
@@ -1272,17 +1261,53 @@ fn draw_music(
         unsafe {
             sink.BeginFigure(point(28.0, 0.0), D2D1_FIGURE_BEGIN_FILLED);
             sink.AddLine(point(138.0, 0.0));
-            curve_to(&sink, point(138.0, 0.0), point(146.0, 2.0), point(158.0, 9.0), point(165.0, 17.0));
+            curve_to(
+                &sink,
+                point(138.0, 0.0),
+                point(146.0, 2.0),
+                point(158.0, 9.0),
+                point(165.0, 17.0),
+            );
             sink.AddLine(point(222.0, 17.0));
-            curve_to(&sink, point(222.0, 17.0), point(231.0, 17.0), point(237.0, 22.0), point(241.0, 29.0));
+            curve_to(
+                &sink,
+                point(222.0, 17.0),
+                point(231.0, 17.0),
+                point(237.0, 22.0),
+                point(241.0, 29.0),
+            );
             sink.AddLine(point(258.0, 55.0));
-            curve_to(&sink, point(258.0, 55.0), point(261.0, 59.0), point(264.0, 60.0), point(264.0, 63.0));
+            curve_to(
+                &sink,
+                point(258.0, 55.0),
+                point(261.0, 59.0),
+                point(264.0, 60.0),
+                point(264.0, 63.0),
+            );
             sink.AddLine(point(264.0, 177.0));
-            curve_to(&sink, point(264.0, 177.0), point(264.0, 194.0), point(250.0, 205.0), point(232.0, 205.0));
+            curve_to(
+                &sink,
+                point(264.0, 177.0),
+                point(264.0, 194.0),
+                point(250.0, 205.0),
+                point(232.0, 205.0),
+            );
             sink.AddLine(point(32.0, 205.0));
-            curve_to(&sink, point(32.0, 205.0), point(14.0, 205.0), point(0.0, 194.0), point(0.0, 177.0));
+            curve_to(
+                &sink,
+                point(32.0, 205.0),
+                point(14.0, 205.0),
+                point(0.0, 194.0),
+                point(0.0, 177.0),
+            );
             sink.AddLine(point(0.0, 28.0));
-            curve_to(&sink, point(0.0, 28.0), point(0.0, 12.0), point(14.0, 0.0), point(28.0, 0.0));
+            curve_to(
+                &sink,
+                point(0.0, 28.0),
+                point(0.0, 12.0),
+                point(14.0, 0.0),
+                point(28.0, 0.0),
+            );
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             sink.Close()?;
         }
@@ -1299,10 +1324,22 @@ fn draw_music(
         unsafe {
             sink.BeginFigure(point(165.0, 17.0), D2D1_FIGURE_BEGIN_FILLED);
             sink.AddLine(point(222.0, 17.0));
-            curve_to(&sink, point(222.0, 17.0), point(234.0, 14.0), point(244.0, 21.0), point(252.0, 34.0));
+            curve_to(
+                &sink,
+                point(222.0, 17.0),
+                point(234.0, 14.0),
+                point(244.0, 21.0),
+                point(252.0, 34.0),
+            );
             sink.AddLine(point(264.0, 46.0));
             sink.AddLine(point(195.0, 46.0));
-            curve_to(&sink, point(195.0, 46.0), point(181.0, 39.0), point(168.0, 28.0), point(165.0, 17.0));
+            curve_to(
+                &sink,
+                point(195.0, 46.0),
+                point(181.0, 39.0),
+                point(168.0, 28.0),
+                point(165.0, 17.0),
+            );
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             sink.Close()?;
         }
@@ -1352,7 +1389,14 @@ fn draw_music(
     )?;
 
     // Header.
-    music_logo(target, palette, area.left + 51.0, area.top + 24.0, 11.0, style)?;
+    music_logo(
+        target,
+        palette,
+        area.left + 51.0,
+        area.top + 24.0,
+        11.0,
+        style,
+    )?;
     text(
         target,
         write,
@@ -1370,9 +1414,19 @@ fn draw_music(
     )?;
 
     // The track band, running off the right edge with left corners only.
-    let band = rounded_rect(RectF::new(area.left + 28.0, area.top + 46.0, 236.0, 70.0), 24.0);
+    let band = rounded_rect(
+        RectF::new(area.left + 28.0, area.top + 46.0, 236.0, 70.0),
+        24.0,
+    );
     fill_rr(target, &band, &card);
-    fill_rect(target, area.right() - 24.0, area.top + 46.0, 24.0, 70.0, &card);
+    fill_rect(
+        target,
+        area.right() - 24.0,
+        area.top + 46.0,
+        24.0,
+        70.0,
+        &card,
+    );
     album_square(target, area.left + 36.0, area.top + 54.0, 54.0)?;
     circle(target, area.left + 102.5, area.top + 62.5, 1.5, &green);
     text(
@@ -1514,12 +1568,7 @@ fn draw_music(
         "1:14",
         9.5,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(
-            bar_left,
-            area.top + 167.0,
-            middle,
-            area.top + 179.0,
-        ),
+        rect(bar_left, area.top + 167.0, middle, area.top + 179.0),
         &ink2,
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
@@ -1529,12 +1578,7 @@ fn draw_music(
         "3:22",
         9.5,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(
-            middle,
-            area.top + 167.0,
-            bar_right,
-            area.top + 179.0,
-        ),
+        rect(middle, area.top + 167.0, bar_right, area.top + 179.0),
         &ink2,
         DWRITE_TEXT_ALIGNMENT_TRAILING,
     )?;
@@ -1622,7 +1666,10 @@ fn draw_sheet(
     stroke_rr(target, &shape, &border, 1.0);
 
     let ink = brush(target, palette.ink)?;
-    for (index, row) in ["Settings", "Show rail controls", "Exit"].iter().enumerate() {
+    for (index, row) in ["Settings", "Show rail controls", "Exit"]
+        .iter()
+        .enumerate()
+    {
         let top = area.top + 6.0 + index as f32 * 34.0;
         text(
             target,
@@ -1630,12 +1677,7 @@ fn draw_sheet(
             row,
             12.5,
             DWRITE_FONT_WEIGHT_NORMAL,
-            rect(
-                area.left + 16.0,
-                top + 7.0,
-                area.right() - 16.0,
-                top + 27.0,
-            ),
+            rect(area.left + 16.0, top + 7.0, area.right() - 16.0, top + 27.0),
             &ink,
             DWRITE_TEXT_ALIGNMENT_LEADING,
         )?;

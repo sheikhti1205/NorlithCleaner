@@ -49,19 +49,6 @@ jobs:
         with:
           fetch-depth: 1
 
-      # Temporary helper: hand back rustfmt's output for the one-time format commit.
-      - name: Format the workspace
-        run: |
-          rustup component add rustfmt
-          cargo fmt --all
-
-      - name: Upload the formatted sources
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
-        with:
-          name: fmt-crates
-          path: crates/
-          if-no-files-found: error
-
       - name: Report the toolchain
         shell: pwsh
         run: |

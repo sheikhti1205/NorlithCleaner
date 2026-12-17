@@ -139,8 +139,7 @@ impl Sampler {
             let mut query: PdhQuery = 0;
             if PdhOpenQueryW(std::ptr::null(), 0, &mut query) == 0 && query != 0 {
                 sampler.query = query;
-                sampler.disk_time =
-                    add_counter(query, r"\PhysicalDisk(_Total)\% Disk Time");
+                sampler.disk_time = add_counter(query, r"\PhysicalDisk(_Total)\% Disk Time");
                 sampler.disk_read =
                     add_counter(query, r"\PhysicalDisk(_Total)\Disk Read Bytes/sec");
                 sampler.disk_write =

@@ -17,9 +17,9 @@ mod theme;
 mod tray;
 
 use std::cell::RefCell;
+use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::ffi::c_void;
 use std::sync::Arc;
 
 use norlith_core::rail::{RailLayout, RailPanel, RailVariant, RectF};
@@ -440,37 +440,79 @@ fn run_rail_render(folder: &Path) -> u8 {
         (
             "rail-68-dark",
             RailLayout::compute(work, 96.0, 68, RailEdge::Right),
-            rail_paint::Scene::still(false, RailVariant::Balloon, u64::MAX, RailPanel::Card(0), [0.34, 0.18, 0.62, 0.41]),
+            rail_paint::Scene::still(
+                false,
+                RailVariant::Balloon,
+                u64::MAX,
+                RailPanel::Card(0),
+                [0.34, 0.18, 0.62, 0.41],
+            ),
         ),
         (
             "rail-51-dark",
             RailLayout::compute(work, 96.0, 51, RailEdge::Right),
-            rail_paint::Scene::still(false, RailVariant::Balloon, u64::MAX, RailPanel::Music, [0.34, 0.18, 0.62, 0.41]),
+            rail_paint::Scene::still(
+                false,
+                RailVariant::Balloon,
+                u64::MAX,
+                RailPanel::Music,
+                [0.34, 0.18, 0.62, 0.41],
+            ),
         ),
         (
             "rail-51-light",
             RailLayout::compute(work, 96.0, 51, RailEdge::Left),
-            rail_paint::Scene::still(true, RailVariant::Fade, u64::MAX, RailPanel::Sheet, [0.52, 0.66, 0.79, 0.23]),
+            rail_paint::Scene::still(
+                true,
+                RailVariant::Fade,
+                u64::MAX,
+                RailPanel::Sheet,
+                [0.52, 0.66, 0.79, 0.23],
+            ),
         ),
         (
             "rail-balloon-260",
             RailLayout::compute(work, 96.0, 68, RailEdge::Right),
-            rail_paint::Scene::still(false, RailVariant::Balloon, 260, RailPanel::None, [0.34, 0.18, 0.62, 0.41]),
+            rail_paint::Scene::still(
+                false,
+                RailVariant::Balloon,
+                260,
+                RailPanel::None,
+                [0.34, 0.18, 0.62, 0.41],
+            ),
         ),
         (
             "rail-balloon-540",
             RailLayout::compute(work, 96.0, 68, RailEdge::Right),
-            rail_paint::Scene::still(false, RailVariant::Balloon, 540, RailPanel::None, [0.34, 0.18, 0.62, 0.41]),
+            rail_paint::Scene::still(
+                false,
+                RailVariant::Balloon,
+                540,
+                RailPanel::None,
+                [0.34, 0.18, 0.62, 0.41],
+            ),
         ),
         (
             "rail-slide-110",
             RailLayout::compute(work, 96.0, 51, RailEdge::Right),
-            rail_paint::Scene::still(false, RailVariant::Slide, 110, RailPanel::None, [0.34, 0.18, 0.62, 0.41]),
+            rail_paint::Scene::still(
+                false,
+                RailVariant::Slide,
+                110,
+                RailPanel::None,
+                [0.34, 0.18, 0.62, 0.41],
+            ),
         ),
         (
             "rail-glow-140",
             RailLayout::compute(work, 96.0, 51, RailEdge::Left),
-            rail_paint::Scene::still(true, RailVariant::GlowOnly, 140, RailPanel::None, [0.34, 0.18, 0.62, 0.41]),
+            rail_paint::Scene::still(
+                true,
+                RailVariant::GlowOnly,
+                140,
+                RailPanel::None,
+                [0.34, 0.18, 0.62, 0.41],
+            ),
         ),
     ];
 
@@ -593,9 +635,7 @@ fn run() -> u8 {
         right: (paint::WIDTH * ui_scale).round() as i32,
         bottom: (paint::HEIGHT * ui_scale).round() as i32,
     };
-    let _ = unsafe {
-        AdjustWindowRectExForDpi(&mut outer as *mut RECT, style.0, 0, 0, dpi)
-    };
+    let _ = unsafe { AdjustWindowRectExForDpi(&mut outer as *mut RECT, style.0, 0, 0, dpi) };
     let window_width = (outer.right - outer.left).max(320);
     let window_height = (outer.bottom - outer.top).max(240);
     let window_x = work.left + ((work_width - window_width as f32) / 2.0).max(0.0) as i32;
