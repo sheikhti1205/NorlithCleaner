@@ -17,7 +17,8 @@ The program builds, all eight memory operations are run on every build
 with what each one returned, the tests pass in GitHub Actions, and every build starts the
 published executable on the runner: it proves the window appears and answers, puts the
 notification-area icon in the runner's tray and checks that it comes back after the message
-Explorer sends when it restarts, closes the window, and saves a picture of each page. What
+Explorer sends when it restarts, closes the window, and saves a picture of each page and one of
+the open rail window. What
 that does not cover is Windows 11 itself: the runner is Windows Server, so a real desktop,
 signing out and back in, sleep and resume, and hours of use are still unproven until a
 release candidate goes through
@@ -31,6 +32,8 @@ until a stable release exists here.
 - Reports what each operation actually did, including the code the call returned when one
   fails.
 - Sits in the notification area if you want it to, and can start with Windows.
+- Keeps a compact floating rail at the screen edge with live CPU, GPU, memory and disk
+  rings, a music panel and a settings disc; it stays hidden until the pointer reaches the edge.
 - Copies a diagnostics description that contains no user name, computer name, path or
   list of running programs.
 - Can copy the operation selection and the start-with-Windows choice from Windows Memory
@@ -52,7 +55,7 @@ until a stable release exists here.
 - Windows 11, build 22000 or later, x64.
 - An administrator account, and permission to approve the elevation prompt once when the
   program starts.
-- Nothing else: the download carries its own .NET runtime and Windows App SDK.
+- Nothing else: the download is one executable with no runtime to install.
 
 ## Installing
 
@@ -79,13 +82,9 @@ Windows then asks for elevation once, showing the same unknown publisher. The op
 change system-wide memory state, which needs administrator rights. That is the only prompt
 the program raises.
 
-The first start unpacks the bundled .NET runtime and Windows App SDK into a folder under
-`%TEMP%\.net` before the window appears, so it takes a few seconds longer than later starts
-and leaves about 160 MB there; every build measures the unpacked folder and prints the
-figure in the CI log. The folder is not removed when the program exits, and each build
-extracts into a folder of its own; the removal steps below say which one to delete. Nothing is
-written to Program Files, and the program writes nothing to the registry itself: apart from
-those two folders, the program's own settings and the temporary definition described below,
+The program is one executable with nothing to unpack or install, so the first start is as quick
+as any later one. Nothing is written to Program Files, and the program writes nothing to the
+registry itself: apart from its settings folder and the temporary definition described below,
 the only thing outside the program's folders is a sign-in task, and only if you turn that on.
 Task Scheduler keeps its own record of that task, and removing the task removes it. Registering
 it passes a definition through a temporary file named `%TEMP%\norlith-task-<guid>.xml`, which
@@ -111,9 +110,6 @@ so signing in on an administrator account does not raise a second prompt.
 2. Choose **Exit** from the notification-area menu.
 3. Delete the folder you extracted, and `%LOCALAPPDATA%\Norlith Cleaner`, which holds
    `settings.json`.
-4. Delete `%TEMP%\.net\NorlithCleaner`, the folder the program unpacks itself into. Its
-   subfolders are named with a hash, one per build; the program does not remove them on
-   exit, so a build you have replaced leaves one behind. Each is about 160 MB.
 
 Deleting the program's folder while **Start with Windows** is still on leaves the sign-in
 task pointing at a file that no longer exists, and Task Scheduler reports a failed task at
@@ -128,8 +124,8 @@ uninstaller to run.
 
 ## Built with
 
-- WinUI 3 on the Windows App SDK
-- .NET 11 and C#
+- Rust, in one Cargo workspace for the program, its rail, the core and the probe
+- Direct2D, DirectComposition and DirectWrite through the `windows` crate
 - Native Win32 and NT calls isolated behind one platform layer
 
 ## Building

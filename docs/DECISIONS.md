@@ -41,8 +41,8 @@ inside `unsafe`. C# checks none of it.
 
 Nothing ships but the executable. Rust links its C runtime statically, so the download is one
 small file with no .NET runtime, and the first launch no longer extracts runtime components to
-`%TEMP%\.net`. The sizes below belong to the retired build; the Rust build is measured when it
-exists.
+`%TEMP%\.net`. The Rust build is one executable of 735,744 bytes (0.70 MB), measured in CI run
+`49902163400`; the table below is kept for the retired build's comparison.
 
 Every check in this repository is a GitHub Actions run, so a fault the compiler catches costs
 seconds and the same fault costs a CI round trip or a manual test on a desktop. That makes
@@ -63,7 +63,12 @@ sentences about XAML, .NET packaging and framework internals are replaced as the
 
 ## Measured package size
 
-Every row is a self-contained `win-x64` publish, measured in CI on `windows-2025-vs2026`.
+The shipped Rust build is one file: `NorlithCleaner.exe`, 735,744 bytes in CI run
+`49902163400`, with `LICENSE` and `NOTICE` beside it in the ZIP. It needs no runtime, unpacks
+nothing and extracts nothing on first launch.
+
+The rows below record the retired WinUI build for comparison. Every row is a self-contained
+`win-x64` publish, measured in CI on `windows-2025-vs2026`.
 Each pair is two layouts of one commit, so the first three rows compare packaging choices
 and the last two compare the shipped file with the folder it replaces.
 
