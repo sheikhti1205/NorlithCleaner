@@ -6,7 +6,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::mem::size_of;
 use std::process::Command;
-use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -22,13 +22,25 @@ use norlith_platform::diagnostics::diagnostics_input;
 use norlith_platform::memory::{WindowsMemoryOperationExecutor, WindowsMemorySnapshotProvider};
 use norlith_platform::startup::{write_utf16_file, WindowsAutoStartRegistration};
 use norlith_platform::xml;
-use windows::Win32::Foundation::CloseHandle;
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
 };
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentProcessId, GetProcessHandleCount,
+};
+use windows::Win32::UI::Shell::{
+    NIF_ICON, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, NOTIFY_ICON_DATA_FLAGS,
+    Shell_NotifyIconW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, HICON, IDC_ARROW,
+    IDI_APPLICATION, LoadCursorW, LoadIconW, MSG, PeekMessageW, PM_REMOVE, RegisterClassExW,
+    ShowWindow, SW_SHOW, TranslateMessage, UnregisterClassW, WINDOW_EX_STYLE, WM_CLOSE,
+    WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 
 /// Tracks bytes handed out by the global allocator so the soak check measures what the
@@ -79,7 +91,7 @@ fn main() -> std::process::ExitCode {
 
     let Some(command) = arguments.first() else {
         eprintln!(
-            "usage: norlith-probe <auto-start|operations|soak|ui|page-write> [seconds or paths]"
+            "usage: norlith-probe <auto-start|operations|soak|ui|page-write|diagnostic-desktop-witness> [seconds or paths]"
         );
         return std::process::ExitCode::from(2);
     };
@@ -104,6 +116,14 @@ fn main() -> std::process::ExitCode {
                 2
             } else {
                 check_page_write(&arguments[1], &arguments[2])
+            }
+        }
+        "diagnostic-desktop-witness" => {
+            if arguments.len() < 2 {
+                eprintln!("usage: norlith-probe diagnostic-desktop-witness <scratch-folder>");
+                2
+            } else {
+                check_desktop_witness(&arguments[1])
             }
         }
         other => {
@@ -1219,4 +1239,300 @@ fn render_and_read(
         }
     }
     1
+}
+
+/* ── Standard-user desktop witness ─────────────────────────────────────────── */
+
+// This check is launched by the parent as a fresh standard user. It proves only that
+// this process can show a normal window, add and remove a notification-area icon
+// through the real shell, and be closed from outside. It never starts the program,
+// never touches its settings, cleanup or sign-in task, and never spawns a child.
+
+const WITNESS_READY: &str = "witness-ready.txt";
+const WITNESS_RESULTS: &str = "witness-results.txt";
+const WITNESS_HOLD_SECONDS: u64 = 20;
+
+static WITNESS_CLOSE: AtomicBool = AtomicBool::new(false);
+
+struct Witness {
+    lines: Vec<String>,
+    failures: u32,
+}
+
+impl Witness {
+    fn note(&mut self, name: &str, value: String) {
+        self.lines.push(format!("{name}={value}"));
+    }
+
+    fn check(&mut self, name: &str, ok: bool, detail: &str) {
+        if !ok {
+            self.failures += 1;
+        }
+        let verdict = if ok { "ok" } else { "FAILED" };
+        let line = if detail.is_empty() {
+            format!("{name}={verdict}")
+        } else {
+            format!("{name}={verdict} {detail}")
+        };
+        println!("desktop-witness: {line}");
+        if !ok {
+            eprintln!("desktop-witness: {line}");
+        }
+        self.lines.push(line);
+    }
+}
+
+/// Shows a normal window and adds its notification-area icon until the parent closes it.
+fn check_desktop_witness(folder: &str) -> u8 {
+    let folder = std::path::Path::new(folder);
+    if let Err(error) = std::fs::create_dir_all(folder) {
+        eprintln!("desktop-witness: the scratch folder could not be created: {error}");
+        return 2;
+    }
+    let ready_path = folder.join(WITNESS_READY);
+    let results_path = folder.join(WITNESS_RESULTS);
+    if ready_path.try_exists().unwrap_or(true) || results_path.try_exists().unwrap_or(true) {
+        eprintln!("desktop-witness: the scratch folder already holds a witness report");
+        return 1;
+    }
+
+    let token = unique_token();
+    let class_name = format!("NorlithProbeWitnessClass-{token}");
+    let title_text = format!("Norlith probe witness {token}");
+    let class = wide(&class_name);
+    let title = wide(&title_text);
+
+    let mut report = Witness {
+        lines: Vec::new(),
+        failures: 0,
+    };
+    report.note("pid", std::process::id().to_string());
+    report.note("class", class_name);
+    report.note("title", title_text);
+    report.note("timeout-seconds", WITNESS_HOLD_SECONDS.to_string());
+
+    WITNESS_CLOSE.store(false, Ordering::SeqCst);
+    let mut window = HWND::default();
+    let mut tray_added = false;
+
+    match create_witness_window(&class, &title) {
+        Ok(hwnd) => {
+            window = hwnd;
+            report.note("hwnd", format!("0x{:X}", hwnd.0 as usize));
+            report.check("window-created", true, "");
+            unsafe {
+                let _ = ShowWindow(window, SW_SHOW);
+            }
+        }
+        Err(error) => report.check("window-created", false, &error),
+    }
+
+    if !window.0.is_null() {
+        match unsafe { LoadIconW(None, IDI_APPLICATION) } {
+            Ok(icon) => {
+                let tip = format!("Norlith probe witness {token}");
+                let flags = NIF_ICON.0 | NIF_TIP.0;
+                let data = witness_notify_data(window, icon, &tip, flags);
+                tray_added = unsafe { Shell_NotifyIconW(NIM_ADD, &data).as_bool() };
+                report.check("tray-added", tray_added, &format!("tip={tip}"));
+            }
+            Err(error) => report.check(
+                "tray-added",
+                false,
+                &format!("the application icon could not be loaded: {error}"),
+            ),
+        }
+    }
+
+    if !window.0.is_null() && tray_added {
+        let mut ready = vec!["result=ready".to_string()];
+        ready.extend(report.lines.iter().cloned());
+        let ready_text = ready.join("\n") + "\n";
+        match publish_report(&ready_path, &ready_text, &token) {
+            Ok(()) => {
+                report.check("ready-written", true, "");
+                println!(
+                    "desktop-witness: holding {WITNESS_HOLD_SECONDS} s; inspect from {}",
+                    ready_path.display()
+                );
+                witness_pump(Duration::from_secs(WITNESS_HOLD_SECONDS));
+                let closed = WITNESS_CLOSE.load(Ordering::SeqCst);
+                report.note(
+                    "closed-by",
+                    if closed { "parent" } else { "timeout" }.to_string(),
+                );
+                if !closed {
+                    report.check(
+                        "closed-by-parent",
+                        false,
+                        "the parent did not request WM_CLOSE before the timeout",
+                    );
+                }
+            }
+            Err(error) => report.check(
+                "ready-written",
+                false,
+                &format!("{} could not be written: {error}", ready_path.display()),
+            ),
+        }
+    }
+
+    if tray_added {
+        let data = witness_notify_data(window, HICON::default(), "", 0);
+        let removed = unsafe { Shell_NotifyIconW(NIM_DELETE, &data).as_bool() };
+        report.check("tray-removed", removed, "");
+    }
+
+    if !window.0.is_null() {
+        let destroyed = unsafe { DestroyWindow(window) }.is_ok();
+        report.check("window-destroyed", destroyed, "");
+        match unsafe { GetModuleHandleW(None) } {
+            Ok(instance) => {
+                let class_name = PCWSTR::from_raw(class.as_ptr());
+                let handle = HINSTANCE(instance.0);
+                let released = unsafe { UnregisterClassW(class_name, Some(handle)) }
+                    .is_ok();
+                report.check("window-class-released", released, "");
+            }
+            Err(error) => report.check(
+                "window-class-released",
+                false,
+                &format!("the module handle could not be read: {error}"),
+            ),
+        }
+    }
+
+    let ok = report.failures == 0;
+    let mut results = vec![
+        format!("result={}", if ok { "ok" } else { "failed" }),
+        format!("failures={}", report.failures),
+    ];
+    results.extend(report.lines);
+    let results_text = results.join("\n") + "\n";
+    if let Err(error) = publish_report(&results_path, &results_text, &token) {
+        eprintln!(
+            "desktop-witness: {} could not be written: {error}",
+            results_path.display()
+        );
+        return 1;
+    }
+    if ok {
+        println!("desktop-witness: ok");
+        0
+    } else {
+        eprintln!(
+            "desktop-witness: failed with {} problem(s)",
+            report.failures
+        );
+        1
+    }
+}
+
+unsafe extern "system" fn witness_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if message == WM_CLOSE {
+        WITNESS_CLOSE.store(true, Ordering::SeqCst);
+        return LRESULT(0);
+    }
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
+fn create_witness_window(class: &[u16], title: &[u16]) -> Result<HWND, String> {
+    unsafe {
+        let instance = GetModuleHandleW(None)
+            .map_err(|error| format!("the module handle could not be read: {error}"))?;
+        let cursor = LoadCursorW(None, IDC_ARROW)
+            .map_err(|error| format!("the arrow cursor could not be loaded: {error}"))?;
+
+        let description = WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(witness_proc),
+            hInstance: HINSTANCE(instance.0),
+            hCursor: cursor,
+            lpszClassName: PCWSTR::from_raw(class.as_ptr()),
+            ..Default::default()
+        };
+
+        if RegisterClassExW(&description) == 0 {
+            return Err("the witness window class could not be registered".to_string());
+        }
+
+        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        match CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            PCWSTR::from_raw(class.as_ptr()),
+            PCWSTR::from_raw(title.as_ptr()),
+            style,
+            120,
+            120,
+            640,
+            400,
+            None,
+            None,
+            Some(HINSTANCE(instance.0)),
+            None,
+        ) {
+            Ok(hwnd) => Ok(hwnd),
+            Err(error) => {
+                let _ = UnregisterClassW(
+                    PCWSTR::from_raw(class.as_ptr()),
+                    Some(HINSTANCE(instance.0)),
+                );
+                Err(format!("the witness window could not be created: {error}"))
+            }
+        }
+    }
+}
+
+fn witness_notify_data(hwnd: HWND, icon: HICON, tip: &str, flags: u32) -> NOTIFYICONDATAW {
+    let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+    data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+    data.hWnd = hwnd;
+    data.uID = unsafe { GetCurrentProcessId() };
+    data.uFlags = NOTIFY_ICON_DATA_FLAGS(flags);
+    data.hIcon = icon;
+    data.szTip.fill(0);
+    for (index, unit) in tip.encode_utf16().take(127).enumerate() {
+        data.szTip[index] = unit;
+    }
+    data
+}
+
+fn publish_report(path: &std::path::Path, contents: &str, token: &str) -> std::io::Result<()> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("witness");
+    let temp = path.with_file_name(format!("{name}.tmp-{token}"));
+    let result = std::fs::write(&temp, contents).and_then(|()| {
+        if path.try_exists()? {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "the report path already exists",
+            ));
+        }
+        std::fs::rename(&temp, path)
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
+fn witness_pump(timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    let mut message = MSG::default();
+    while !WITNESS_CLOSE.load(Ordering::SeqCst) && Instant::now() < deadline {
+        unsafe {
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
