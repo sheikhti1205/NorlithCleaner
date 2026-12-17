@@ -17,7 +17,7 @@ use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::{
     HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateDevice, ID2D1Device, ID2D1DeviceContext, ID2D1Factory,
     ID2D1RenderTarget, D2D1_FACTORY_TYPE_SINGLE_THREADED,
@@ -615,6 +615,59 @@ impl RailRuntime {
             }
             line.push_str(&format!(
                 "slab-screen=({area_left},{area_top},{area_width},{area_height}) saturated={saturated} light={light}\n"
+            ));
+            // Diagnostic: a solid rectangle drawn with identity transform straight
+            // onto the composition surface. If the screen shows it, the surface is
+            // presented and the scene's transform is at fault; if not, the window
+            // or its composition is not on screen at all.
+            let mut magic_offset = POINT::default();
+            if let Ok(context) = unsafe { self.composed.surface.BeginDraw(None, &mut magic_offset) } {
+                let magenta = D2D1_COLOR_F {
+                    r: 1.0,
+                    g: 0.0,
+                    b: 1.0,
+                    a: 1.0,
+                };
+                if let Ok(brush) = unsafe { context.CreateSolidColorBrush(&magenta, None) } {
+                    let area = D2D_RECT_F {
+                        left: 0.0,
+                        top: 0.0,
+                        right: 40.0,
+                        bottom: 40.0,
+                    };
+                    unsafe {
+                        context.FillRectangle(&area, &brush);
+                    }
+                }
+                let _ = unsafe { self.composed.surface.EndDraw() };
+                let _ = unsafe { self.composed.composition.Commit() };
+                unsafe {
+                    let _ = DwmFlush();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                unsafe {
+                    let _ = DwmFlush();
+                }
+            }
+            let magic_x = rect.left + 10;
+            let magic_y = rect.top + 10;
+            let (magic_pixel, inside_class) = unsafe {
+                let dc = GetDC(None);
+                let pixel = GetPixel(dc, magic_x, magic_y);
+                ReleaseDC(None, dc);
+                let mut buffer = [0u16; 64];
+                let at = WindowFromPoint(POINT { x: magic_x, y: magic_y });
+                let class = if at.0.is_null() {
+                    String::new()
+                } else {
+                    let length = GetClassNameW(at, &mut buffer).max(0) as usize;
+                    String::from_utf16_lossy(&buffer[..length.min(buffer.len())])
+                };
+                (pixel, class)
+            };
+            line.push_str(&format!(
+                "magic-probe=({magic_x},{magic_y}) pixel={:#08x} class={inside_class}\n",
+                magic_pixel.0
             ));
             let path = folder.join("rail-window.png");
             match crate::render::capture_screen(self.work, &path) {
