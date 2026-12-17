@@ -30,7 +30,7 @@ use norlith_platform::settings_location;
 use norlith_platform::single_instance::{SingleInstanceGuard, DEFAULT_NAME as INSTANCE_NAME};
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{BOOL, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_UNKNOWN, D2D1_PIXEL_FORMAT, D2D_SIZE_U,
 };
@@ -51,15 +51,26 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL, VK_F5, VK_RETURN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRectExForDpi, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetClientRect, GetMessageW, IsIconic, IsWindowVisible, LoadCursorW, LoadIconW, MessageBoxW,
-    PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, ShowWindow,
-    SystemParametersInfoW, TranslateMessage, IDC_ARROW, IDI_APPLICATION, MB_ICONERROR, MB_OK,
-    MB_SETFOREGROUND, MSG, SPI_GETWORKAREA, SW_HIDE, SW_RESTORE, SW_SHOW,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-    WM_SETTINGCHANGE, WM_SIZE, WNDCLASSW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
+    IsIconic, IsWindowVisible, LoadCursorW, LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage,
+    RegisterClassW, SetForegroundWindow, ShowWindow, SystemParametersInfoW, TranslateMessage,
+    IDC_ARROW, IDI_APPLICATION, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MSG, SPI_GETWORKAREA,
+    SW_HIDE, SW_RESTORE, SW_SHOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_EX_STYLE, WM_APP,
+    WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WNDCLASSW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED,
+    WS_SYSMENU,
 };
+
+#[link(name = "user32")]
+extern "system" {
+    fn AdjustWindowRectExForDpi(
+        rect: *mut RECT,
+        style: u32,
+        menu: i32,
+        ex_style: u32,
+        dpi: u32,
+    ) -> i32;
+}
 
 use crate::state::{Page, Shell, WM_APP_CLEAN_DONE, WM_APP_SETTINGS_CHANGED};
 use crate::tray::{
@@ -625,7 +636,7 @@ fn run() -> u8 {
         bottom: (paint::HEIGHT * ui_scale).round() as i32,
     };
     let _ = unsafe {
-        AdjustWindowRectExForDpi(&mut outer as *mut RECT, style, BOOL(0), WINDOW_EX_STYLE(0), dpi)
+        AdjustWindowRectExForDpi(&mut outer as *mut RECT, style.0, 0, 0, dpi)
     };
     let window_width = (outer.right - outer.left).max(320);
     let window_height = (outer.bottom - outer.top).max(240);
