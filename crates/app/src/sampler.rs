@@ -348,22 +348,33 @@ impl Sampler {
                 buffer.as_ptr() as *const PdhItem,
                 (filled as usize).min(capacity),
             );
-            let mut busiest = 0.0_f64;
-            let mut any = false;
-            for item in items {
-                if item.value.status <= 1 && item.value.double_value.is_finite() {
-                    any = true;
-                    if item.value.double_value > busiest {
-                        busiest = item.value.double_value;
-                    }
-                }
-            }
-            if any {
-                Some((busiest / 100.0).clamp(0.0, 1.0) as f32)
-            } else {
-                None
+            busiest_engine_share(items)
+        }
+    }
+}
+
+/// The busiest engine's utilization share, 0..=1, from a formatted GPU Engine
+/// counter array: each item is one process's reading for one engine.
+///
+/// This is the fold `gpu_utilization` has always run, lifted out unchanged so a
+/// test can feed it formatted records without a PDH query. It still takes the
+/// maximum of the per-item values, so two processes sharing one engine are not
+/// combined yet.
+fn busiest_engine_share(items: &[PdhItem]) -> Option<f32> {
+    let mut busiest = 0.0_f64;
+    let mut any = false;
+    for item in items {
+        if item.value.status <= 1 && item.value.double_value.is_finite() {
+            any = true;
+            if item.value.double_value > busiest {
+                busiest = item.value.double_value;
             }
         }
+    }
+    if any {
+        Some((busiest / 100.0).clamp(0.0, 1.0) as f32)
+    } else {
+        None
     }
 }
 
@@ -454,5 +465,58 @@ fn format_rate(bytes_per_second: f64) -> String {
         format!("{:.0} KB/s", bytes_per_second / 1024.0)
     } else {
         format!("{:.0} B/s", bytes_per_second.max(0.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{busiest_engine_share, PdhItem, PdhValue};
+
+    /// One formatted GPU Engine record, built the way PDH hands it over: a name
+    /// pointer plus a formatted value. The UTF-16 name buffer is returned with
+    /// the record so the caller keeps it alive for as long as the record is in
+    /// use; the seam reads only the value today, and a later grouping change can
+    /// read the name without the fixture inventing a pointer or handing out
+    /// memory it does not own.
+    fn record(name: &str, percent: f64) -> (Vec<u16>, PdhItem) {
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        let value = PdhValue {
+            status: 0,
+            _padding: 0,
+            double_value: percent,
+        };
+        (
+            wide,
+            PdhItem {
+                _name: wide.as_ptr(),
+                value,
+            },
+        )
+    }
+
+    #[test]
+    fn two_processes_on_one_engine_add_up_to_the_busiest_engine() {
+        // Names follow the strings PDH returns on Windows, for example
+        // pid_1388_luid_0x00000000_0x00011372_phys_0_eng_8_engtype_Compute_1.
+        let (_name_a, item_a) = record(
+            "pid_1388_luid_0x00000000_0x00011372_phys_0_eng_8_engtype_Compute_1",
+            45.0,
+        );
+        let (_name_b, item_b) = record(
+            "pid_2404_luid_0x00000000_0x00011372_phys_0_eng_8_engtype_Compute_1",
+            45.0,
+        );
+        let (_name_c, item_c) = record(
+            "pid_1388_luid_0x00000000_0x00011372_phys_0_eng_3_engtype_3D_1",
+            70.0,
+        );
+
+        let share = busiest_engine_share(&[item_a, item_b, item_c]).expect("three valid records");
+
+        assert!(
+            (share - 0.9).abs() < 1e-6,
+            "two processes at 45% on the same Compute engine make it the busiest engine at 90%; got {:.0}%",
+            share * 100.0
+        );
     }
 }
