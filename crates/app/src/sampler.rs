@@ -32,7 +32,7 @@ struct PdhValue {
 
 #[repr(C)]
 struct PdhItem {
-    _name: *const u16,
+    name: *const u16,
     value: PdhValue,
 }
 
@@ -65,6 +65,11 @@ extern "system" {
 const PDH_FMT_DOUBLE: u32 = 0x0000_0200;
 const PDH_FMT_NOCAP100: u32 = 0x0000_8000;
 const PDH_MORE_DATA: u32 = 0x8000_07D2;
+
+/// Longest GPU Engine instance name read from a formatted counter array, in
+/// UTF-16 units. Real names run well under this; a name with no terminator
+/// inside the bound is treated as malformed.
+const PDH_NAME_LIMIT: usize = 512;
 
 /// One sample: the four ring values and the text of each ring's card.
 #[derive(Clone, PartialEq)]
@@ -353,28 +358,83 @@ impl Sampler {
     }
 }
 
-/// The busiest engine's utilization share, 0..=1, from a formatted GPU Engine
-/// counter array: each item is one process's reading for one engine.
+/// The busiest GPU engine's utilization share, 0..=1, from a formatted GPU
+/// Engine counter array: each item is one process's reading for one engine.
 ///
-/// This is the fold `gpu_utilization` has always run, lifted out unchanged so a
-/// test can feed it formatted records without a PDH query. It still takes the
-/// maximum of the per-item values, so two processes sharing one engine are not
-/// combined yet.
+/// Items are summed per engine before the busiest is chosen, because one engine
+/// reports one item per process. Items whose instance name is missing or is not
+/// a GPU Engine instance are skipped rather than counted, so an unrecognised
+/// shape cannot inflate the reading.
 fn busiest_engine_share(items: &[PdhItem]) -> Option<f32> {
-    let mut busiest = 0.0_f64;
-    let mut any = false;
+    let mut engines: Vec<(String, f64)> = Vec::new();
     for item in items {
-        if item.value.status <= 1 && item.value.double_value.is_finite() {
-            any = true;
-            if item.value.double_value > busiest {
-                busiest = item.value.double_value;
-            }
+        if item.value.status > 1 || !item.value.double_value.is_finite() {
+            continue;
+        }
+        let Some(name) = item_name(item) else {
+            continue;
+        };
+        let Some(key) = engine_key(&name) else {
+            continue;
+        };
+        match engines.iter_mut().find(|(known, _)| known.as_str() == key) {
+            Some((_, total)) => *total += item.value.double_value,
+            None => engines.push((key.to_owned(), item.value.double_value)),
         }
     }
-    if any {
-        Some((busiest / 100.0).clamp(0.0, 1.0) as f32)
-    } else {
-        None
+    if engines.is_empty() {
+        return None;
+    }
+    let busiest = engines
+        .iter()
+        .map(|(_, total)| *total)
+        .fold(0.0_f64, f64::max);
+    Some((busiest / 100.0).clamp(0.0, 1.0) as f32)
+}
+
+/// One GPU Engine instance name from a formatted counter item, copied out of the
+/// PDH buffer.
+///
+/// `PdhItem::name` points at a NUL-terminated UTF-16 string inside the array
+/// buffer that `PdhGetFormattedCounterArrayW` filled. That buffer owns every
+/// name and stays alive for as long as the slice built from it is in use, which
+/// covers this call and the test fixture's own buffers. The scan stops at the
+/// first terminator and caps at `PDH_NAME_LIMIT` units; it still relies on PDH's
+/// NUL-terminated-name contract. No pointer here comes from a caller.
+fn item_name(item: &PdhItem) -> Option<String> {
+    if item.name.is_null() {
+        return None;
+    }
+    let mut units = [0u16; PDH_NAME_LIMIT];
+    let mut len = 0;
+    while len < PDH_NAME_LIMIT {
+        // SAFETY: the pointer is PDH's, into the buffer described above; the
+        // loop stops at the first NUL, so it reads only the string PDH wrote.
+        let unit = unsafe { item.name.add(len).read() };
+        if unit == 0 {
+            break;
+        }
+        units[len] = unit;
+        len += 1;
+    }
+    if len == PDH_NAME_LIMIT {
+        return None;
+    }
+    String::from_utf16(&units[..len]).ok()
+}
+
+/// The engine an instance name belongs to: the whole name after the
+/// process-specific `pid_<digits>_` prefix, so distinct adapters, physical
+/// devices and engines never merge. A name without that prefix is rejected.
+fn engine_key(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix("pid_")?;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    match rest[digits..].strip_prefix('_') {
+        Some(key) if !key.is_empty() => Some(key),
+        _ => None,
     }
 }
 
@@ -475,9 +535,7 @@ mod tests {
     /// One formatted GPU Engine record, built the way PDH hands it over: a name
     /// pointer plus a formatted value. The UTF-16 name buffer is returned with
     /// the record so the caller keeps it alive for as long as the record is in
-    /// use; the seam reads only the value today, and a later grouping change can
-    /// read the name without the fixture inventing a pointer or handing out
-    /// memory it does not own.
+    /// use, because the seam reads the name through that pointer.
     fn record(name: &str, percent: f64) -> (Vec<u16>, PdhItem) {
         let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
         let name_pointer = wide.as_ptr();
@@ -489,7 +547,7 @@ mod tests {
         (
             wide,
             PdhItem {
-                _name: name_pointer,
+                name: name_pointer,
                 value,
             },
         )
