@@ -33,14 +33,14 @@ use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentProcessId, GetProcessHandleCount,
 };
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, NOTIFY_ICON_DATA_FLAGS,
-    Shell_NotifyIconW,
+    Shell_NotifyIconW, NIF_ICON, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    NOTIFY_ICON_DATA_FLAGS,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, HICON, IDC_ARROW,
-    IDI_APPLICATION, LoadCursorW, LoadIconW, MSG, PeekMessageW, PM_REMOVE, RegisterClassExW,
-    ShowWindow, SW_SHOW, TranslateMessage, UnregisterClassW, WINDOW_EX_STYLE, WM_CLOSE,
-    WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, LoadCursorW, LoadIconW,
+    PeekMessageW, RegisterClassExW, ShowWindow, TranslateMessage, UnregisterClassW, HICON,
+    IDC_ARROW, IDI_APPLICATION, MSG, PM_REMOVE, SW_SHOW, WINDOW_EX_STYLE, WM_CLOSE, WNDCLASSEXW,
+    WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 
 /// Tracks bytes handed out by the global allocator so the soak check measures what the
@@ -1390,8 +1390,7 @@ fn check_desktop_witness(folder: &str) -> u8 {
             Ok(instance) => {
                 let class_name = PCWSTR::from_raw(class.as_ptr());
                 let handle = HINSTANCE(instance.0);
-                let released = unsafe { UnregisterClassW(class_name, Some(handle)) }
-                    .is_ok();
+                let released = unsafe { UnregisterClassW(class_name, Some(handle)) }.is_ok();
                 report.check("window-class-released", released, "");
             }
             Err(error) => report.check(
