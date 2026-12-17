@@ -8,10 +8,7 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
 
-#[link(name = "ole32")]
-extern "system" {
-    fn RoInitialize(init_type: i32) -> i32;
-}
+use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
 /// What the music panel shows for the active media session.
 #[derive(Clone, PartialEq, Default)]
@@ -36,9 +33,7 @@ pub struct Media {
 
 impl Media {
     pub fn new() -> Media {
-        unsafe {
-            let _ = RoInitialize(1);
-        }
+        let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
         let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
             .ok()
             .and_then(|operation| wait(operation).ok());
