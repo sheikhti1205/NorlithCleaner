@@ -170,24 +170,14 @@ jobs:
       # must be visible on screen for the picture to be taken.
       - name: Photograph the open rail window
         shell: pwsh
+        timeout-minutes: 3
         run: |
-          $folder = "${{ runner.temp }}\self-check"
-          Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $folder "rail-window.txt"), (Join-Path $folder "rail-window.png")
-          $app = Start-Process -FilePath "target\release\NorlithCleaner.exe" -ArgumentList @("--rail-show", $folder) -PassThru -Wait
-          if ($app.ExitCode -ne 0) { exit $app.ExitCode }
-
-          $capture = Join-Path $folder "rail-window.txt"
-          if (-not (Test-Path -LiteralPath $capture)) { throw "The rail capture wrote no report." }
-          Get-Content -LiteralPath $capture
-          if (-not (Select-String -LiteralPath $capture -Pattern '^visible=true')) {
-            throw "The rail window was not visible when the screen was photographed."
+          $folder = Join-Path "${{ runner.temp }}\self-check" "rail-live"
+          if (Test-Path -LiteralPath $folder) {
+            throw "The live rail capture folder already exists at $folder. Refusing to reuse stale evidence."
           }
-          if (-not (Select-String -LiteralPath $capture -Pattern 'rail-window=rail-window\.png colours=[1-9]')) {
-            throw "The rail capture produced no screen picture."
-          }
-          if (-not (Select-String -LiteralPath $capture -Pattern '^slab-screen=.*(saturated=[1-9]|light=[1-9])')) {
-            throw "The photographed screen shows no rail pixels."
-          }
+          New-Item -ItemType Directory -Path $folder | Out-Null
+          ./.github/scripts/verify-live-rail-capture.ps1 -AppPath target\release\NorlithCleaner.exe -OutFolder $folder
 
       - name: Attach the page images
         if: always()

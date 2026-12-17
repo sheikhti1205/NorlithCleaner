@@ -68,6 +68,8 @@ const RAIL_CLASS: PCWSTR = w!("NorlithCleanerRailWindow");
 const RAIL_TITLE: PCWSTR = w!("Norlith Cleaner Rail");
 const TIMER_ID: usize = 1;
 const CAPTURE_DELAY_MS: u64 = 2600;
+const CAPTURE_TRACE_FILE: &str = "rail-window-timing.txt";
+const CAPTURE_TRACE_MAX_LINES: usize = 256;
 const ENTRANCE_MS: u64 = 1400;
 const SAMPLE_MS: u64 = 500;
 const HTTRANSPARENT: isize = -1;
@@ -142,14 +144,29 @@ pub fn capture_after_activation(folder: &Path) {
             unsafe {
                 let _ = SetCursorPos(x as i32, y as i32);
             }
-            runtime.capture = Some(Capture {
+            let trace_path = folder.join(CAPTURE_TRACE_FILE);
+            let trace = match TimingTrace::create(&trace_path) {
+                Ok(trace) => Some(trace),
+                Err(error) => {
+                    eprintln!(
+                        "Norlith Cleaner rail capture timing: {} could not be created: {error}; this capture has no timing trace",
+                        trace_path.display()
+                    );
+                    None
+                }
+            };
+            let mut capture = Capture {
                 folder: folder.to_path_buf(),
                 armed: Instant::now(),
                 due: Instant::now() + Duration::from_millis(CAPTURE_DELAY_MS),
                 stage: 0,
                 drawn_at: None,
                 attempts: 0,
-            });
+                traced_due: None,
+                trace,
+            };
+            capture.mark(&format!("capture armed delay={CAPTURE_DELAY_MS}ms"));
+            runtime.capture = Some(capture);
         } else {
             eprintln!("Norlith Cleaner rail capture: the rail window is not running.");
         }
@@ -361,6 +378,73 @@ struct Capture {
     stage: u8,
     drawn_at: Option<Instant>,
     attempts: u8,
+    traced_due: Option<Instant>,
+    trace: Option<TimingTrace>,
+}
+
+impl Capture {
+    /// One line per boundary, stamped on the capture's `armed` clock.
+    fn mark(&mut self, marker: &str) {
+        let elapsed = self.armed.elapsed().as_millis();
+        let stage = self.stage;
+        let attempts = self.attempts;
+        if let Some(trace) = self.trace.as_mut() {
+            trace.write(&format!("armed+{elapsed}ms stage={stage} attempts={attempts} {marker}"));
+        }
+    }
+}
+
+/// Append-only CI capture trace. Each line is written and flushed as it
+/// happens, so a host timeout still leaves the last marker on disk.
+struct TimingTrace {
+    file: std::fs::File,
+    lines: usize,
+    capped: bool,
+    failed: bool,
+}
+
+impl TimingTrace {
+    fn create(path: &Path) -> std::io::Result<TimingTrace> {
+        use std::io::Write;
+        let mut file = std::fs::File::create(path)?;
+        writeln!(
+            &mut file,
+            "# rail capture timing: elapsed is ms since capture armed on one clock; lines are flushed as written"
+        )?;
+        file.flush()?;
+        Ok(TimingTrace {
+            file,
+            lines: 0,
+            capped: false,
+            failed: false,
+        })
+    }
+
+    fn write(&mut self, line: &str) {
+        use std::io::Write;
+        if self.failed || self.capped {
+            return;
+        }
+        if self.lines >= CAPTURE_TRACE_MAX_LINES {
+            self.capped = true;
+            if let Err(error) = writeln!(
+                &mut self.file,
+                "# trace cap reached at {CAPTURE_TRACE_MAX_LINES} markers; later markers suppressed"
+            )
+            .and_then(|()| self.file.flush())
+            {
+                self.failed = true;
+                eprintln!("Norlith Cleaner rail capture timing: {error}");
+            }
+            return;
+        }
+        if let Err(error) = writeln!(&mut self.file, "{line}").and_then(|()| self.file.flush()) {
+            self.failed = true;
+            eprintln!("Norlith Cleaner rail capture timing: {error}");
+        } else {
+            self.lines += 1;
+        }
+    }
 }
 
 fn cursor_point() -> POINT {
@@ -638,9 +722,10 @@ impl RailRuntime {
         light > 500 || saturated > 10
     }
 
-    fn photograph(&self, capture: &Capture) {
-        let folder = capture.folder.as_path();
+    fn photograph(&self, capture: &mut Capture) {
+        let folder = capture.folder.clone();
         let visible = unsafe { IsWindowVisible(self.hwnd).as_bool() };
+        capture.mark(&format!("photograph visible={visible}"));
         let mut line = format!("visible={visible}\n");
         if visible {
             let process_ms = PROCESS_START
@@ -674,13 +759,20 @@ impl RailRuntime {
             let (area_left, area_top, area_width, area_height) = self.slab_screen_rect();
             let sx = (self.work.left + (self.layout.slab.left + 34.0) * self.layout.scale) as i32;
             let sy = (self.work.top + (self.layout.slab.top + 30.0) * self.layout.scale) as i32;
+            capture.mark("photograph screen_slab begin");
             let (pixel, saturated, light) = self.screen_slab();
+            capture.mark(&format!(
+                "photograph screen_slab end saturated={saturated} light={light}"
+            ));
             line.push_str(&format!("slab-probe=({sx},{sy}) pixel={pixel:#08x}\n"));
             line.push_str(&format!(
                 "slab-screen=({area_left},{area_top},{area_width},{area_height}) saturated={saturated} light={light}\n"
             ));
             let path = folder.join("rail-window.png");
-            match crate::render::capture_screen(self.work, &path) {
+            capture.mark("photograph capture_screen begin");
+            let captured = crate::render::capture_screen(self.work, &path);
+            capture.mark(&format!("photograph capture_screen end ok={}", captured.is_ok()));
+            match captured {
                 Ok((colours, bytes)) => line.push_str(&format!(
                     "rail-window=rail-window.png colours={colours} bytes={bytes}\n"
                 )),
@@ -690,7 +782,9 @@ impl RailRuntime {
                 }
             }
         }
-        let _ = std::fs::write(folder.join("rail-window.txt"), line);
+        capture.mark("rail-window.txt write begin");
+        let written = std::fs::write(folder.join("rail-window.txt"), line);
+        capture.mark(&format!("rail-window.txt write end ok={}", written.is_ok()));
     }
     fn report(&mut self, error: String) {
         if !self.reported_error {
@@ -699,13 +793,48 @@ impl RailRuntime {
         }
     }
 
+    /// Writes a timing marker only while a CI capture is armed.
+    fn mark_capture(&mut self, marker: &str) {
+        if let Some(capture) = self.capture.as_mut() {
+            capture.mark(marker);
+        }
+    }
+
+    /// Records the first timer tick at or after the capture due time, before
+    /// the tick does any potentially blocking work.
+    fn trace_due_tick(&mut self) {
+        let due = match self.capture.as_ref() {
+            Some(capture) => capture.due,
+            None => return,
+        };
+        let now = Instant::now();
+        if now < due {
+            return;
+        }
+        let late = now.duration_since(due).as_millis();
+        let timer_ms = self.timer_ms;
+        if let Some(capture) = self.capture.as_mut() {
+            if capture.traced_due == Some(due) {
+                return;
+            }
+            capture.traced_due = Some(due);
+            capture.mark(&format!("tick enter at/after due late={late}ms timer={timer_ms}ms"));
+        }
+    }
+
     fn redraw_now(&mut self) {
+        self.mark_capture("redraw_now begin");
         let now = self.started.elapsed().as_millis() as u64;
+        self.mark_capture("redraw_now sampler begin");
         self.readings = self.sampler.sample();
+        self.mark_capture("redraw_now sampler end");
         self.last_sample_ms = now;
         self.dirty = true;
+        self.mark_capture("redraw_now draw begin");
         self.draw(now);
+        self.mark_capture("redraw_now draw end");
         self.dirty = false;
+        self.mark_capture("redraw_now end");
     }
 
     fn draw(&mut self, now: u64) {
@@ -750,11 +879,26 @@ impl RailRuntime {
     }
 
     fn tick(&mut self) {
+        self.trace_due_tick();
         let now = self.started.elapsed().as_millis() as u64;
         if now.saturating_sub(self.last_sample_ms) >= SAMPLE_MS {
             self.last_sample_ms = now;
+            let tracing = self
+                .capture
+                .as_ref()
+                .map_or(false, |capture| capture.trace.is_some());
+            if tracing {
+                self.mark_capture("tick sample begin");
+            }
             let sample = self.sampler.sample();
+            if tracing {
+                self.mark_capture("tick sample end");
+                self.mark_capture("tick media refresh begin");
+            }
             let media_changed = self.media.refresh();
+            if tracing {
+                self.mark_capture(&format!("tick media refresh end changed={media_changed}"));
+            }
             if sample != self.readings || media_changed {
                 self.readings = sample;
                 self.dirty = true;
@@ -840,7 +984,23 @@ impl RailRuntime {
             _ => false,
         };
         if self.dirty || animating || phase != self.last_phase || self.panel != self.last_panel {
+            let tracing_draw = self
+                .capture
+                .as_ref()
+                .map_or(false, |capture| capture.stage != 0 && capture.trace.is_some());
+            if tracing_draw {
+                let marker = format!(
+                    "tick draw begin dirty={} animating={animating} phase_changed={} panel_changed={}",
+                    self.dirty,
+                    phase != self.last_phase,
+                    self.panel != self.last_panel
+                );
+                self.mark_capture(&marker);
+            }
             self.draw(now);
+            if tracing_draw {
+                self.mark_capture("tick draw end");
+            }
             self.dirty = false;
             self.last_panel = self.panel;
             self.last_phase = phase;
@@ -885,14 +1045,18 @@ impl RailRuntime {
                 capture.stage = 1;
                 capture.drawn_at = Some(Instant::now());
                 capture.due = Instant::now() + Duration::from_millis(150);
+                capture.mark("stage0 scheduled next in 150ms");
             }
             return;
         }
         // If the composed surface is not on screen yet (DWM can lag, and a
         // display wake can drop the committed frame), draw the settled frame
         // again before giving up.
+        self.mark_capture("rail_on_screen begin");
+        let on_screen = self.rail_on_screen();
+        self.mark_capture(&format!("rail_on_screen end on_screen={on_screen}"));
         let (needs_retry, retries_left) = match &self.capture {
-            Some(capture) => (!self.rail_on_screen(), capture.attempts < 8),
+            Some(capture) => (!on_screen, capture.attempts < 8),
             None => (false, false),
         };
         if needs_retry && retries_left {
@@ -901,14 +1065,17 @@ impl RailRuntime {
                 capture.attempts += 1;
                 capture.drawn_at = Some(Instant::now());
                 capture.due = Instant::now() + Duration::from_millis(180);
+                capture.mark("retry scheduled next in 180ms");
             }
             return;
         }
-        if let Some(capture) = self.capture.take() {
-            self.photograph(&capture);
-            unsafe {
-                let _ = PostMessageW(Some(self.main), WM_CLOSE, WPARAM(0), LPARAM(0));
-            }
+        if let Some(mut capture) = self.capture.take() {
+            capture.mark("photograph begin");
+            self.photograph(&mut capture);
+            capture.mark("photograph end");
+            capture.mark("close post begin");
+            let posted = unsafe { PostMessageW(Some(self.main), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            capture.mark(&format!("close post end ok={}", posted.is_ok()));
         }
     }
 
