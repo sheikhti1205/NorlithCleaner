@@ -7,8 +7,9 @@
 
 use norlith_core::rail::{
     clamp01, ease_in_out, ease_out, ease_out_back, lerp, RailLayout, RailPanel, RailVariant, RectF,
-    BALLOON_MS, EDGE_GAP_DIP, FIRST_RING_DIP, GLOW_LENGTH_MS, RING_COUNT, RING_PITCH_DIP,
-    RING_RADIUS_DIP, RING_STROKE_DIP, SLAB_CORNER_DIP, SLAB_HEIGHT_DIP, SLAB_WIDTH_DIP,
+    BALLOON_MS, EDGE_GAP_DIP, FIRST_RING_DIP, GLOW_LENGTH_MS, GLYPH_SIZE_DIP, RING_COUNT,
+    RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP, SLAB_CORNER_DIP, SLAB_HEIGHT_DIP,
+    SLAB_WIDTH_DIP,
 };
 use norlith_core::settings::RailEdge;
 
