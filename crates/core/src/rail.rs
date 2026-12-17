@@ -739,7 +739,10 @@ mod tests {
             check_inside(layout.slab.grow(PANEL_INK_PAD_DIP), "slab ink");
             check_inside(layout.music_disc, "music disc");
             check_inside(layout.settings_disc, "settings disc");
-            check_inside(layout.music_rect().grow(PANEL_INK_PAD_DIP), "music panel ink");
+            check_inside(
+                layout.music_rect().grow(PANEL_INK_PAD_DIP),
+                "music panel ink",
+            );
             check_inside(layout.sheet_rect().grow(PANEL_INK_PAD_DIP), "sheet ink");
             for ring in 0..RING_COUNT {
                 let card = layout.card_rect(ring);
@@ -774,7 +777,8 @@ mod tests {
                 }
             }
             assert!(
-                (layout.settings_disc.top - layout.music_disc.bottom() - DISC_GAP_DIP).abs() < 0.001
+                (layout.settings_disc.top - layout.music_disc.bottom() - DISC_GAP_DIP).abs()
+                    < 0.001
             );
             disc_tops[index] = (layout.music_disc.top, layout.settings_disc.top);
 
