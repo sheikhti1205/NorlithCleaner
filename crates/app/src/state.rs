@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 use norlith_core::diagnostics::build_report;
-use norlith_core::import::LegacyImportPreview;
 #[cfg(feature = "product")]
 use norlith_core::import::try_read as read_legacy;
+use norlith_core::import::LegacyImportPreview;
 use norlith_core::memory::{MemoryDisplay, MemorySnapshot, MemorySnapshotProvider};
 use norlith_core::operations::{
     CleanupCoordinator, CleanupPreset, CleanupPresetCatalog, CleanupReport, MemoryOperation,
@@ -166,8 +166,7 @@ impl Shell {
     /// registration and the legacy import, all unchanged.
     #[cfg(feature = "product")]
     pub fn new(settings_path: std::path::PathBuf) -> Arc<Self> {
-        let store: Box<dyn SettingsStore> =
-            Box::new(JsonSettingsStore::new(settings_path.clone()));
+        let store: Box<dyn SettingsStore> = Box::new(JsonSettingsStore::new(settings_path.clone()));
         let snapshots: Arc<dyn MemorySnapshotProvider> =
             Arc::new(WindowsMemorySnapshotProvider::new());
         let executor: Arc<dyn MemoryOperationExecutor> =

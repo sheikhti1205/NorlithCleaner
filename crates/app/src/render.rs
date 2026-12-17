@@ -42,7 +42,9 @@ pub(crate) struct Dib {
 impl Dib {
     pub(crate) fn new(width: i32, height: i32) -> Result<Dib, String> {
         if width <= 0 || height <= 0 {
-            return Err(format!("The picture bitmap size ({width}x{height}) must be positive"));
+            return Err(format!(
+                "The picture bitmap size ({width}x{height}) must be positive"
+            ));
         }
         let len = (width as usize)
             .checked_mul(height as usize)

@@ -99,8 +99,7 @@ impl MemoryOperationExecutor for RefusingExecutor {
 /// Builds the diagnostic shell: read-only memory snapshots, in-memory settings, and
 /// explicit refusals in place of cleanup, sign-in changes and legacy import.
 fn diagnostic_shell() -> Arc<Shell> {
-    let snapshots: Arc<dyn MemorySnapshotProvider> =
-        Arc::new(WindowsMemorySnapshotProvider::new());
+    let snapshots: Arc<dyn MemorySnapshotProvider> = Arc::new(WindowsMemorySnapshotProvider::new());
     Shell::with_capabilities(Capabilities {
         settings_path: PathBuf::from("in memory (NorlithCleanerDiagnostic)"),
         store: Box::new(InMemorySettingsStore::new()),
@@ -110,9 +109,7 @@ fn diagnostic_shell() -> Arc<Shell> {
             "NorlithCleanerDiagnostic does not read or change a sign-in task.".to_string(),
         ),
         import_preview: None,
-        cleanup_refusal: Some(
-            "NorlithCleanerDiagnostic does not run memory cleanup.".to_string(),
-        ),
+        cleanup_refusal: Some("NorlithCleanerDiagnostic does not run memory cleanup.".to_string()),
         import_refusal: Some(
             "NorlithCleanerDiagnostic does not read or import legacy settings.".to_string(),
         ),

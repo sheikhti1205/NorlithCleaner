@@ -13,9 +13,9 @@
 pub const PRODUCT_ENABLED: bool = cfg!(feature = "product");
 
 pub mod diagnostics;
-pub mod memory;
 #[cfg(feature = "product")]
 pub mod import;
+pub mod memory;
 #[cfg(feature = "product")]
 pub mod settings_location;
 #[cfg(feature = "product")]
