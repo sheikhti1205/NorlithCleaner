@@ -9,10 +9,24 @@ description = "Norlith Cleaner: the Windows program, its window and its rail"
 [[bin]]
 name = "NorlithCleaner"
 path = "src/main.rs"
+required-features = ["product"]
+
+[[bin]]
+name = "NorlithCleanerDiagnostic"
+path = "src/diagnostic.rs"
+required-features = ["diagnostic"]
+
+[features]
+# `cargo build` builds the product executable alone. The diagnostic executable is
+# built with `--no-default-features --features diagnostic`, so no product
+# capability reaches its dependency graph or its binary.
+default = ["product"]
+product = ["norlith-platform/product"]
+diagnostic = []
 
 [dependencies]
 norlith-core = { path = "../core" }
-norlith-platform = { path = "../platform" }
+norlith-platform = { path = "../platform", default-features = false }
 windows = { version = "0.101", features = [
     "Foundation",
     "Foundation_Numerics",

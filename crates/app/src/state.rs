@@ -1,18 +1,28 @@
 //! The state every surface of the program works through: settings, memory readings,
 //! the cleanup coordinator, the sign-in entry and the legacy import.
 
+#[cfg(all(feature = "product", feature = "diagnostic"))]
+compile_error!(
+    "Build the product or the diagnostic, never both: the product uses the default \
+     features and NorlithCleanerDiagnostic uses --no-default-features --features diagnostic."
+);
+
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 use norlith_core::diagnostics::build_report;
-use norlith_core::import::{try_read as read_legacy, LegacyImportPreview};
+use norlith_core::import::LegacyImportPreview;
+#[cfg(feature = "product")]
+use norlith_core::import::try_read as read_legacy;
 use norlith_core::memory::{MemoryDisplay, MemorySnapshot, MemorySnapshotProvider};
 use norlith_core::operations::{
     CleanupCoordinator, CleanupPreset, CleanupPresetCatalog, CleanupReport, MemoryOperation,
-    MemoryOperationCatalog,
+    MemoryOperationCatalog, MemoryOperationExecutor,
 };
+#[cfg(feature = "product")]
+use norlith_core::settings::JsonSettingsStore;
 use norlith_core::settings::{
-    AppTheme, CleanerSettings, JsonSettingsStore, RailEdge, SettingsSession, RAIL_SIZE_MAX_DIP,
+    AppTheme, CleanerSettings, RailEdge, SettingsSession, SettingsStore, RAIL_SIZE_MAX_DIP,
     RAIL_SIZE_MIN_DIP,
 };
 use norlith_core::startup::{
@@ -20,8 +30,13 @@ use norlith_core::startup::{
     SignInCaptureProblem, SignInProblem,
 };
 use norlith_platform::diagnostics::diagnostics_input;
+#[cfg(feature = "product")]
 use norlith_platform::import::RegistryLegacySettingsSource;
-use norlith_platform::memory::{WindowsMemoryOperationExecutor, WindowsMemorySnapshotProvider};
+#[cfg(feature = "product")]
+use norlith_platform::memory::WindowsMemoryOperationExecutor;
+#[cfg(feature = "product")]
+use norlith_platform::memory::WindowsMemorySnapshotProvider;
+#[cfg(feature = "product")]
 use norlith_platform::startup::WindowsAutoStartRegistration;
 
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
@@ -73,8 +88,12 @@ impl Page {
 }
 
 /// The sign-in registration, or the reason one could not be created.
+///
+/// The registration is a trait object so the shell is built from injected
+/// capabilities: the product passes the Windows task registration, and the
+/// diagnostic passes an explicit refusal.
 pub enum AutoStart {
-    Ready(WindowsAutoStartRegistration),
+    Ready(Box<dyn AutoStartRegistration>),
     Unavailable(String),
 }
 
@@ -103,10 +122,13 @@ pub struct MemoryState {
 pub struct Shell {
     pub settings: SettingsSession,
     pub settings_path: std::path::PathBuf,
-    pub snapshots: Arc<WindowsMemorySnapshotProvider>,
+    pub snapshots: Arc<dyn MemorySnapshotProvider>,
     pub coordinator: Arc<CleanupCoordinator>,
     pub auto_start: AutoStart,
     pub import_preview: Option<LegacyImportPreview>,
+    pub cleanup_refusal: Option<String>,
+    pub import_refusal: Option<String>,
+    pub diagnostic: bool,
     page: AtomicU8,
     running: AtomicBool,
     hwnd: AtomicIsize,
@@ -121,24 +143,74 @@ pub struct Shell {
     rail_visible: AtomicBool,
 }
 
-impl Shell {
-    pub fn new(settings_path: std::path::PathBuf) -> Arc<Self> {
-        let store = JsonSettingsStore::new(settings_path.clone());
-        let settings = SettingsSession::new(Box::new(store));
-        settings.load();
-        let load_warning = settings.load_warning();
+/// The process and profile capabilities a shell is built on.
+///
+/// The product supplies the real settings file, the native memory executor, the
+/// sign-in task registration and the registry import. A diagnostic build passes
+/// an in-memory store, an executor that only refuses, an unreadable sign-in entry
+/// and explicit refusals instead, so the shell core and the pages are shared while
+/// the native capabilities are never in its dependency graph.
+pub struct Capabilities {
+    pub settings_path: std::path::PathBuf,
+    pub store: Box<dyn SettingsStore>,
+    pub snapshots: Arc<dyn MemorySnapshotProvider>,
+    pub executor: Arc<dyn MemoryOperationExecutor>,
+    pub auto_start: AutoStart,
+    pub import_preview: Option<LegacyImportPreview>,
+    pub cleanup_refusal: Option<String>,
+    pub import_refusal: Option<String>,
+}
 
-        let snapshots = Arc::new(WindowsMemorySnapshotProvider::new());
-        let snapshot_port: Arc<dyn MemorySnapshotProvider> = snapshots.clone();
-        let executor = Arc::new(WindowsMemoryOperationExecutor::new());
-        let coordinator = Arc::new(CleanupCoordinator::new(snapshot_port, executor));
+impl Shell {
+    /// The product shell: the settings file, the native executor, the sign-in task
+    /// registration and the legacy import, all unchanged.
+    #[cfg(feature = "product")]
+    pub fn new(settings_path: std::path::PathBuf) -> Arc<Self> {
+        let store: Box<dyn SettingsStore> =
+            Box::new(JsonSettingsStore::new(settings_path.clone()));
+        let snapshots: Arc<dyn MemorySnapshotProvider> =
+            Arc::new(WindowsMemorySnapshotProvider::new());
+        let executor: Arc<dyn MemoryOperationExecutor> =
+            Arc::new(WindowsMemoryOperationExecutor::new());
 
         let auto_start = match WindowsAutoStartRegistration::for_current_process(None) {
-            Ok(registration) => AutoStart::Ready(registration),
+            Ok(registration) => AutoStart::Ready(Box::new(registration)),
             Err(message) => AutoStart::Unavailable(message),
         };
 
         let import_preview = read_legacy(&RegistryLegacySettingsSource::new());
+
+        Self::with_capabilities(Capabilities {
+            settings_path,
+            store,
+            snapshots,
+            executor,
+            auto_start,
+            import_preview,
+            cleanup_refusal: None,
+            import_refusal: None,
+        })
+    }
+
+    /// Builds the shell from the injected capabilities.
+    pub fn with_capabilities(capabilities: Capabilities) -> Arc<Self> {
+        let Capabilities {
+            settings_path,
+            store,
+            snapshots,
+            executor,
+            auto_start,
+            import_preview,
+            cleanup_refusal,
+            import_refusal,
+        } = capabilities;
+
+        let settings = SettingsSession::new(store);
+        settings.load();
+        let load_warning = settings.load_warning();
+
+        let snapshot_port: Arc<dyn MemorySnapshotProvider> = Arc::clone(&snapshots);
+        let coordinator = Arc::new(CleanupCoordinator::new(snapshot_port, executor));
 
         let shell = Arc::new(Self {
             settings,
@@ -147,6 +219,9 @@ impl Shell {
             coordinator,
             auto_start,
             import_preview,
+            cleanup_refusal,
+            import_refusal,
+            diagnostic: cfg!(feature = "diagnostic"),
             page: AtomicU8::new(Page::Overview as u8),
             running: AtomicBool::new(false),
             hwnd: AtomicIsize::new(0),
@@ -283,14 +358,16 @@ impl Shell {
                 *self.sign_in_message.lock().unwrap() = Some(message.clone());
                 return;
             }
-            AutoStart::Ready(registration) => capture_sign_in(registration, saved, |registered| {
-                session
-                    .change(|settings| CleanerSettings {
-                        run_at_logon: registered,
-                        ..settings.clone()
-                    })
-                    .map_err(|error| error.to_string())
-            }),
+            AutoStart::Ready(registration) => {
+                capture_sign_in(&**registration, saved, |registered| {
+                    session
+                        .change(|settings| CleanerSettings {
+                            run_at_logon: registered,
+                            ..settings.clone()
+                        })
+                        .map_err(|error| error.to_string())
+                })
+            }
         };
 
         *self.sign_in_machine.lock().unwrap() = result.machine;
@@ -328,7 +405,7 @@ impl Shell {
         let wanted = !effective;
 
         let registration = match &self.auto_start {
-            AutoStart::Ready(registration) => registration,
+            AutoStart::Ready(registration) => &**registration,
             AutoStart::Unavailable(message) => {
                 *self.sign_in_message.lock().unwrap() = Some(message.clone());
                 return;
@@ -490,6 +567,11 @@ impl Shell {
     }
 
     pub fn start_cleanup(self: &Arc<Self>) {
+        if let Some(reason) = self.cleanup_refusal.as_deref() {
+            self.set_status(reason);
+            return;
+        }
+
         if self.running.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -532,6 +614,11 @@ impl Shell {
     }
 
     pub fn import_legacy(&self) {
+        if let Some(reason) = self.import_refusal.as_deref() {
+            self.set_status(reason);
+            return;
+        }
+
         let Some(preview) = self.import_preview.clone() else {
             return;
         };
@@ -547,7 +634,7 @@ impl Shell {
         let before = self.settings.current().run_at_logon;
         let mut note = String::from("Imported the other program's selection.");
         if let AutoStart::Ready(registration) = &self.auto_start {
-            let outcome = reconcile_sign_in(registration, preview.run_at_logon, before);
+            let outcome = reconcile_sign_in(&**registration, preview.run_at_logon, before);
             if outcome.run_at_logon != before {
                 let _ = self.settings.change(|settings| CleanerSettings {
                     run_at_logon: outcome.run_at_logon,

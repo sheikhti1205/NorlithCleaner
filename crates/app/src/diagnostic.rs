@@ -1,0 +1,207 @@
+//! NorlithCleanerDiagnostic: the shared pages, rail drawing and read-only memory
+//! readings, built without the product's native cleaner capabilities.
+//!
+//! This executable never compiles or links the memory operation executor, the sign-in
+//! task registration, the legacy registry import, the settings file or the single
+//! instance guard. They are removed at compile time by the `diagnostic` feature, which
+//! is built with the default features off so `norlith-platform` leaves them out too.
+//!
+//! First slice: `--self-check <folder>` renders the three real pages offscreen through
+//! the shared drawing path and writes `summary.txt`. Live desktop surfaces and the
+//! rail are not part of this slice.
+
+#![windows_subsystem = "windows"]
+
+#[cfg(all(feature = "product", feature = "diagnostic"))]
+compile_error!(
+    "NorlithCleanerDiagnostic is built with --no-default-features --features diagnostic; \
+     the product and diagnostic features must not be combined."
+);
+#[cfg(not(feature = "diagnostic"))]
+compile_error!("NorlithCleanerDiagnostic requires --features diagnostic.");
+
+// Workspace feature unification can turn on `norlith-platform`'s `product`
+// feature for this build, for example because another workspace member such as
+// the probe depends on the default features. Fail the build in that case
+// instead of shipping a diagnostic executable that carries native capabilities.
+const _: () = assert!(
+    !norlith_platform::PRODUCT_ENABLED,
+    "NorlithCleanerDiagnostic must not link a norlith-platform built with the product feature."
+);
+
+mod clock;
+mod media;
+mod paint;
+mod rail_paint;
+mod render;
+mod state;
+mod theme;
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
+
+use norlith_core::memory::MemorySnapshotProvider;
+use norlith_core::operations::{MemoryOperation, MemoryOperationExecutor, OperationOutcome};
+use norlith_core::settings::{
+    CleanerSettings, SettingsLoadResult, SettingsStore, SettingsStoreError,
+};
+use norlith_platform::memory::WindowsMemorySnapshotProvider;
+
+use crate::state::{AutoStart, Capabilities, Page, Shell};
+
+const SELF_CHECK_WIDTH: u32 = 760;
+const SELF_CHECK_HEIGHT: u32 = 620;
+
+/// Settings held for this process only. Nothing is read from or written to disk.
+struct InMemorySettingsStore {
+    current: Mutex<CleanerSettings>,
+}
+
+impl InMemorySettingsStore {
+    fn new() -> Self {
+        Self {
+            current: Mutex::new(CleanerSettings::default_settings()),
+        }
+    }
+}
+
+impl SettingsStore for InMemorySettingsStore {
+    fn load(&self) -> SettingsLoadResult {
+        SettingsLoadResult {
+            settings: self.current.lock().unwrap().clone(),
+            warning: Some(
+                "NorlithCleanerDiagnostic keeps settings in memory only; changes are discarded when it exits."
+                    .to_string(),
+            ),
+        }
+    }
+
+    fn save(&self, settings: &CleanerSettings) -> Result<(), SettingsStoreError> {
+        *self.current.lock().unwrap() = settings.clone();
+        Ok(())
+    }
+}
+
+/// Performs no memory operation: every request is refused and reported as not run.
+struct RefusingExecutor;
+
+impl MemoryOperationExecutor for RefusingExecutor {
+    fn execute(&self, operation: MemoryOperation) -> OperationOutcome {
+        OperationOutcome::failure(
+            operation,
+            0,
+            "NorlithCleanerDiagnostic does not run memory cleanup.",
+        )
+    }
+}
+
+/// Builds the diagnostic shell: read-only memory snapshots, in-memory settings, and
+/// explicit refusals in place of cleanup, sign-in changes and legacy import.
+fn diagnostic_shell() -> Arc<Shell> {
+    let snapshots: Arc<dyn MemorySnapshotProvider> =
+        Arc::new(WindowsMemorySnapshotProvider::new());
+    Shell::with_capabilities(Capabilities {
+        settings_path: PathBuf::from("in memory (NorlithCleanerDiagnostic)"),
+        store: Box::new(InMemorySettingsStore::new()),
+        snapshots,
+        executor: Arc::new(RefusingExecutor),
+        auto_start: AutoStart::Unavailable(
+            "NorlithCleanerDiagnostic does not read or change a sign-in task.".to_string(),
+        ),
+        import_preview: None,
+        cleanup_refusal: Some(
+            "NorlithCleanerDiagnostic does not run memory cleanup.".to_string(),
+        ),
+        import_refusal: Some(
+            "NorlithCleanerDiagnostic does not read or import legacy settings.".to_string(),
+        ),
+    })
+}
+
+fn named_folder(arguments: &[String], flag: &str) -> Option<PathBuf> {
+    for index in 0..arguments.len().saturating_sub(1) {
+        if arguments[index] == flag && !arguments[index + 1].trim().is_empty() {
+            return Some(PathBuf::from(&arguments[index + 1]));
+        }
+    }
+    None
+}
+
+/// Renders the three real pages offscreen through the shared drawing path.
+fn run_self_check(folder: &Path) -> u8 {
+    if let Err(error) = std::fs::create_dir_all(folder) {
+        eprintln!("NorlithCleanerDiagnostic self-check: the folder could not be created: {error}");
+        return 2;
+    }
+
+    let shell = diagnostic_shell();
+    let mut summary = String::new();
+    let mut failures = 0u32;
+
+    summary.push_str("NorlithCleanerDiagnostic self-check\n");
+    summary.push_str(&format!("Generated: {}\n", clock::timestamp_line()));
+    summary.push_str("artifact=NorlithCleanerDiagnostic\n");
+    summary.push_str(
+        "capabilities=none; memory cleanup refused, sign-in task not read or changed, legacy import not read, settings in memory only\n",
+    );
+    let program = std::env::current_exe()
+        .map(|path| path.to_string_lossy().to_string())
+        .unwrap_or_default();
+    summary.push_str(&format!("program={program}\n"));
+
+    for (name, page) in [
+        ("overview", Page::Overview),
+        ("cleanup", Page::Cleanup),
+        ("settings", Page::Settings),
+    ] {
+        shell.navigate(page);
+        let path = folder.join(format!("{name}.png"));
+        match render::capture_page(&shell, &path, SELF_CHECK_WIDTH, SELF_CHECK_HEIGHT) {
+            Ok((colours, bytes)) => {
+                summary.push_str(&format!(
+                    "page={name} width={SELF_CHECK_WIDTH} height={SELF_CHECK_HEIGHT} colours={colours} bytes={bytes}\n"
+                ));
+                if colours < 8 {
+                    summary.push_str(&format!(
+                        "problem={name} rendered only {colours} colours at {SELF_CHECK_WIDTH}x{SELF_CHECK_HEIGHT}\n"
+                    ));
+                    failures += 1;
+                }
+            }
+            Err(error) => {
+                summary.push_str(&format!("problem={name} {error}\n"));
+                failures += 1;
+            }
+        }
+    }
+
+    if failures == 0 {
+        summary.push_str("result=ok\n");
+    } else {
+        summary.push_str(&format!("result={failures} page(s) failed\n"));
+    }
+
+    if let Err(error) = std::fs::write(folder.join("summary.txt"), summary) {
+        eprintln!("NorlithCleanerDiagnostic self-check: the summary could not be written: {error}");
+        return 2;
+    }
+
+    if failures == 0 {
+        0
+    } else {
+        2
+    }
+}
+
+fn run() -> u8 {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    match named_folder(&arguments, "--self-check") {
+        Some(folder) => run_self_check(&folder),
+        None => 2,
+    }
+}
+
+fn main() -> ExitCode {
+    ExitCode::from(run())
+}

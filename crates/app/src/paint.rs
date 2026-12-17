@@ -904,13 +904,14 @@ fn draw_settings(
         ),
         ink,
     )?;
-    let import_note = match &shell.import_preview {
-        Some(preview) => format!(
+    let import_note = match (&shell.import_preview, shell.import_refusal.as_deref()) {
+        (_, Some(reason)) => reason.to_string(),
+        (Some(preview), None) => format!(
             "{} operation(s) found; start with Windows: {}.",
             preview.operations.len(),
             crate::state::registered_word(preview.run_at_logon)
         ),
-        None => "No Windows Memory Cleaner settings were found on this PC.".to_string(),
+        (None, None) => "No Windows Memory Cleaner settings were found on this PC.".to_string(),
     };
     text(
         target,
@@ -923,7 +924,11 @@ fn draw_settings(
     )?;
 
     section("About", layout.right_x, 402.0, layout.right_right)?;
-    let version = format!("Norlith Cleaner {}", env!("CARGO_PKG_VERSION"));
+    let version = if shell.diagnostic {
+        format!("NorlithCleanerDiagnostic {}", env!("CARGO_PKG_VERSION"))
+    } else {
+        format!("Norlith Cleaner {}", env!("CARGO_PKG_VERSION"))
+    };
     text(
         target,
         write,

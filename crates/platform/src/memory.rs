@@ -1,44 +1,60 @@
 //! The memory operations and the memory reading, using the same Windows calls the
 //! program this one replaces uses.
 
+#[cfg(feature = "product")]
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::time::SystemTime;
 
 use norlith_core::memory::{MemorySnapshot, MemorySnapshotProvider, MemorySnapshotUnavailable};
+#[cfg(feature = "product")]
 use norlith_core::operations::{MemoryOperation, MemoryOperationExecutor, OperationOutcome};
+#[cfg(feature = "product")]
 use windows::core::{PCWSTR, PWSTR};
+use windows::Win32::Foundation::GetLastError;
+#[cfg(feature = "product")]
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_NOT_ALL_ASSIGNED, GENERIC_READ, GENERIC_WRITE, HANDLE,
+    CloseHandle, ERROR_NOT_ALL_ASSIGNED, GENERIC_READ, GENERIC_WRITE, HANDLE,
 };
+#[cfg(feature = "product")]
 use windows::Win32::Security::{
     AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_ENABLED,
     TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
 };
+#[cfg(feature = "product")]
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FlushFileBuffers, GetDriveTypeW, GetLogicalDriveStringsW,
     FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
+#[cfg(feature = "product")]
 use windows::Win32::System::Diagnostics::Debug::{
     FormatMessageW, FORMAT_MESSAGE_FROM_SYSTEM, FORMAT_MESSAGE_IGNORE_INSERTS,
     FORMAT_MESSAGE_OPTIONS,
 };
+#[cfg(feature = "product")]
 use windows::Win32::System::Memory::SetSystemFileCacheSize;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+#[cfg(feature = "product")]
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+#[cfg(feature = "product")]
 use windows::Win32::System::WindowsProgramming::DRIVE_FIXED;
 
 /// Encodes text as a NUL-terminated UTF-16 buffer for a Windows wide-string call.
+#[cfg(feature = "product")]
 pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 /// `ERROR_NO_SUCH_PRIVILEGE`.
+#[cfg(feature = "product")]
 const ERROR_NO_SUCH_PRIVILEGE: u32 = 1313;
 
+#[cfg(feature = "product")]
 const PROFILE_SINGLE_PROCESS: &str = "SeProfileSingleProcessPrivilege";
+#[cfg(feature = "product")]
 const INCREASE_QUOTA: &str = "SeIncreaseQuotaPrivilege";
 
+#[cfg(feature = "product")]
 #[link(name = "ntdll")]
 extern "system" {
     fn NtSetSystemInformation(
@@ -48,16 +64,25 @@ extern "system" {
     ) -> i32;
 }
 
+#[cfg(feature = "product")]
 const SYSTEM_MEMORY_LIST_INFORMATION: i32 = 80;
+#[cfg(feature = "product")]
 const SYSTEM_FILE_CACHE_INFORMATION: i32 = 21;
+#[cfg(feature = "product")]
 const SYSTEM_COMBINE_PHYSICAL_MEMORY_INFORMATION: i32 = 130;
+#[cfg(feature = "product")]
 const SYSTEM_REGISTRY_RECONCILIATION_INFORMATION: i32 = 155;
 
+#[cfg(feature = "product")]
 const MEMORY_EMPTY_WORKING_SETS: i32 = 2;
+#[cfg(feature = "product")]
 const MEMORY_FLUSH_MODIFIED_LIST: i32 = 3;
+#[cfg(feature = "product")]
 const MEMORY_PURGE_STANDBY_LIST: i32 = 4;
+#[cfg(feature = "product")]
 const MEMORY_PURGE_LOW_PRIORITY_STANDBY_LIST: i32 = 5;
 
+#[cfg(feature = "product")]
 #[repr(C)]
 struct MemoryCombineInformationEx {
     handle: isize,
@@ -66,6 +91,7 @@ struct MemoryCombineInformationEx {
 }
 
 /// The layout the kernel's `SystemFileCacheInformation` class expects: 64 bytes on x64.
+#[cfg(feature = "product")]
 #[repr(C)]
 struct SystemFileCacheInformation64 {
     current_size: usize,
@@ -140,20 +166,24 @@ pub fn capture_snapshot() -> Result<MemorySnapshot, MemorySnapshotUnavailable> {
 /// Every operation enables the privilege it needs first. An elevated token holds those
 /// privileges disabled, so skipping that step makes the operation fail with a status that
 /// reads like a permission problem it is not.
+#[cfg(feature = "product")]
 pub struct WindowsMemoryOperationExecutor;
 
+#[cfg(feature = "product")]
 impl WindowsMemoryOperationExecutor {
     pub fn new() -> Self {
         Self
     }
 }
 
+#[cfg(feature = "product")]
 impl Default for WindowsMemoryOperationExecutor {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(feature = "product")]
 impl MemoryOperationExecutor for WindowsMemoryOperationExecutor {
     fn execute(&self, operation: MemoryOperation) -> OperationOutcome {
         match operation {
@@ -169,6 +199,7 @@ impl MemoryOperationExecutor for WindowsMemoryOperationExecutor {
     }
 }
 
+#[cfg(feature = "product")]
 fn purge_standby_list(operation: MemoryOperation, low_priority: bool) -> OperationOutcome {
     if let Some(failure) = privilege_failure(operation, PROFILE_SINGLE_PROCESS) {
         return failure;
@@ -183,6 +214,7 @@ fn purge_standby_list(operation: MemoryOperation, low_priority: bool) -> Operati
     from_status(operation, set_memory_list_command(command))
 }
 
+#[cfg(feature = "product")]
 fn empty_working_sets(operation: MemoryOperation) -> OperationOutcome {
     if let Some(failure) = privilege_failure(operation, PROFILE_SINGLE_PROCESS) {
         return failure;
@@ -194,6 +226,7 @@ fn empty_working_sets(operation: MemoryOperation) -> OperationOutcome {
     )
 }
 
+#[cfg(feature = "product")]
 fn flush_modified_page_list(operation: MemoryOperation) -> OperationOutcome {
     if let Some(failure) = privilege_failure(operation, PROFILE_SINGLE_PROCESS) {
         return failure;
@@ -205,6 +238,7 @@ fn flush_modified_page_list(operation: MemoryOperation) -> OperationOutcome {
     )
 }
 
+#[cfg(feature = "product")]
 fn combine_physical_pages(operation: MemoryOperation) -> OperationOutcome {
     if let Some(failure) = privilege_failure(operation, PROFILE_SINGLE_PROCESS) {
         return failure;
@@ -227,6 +261,7 @@ fn combine_physical_pages(operation: MemoryOperation) -> OperationOutcome {
     from_status(operation, status)
 }
 
+#[cfg(feature = "product")]
 fn reconcile_registry(operation: MemoryOperation) -> OperationOutcome {
     // No privilege is raised for this one. The call needs none; if a future Windows
     // build starts requiring one, the status it returns says so and the message
@@ -242,6 +277,7 @@ fn reconcile_registry(operation: MemoryOperation) -> OperationOutcome {
     from_status(operation, status)
 }
 
+#[cfg(feature = "product")]
 fn shrink_system_file_cache(operation: MemoryOperation) -> OperationOutcome {
     if let Some(failure) = privilege_failure(operation, INCREASE_QUOTA) {
         return failure;
@@ -286,6 +322,7 @@ fn shrink_system_file_cache(operation: MemoryOperation) -> OperationOutcome {
     success(operation)
 }
 
+#[cfg(feature = "product")]
 fn flush_drive_caches(operation: MemoryOperation) -> OperationOutcome {
     let drives = match fixed_drives() {
         Ok(drives) => drives,
@@ -357,6 +394,7 @@ fn flush_drive_caches(operation: MemoryOperation) -> OperationOutcome {
     }
 }
 
+#[cfg(feature = "product")]
 fn fixed_drives() -> Result<Vec<String>, String> {
     let mut buffer = vec![0u16; 260];
     let mut length = unsafe { GetLogicalDriveStringsW(Some(buffer.as_mut_slice())) } as usize;
@@ -401,6 +439,7 @@ fn fixed_drives() -> Result<Vec<String>, String> {
     Ok(drives)
 }
 
+#[cfg(feature = "product")]
 fn set_memory_list_command(command: i32) -> i32 {
     unsafe {
         NtSetSystemInformation(
@@ -411,6 +450,7 @@ fn set_memory_list_command(command: i32) -> i32 {
     }
 }
 
+#[cfg(feature = "product")]
 fn privilege_failure(operation: MemoryOperation, privilege: &str) -> Option<OperationOutcome> {
     match try_enable(privilege) {
         Ok(()) => None,
@@ -426,6 +466,7 @@ fn privilege_failure(operation: MemoryOperation, privilege: &str) -> Option<Oper
     }
 }
 
+#[cfg(feature = "product")]
 fn privilege_label(privilege: &str) -> &'static str {
     if privilege == PROFILE_SINGLE_PROCESS {
         "the profile single process privilege"
@@ -441,6 +482,7 @@ fn privilege_label(privilege: &str) -> &'static str {
 /// `AdjustTokenPrivileges` returns success even when it enabled nothing, so the thread's
 /// last error is checked as well. Missing that check is how an application ends up
 /// reporting a privilege failure as a permission problem somewhere else.
+#[cfg(feature = "product")]
 fn try_enable(privilege: &str) -> Result<(), u32> {
     let mut token = HANDLE::default();
 
@@ -494,6 +536,7 @@ fn try_enable(privilege: &str) -> Result<(), u32> {
     result
 }
 
+#[cfg(feature = "product")]
 fn from_status(operation: MemoryOperation, status: i32) -> OperationOutcome {
     if status == 0 {
         success(operation)
@@ -502,14 +545,17 @@ fn from_status(operation: MemoryOperation, status: i32) -> OperationOutcome {
     }
 }
 
+#[cfg(feature = "product")]
 fn success(operation: MemoryOperation) -> OperationOutcome {
     OperationOutcome::success(operation)
 }
 
+#[cfg(feature = "product")]
 fn failure(operation: MemoryOperation, code: i32, message: String) -> OperationOutcome {
     OperationOutcome::failure(operation, code, message)
 }
 
+#[cfg(feature = "product")]
 fn win32_failure(operation: MemoryOperation, message: &str, error: u32) -> OperationOutcome {
     failure(
         operation,
@@ -518,6 +564,7 @@ fn win32_failure(operation: MemoryOperation, message: &str, error: u32) -> Opera
     )
 }
 
+#[cfg(feature = "product")]
 fn describe_nt_status(status: i32) -> String {
     let value = status as u32;
 
@@ -538,6 +585,7 @@ fn describe_nt_status(status: i32) -> String {
 
 /// Formats a Win32 error as Windows words plus the number in parentheses, the way the
 /// program's reports have always read.
+#[cfg(feature = "product")]
 pub(crate) fn describe_win32(error: u32) -> String {
     let mut buffer = vec![0u16; 1024];
     let length = unsafe {
@@ -563,7 +611,7 @@ pub(crate) fn describe_win32(error: u32) -> String {
     format!("{message} ({error})")
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "product"))]
 mod tests {
     use super::*;
 

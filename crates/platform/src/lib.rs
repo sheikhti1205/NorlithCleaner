@@ -6,10 +6,21 @@
 
 #![cfg(windows)]
 
+/// Whether this build of the crate includes the product's native capabilities.
+///
+/// The diagnostic executable asserts at compile time that this is false, so
+/// feature unification cannot quietly hand a diagnostic build the cleaner code.
+pub const PRODUCT_ENABLED: bool = cfg!(feature = "product");
+
 pub mod diagnostics;
-pub mod import;
 pub mod memory;
+#[cfg(feature = "product")]
+pub mod import;
+#[cfg(feature = "product")]
 pub mod settings_location;
+#[cfg(feature = "product")]
 pub mod single_instance;
+#[cfg(feature = "product")]
 pub mod startup;
+#[cfg(feature = "product")]
 pub mod xml;

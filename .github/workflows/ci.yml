@@ -197,16 +197,83 @@ jobs:
   diagnostic-gate:
     name: Verify the diagnostic artifact boundary
     runs-on: windows-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 1
 
-      # Independent of the build job and of the ui and page-write checks. Nothing
-      # builds here yet, so a fresh checkout fails at the missing diagnostic before
-      # the missing product; the green step supplies both files in this job. This
-      # reads the files only; it starts neither the diagnostic nor the product.
+      # Keep this job independent of the product's desktop probes.
+      - name: Verify diagnostic build features
+        shell: pwsh
+        run: |
+          $tree = cargo tree -p norlith-app --no-default-features --features diagnostic --depth 1 --prefix none --format '{p}|{f}' --color never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $features = @($tree | Where-Object { $_ -match '^norlith-(app|platform)(?: |\|)' })
+          $features | Write-Host
+          if (@($features | Where-Object { $_ -match '^norlith-app(?: [^|]*)?\|diagnostic$' }).Count -ne 1) {
+            throw 'The diagnostic build did not select only the app diagnostic feature.'
+          }
+          $platform = @($features | Where-Object { $_ -match '^norlith-platform(?: |\|)' })
+          if ($platform.Count -ne 1 -or (($platform[0] -split '\|', 2)[1] -split ',') -contains 'product') {
+            throw 'The diagnostic build did not exclude the platform product feature.'
+          }
+
+      - name: Build the diagnostic executable
+        run: cargo build --release -p norlith-app --no-default-features --features diagnostic --bin NorlithCleanerDiagnostic
+
+      - name: Build the product for artifact comparison
+        run: cargo build --release -p norlith-app --bin NorlithCleaner
+
       - name: Verify the diagnostic artifact boundary
         shell: pwsh
         run: ./.github/scripts/verify-diagnostic-artifact.ps1
+
+      - name: Reject a product executable renamed as the diagnostic
+        shell: pwsh
+        run: |
+          $folder = Join-Path "${{ runner.temp }}" 'wrong-diagnostic'
+          New-Item -ItemType Directory -Path $folder | Out-Null
+          $wrong = Join-Path $folder 'NorlithCleanerDiagnostic.exe'
+          Copy-Item -LiteralPath 'target\release\NorlithCleaner.exe' -Destination $wrong
+          $rejected = $false
+          try {
+            ./.github/scripts/verify-diagnostic-artifact.ps1 -Path $wrong
+          } catch {
+            if ($_.Exception.Message -notlike '*byte-for-byte the full product*') { throw }
+            $rejected = $true
+            Write-Host $_.Exception.Message
+          }
+          if (-not $rejected) { throw 'The artifact gate accepted the renamed product executable.' }
+
+      - name: Render the diagnostic pages offscreen
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $folder = Join-Path "${{ runner.temp }}" 'diagnostic-pages'
+          New-Item -ItemType Directory -Path $folder | Out-Null
+          $app = Start-Process -FilePath 'target\release\NorlithCleanerDiagnostic.exe' -ArgumentList @('--self-check', ('"{0}"' -f $folder)) -PassThru -Wait
+          if ($null -eq $app.ExitCode) {
+            throw 'The diagnostic self-check process returned no exit code.'
+          }
+          $summary = Join-Path $folder 'summary.txt'
+          if (-not (Test-Path -LiteralPath $summary -PathType Leaf)) {
+            throw "The diagnostic self-check wrote no summary at $summary (exit code $($app.ExitCode))."
+          }
+          $report = Get-Content -LiteralPath $summary
+          $report | Write-Host
+          if ($app.ExitCode -ne 0) { exit $app.ExitCode }
+          if ($report -cnotcontains 'artifact=NorlithCleanerDiagnostic' -or $report -cnotcontains 'result=ok') {
+            throw 'The diagnostic self-check did not identify the artifact and report success.'
+          }
+          $pageHashes = @()
+          foreach ($page in @('overview', 'cleanup', 'settings')) {
+            $image = Get-Item -LiteralPath (Join-Path $folder "$page.png")
+            if ($image.Length -eq 0 -or -not ($report -cmatch "^page=$page width=760 height=620 colours=\d+ bytes=$($image.Length)$")) {
+              throw "The diagnostic $page image does not match the self-check report."
+            }
+            $pageHashes += (Get-FileHash -LiteralPath $image.FullName -Algorithm SHA256).Hash
+          }
+          if (@($pageHashes | Sort-Object -Unique).Count -ne 3) {
+            throw 'The diagnostic self-check did not produce three distinct page images.'
+          }

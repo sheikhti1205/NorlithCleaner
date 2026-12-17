@@ -6,6 +6,14 @@ rust-version.workspace = true
 publish.workspace = true
 description = "Norlith Cleaner's Windows calls: memory operations, snapshots, sign-in registration and single-instance guard"
 
+[features]
+# The product build keeps every native capability. With the default features
+# turned off, only the read-only code (diagnostics and memory snapshots) remains,
+# so the diagnostic executable cannot reach the cleaner, task, import, settings
+# path or single-instance code.
+default = ["product"]
+product = []
+
 [dependencies]
 norlith-core = { path = "../core" }
 windows = { version = "0.101", features = [
