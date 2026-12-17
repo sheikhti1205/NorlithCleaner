@@ -9,6 +9,7 @@ use norlith_core::settings::{
 };
 
 use windows::core::{w, Result};
+use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Brush, ID2D1RenderTarget, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ROUNDED_RECT,
@@ -40,6 +41,10 @@ pub enum Action {
     SetRailSize(u32),
     CopyDiagnostics,
 }
+
+/// The logical canvas the pages are laid out on, in DIPs.
+pub const WIDTH: f32 = 760.0;
+pub const HEIGHT: f32 = 620.0;
 
 const SIDEBAR_LEFT: f32 = 16.0;
 const SIDEBAR_WIDTH: f32 = 216.0;
@@ -1120,6 +1125,26 @@ pub fn hit(shell: &Shell, width: f32, x: f32, y: f32) -> Option<Action> {
 }
 
 /// Draws the whole window onto whatever render target is supplied.
+/// Draws the window's pages on the logical canvas scaled up for the display.
+pub fn draw_scaled(target: &ID2D1RenderTarget, shell: &Shell, scale: f32) {
+    let matrix = Matrix3x2 {
+        m11: scale,
+        m12: 0.0,
+        m21: 0.0,
+        m22: scale,
+        m31: 0.0,
+        m32: 0.0,
+    };
+    unsafe {
+        target.SetTransform(&matrix);
+    }
+    draw(target, shell, WIDTH, HEIGHT);
+    let identity = Matrix3x2::identity();
+    unsafe {
+        target.SetTransform(&identity);
+    }
+}
+
 pub fn draw(target: &ID2D1RenderTarget, shell: &Shell, width: f32, height: f32) {
     let settings = shell.current_settings();
     let light = theme::is_light(&settings);

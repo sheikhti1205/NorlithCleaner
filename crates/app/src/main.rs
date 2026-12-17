@@ -4,6 +4,8 @@
 //! edge rail all belong to this program. The rules live in `norlith-core`, the
 //! native calls in `norlith-platform`, and this crate draws and drives them.
 
+#![windows_subsystem = "windows"]
+
 mod clock;
 mod paint;
 mod rail;
@@ -17,6 +19,7 @@ mod tray;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::ffi::c_void;
 use std::sync::Arc;
 
 use norlith_core::rail::{RailLayout, RailPanel, RailVariant, RectF};
@@ -27,7 +30,7 @@ use norlith_platform::settings_location;
 use norlith_platform::single_instance::{SingleInstanceGuard, DEFAULT_NAME as INSTANCE_NAME};
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{BOOL, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_UNKNOWN, D2D1_PIXEL_FORMAT, D2D_SIZE_U,
 };
@@ -42,18 +45,20 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
-    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL, VK_F5, VK_RETURN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
-    IsIconic, IsWindowVisible, LoadCursorW, LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage,
-    RegisterClassW, SetForegroundWindow, ShowWindow, TranslateMessage, IDC_ARROW, IDI_APPLICATION,
-    MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MSG, SW_HIDE, SW_RESTORE, SW_SHOW, WINDOW_EX_STYLE,
-    WM_APP, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    AdjustWindowRectExForDpi, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+    GetClientRect, GetMessageW, IsIconic, IsWindowVisible, LoadCursorW, LoadIconW, MessageBoxW,
+    PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, ShowWindow,
+    SystemParametersInfoW, TranslateMessage, IDC_ARROW, IDI_APPLICATION, MB_ICONERROR, MB_OK,
+    MB_SETFOREGROUND, MSG, SPI_GETWORKAREA, SW_HIDE, SW_RESTORE, SW_SHOW,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
+    WM_SETTINGCHANGE, WM_SIZE, WNDCLASSW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 
 use crate::state::{Page, Shell, WM_APP_CLEAN_DONE, WM_APP_SETTINGS_CHANGED};
@@ -75,6 +80,7 @@ struct App {
     tray: Option<Tray>,
     factory: ID2D1Factory,
     target: ID2D1HwndRenderTarget,
+    ui_scale: f32,
     exit_requested: bool,
     dragging_slider: bool,
 }
@@ -92,15 +98,11 @@ impl App {
     }
 
     fn paint(&mut self) {
-        let mut client = RECT::default();
-        if unsafe { GetClientRect(self.window, &mut client) }.is_err() {
-            return;
-        }
-        let width = (client.right - client.left).max(1) as f32;
-        let height = (client.bottom - client.top).max(1) as f32;
         unsafe {
             self.target.BeginDraw();
-            paint::draw(&self.target, &self.shell, width, height);
+        }
+        paint::draw_scaled(&self.target, &self.shell, self.ui_scale);
+        unsafe {
             let _ = self.target.EndDraw(None, None);
         }
     }
@@ -162,11 +164,9 @@ impl App {
     }
 
     fn click(&mut self, x: f32, y: f32) {
-        let mut client = RECT::default();
-        if unsafe { GetClientRect(self.window, &mut client) }.is_err() {
-            return;
-        }
-        let width = (client.right - client.left).max(1) as f32;
+        let x = x / self.ui_scale;
+        let y = y / self.ui_scale;
+        let width = paint::WIDTH;
 
         if self.shell.current_page() == Page::Settings && paint::on_slider(width, x, y) {
             self.dragging_slider = true;
@@ -194,11 +194,8 @@ impl App {
         if !self.dragging_slider {
             return;
         }
-        let mut client = RECT::default();
-        if unsafe { GetClientRect(self.window, &mut client) }.is_err() {
-            return;
-        }
-        let width = (client.right - client.left).max(1) as f32;
+        let x = x / self.ui_scale;
+        let width = paint::WIDTH;
         self.shell
             .set_slider_preview(Some(paint::slider_value_at(width, x)));
         unsafe {
@@ -214,11 +211,8 @@ impl App {
         unsafe {
             let _ = ReleaseCapture();
         }
-        let mut client = RECT::default();
-        if unsafe { GetClientRect(self.window, &mut client) }.is_err() {
-            return;
-        }
-        let width = (client.right - client.left).max(1) as f32;
+        let x = x / self.ui_scale;
+        let width = paint::WIDTH;
         let value = paint::slider_value_at(width, x);
         self.shell.set_slider_preview(None);
         self.shell.set_rail_size(value);
@@ -607,16 +601,47 @@ fn run() -> u8 {
         return 1;
     }
 
+    let dpi = unsafe { GetDpiForSystem() }.max(96);
+    let mut work = RECT::default();
+    let _ = unsafe {
+        SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some(&mut work as *mut RECT as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    let work_width = (work.right - work.left).max(320) as f32;
+    let work_height = (work.bottom - work.top).max(240) as f32;
+    let ui_scale = (dpi as f32 / 96.0 * 1.4)
+        .min((work_width - 24.0) / paint::WIDTH)
+        .min((work_height - 24.0) / paint::HEIGHT)
+        .max(0.6);
+    let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    let mut outer = RECT {
+        left: 0,
+        top: 0,
+        right: (paint::WIDTH * ui_scale).round() as i32,
+        bottom: (paint::HEIGHT * ui_scale).round() as i32,
+    };
+    let _ = unsafe {
+        AdjustWindowRectExForDpi(&mut outer as *mut RECT, style, BOOL(0), WINDOW_EX_STYLE(0), dpi)
+    };
+    let window_width = (outer.right - outer.left).max(320);
+    let window_height = (outer.bottom - outer.top).max(240);
+    let window_x = work.left + ((work_width - window_width as f32) / 2.0).max(0.0) as i32;
+    let window_y = work.top + ((work_height - window_height as f32) / 2.0).max(0.0) as i32;
+
     let window = match unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             WINDOW_CLASS,
             WINDOW_TITLE,
-            WS_OVERLAPPEDWINDOW,
-            120,
-            70,
-            760,
-            620,
+            style,
+            window_x,
+            window_y,
+            window_width,
+            window_height,
             None,
             None,
             Some(HINSTANCE(instance_module.0)),
@@ -708,6 +733,7 @@ fn run() -> u8 {
             tray,
             factory,
             target,
+            ui_scale,
             exit_requested: false,
             dragging_slider: false,
         });

@@ -372,12 +372,16 @@ impl RailLayout {
         self.settings_disc.contains(x, y)
     }
 
-    /// Whether a rail-DIP point is inside the rail plus its 8 DIP halo.
+    /// Whether a rail-DIP point keeps the rail open: anywhere over its column
+    /// (slab, discs and the gaps between them) or over the open panel.
     pub fn keeps_open(&self, x: f32, y: f32, panel: RailPanel) -> bool {
-        if self.slab.grow(8.0).contains(x, y)
-            || self.music_disc.grow(8.0).contains(x, y)
-            || self.settings_disc.grow(8.0).contains(x, y)
-        {
+        let column = RectF::new(
+            self.slab.left - 8.0,
+            self.slab.top - 8.0,
+            self.slab.width + 16.0,
+            self.settings_disc.bottom() + 8.0 - (self.slab.top - 8.0),
+        );
+        if column.contains(x, y) {
             return true;
         }
         match panel {
@@ -725,6 +729,17 @@ mod tests {
             ..PointerInput::idle()
         };
         assert_eq!(machine.tick(100, suppressed), Phase::Hidden);
+    }
+
+    #[test]
+    fn the_gaps_between_slab_and_discs_keep_the_rail_open() {
+        let layout = RailLayout::compute(work(), 96.0, 51, RailEdge::Right);
+        let cx = layout.slab.centre_x();
+        let gap_y = (layout.slab.bottom() + layout.music_disc.top) / 2.0;
+        assert!(layout.keeps_open(cx, gap_y, RailPanel::None));
+        let disc_gap_y = (layout.music_disc.bottom() + layout.settings_disc.top) / 2.0;
+        assert!(layout.keeps_open(cx, disc_gap_y, RailPanel::None));
+        assert!(!layout.keeps_open(cx, layout.slab.top - 120.0, RailPanel::None));
     }
 
     #[test]
