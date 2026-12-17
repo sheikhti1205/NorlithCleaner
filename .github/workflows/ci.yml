@@ -60,6 +60,9 @@ jobs:
       - name: Test the core and platform crates
         run: cargo test -p norlith-core -p norlith-platform
 
+      - name: Test the app crate
+        run: cargo test -p norlith-app --bin NorlithCleaner
+
       # The app is the program itself. This builds its release executable before the
       # native checks, so a change in the shell fails at the earliest clear point.
       - name: Build the app
