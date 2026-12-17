@@ -562,6 +562,9 @@ fn run() -> u8 {
     }
     let self_check = folder_from(&arguments);
     let rail_capture = named_folder(&arguments, "--rail-show");
+    if rail_capture.is_some() {
+        rail::keep_display_awake(true);
+    }
     if let Some(folder) = &rail_capture {
         if let Err(error) = std::fs::create_dir_all(folder) {
             eprintln!("Norlith Cleaner rail capture: the folder could not be created: {error}");

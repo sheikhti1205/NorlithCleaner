@@ -83,6 +83,28 @@ thread_local! {
 static CLASS_READY: AtomicBool = AtomicBool::new(false);
 static PROCESS_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
+#[link(name = "kernel32")]
+extern "system" {
+    fn SetThreadExecutionState(flags: u32) -> u32;
+}
+
+const ES_CONTINUOUS: u32 = 0x8000_0000;
+const ES_DISPLAY_REQUIRED: u32 = 0x0000_0002;
+const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+
+/// Keeps the display on while the CI photograph is prepared. A display that
+/// sleeps stops desktop composition, which stalls the capture.
+pub fn keep_display_awake(enable: bool) {
+    let flags = if enable {
+        ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED
+    } else {
+        ES_CONTINUOUS
+    };
+    unsafe {
+        let _ = SetThreadExecutionState(flags);
+    }
+}
+
 /// Marks when `main` began, so the rail photograph can report its own timings.
 pub fn mark_process_start() {
     let _ = PROCESS_START.set(Instant::now());
@@ -159,6 +181,7 @@ struct Composed {
     surface: IDCompositionSurface,
     width: u32,
     height: u32,
+    driver: &'static str,
 }
 
 impl Composed {
@@ -176,7 +199,9 @@ impl Composed {
                 None,
                 None,
             );
+            let mut driver = "hardware";
             if attempt.is_err() {
+                driver = "warp";
                 attempt = D3D11CreateDevice(
                     None,
                     D3D_DRIVER_TYPE_WARP,
@@ -231,6 +256,7 @@ impl Composed {
                 surface,
                 width: width.max(1),
                 height: height.max(1),
+                driver,
             })
         }
     }
@@ -634,6 +660,7 @@ impl RailRuntime {
                 rect.bottom
             ));
             line.push_str(&format!("last-draw={}\n", self.last_draw));
+            line.push_str(&format!("driver={}\n", self.composed.driver));
             let (area_left, area_top, area_width, area_height) = self.slab_screen_rect();
             let sx = (self.work.left + (self.layout.slab.left + 34.0) * self.layout.scale) as i32;
             let sy = (self.work.top + (self.layout.slab.top + 30.0) * self.layout.scale) as i32;
