@@ -7,7 +7,7 @@ use std::mem::size_of;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use norlith_core::rail::{
     Machine, Phase, PointerInput, RailLayout, RailPanel, RectF, FRAME_MS,
@@ -17,7 +17,7 @@ use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::{
     HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
-use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
+use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateDevice, ID2D1Device, ID2D1DeviceContext, ID2D1Factory,
     ID2D1RenderTarget,
@@ -39,7 +39,6 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
     GetDC, GetMonitorInfoW, GetPixel, MonitorFromPoint, ReleaseDC, MONITORINFO,
     MONITOR_DEFAULTTONEAREST,
@@ -72,8 +71,7 @@ use crate::WM_APP_BRING_TO_FRONT;
 const RAIL_CLASS: PCWSTR = w!("NorlithCleanerRailWindow");
 const RAIL_TITLE: PCWSTR = w!("Norlith Cleaner Rail");
 const TIMER_ID: usize = 1;
-const CAPTURE_TIMER: usize = 2;
-const CAPTURE_DELAY_MS: u32 = 2600;
+const CAPTURE_DELAY_MS: u64 = 2600;
 const ENTRANCE_MS: u64 = 1400;
 const SAMPLE_MS: u64 = 500;
 const HTTRANSPARENT: isize = -1;
@@ -81,7 +79,6 @@ const HTCLIENT: isize = 1;
 
 thread_local! {
     static RAIL: RefCell<Option<RailRuntime>> = const { RefCell::new(None) };
-    static CAPTURE_FOLDER: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 static CLASS_READY: AtomicBool = AtomicBool::new(false);
 
@@ -114,15 +111,18 @@ pub fn apply_settings(main: HWND, shell: &Arc<Shell>) {
 /// lets the rail open, photographs the composed screen into `folder` and then
 /// closes the main window.
 pub fn capture_after_activation(folder: &Path) {
-    CAPTURE_FOLDER.with(|state| *state.borrow_mut() = Some(folder.to_path_buf()));
     RAIL.with(|state| {
         if let Some(runtime) = state.borrow_mut().as_mut() {
             let x = runtime.layout.activator.left + runtime.layout.activator.width / 2.0;
             let y = runtime.layout.activator.top + runtime.layout.activator.height / 2.0;
             unsafe {
                 let _ = SetCursorPos(x as i32, y as i32);
-                SetTimer(Some(runtime.hwnd), CAPTURE_TIMER, CAPTURE_DELAY_MS, None);
             }
+            runtime.capture = Some(Capture {
+                folder: folder.to_path_buf(),
+                due: Instant::now() + Duration::from_millis(CAPTURE_DELAY_MS),
+                stage: 0,
+            });
         } else {
             eprintln!("Norlith Cleaner rail capture: the rail window is not running.");
         }
@@ -295,66 +295,6 @@ impl Composed {
         Ok(())
     }
 
-    /// Diagnostic probe: one BeginDraw/fill/EndDraw/Commit round with an
-    /// optional translation set through the `ID2D1RenderTarget` reference.
-    fn probe_frame(
-        &self,
-        translation: Option<(f32, f32)>,
-        color: D2D1_COLOR_F,
-        area: (f32, f32, f32, f32),
-    ) -> String {
-        let mut report = String::new();
-        unsafe {
-            let mut offset = POINT::default();
-            let drawn: windows::core::Result<ID2D1DeviceContext> =
-                self.surface.BeginDraw(None, &mut offset);
-            let context = match drawn {
-                Ok(context) => {
-                    report.push_str("begin=ok");
-                    context
-                }
-                Err(error) => return format!("begin=ERR({error})"),
-            };
-            let target: &ID2D1RenderTarget = &context;
-            if let Some((dx, dy)) = translation {
-                let matrix = windows::Foundation::Numerics::Matrix3x2 {
-                    m11: 1.0,
-                    m12: 0.0,
-                    m21: 0.0,
-                    m22: 1.0,
-                    m31: dx,
-                    m32: dy,
-                };
-                target.SetTransform(&matrix);
-                report.push_str(" transform=call");
-            }
-            match target.CreateSolidColorBrush(&color, None) {
-                Ok(brush) => {
-                    let shape = D2D_RECT_F {
-                        left: area.0,
-                        top: area.1,
-                        right: area.2,
-                        bottom: area.3,
-                    };
-                    target.FillRectangle(&shape, &brush);
-                    report.push_str(" brush=ok");
-                }
-                Err(error) => report.push_str(&format!(" brush=ERR({error})")),
-            }
-            match self.surface.EndDraw() {
-                Ok(()) => report.push_str(" end=ok"),
-                Err(error) => report.push_str(&format!(" end=ERR({error})")),
-            }
-            match self.composition.Commit() {
-                Ok(()) => report.push_str(" commit=ok"),
-                Err(error) => report.push_str(&format!(" commit=ERR({error})")),
-            }
-            let _ = DwmFlush();
-            std::thread::sleep(std::time::Duration::from_millis(150));
-            let _ = DwmFlush();
-        }
-        report
-    }
 }
 
 struct RailRuntime {
@@ -380,6 +320,13 @@ struct RailRuntime {
     dirty: bool,
     reported_error: bool,
     last_draw: String,
+    capture: Option<Capture>,
+}
+
+struct Capture {
+    folder: PathBuf,
+    due: Instant,
+    stage: u8,
 }
 
 fn cursor_point() -> POINT {
@@ -546,6 +493,7 @@ impl RailRuntime {
             dirty: true,
             reported_error: false,
             last_draw: "none".to_string(),
+            capture: None,
         };
         unsafe {
             SetTimer(Some(hwnd), TIMER_ID, POLL_FAR_MS as u32, None);
@@ -597,33 +545,17 @@ impl RailRuntime {
         self.dirty = true;
     }
 
-    fn capture(&mut self) {
-        let folder = CAPTURE_FOLDER.with(|state| state.borrow_mut().take());
-        let Some(folder) = folder else {
-            return;
-        };
+    fn photograph(&self, folder: &Path) {
         let visible = unsafe { IsWindowVisible(self.hwnd).as_bool() };
         let mut line = format!("visible={visible}\n");
         if visible {
-            // Commit, let DWM settle, then commit the settled frame again.
-            self.dirty = true;
-            self.redraw_now();
-            unsafe {
-                let _ = DwmFlush();
-            }
-            std::thread::sleep(std::time::Duration::from_millis(120));
-            self.redraw_now();
-            unsafe {
-                let _ = DwmFlush();
-            }
             let mut rect = RECT::default();
             let got_rect = unsafe { GetWindowRect(self.hwnd, &mut rect).is_ok() };
             line.push_str(&format!(
-                "phase: open={} closing={} hidden={} opened={:?} window-rect-ok={got_rect} rect=({},{},{},{})\n",
+                "phase: open={} closing={} hidden={} window-rect-ok={got_rect} rect=({},{},{},{})\n",
                 self.machine.phase() == Phase::Open,
                 self.machine.phase() == Phase::Closing,
                 self.machine.phase() == Phase::Hidden,
-                self.machine.opened_at_ms(),
                 rect.left,
                 rect.top,
                 rect.right,
@@ -632,24 +564,13 @@ impl RailRuntime {
             line.push_str(&format!("last-draw={}\n", self.last_draw));
             let sx = (self.work.left + (self.layout.slab.left + 34.0) * self.layout.scale) as i32;
             let sy = (self.work.top + (self.layout.slab.top + 30.0) * self.layout.scale) as i32;
-            let (pixel, top_class) = unsafe {
+            let pixel = unsafe {
                 let dc = GetDC(None);
                 let pixel = GetPixel(dc, sx, sy);
                 ReleaseDC(None, dc);
-                let mut buffer = [0u16; 64];
-                let at = WindowFromPoint(POINT { x: sx, y: sy });
-                let top_class = if at.0.is_null() {
-                    String::new()
-                } else {
-                    let length = GetClassNameW(at, &mut buffer).max(0) as usize;
-                    String::from_utf16_lossy(&buffer[..length.min(buffer.len())])
-                };
-                (pixel, top_class)
+                pixel
             };
-            line.push_str(&format!(
-                "slab-probe=({sx},{sy}) pixel={:#08x} top-class={top_class}\n",
-                pixel.0
-            ));
+            line.push_str(&format!("slab-probe=({sx},{sy}) pixel={:#08x}\n", pixel.0));
             let area_left = (self.work.left + self.layout.slab.left * self.layout.scale) as i32;
             let area_top = (self.work.top + self.layout.slab.top * self.layout.scale) as i32;
             let area_width = (self.layout.slab.width * self.layout.scale).round().max(1.0) as i32;
@@ -665,9 +586,7 @@ impl RailRuntime {
                             ((p >> 8) & 0xff) as i32,
                             ((p >> 16) & 0xff) as i32,
                         );
-                        let high = r.max(g).max(b);
-                        let low = r.min(g).min(b);
-                        if high - low > 60 {
+                        if r.max(g).max(b) - r.min(g).min(b) > 60 {
                             saturated += 1;
                         }
                         if r > 220 && g > 220 && b > 220 {
@@ -680,51 +599,6 @@ impl RailRuntime {
             line.push_str(&format!(
                 "slab-screen=({area_left},{area_top},{area_width},{area_height}) saturated={saturated} light={light}\n"
             ));
-            // Diagnostic probes on the composition surface, one commit each:
-            // identity fill without a transform call, a translation through the
-            // render-target interface, then identity again.
-            let magenta = D2D1_COLOR_F {
-                r: 1.0,
-                g: 0.0,
-                b: 1.0,
-                a: 1.0,
-            };
-            let green = D2D1_COLOR_F {
-                r: 0.0,
-                g: 1.0,
-                b: 0.0,
-                a: 1.0,
-            };
-            let cyan = D2D1_COLOR_F {
-                r: 0.0,
-                g: 1.0,
-                b: 1.0,
-                a: 1.0,
-            };
-            let read_pixel = |x: i32, y: i32| -> u32 {
-                unsafe {
-                    let dc = GetDC(None);
-                    let pixel = GetPixel(dc, x, y).0;
-                    ReleaseDC(None, dc);
-                    pixel
-                }
-            };
-            let r1 = self.composed.probe_frame(None, magenta, (0.0, 0.0, 40.0, 40.0));
-            let p1 = read_pixel(rect.left + 10, rect.top + 10);
-            line.push_str(&format!("probe1 identity {r1} pixel={p1:#08x}\n"));
-            let r2 = self
-                .composed
-                .probe_frame(Some((60.0, 80.0)), green, (0.0, 0.0, 20.0, 20.0));
-            let p2_target = read_pixel(rect.left + 65, rect.top + 85);
-            let p2_origin = read_pixel(rect.left + 5, rect.top + 5);
-            line.push_str(&format!(
-                "probe2 translated {r2} at-target={p2_target:#08x} at-origin={p2_origin:#08x}\n"
-            ));
-            let r3 = self
-                .composed
-                .probe_frame(Some((0.0, 0.0)), cyan, (0.0, 0.0, 40.0, 40.0));
-            let p3 = read_pixel(rect.left + 10, rect.top + 10);
-            line.push_str(&format!("probe3 identity-again {r3} pixel={p3:#08x}\n"));
             let path = folder.join("rail-window.png");
             match crate::render::capture_screen(self.work, &path) {
                 Ok((colours, bytes)) => line.push_str(&format!(
@@ -737,11 +611,7 @@ impl RailRuntime {
             }
         }
         let _ = std::fs::write(folder.join("rail-window.txt"), line);
-        unsafe {
-            let _ = PostMessageW(Some(self.main), WM_CLOSE, WPARAM(0), LPARAM(0));
-        }
     }
-
     fn report(&mut self, error: String) {
         if !self.reported_error {
             self.reported_error = true;
@@ -913,6 +783,33 @@ impl RailRuntime {
             }
         };
         self.set_timer(interval);
+        self.service_capture();
+    }
+
+    /// Advances the CI photograph from normal timer ticks, so the message pump
+    /// keeps running between drawing the settled frame and reading the screen.
+    fn service_capture(&mut self) {
+        let (due, stage) = match &self.capture {
+            Some(capture) => (capture.due, capture.stage),
+            None => return,
+        };
+        if Instant::now() < due {
+            return;
+        }
+        if stage == 0 {
+            self.redraw_now();
+            if let Some(capture) = self.capture.as_mut() {
+                capture.stage = 1;
+                capture.due = Instant::now() + Duration::from_millis(150);
+            }
+            return;
+        }
+        if let Some(capture) = self.capture.take() {
+            self.photograph(&capture.folder);
+            unsafe {
+                let _ = PostMessageW(Some(self.main), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
     }
 
     fn hit_test(&self, x: i32, y: i32) -> isize {
@@ -1031,14 +928,7 @@ unsafe extern "system" fn rail_window_proc(
             let taken = RAIL.with(|state| state.borrow_mut().take());
             if let Some(mut runtime) = taken {
                 if runtime.hwnd == hwnd {
-                    if wparam.0 == CAPTURE_TIMER {
-                        unsafe {
-                            let _ = KillTimer(Some(runtime.hwnd), CAPTURE_TIMER);
-                        }
-                        runtime.capture();
-                    } else {
-                        runtime.tick();
-                    }
+                    runtime.tick();
                 }
                 RAIL.with(|state| {
                     let mut slot = state.borrow_mut();
