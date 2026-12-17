@@ -40,7 +40,8 @@ use windows::Win32::Graphics::Dxgi::Common::{
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    GetDC, GetMonitorInfoW, GetPixel, MonitorFromPoint, ReleaseDC, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
@@ -540,6 +541,22 @@ impl RailRuntime {
         let visible = unsafe { IsWindowVisible(self.hwnd).as_bool() };
         let mut line = format!("visible={visible}\n");
         if visible {
+            // Commit once more now that the window has been shown and pumped:
+            // the window manager only has somewhere to put the visual then.
+            self.dirty = true;
+            self.redraw_now();
+            let sx = (self.work.left + (self.layout.slab.left + 34.0) * self.layout.scale) as i32;
+            let sy = (self.work.top + (self.layout.slab.top + 30.0) * self.layout.scale) as i32;
+            let pixel = unsafe {
+                let dc = GetDC(None);
+                let pixel = GetPixel(dc, sx, sy);
+                ReleaseDC(None, dc);
+                pixel
+            };
+            line.push_str(&format!(
+                "slab-probe=({sx},{sy}) pixel={:#08x}\n",
+                pixel.0
+            ));
             let path = folder.join("rail-window.png");
             match crate::render::capture_screen(self.work, &path) {
                 Ok((colours, bytes)) => line.push_str(&format!(
