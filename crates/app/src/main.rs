@@ -7,6 +7,7 @@
 #![windows_subsystem = "windows"]
 
 mod clock;
+mod media;
 mod paint;
 mod rail;
 mod rail_paint;
@@ -435,86 +436,61 @@ fn run_rail_render(folder: &Path) -> u8 {
         eprintln!("Norlith Cleaner rail render: the folder could not be created: {error}");
         return 2;
     }
+    let mut sampler = crate::sampler::Sampler::new();
+    let _ = sampler.sample();
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    let readings = sampler.sample();
+    let mut media = crate::media::Media::new();
+    let _ = media.refresh();
+    let music = media.info().clone();
+    let scene = |light: bool, variant: RailVariant, elapsed_ms: u64, panel: RailPanel| {
+        rail_paint::Scene {
+            light,
+            variant,
+            elapsed_ms,
+            panel,
+            values: readings.values,
+            cards: readings.cards.clone(),
+            music: music.clone(),
+        }
+    };
     let work = RectF::new(0.0, 0.0, 1280.0, 720.0);
     let cases = [
         (
             "rail-68-dark",
             RailLayout::compute(work, 96.0, 68, RailEdge::Right),
-            rail_paint::Scene::still(
-                false,
-                RailVariant::Balloon,
-                u64::MAX,
-                RailPanel::Card(0),
-                [0.34, 0.18, 0.62, 0.41],
-            ),
+            scene(false, RailVariant::Balloon, u64::MAX, RailPanel::Card(0)),
         ),
         (
             "rail-51-dark",
             RailLayout::compute(work, 96.0, 51, RailEdge::Right),
-            rail_paint::Scene::still(
-                false,
-                RailVariant::Balloon,
-                u64::MAX,
-                RailPanel::Music,
-                [0.34, 0.18, 0.62, 0.41],
-            ),
+            scene(false, RailVariant::Balloon, u64::MAX, RailPanel::Music),
         ),
         (
             "rail-51-light",
             RailLayout::compute(work, 96.0, 51, RailEdge::Left),
-            rail_paint::Scene::still(
-                true,
-                RailVariant::Fade,
-                u64::MAX,
-                RailPanel::Sheet,
-                [0.52, 0.66, 0.79, 0.23],
-            ),
+            scene(true, RailVariant::Fade, u64::MAX, RailPanel::Sheet),
         ),
         (
             "rail-balloon-260",
             RailLayout::compute(work, 96.0, 68, RailEdge::Right),
-            rail_paint::Scene::still(
-                false,
-                RailVariant::Balloon,
-                260,
-                RailPanel::None,
-                [0.34, 0.18, 0.62, 0.41],
-            ),
+            scene(false, RailVariant::Balloon, 260, RailPanel::None),
         ),
         (
             "rail-balloon-540",
             RailLayout::compute(work, 96.0, 68, RailEdge::Right),
-            rail_paint::Scene::still(
-                false,
-                RailVariant::Balloon,
-                540,
-                RailPanel::None,
-                [0.34, 0.18, 0.62, 0.41],
-            ),
+            scene(false, RailVariant::Balloon, 540, RailPanel::None),
         ),
         (
             "rail-slide-110",
             RailLayout::compute(work, 96.0, 51, RailEdge::Right),
-            rail_paint::Scene::still(
-                false,
-                RailVariant::Slide,
-                110,
-                RailPanel::None,
-                [0.34, 0.18, 0.62, 0.41],
-            ),
+            scene(false, RailVariant::Slide, 110, RailPanel::None),
         ),
         (
             "rail-glow-140",
             RailLayout::compute(work, 96.0, 51, RailEdge::Left),
-            rail_paint::Scene::still(
-                true,
-                RailVariant::GlowOnly,
-                140,
-                RailPanel::None,
-                [0.34, 0.18, 0.62, 0.41],
-            ),
-        ),
-    ];
+            scene(true, RailVariant::GlowOnly, 140, RailPanel::None),
+        ),    ];
 
     let mut failed = false;
     let mut lines = String::new();

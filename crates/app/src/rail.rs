@@ -56,6 +56,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOPMOST, WS_POPUP,
 };
 
+use crate::media::Media;
 use crate::rail_paint::{draw_scene, Scene};
 use crate::sampler::{Readings, Sampler};
 use crate::state::{Page, Shell};
@@ -341,6 +342,7 @@ struct RailRuntime {
     last_phase: Phase,
     shown: bool,
     readings: Readings,
+    media: Media,
     sampler: Sampler,
     last_sample_ms: u64,
     started: Instant,
@@ -500,6 +502,8 @@ impl RailRuntime {
 
         let mut sampler = Sampler::new();
         let readings = sampler.sample();
+        let mut media = Media::new();
+        let _ = media.refresh();
         let mut runtime = RailRuntime {
             hwnd,
             main,
@@ -516,6 +520,7 @@ impl RailRuntime {
             last_phase: Phase::Hidden,
             shown: false,
             readings,
+            media,
             sampler,
             last_sample_ms: 0,
             started: Instant::now(),
@@ -719,6 +724,7 @@ impl RailRuntime {
             panel: self.panel,
             values: self.readings.values,
             cards: self.readings.cards.clone(),
+            music: self.media.info().clone(),
         };
         match self
             .composed
@@ -746,7 +752,8 @@ impl RailRuntime {
         if now.saturating_sub(self.last_sample_ms) >= SAMPLE_MS {
             self.last_sample_ms = now;
             let sample = self.sampler.sample();
-            if sample != self.readings {
+            let media_changed = self.media.refresh();
+            if sample != self.readings || media_changed {
                 self.readings = sample;
                 self.dirty = true;
             }
@@ -996,6 +1003,21 @@ impl RailRuntime {
                             _ => {}
                         }
                         self.dirty = true;
+                    }
+                } else if self.panel == RailPanel::Music {
+                    let area = self.layout.music_rect();
+                    if area.contains(rx, ry) && ry >= area.top + 170.0 && ry <= area.top + 204.0 {
+                        let cx = area.centre_x();
+                        if (rx - (cx - 49.5)).abs() <= 16.0 {
+                            self.media.previous();
+                            self.dirty = true;
+                        } else if (rx - cx).abs() <= 16.0 {
+                            self.media.toggle_play_pause();
+                            self.dirty = true;
+                        } else if (rx - (cx + 49.5)).abs() <= 16.0 {
+                            self.media.next();
+                            self.dirty = true;
+                        }
                     }
                 }
             }

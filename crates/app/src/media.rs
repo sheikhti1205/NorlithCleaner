@@ -1,0 +1,152 @@
+//! Live media session for the rail's music panel, through the Windows System
+//! Media Transport Controls session manager.
+
+use windows::Media::Control::{
+    GlobalSystemMediaTransportControlsSession,
+    GlobalSystemMediaTransportControlsSessionManager,
+    GlobalSystemMediaTransportControlsSessionPlaybackStatus,
+};
+
+#[link(name = "ole32")]
+extern "system" {
+    fn RoInitialize(init_type: i32) -> i32;
+}
+
+/// What the music panel shows for the active media session.
+#[derive(Clone, PartialEq, Default)]
+pub struct MediaInfo {
+    pub has_session: bool,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub app: String,
+    pub playing: bool,
+    pub position: f32,
+    pub has_timeline: bool,
+    pub elapsed: String,
+    pub total: String,
+}
+
+/// Holds the session manager and the last sampled media state.
+pub struct Media {
+    manager: Option<GlobalSystemMediaTransportControlsSessionManager>,
+    info: MediaInfo,
+}
+
+impl Media {
+    pub fn new() -> Media {
+        unsafe {
+            let _ = RoInitialize(1);
+        }
+        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+            .and_then(|operation| operation.get())
+            .ok();
+        Media {
+            manager,
+            info: MediaInfo::default(),
+        }
+    }
+
+    pub fn info(&self) -> &MediaInfo {
+        &self.info
+    }
+
+    fn session(&self) -> Option<GlobalSystemMediaTransportControlsSession> {
+        self.manager
+            .as_ref()
+            .and_then(|manager| manager.GetCurrentSession().ok())
+    }
+
+    /// Resamples the active session's title, artist, state and timeline.
+    /// Returns whether the panel has anything new to draw.
+    pub fn refresh(&mut self) -> bool {
+        let previous = self.info.clone();
+        let mut info = MediaInfo::default();
+        if let Some(session) = self.session() {
+            info.has_session = true;
+            if let Ok(properties) = session
+                .TryGetMediaPropertiesAsync()
+                .and_then(|operation| operation.get())
+            {
+                info.title = text(properties.Title());
+                info.artist = text(properties.Artist());
+                info.album = text(properties.AlbumTitle());
+            }
+            let status = session
+                .GetPlaybackInfo()
+                .ok()
+                .and_then(|playback| playback.PlaybackStatus().ok())
+                .unwrap_or(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Closed);
+            info.playing =
+                status.0 == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing.0;
+            info.app = friendly_app(&text(session.SourceAppUserModelId()));
+            if let Ok(timeline) = session.GetTimelineProperties() {
+                let position = timeline.Position().map(|time| time.Duration).unwrap_or(0);
+                let end = timeline.EndTime().map(|time| time.Duration).unwrap_or(0);
+                if end > 0 {
+                    let position = position.clamp(0, end) as f64 / 10_000_000.0;
+                    let end_seconds = end as f64 / 10_000_000.0;
+                    info.position = (position / end_seconds).clamp(0.0, 1.0) as f32;
+                    info.has_timeline = true;
+                    info.elapsed = format_time(position);
+                    info.total = format_time(end_seconds);
+                }
+            }
+        }
+        self.info = info;
+        self.info != previous
+    }
+
+    pub fn toggle_play_pause(&mut self) {
+        if let Some(session) = self.session() {
+            let _ = session
+                .TryTogglePlayPauseAsync()
+                .and_then(|operation| operation.get());
+        }
+        let _ = self.refresh();
+    }
+
+    pub fn next(&mut self) {
+        if let Some(session) = self.session() {
+            let _ = session
+                .TrySkipNextAsync()
+                .and_then(|operation| operation.get());
+        }
+        let _ = self.refresh();
+    }
+
+    pub fn previous(&mut self) {
+        if let Some(session) = self.session() {
+            let _ = session
+                .TrySkipPreviousAsync()
+                .and_then(|operation| operation.get());
+        }
+        let _ = self.refresh();
+    }
+}
+
+fn text(value: windows::core::Result<windows::HSTRING>) -> String {
+    value.map(|text| text.to_string()).unwrap_or_default()
+}
+
+/// Turns a source app user model id such as `Spotify.exe` or
+/// `Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic` into a short name.
+fn friendly_app(app_id: &str) -> String {
+    let tail = app_id
+        .rsplit(['!', '\\', '/'])
+        .next()
+        .unwrap_or(app_id)
+        .trim();
+    let tail = tail.strip_suffix(".exe").unwrap_or(tail);
+    let mut name = tail.to_string();
+    if name.len() > 18 {
+        name = name.chars().take(17).collect();
+        name.push('\u{2026}');
+    }
+    name
+}
+
+fn format_time(seconds: f64) -> String {
+    let total = seconds.max(0.0).round() as u64;
+    format!("{}:{:02}", total / 60, total % 60)
+}

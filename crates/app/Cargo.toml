@@ -14,6 +14,7 @@ path = "src/main.rs"
 norlith-core = { path = "../core" }
 norlith-platform = { path = "../platform" }
 windows = { version = "0.101", features = [
+    "Foundation",
     "Foundation_Numerics",
     "Win32_Foundation",
     "Win32_Graphics_Direct2D",
@@ -39,5 +40,6 @@ windows = { version = "0.101", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
+    "Media_Control",
 ] }
 png = "0.17"

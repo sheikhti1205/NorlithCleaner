@@ -51,81 +51,6 @@ pub struct CardMetric {
     pub rows: [CardRow; 2],
 }
 
-/// Example card text for the CI pictures, derived from their ring values.
-pub fn sample_cards(values: [f32; 4]) -> [CardMetric; 4] {
-    let percent = |value: f32| format!("{:.0}%", value.clamp(0.0, 1.0) * 100.0);
-    [
-        CardMetric {
-            title: "Processor",
-            rows: [
-                CardRow {
-                    label: "Processor",
-                    meta: "14 logical processors".to_string(),
-                    share: values[0],
-                    figure: format!("{} used", percent(values[0])),
-                },
-                CardRow {
-                    label: "Kernel",
-                    meta: "user 34%".to_string(),
-                    share: values[0] * 0.4,
-                    figure: format!("{} kernel", percent(values[0] * 0.4)),
-                },
-            ],
-        },
-        CardMetric {
-            title: "Graphics",
-            rows: [
-                CardRow {
-                    label: "Graphics",
-                    meta: "GPU engines".to_string(),
-                    share: values[1],
-                    figure: format!("{} used", percent(values[1])),
-                },
-                CardRow {
-                    label: "Memory",
-                    meta: "512 MB of 4096 MB".to_string(),
-                    share: values[1] * 0.6,
-                    figure: format!("{} used", percent(values[1] * 0.6)),
-                },
-            ],
-        },
-        CardMetric {
-            title: "Memory Usage",
-            rows: [
-                CardRow {
-                    label: "In use",
-                    meta: "11.2 GB of 15.7 GB".to_string(),
-                    share: values[2],
-                    figure: format!("{} used", percent(values[2])),
-                },
-                CardRow {
-                    label: "Available",
-                    meta: "4.5 GB".to_string(),
-                    share: 1.0 - values[2],
-                    figure: format!("{} free", percent(1.0 - values[2])),
-                },
-            ],
-        },
-        CardMetric {
-            title: "Disk",
-            rows: [
-                CardRow {
-                    label: "Used space",
-                    meta: "582 GB of 931 GB".to_string(),
-                    share: values[3],
-                    figure: format!("{} used", percent(values[3])),
-                },
-                CardRow {
-                    label: "Activity",
-                    meta: "Read 12.4 MB/s, write 3.1 MB/s".to_string(),
-                    share: values[3],
-                    figure: format!("{} busy", percent(values[3])),
-                },
-            ],
-        },
-    ]
-}
-
 /// What the rail shows at one instant.
 #[allow(dead_code)]
 pub struct Scene {
@@ -137,28 +62,8 @@ pub struct Scene {
     /// CPU, GPU, memory and disk share, each 0..=1.
     pub values: [f32; 4],
     pub cards: [CardMetric; 4],
+    pub music: MediaInfo,
 }
-
-impl Scene {
-    /// A settled or animated frame with example cards for the CI pictures.
-    pub fn still(
-        light: bool,
-        variant: RailVariant,
-        elapsed_ms: u64,
-        panel: RailPanel,
-        values: [f32; 4],
-    ) -> Scene {
-        Scene {
-            light,
-            variant,
-            elapsed_ms,
-            panel,
-            values,
-            cards: sample_cards(values),
-        }
-    }
-}
-
 struct RailPalette {
     island: D2D1_COLOR_F,
     face: D2D1_COLOR_F,
@@ -848,111 +753,81 @@ fn gear(
     Ok(())
 }
 
-/// The three-wave mark inside the music logo.
-fn music_logo(
+fn ellipse_fill(
     target: &ID2D1RenderTarget,
-    palette: &RailPalette,
     cx: f32,
     cy: f32,
-    radius: f32,
-    style: &ID2D1StrokeStyle,
+    rx: f32,
+    ry: f32,
+    fill: &ID2D1Brush,
+) {
+    let shape = D2D1_ELLIPSE {
+        point: Vector2 { x: cx, y: cy },
+        radiusX: rx,
+        radiusY: ry,
+    };
+    let _ = unsafe { target.FillEllipse(&shape, fill) };
+}
+
+/// A beamed music note drawn into a `size` box at `(cx, cy)`.
+fn music_note(
+    target: &ID2D1RenderTarget,
+    factory: &ID2D1Factory,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    fill: &ID2D1Brush,
 ) -> Result<()> {
-    let disc = brush(target, palette.music)?;
-    let stroke = brush(target, palette.on_music)?;
-    circle(target, cx, cy, radius, &disc);
-    let u = radius / 11.0;
+    let u = size / 24.0;
     let px = |x: f32| cx + (x - 12.0) * u;
     let py = |y: f32| cy + (y - 12.0) * u;
-    let width = (1.9 * u).max(0.9);
-    for wave in [
-        [(6.6_f32, 9.1_f32), (11.4, 8.35), (15.2, 8.7), (17.5, 10.2)],
-        [(7.4, 12.3), (11.6, 11.65), (14.9, 11.95), (16.6, 13.1)],
-        [(8.2, 15.4), (11.5, 14.85), (13.9, 15.1), (15.3, 16.2)],
-    ] {
-        polyline(
-            target,
-            &[
-                (px(wave[0].0), py(wave[0].1)),
-                (px(wave[1].0), py(wave[1].1)),
-                (px(wave[2].0), py(wave[2].1)),
-                (px(wave[3].0), py(wave[3].1)),
-            ],
-            width,
-            &stroke,
-            style,
-        );
+    ellipse_fill(target, px(8.4), py(17.4), 2.9 * u, 2.2 * u, fill);
+    ellipse_fill(target, px(17.2), py(15.6), 2.9 * u, 2.2 * u, fill);
+    fill_rr(
+        target,
+        &rr(px(9.9), py(6.4), 2.0 * u, 11.2 * u, 0.7 * u),
+        fill,
+    );
+    fill_rr(
+        target,
+        &rr(px(18.7), py(4.6), 2.0 * u, 11.2 * u, 0.7 * u),
+        fill,
+    );
+    fill_polygon(
+        target,
+        factory,
+        &[
+            Vector2 {
+                x: px(9.9),
+                y: py(6.4),
+            },
+            Vector2 {
+                x: px(20.7),
+                y: py(4.6),
+            },
+            Vector2 {
+                x: px(20.7),
+                y: py(7.2),
+            },
+            Vector2 {
+                x: px(9.9),
+                y: py(9.0),
+            },
+        ],
+        fill,
+    )?;
+    Ok(())
+}
+
+fn clip_text(value: &str, limit: usize) -> String {
+    let chars: Vec<char> = value.chars().collect();
+    if chars.len() <= limit {
+        value.to_string()
+    } else {
+        let mut out: String = chars.into_iter().take(limit.saturating_sub(1)).collect();
+        out.push('\u{2026}');
+        out
     }
-    Ok(())
-}
-
-/// The warm album gradient stand-in: purple with magenta, orange and a light
-/// highlight, kept inside a circle of `radius`.
-fn album_circle(
-    target: &ID2D1RenderTarget,
-    opacity: f32,
-    cx: f32,
-    cy: f32,
-    radius: f32,
-) -> Result<()> {
-    let base = brush(target, faded(color(0x7b, 0x4b, 0xd8, 1.0), opacity))?;
-    circle(target, cx, cy, radius, &base);
-    let magenta = brush(target, faded(color(0xc9, 0x43, 0x8a, 0.85), opacity))?;
-    circle(
-        target,
-        cx - radius * 0.30,
-        cy + radius * 0.05,
-        radius * 0.62,
-        &magenta,
-    );
-    let orange = brush(target, faded(color(0xe8, 0x87, 0x3c, 0.92), opacity))?;
-    circle(
-        target,
-        cx + radius * 0.32,
-        cy + radius * 0.30,
-        radius * 0.38,
-        &orange,
-    );
-    let warm = brush(target, faded(color(0xff, 0xd2, 0xa0, 0.35), opacity))?;
-    circle(
-        target,
-        cx - radius * 0.42,
-        cy - radius * 0.45,
-        radius * 0.30,
-        &warm,
-    );
-    Ok(())
-}
-
-/// The square album art for the music panel's track band.
-fn album_square(target: &ID2D1RenderTarget, left: f32, top: f32, size: f32) -> Result<()> {
-    let base = brush(target, color(0x7b, 0x4b, 0xd8, 1.0))?;
-    let shape = rr(left, top, size, size, 10.0);
-    fill_rr(target, &shape, &base);
-    let magenta = brush(target, color(0xc9, 0x43, 0x8a, 0.85))?;
-    circle(
-        target,
-        left + size * 0.36,
-        top + size * 0.58,
-        size * 0.31,
-        &magenta,
-    );
-    let orange = brush(target, color(0xe8, 0x87, 0x3c, 0.92))?;
-    circle(
-        target,
-        left + size * 0.66,
-        top + size * 0.62,
-        size * 0.24,
-        &orange,
-    );
-    let warm = brush(target, color(0xff, 0xd2, 0xa0, 0.35))?;
-    circle(
-        target,
-        left + size * 0.30,
-        top + size * 0.30,
-        size * 0.24,
-        &warm,
-    );
-    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1038,7 +913,7 @@ fn draw_discs(
     let track = brush(target, palette.track)?;
     let green = brush(target, palette.music)?;
 
-    // Music disc: the album gradient inside a green progress ring.
+    // Music disc: the note mark inside a green progress ring.
     circle(
         target,
         music.centre_x(),
@@ -1054,7 +929,21 @@ fn draw_discs(
         1.0,
         &border,
     );
-    album_circle(target, opacity, music.centre_x(), music.centre_y(), 20.0)?;
+    circle(
+        target,
+        music.centre_x(),
+        music.centre_y(),
+        20.0,
+        &circle_brush,
+    );
+    music_note(
+        target,
+        factory,
+        music.centre_x(),
+        music.centre_y(),
+        22.0,
+        &ink,
+    )?;
     ring_ellipse(
         target,
         music.centre_x(),
@@ -1231,9 +1120,10 @@ fn curve_to(
 }
 
 /// The music panel traced from the reference: a 264 by 205 body whose top
-/// edge steps down into the green clock through a concave fillet, the clock's
-/// top runs to a flare that falls into the panel's right edge, and the track
-/// band runs off that edge with only its left corners rounded.
+/// edge steps down into the clock through a concave fillet, the clock's top
+/// runs to a flare that falls into the panel's right edge, and the track band
+/// runs off that edge with only its left corners rounded. It shows the live
+/// media session: real title, artist, app, state, timeline and transport.
 fn draw_music(
     target: &ID2D1RenderTarget,
     factory: &ID2D1Factory,
@@ -1242,6 +1132,7 @@ fn draw_music(
     layout: &RailLayout,
     area: RectF,
     style: &ID2D1StrokeStyle,
+    music_state: &MediaInfo,
 ) -> Result<()> {
     let mirror = layout.edge == RailEdge::Left;
     let width = area.width;
@@ -1315,7 +1206,9 @@ fn draw_music(
     let background = brush(target, palette.island)?;
     let border = brush(target, palette.island_line)?;
     let _ = unsafe { target.FillGeometry(&body, &background, None::<&ID2D1Brush>) };
-    let _ = unsafe { target.DrawGeometry(&body, &border, 1.0, None::<&ID2D1StrokeStyle>) };
+    let _ = unsafe {
+        target.DrawGeometry(&body, &border, 1.0, None::<&ID2D1StrokeStyle>)
+    };
 
     // The green clock flare.
     let tab: ID2D1PathGeometry = unsafe { factory.CreatePathGeometry()? };
@@ -1349,242 +1242,265 @@ fn draw_music(
 
     let ink = brush(target, palette.ink)?;
     let ink2 = brush(target, palette.ink2)?;
+    let ink3 = brush(target, palette.ink3)?;
     let green = brush(target, palette.music)?;
-    let green_dim = brush(target, palette.music_dim)?;
     let time_ink = brush(target, palette.time_ink)?;
     let on_music = brush(target, palette.on_music)?;
     let card = brush(target, palette.music_card)?;
+    let face = brush(target, palette.face)?;
     let bar_track = brush(target, palette.bar_track)?;
 
-    // Clock.
+    // Real local time in the flare.
+    let clock = crate::clock::local_hhmm();
     text(
         target,
         write,
-        "6:46",
+        &clock,
         11.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
         rect(
             area.right() - 58.0,
             area.top + 23.0,
-            area.right() - 27.0,
+            area.right() - 14.0,
             area.top + 42.0,
         ),
         &time_ink,
         DWRITE_TEXT_ALIGNMENT_TRAILING,
     )?;
+
+    // Header: the music note tile and the source app's name.
+    let tile = rr(area.left + 16.0, area.top + 11.0, 26.0, 26.0, 7.0);
+    fill_rr(target, &tile, &green);
+    music_note(
+        target,
+        factory,
+        area.left + 29.0,
+        area.top + 24.0,
+        16.0,
+        &on_music,
+    )?;
+    let source = if music_state.has_session && !music_state.app.is_empty() {
+        music_state.app.as_str()
+    } else {
+        "Media"
+    };
     text(
         target,
         write,
-        "PM",
-        8.5,
+        &clip_text(source, 14),
+        16.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
         rect(
-            area.right() - 26.0,
-            area.top + 27.0,
-            area.right() - 8.0,
-            area.top + 40.0,
+            area.left + 50.0,
+            area.top + 13.0,
+            area.left + 162.0,
+            area.top + 38.0,
         ),
-        &time_ink,
+        &ink,
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
 
-    // Header.
-    music_logo(
-        target,
-        palette,
-        area.left + 51.0,
-        area.top + 24.0,
-        11.0,
-        style,
-    )?;
-    text(
-        target,
-        write,
-        "Spotify",
-        18.0,
-        DWRITE_FONT_WEIGHT_BOLD,
-        rect(
-            area.left + 68.0,
-            area.top + 9.0,
-            area.left + 170.0,
-            area.top + 40.0,
-        ),
-        &green,
-        DWRITE_TEXT_ALIGNMENT_LEADING,
-    )?;
-
-    // The track band, running off the right edge with left corners only.
-    let band = rounded_rect(
-        RectF::new(area.left + 28.0, area.top + 46.0, 236.0, 70.0),
-        24.0,
-    );
+    // Track band: art tile with the note, state tagline and context.
+    let band = rounded_rect(RectF::new(area.left + 28.0, area.top + 46.0, 236.0, 70.0), 24.0);
     fill_rr(target, &band, &card);
-    fill_rect(
+    fill_rect(target, area.right() - 24.0, area.top + 46.0, 24.0, 70.0, &card);
+    let art = rr(area.left + 36.0, area.top + 54.0, 54.0, 54.0, 10.0);
+    fill_rr(target, &art, &face);
+    music_note(
         target,
-        area.right() - 24.0,
-        area.top + 46.0,
-        24.0,
-        70.0,
-        &card,
-    );
-    album_square(target, area.left + 36.0, area.top + 54.0, 54.0)?;
-    circle(target, area.left + 102.5, area.top + 62.5, 1.5, &green);
+        factory,
+        area.left + 63.0,
+        area.top + 81.0,
+        26.0,
+        &ink,
+    )?;
+    let state = if !music_state.has_session {
+        "NO MEDIA"
+    } else if music_state.playing {
+        "NOW PLAYING"
+    } else {
+        "PAUSED"
+    };
+    circle(target, area.left + 102.5, area.top + 61.5, 1.5, &green);
     text(
         target,
         write,
-        "NEW RELEASE",
+        state,
         8.0,
         DWRITE_FONT_WEIGHT_BOLD,
         rect(
             area.left + 106.0,
             area.top + 55.0,
-            area.left + 226.0,
-            area.top + 69.0,
+            area.right() - 18.0,
+            area.top + 68.0,
         ),
-        &ink,
+        if music_state.playing {
+            &green
+        } else {
+            &ink2
+        },
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
-    circle(target, area.left + 239.5, area.top + 61.5, 5.0, &green);
-    polyline(
-        target,
-        &[
-            (area.left + 237.0, area.top + 61.5),
-            (area.left + 239.0, area.top + 63.7),
-            (area.left + 242.4, area.top + 59.5),
-        ],
-        1.3,
-        &on_music,
-        style,
-    );
+    let context = if music_state.has_session {
+        if !music_state.album.trim().is_empty() {
+            music_state.album.as_str()
+        } else if !music_state.artist.trim().is_empty() {
+            music_state.artist.as_str()
+        } else if !music_state.app.is_empty() {
+            music_state.app.as_str()
+        } else {
+            "Media session"
+        }
+    } else {
+        "Open a music app to control it here"
+    };
     text(
         target,
         write,
-        "I can't lose you, babe",
+        &clip_text(context, 30),
+        11.0,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        rect(
+            area.left + 100.0,
+            area.top + 70.0,
+            area.right() - 16.0,
+            area.top + 86.0,
+        ),
+        &ink2,
+        DWRITE_TEXT_ALIGNMENT_LEADING,
+    )?;
+    let via = if music_state.has_session && !music_state.app.is_empty() {
+        format!("via {}", music_state.app)
+    } else {
+        "Windows media session".to_string()
+    };
+    text(
+        target,
+        write,
+        &clip_text(&via, 30),
         10.0,
         DWRITE_FONT_WEIGHT_NORMAL,
         rect(
             area.left + 100.0,
-            area.top + 67.0,
-            area.right() - 18.0,
-            area.top + 79.0,
+            area.top + 87.0,
+            area.right() - 16.0,
+            area.top + 101.0,
         ),
-        &green_dim,
-        DWRITE_TEXT_ALIGNMENT_LEADING,
-    )?;
-    text(
-        target,
-        write,
-        "I can't lose you, babe\u{2026}",
-        10.0,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(
-            area.left + 100.0,
-            area.top + 78.0,
-            area.right() - 18.0,
-            area.top + 90.0,
-        ),
-        &green,
-        DWRITE_TEXT_ALIGNMENT_LEADING,
-    )?;
-    text(
-        target,
-        write,
-        "I would lose you, babe\u{2026}",
-        10.0,
-        DWRITE_FONT_WEIGHT_NORMAL,
-        rect(
-            area.left + 100.0,
-            area.top + 89.0,
-            area.right() - 18.0,
-            area.top + 102.0,
-        ),
-        &green_dim,
+        &ink3,
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
 
-    // Track title and artist.
+    // Title and artist under the band.
+    let title = if music_state.has_session && !music_state.title.trim().is_empty() {
+        music_state.title.as_str()
+    } else if music_state.has_session {
+        "Untitled"
+    } else {
+        "Nothing playing"
+    };
     text(
         target,
         write,
-        "Lost in the Fire",
+        &clip_text(title, 28),
         15.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
         rect(
             area.left + 16.0,
-            area.top + 118.0,
+            area.top + 120.0,
             area.right() - 16.0,
-            area.top + 137.0,
+            area.top + 139.0,
         ),
-        &ink,
+        if music_state.has_session {
+            &ink
+        } else {
+            &ink2
+        },
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
+    let artist = if music_state.has_session {
+        if music_state.artist.trim().is_empty() {
+            music_state.app.clone()
+        } else {
+            music_state.artist.clone()
+        }
+    } else {
+        "Play something and its controls appear here".to_string()
+    };
     text(
         target,
         write,
-        "Gesaffelstein feat. The Weeknd",
-        12.5,
+        &clip_text(&artist, 34),
+        12.0,
         DWRITE_FONT_WEIGHT_NORMAL,
         rect(
             area.left + 16.0,
-            area.top + 137.0,
+            area.top + 139.0,
             area.right() - 16.0,
-            area.top + 154.0,
+            area.top + 156.0,
         ),
         &ink2,
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
 
-    // Progress.
-    let progress = 74.0 / 202.0_f32;
+    // Real timeline when the player reports one.
     let bar_left = area.left + 24.0;
     let bar_right = area.right() - 24.0;
     fill_rr(
         target,
-        &rr(bar_left, area.top + 161.0, bar_right - bar_left, 3.0, 1.5),
+        &rr(bar_left, area.top + 162.0, bar_right - bar_left, 3.0, 1.5),
         &bar_track,
     );
-    fill_rr(
-        target,
-        &rr(
-            bar_left,
-            area.top + 161.0,
-            (bar_right - bar_left) * progress,
-            3.0,
-            1.5,
-        ),
-        &green,
-    );
-    circle(
-        target,
-        bar_left + (bar_right - bar_left) * progress,
-        area.top + 162.5,
-        3.5,
-        &green,
-    );
-    let middle = (bar_left + bar_right) / 2.0;
-    text(
-        target,
-        write,
-        "1:14",
-        9.5,
-        DWRITE_FONT_WEIGHT_NORMAL,
-        rect(bar_left, area.top + 167.0, middle, area.top + 179.0),
-        &ink2,
-        DWRITE_TEXT_ALIGNMENT_LEADING,
-    )?;
-    text(
-        target,
-        write,
-        "3:22",
-        9.5,
-        DWRITE_FONT_WEIGHT_NORMAL,
-        rect(middle, area.top + 167.0, bar_right, area.top + 179.0),
-        &ink2,
-        DWRITE_TEXT_ALIGNMENT_TRAILING,
-    )?;
+    if music_state.has_timeline {
+        let fill_width = (bar_right - bar_left) * music_state.position;
+        if fill_width > 0.5 {
+            fill_rr(
+                target,
+                &rr(bar_left, area.top + 162.0, fill_width, 3.0, 1.5),
+                &green,
+            );
+        }
+        circle(
+            target,
+            bar_left + (bar_right - bar_left) * music_state.position,
+            area.top + 163.5,
+            3.5,
+            &green,
+        );
+        let middle = (bar_left + bar_right) / 2.0;
+        text(
+            target,
+            write,
+            &music_state.elapsed,
+            9.5,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            rect(
+                bar_left,
+                area.top + 169.0,
+                middle,
+                area.top + 181.0,
+            ),
+            &ink2,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+        )?;
+        text(
+            target,
+            write,
+            &music_state.total,
+            9.5,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            rect(
+                middle,
+                area.top + 169.0,
+                bar_right,
+                area.top + 181.0,
+            ),
+            &ink2,
+            DWRITE_TEXT_ALIGNMENT_TRAILING,
+        )?;
+    }
 
-    // Transport controls.
-    let cy = area.top + 186.5;
+    // Transport controls, wired to the media session.
+    let cy = area.top + 188.0;
     let cx = area.centre_x();
     let u = 21.0 / 24.0;
     let prev = cx - 49.5;
@@ -1592,6 +1508,11 @@ fn draw_music(
     let icon = |bx: f32, by: f32, centre: f32| Vector2 {
         x: centre + (bx - 12.0) * u,
         y: cy + (by - 12.0) * u,
+    };
+    let control_brush = if music_state.has_session {
+        &ink2
+    } else {
+        &ink3
     };
     fill_polygon(
         target,
@@ -1601,7 +1522,7 @@ fn draw_music(
             icon(18.5, 17.8, prev),
             icon(9.8, 12.0, prev),
         ],
-        &ink2,
+        control_brush,
     )?;
     fill_rr(
         target,
@@ -1612,7 +1533,7 @@ fn draw_music(
             13.2 * u,
             1.2 * u,
         ),
-        &ink2,
+        control_brush,
     );
     fill_polygon(
         target,
@@ -1622,7 +1543,7 @@ fn draw_music(
             icon(5.5, 17.8, next),
             icon(14.2, 12.0, next),
         ],
-        &ink2,
+        control_brush,
     )?;
     fill_rr(
         target,
@@ -1633,22 +1554,59 @@ fn draw_music(
             13.2 * u,
             1.2 * u,
         ),
-        &ink2,
+        control_brush,
     );
-    circle(target, cx, cy, 12.5, &green);
+    circle(
+        target,
+        cx,
+        cy,
+        12.5,
+        if music_state.has_session {
+            &green
+        } else {
+            &bar_track
+        },
+    );
     let p = 14.0 / 24.0;
-    for bx in [6.0_f32, 14.0] {
-        fill_rr(
+    if music_state.playing {
+        for bx in [6.0_f32, 14.0] {
+            fill_rr(
+                target,
+                &rr(
+                    cx + (bx - 12.0) * p,
+                    cy + (4.0 - 12.0) * p,
+                    4.0 * p,
+                    16.0 * p,
+                    1.5 * p,
+                ),
+                &on_music,
+            );
+        }
+    } else {
+        let play_brush = if music_state.has_session {
+            &on_music
+        } else {
+            &ink3
+        };
+        fill_polygon(
             target,
-            &rr(
-                cx + (bx - 12.0) * p,
-                cy + (4.0 - 12.0) * p,
-                4.0 * p,
-                16.0 * p,
-                1.5 * p,
-            ),
-            &on_music,
-        );
+            factory,
+            &[
+                Vector2 {
+                    x: cx + (9.0 - 12.0) * p,
+                    y: cy + (5.6 - 12.0) * p,
+                },
+                Vector2 {
+                    x: cx + (9.0 - 12.0) * p,
+                    y: cy + (18.4 - 12.0) * p,
+                },
+                Vector2 {
+                    x: cx + (19.0 - 12.0) * p,
+                    y: cy + (12.0 - 12.0) * p,
+                },
+            ],
+            play_brush,
+        )?;
     }
     Ok(())
 }
@@ -1953,7 +1911,7 @@ pub fn draw_scene(
         }
         RailPanel::Music => {
             let area = layout.music_rect();
-            draw_music(target, factory, write, &palette, layout, area, &style)?;
+            draw_music(target, factory, write, &palette, layout, area, &style, &scene.music)?;
         }
         RailPanel::Sheet => {
             let area = layout.sheet_rect();
