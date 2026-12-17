@@ -113,9 +113,9 @@ impl Media {
 
 fn wait<T: windows::core::RuntimeType>(operation: IAsyncOperation<T>) -> windows::core::Result<T> {
     loop {
-        let status = unsafe { operation.Status() }?;
+        let status = operation.Status()?;
         if status == AsyncStatus::Completed {
-            return unsafe { operation.GetResults() };
+            return operation.GetResults();
         }
         if status != AsyncStatus::Started {
             return Err(windows::core::Error::from(

@@ -1126,7 +1126,6 @@ fn draw_music(
     palette: &RailPalette,
     layout: &RailLayout,
     area: RectF,
-    style: &ID2D1StrokeStyle,
     music_state: &MediaInfo,
 ) -> Result<()> {
     let mirror = layout.edge == RailEdge::Left;
@@ -1587,7 +1586,7 @@ fn draw_music(
                 },
                 Vector2 {
                     x: cx + (19.0 - 12.0) * p,
-                    y: cy + (12.0 - 12.0) * p,
+                    y: cy,
                 },
             ],
             play_brush,
@@ -1903,7 +1902,6 @@ pub fn draw_scene(
                 &palette,
                 layout,
                 area,
-                &style,
                 &scene.music,
             )?;
         }
