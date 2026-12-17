@@ -19,7 +19,7 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateDevice, D2D1CreateFactory, ID2D1Device, ID2D1DeviceContext, ID2D1Factory,
+    D2D1CreateDevice, ID2D1Device, ID2D1DeviceContext, ID2D1Factory,
     ID2D1RenderTarget, D2D1_FACTORY_TYPE_SINGLE_THREADED,
 };
 use windows::Win32::Graphics::Direct3D::{
@@ -223,6 +223,13 @@ impl Composed {
                 height: height.max(1),
             })
         }
+    }
+
+    /// The drawing factory that owns `d2d`, so objects created with it and the
+    /// device context share one factory.
+    fn factory(&self) -> Result<ID2D1Factory, String> {
+        unsafe { self._d2d.GetFactory() }
+            .map_err(|error| format!("the rail drawing factory failed: {error}"))
     }
 
     fn resize(&mut self, width: u32, height: u32) -> Result<(), String> {
@@ -437,8 +444,16 @@ impl RailRuntime {
                 return Err(error);
             }
         };
-        let factory: ID2D1Factory = unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }
-            .map_err(|error| format!("the rail drawing factory failed: {error}"))?;
+        let factory: ID2D1Factory = match composed.factory() {
+            Ok(factory) => factory,
+            Err(error) => {
+                drop(composed);
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                }
+                return Err(error);
+            }
+        };
         let write: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }
             .map_err(|error| format!("the rail text factory failed: {error}"))?;
 
@@ -822,60 +837,80 @@ unsafe extern "system" fn rail_window_proc(
 ) -> LRESULT {
     match message {
         WM_TIMER => {
-            if wparam.0 == CAPTURE_TIMER {
-                RAIL.with(|state| {
-                    if let Some(runtime) = state.borrow_mut().as_mut() {
-                        if runtime.hwnd == hwnd {
-                            unsafe {
-                                let _ = KillTimer(Some(runtime.hwnd), CAPTURE_TIMER);
-                            }
-                            runtime.capture();
+            // Take the runtime out while it works so messages dispatched from
+            // inside (ShowWindow sends WM_NCHITTEST) never see a live borrow.
+            let taken = RAIL.with(|state| state.borrow_mut().take());
+            if let Some(mut runtime) = taken {
+                if runtime.hwnd == hwnd {
+                    if wparam.0 == CAPTURE_TIMER {
+                        unsafe {
+                            let _ = KillTimer(Some(runtime.hwnd), CAPTURE_TIMER);
                         }
-                    }
-                });
-                return LRESULT(0);
-            }
-            RAIL.with(|state| {
-                if let Some(runtime) = state.borrow_mut().as_mut() {
-                    if runtime.hwnd == hwnd {
+                        runtime.capture();
+                    } else {
                         runtime.tick();
                     }
                 }
-            });
+                RAIL.with(|state| {
+                    let mut slot = state.borrow_mut();
+                    if slot.is_none() {
+                        *slot = Some(runtime);
+                    }
+                });
+            }
             LRESULT(0)
         }
         WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_DPICHANGED => {
-            RAIL.with(|state| {
-                if let Some(runtime) = state.borrow_mut().as_mut() {
-                    if runtime.hwnd == hwnd {
-                        runtime.refresh_layout();
-                        runtime.redraw_now();
-                    }
+            let taken = RAIL.with(|state| state.borrow_mut().take());
+            if let Some(mut runtime) = taken {
+                if runtime.hwnd == hwnd {
+                    runtime.refresh_layout();
+                    runtime.redraw_now();
                 }
-            });
+                RAIL.with(|state| {
+                    let mut slot = state.borrow_mut();
+                    if slot.is_none() {
+                        *slot = Some(runtime);
+                    }
+                });
+            }
             LRESULT(0)
         }
         WM_NCHITTEST => {
             let x = (lparam.0 & 0xffff) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
-            let result = RAIL.with(|state| {
-                state
-                    .borrow()
-                    .as_ref()
-                    .filter(|runtime| runtime.hwnd == hwnd)
-                    .map(|runtime| runtime.hit_test(x, y))
-                    .unwrap_or(HTTRANSPARENT)
-            });
+            let taken = RAIL.with(|state| state.borrow_mut().take());
+            let result = if let Some(runtime) = taken {
+                let result = if runtime.hwnd == hwnd {
+                    runtime.hit_test(x, y)
+                } else {
+                    HTTRANSPARENT
+                };
+                RAIL.with(|state| {
+                    let mut slot = state.borrow_mut();
+                    if slot.is_none() {
+                        *slot = Some(runtime);
+                    }
+                });
+                result
+            } else {
+                HTTRANSPARENT
+            };
             LRESULT(result)
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
-            RAIL.with(|state| {
-                if let Some(runtime) = state.borrow_mut().as_mut() {
-                    if runtime.hwnd == hwnd {
-                        runtime.pointer_down(message);
-                    }
+            let taken = RAIL.with(|state| state.borrow_mut().take());
+            if let Some(mut runtime) = taken {
+                if runtime.hwnd == hwnd {
+                    runtime.pointer_down(message);
                 }
-            });
+                RAIL.with(|state| {
+                    let mut slot = state.borrow_mut();
+                    if slot.is_none() {
+                        *slot = Some(runtime);
+                    }
+                });
+            }
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
