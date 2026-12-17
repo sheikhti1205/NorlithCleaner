@@ -10,9 +10,7 @@ use std::mem::size_of;
 
 use norlith_core::memory::MemoryDisplay;
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{
-    GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM,
-};
+use windows::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
     ExtractIconExW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
@@ -22,8 +20,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, ChangeWindowMessageFilterEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
     DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, LoadCursorW,
     LoadIconW, PostMessageW, RegisterClassExW, RegisterWindowMessageW, SendMessageW,
-    SetForegroundWindow, TrackPopupMenu, TranslateMessage, UnregisterClassW, MSG, MSGFLT_ALLOW,
-    MF_SEPARATOR, MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_LBUTTONUP, WM_NULL,
+    SetForegroundWindow, TrackPopupMenu, TranslateMessage, UnregisterClassW, MF_SEPARATOR,
+    MF_STRING, MSG, MSGFLT_ALLOW, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_LBUTTONUP, WM_NULL,
     WM_RBUTTONUP, WNDCLASSEXW, WS_POPUP,
 };
 
@@ -89,12 +87,7 @@ fn add_icon() -> bool {
         let Some(state) = borrow.as_ref() else {
             return (HWND::default(), 0, String::new(), HWND::default());
         };
-        (
-            state.hwnd,
-            state.icon,
-            state.tip.clone(),
-            state.main_hwnd,
-        )
+        (state.hwnd, state.icon, state.tip.clone(), state.main_hwnd)
     });
     if hwnd.0.is_null() {
         return false;
@@ -108,7 +101,8 @@ fn add_icon() -> bool {
             if added {
                 state.last_failure = None;
             } else {
-                state.last_failure = Some("The notification-area icon could not be added.".to_string());
+                state.last_failure =
+                    Some("The notification-area icon could not be added.".to_string());
             }
         }
     });
@@ -146,12 +140,7 @@ fn update_tip(text: &str) {
             return (false, state.hwnd, state.icon, state.main_hwnd);
         }
         state.tip = text.to_string();
-        (
-            true,
-            state.hwnd,
-            state.icon,
-            state.main_hwnd,
-        )
+        (true, state.hwnd, state.icon, state.main_hwnd)
     });
     if !changed {
         return;
@@ -219,7 +208,12 @@ unsafe extern "system" fn tray_proc(
         return LRESULT(0);
     }
 
-    let taskbar = TRAY.with(|cell| cell.borrow().as_ref().map(|state| state.taskbar_created).unwrap_or(0));
+    let taskbar = TRAY.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map(|state| state.taskbar_created)
+            .unwrap_or(0)
+    });
     if taskbar != 0 && message == taskbar {
         TRAY.with(|cell| {
             if let Some(state) = cell.borrow_mut().as_mut() {
@@ -312,9 +306,17 @@ impl Tray {
                 return Err("The Explorer-restart message could not be registered.".to_string());
             }
 
-            let setup_failure = ChangeWindowMessageFilterEx(hwnd, taskbar_created, MSGFLT_ALLOW, None)
-                .err()
-                .map(|_| "The Explorer-restart message could not be allowed through the integrity filter.".to_string());
+            let setup_failure = ChangeWindowMessageFilterEx(
+                hwnd,
+                taskbar_created,
+                MSGFLT_ALLOW,
+                None,
+            )
+            .err()
+            .map(|_| {
+                "The Explorer-restart message could not be allowed through the integrity filter."
+                    .to_string()
+            });
 
             let (icon, icon_owned) = match extract_icon() {
                 Some((icon, owned)) => (icon, owned),
@@ -412,14 +414,14 @@ impl Tray {
                 state.last_failure = None;
             }
         });
-        let taskbar = TRAY.with(|cell| cell.borrow().as_ref().map(|state| state.taskbar_created).unwrap_or(0));
+        let taskbar = TRAY.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .map(|state| state.taskbar_created)
+                .unwrap_or(0)
+        });
         unsafe {
-            let _ = SendMessageW(
-                self.hwnd,
-                taskbar,
-                Some(WPARAM(0)),
-                Some(LPARAM(0)),
-            );
+            let _ = SendMessageW(self.hwnd, taskbar, Some(WPARAM(0)), Some(LPARAM(0)));
         }
         self.is_showing() && self.last_failure().is_none()
     }
@@ -429,14 +431,9 @@ impl Drop for Tray {
     fn drop(&mut self) {
         let _ = remove_icon();
         let details = TRAY.with(|cell| {
-            cell.borrow_mut().take().map(|state| {
-                (
-                    state.icon,
-                    state.icon_owned,
-                    state.hwnd,
-                    state.class_owned,
-                )
-            })
+            cell.borrow_mut()
+                .take()
+                .map(|state| (state.icon, state.icon_owned, state.hwnd, state.class_owned))
         });
         if let Some((icon, icon_owned, hwnd, class_owned)) = details {
             unsafe {

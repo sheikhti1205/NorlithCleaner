@@ -6,17 +6,16 @@
 //! layered DirectComposition window and the CI picture.
 
 use norlith_core::rail::{
-    clamp01, ease_in_out, ease_out, ease_out_back, lerp, RailLayout, RailPanel, RailVariant,
-    RectF, BALLOON_MS, EDGE_GAP_DIP, FIRST_RING_DIP, GLOW_LENGTH_MS, RING_COUNT,
-    RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP, SLAB_CORNER_DIP, SLAB_HEIGHT_DIP,
-    SLAB_WIDTH_DIP,
+    clamp01, ease_in_out, ease_out, ease_out_back, lerp, RailLayout, RailPanel, RailVariant, RectF,
+    BALLOON_MS, EDGE_GAP_DIP, FIRST_RING_DIP, GLOW_LENGTH_MS, RING_COUNT, RING_PITCH_DIP,
+    RING_RADIUS_DIP, RING_STROKE_DIP, SLAB_CORNER_DIP, SLAB_HEIGHT_DIP, SLAB_WIDTH_DIP,
 };
 use norlith_core::settings::RailEdge;
 
 use windows::core::{w, Result};
 use windows::Foundation::Numerics::{Matrix3x2, Vector2};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D_SIZE_F, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN,
+    D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN, D2D_RECT_F, D2D_SIZE_F,
 };
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Brush, ID2D1Factory, ID2D1PathGeometry, ID2D1RenderTarget, ID2D1SolidColorBrush,
@@ -274,9 +273,7 @@ fn stroke_rr(
     stroke: &ID2D1Brush,
     width: f32,
 ) {
-    let _ = unsafe {
-        target.DrawRoundedRectangle(shape, stroke, width, None::<&ID2D1StrokeStyle>)
-    };
+    let _ = unsafe { target.DrawRoundedRectangle(shape, stroke, width, None::<&ID2D1StrokeStyle>) };
 }
 
 fn fill_rect(
@@ -456,43 +453,118 @@ fn mark(
             fill_rr(target, &rr(cx - 6.5, cy - 6.5, 13.0, 13.0, 2.5), glyph);
             fill_rr(target, &rr(cx - 4.0, cy - 4.0, 8.0, 8.0, 1.4), hole);
             for offset in [-3.5_f32, 0.0, 3.5] {
-                line(target, cx - 9.5, cy + offset, cx - 6.5, cy + offset, 1.5, glyph, style);
-                line(target, cx + 6.5, cy + offset, cx + 9.5, cy + offset, 1.5, glyph, style);
-                line(target, cx + offset, cy - 9.5, cx + offset, cy - 6.5, 1.5, glyph, style);
-                line(target, cx + offset, cy + 6.5, cx + offset, cy + 9.5, 1.5, glyph, style);
+                line(
+                    target,
+                    cx - 9.5,
+                    cy + offset,
+                    cx - 6.5,
+                    cy + offset,
+                    1.5,
+                    glyph,
+                    style,
+                );
+                line(
+                    target,
+                    cx + 6.5,
+                    cy + offset,
+                    cx + 9.5,
+                    cy + offset,
+                    1.5,
+                    glyph,
+                    style,
+                );
+                line(
+                    target,
+                    cx + offset,
+                    cy - 9.5,
+                    cx + offset,
+                    cy - 6.5,
+                    1.5,
+                    glyph,
+                    style,
+                );
+                line(
+                    target,
+                    cx + offset,
+                    cy + 6.5,
+                    cx + offset,
+                    cy + 9.5,
+                    1.5,
+                    glyph,
+                    style,
+                );
             }
         }
         1 => {
             stroke_rr(target, &rr(cx - 8.0, cy - 6.0, 16.0, 10.0, 2.5), glyph, 1.6);
             ring_ellipse(target, cx + 1.0, cy - 1.0, 3.0, 1.5, glyph);
             circle(target, cx + 1.0, cy - 1.0, 1.0, glyph);
-            line(target, cx - 5.5, cy - 6.0, cx - 5.5, cy + 6.5, 1.6, glyph, style);
-            line(target, cx - 5.5, cy + 6.5, cx - 2.0, cy + 6.5, 1.6, glyph, style);
+            line(
+                target,
+                cx - 5.5,
+                cy - 6.0,
+                cx - 5.5,
+                cy + 6.5,
+                1.6,
+                glyph,
+                style,
+            );
+            line(
+                target,
+                cx - 5.5,
+                cy + 6.5,
+                cx - 2.0,
+                cy + 6.5,
+                1.6,
+                glyph,
+                style,
+            );
         }
         2 => {
             stroke_rr(target, &rr(cx - 8.5, cy - 5.5, 17.0, 10.0, 2.2), glyph, 1.6);
             for x in [-4.2_f32, 0.0, 4.2] {
                 fill_rr(target, &rr(cx + x - 1.5, cy - 3.0, 3.0, 4.2, 0.8), glyph);
             }
-            line(target, cx - 6.0, cy + 6.0, cx - 6.0, cy + 8.0, 1.6, glyph, style);
-            line(target, cx + 6.0, cy + 6.0, cx + 6.0, cy + 8.0, 1.6, glyph, style);
+            line(
+                target,
+                cx - 6.0,
+                cy + 6.0,
+                cx - 6.0,
+                cy + 8.0,
+                1.6,
+                glyph,
+                style,
+            );
+            line(
+                target,
+                cx + 6.0,
+                cy + 6.0,
+                cx + 6.0,
+                cy + 8.0,
+                1.6,
+                glyph,
+                style,
+            );
         }
         _ => {
             ring_ellipse(target, cx, cy + 0.5, 7.4, 1.6, glyph);
             ring_ellipse(target, cx, cy + 0.5, 2.2, 1.5, glyph);
-            line(target, cx + 5.6, cy - 4.8, cx + 1.2, cy - 0.8, 1.8, glyph, style);
+            line(
+                target,
+                cx + 5.6,
+                cy - 4.8,
+                cx + 1.2,
+                cy - 0.8,
+                1.8,
+                glyph,
+                style,
+            );
             circle(target, cx + 5.8, cy - 5.0, 1.2, glyph);
         }
     }
 }
 
-fn gear(
-    target: &ID2D1RenderTarget,
-    cx: f32,
-    cy: f32,
-    fill: &ID2D1Brush,
-    style: &ID2D1StrokeStyle,
-) {
+fn gear(target: &ID2D1RenderTarget, cx: f32, cy: f32, fill: &ID2D1Brush, style: &ID2D1StrokeStyle) {
     ring_ellipse(target, cx, cy, 7.2, 2.0, fill);
     circle(target, cx, cy, 2.1, fill);
     for index in 0..8 {
@@ -561,12 +633,7 @@ fn draw_ring(
     Ok(())
 }
 
-fn draw_slab(
-    target: &ID2D1RenderTarget,
-    palette: &RailPalette,
-    layout: &RailLayout,
-    opacity: f32,
-) {
+fn draw_slab(target: &ID2D1RenderTarget, palette: &RailPalette, layout: &RailLayout, opacity: f32) {
     let palette = palette.faded(opacity);
     let slab = rounded_rect(layout.slab, SLAB_CORNER_DIP);
     if let Ok(island) = brush(target, palette.island) {
@@ -606,16 +673,21 @@ fn draw_discs(
     fill_rr(target, &art_shape, &card);
     let purple = brush(target, faded(color(0x7b, 0x4b, 0xd8, 1.0), opacity))?;
     let orange = brush(target, faded(color(0xe8, 0x87, 0x3c, 1.0), opacity))?;
-    circle(target, music.centre_x() - 3.0, music.centre_y() - 3.0, 11.0, &purple);
-    circle(target, music.centre_x() + 3.0, music.centre_y() + 3.0, 8.0, &orange);
-    ring_ellipse(
+    circle(
         target,
-        music.centre_x(),
-        music.centre_y(),
-        25.6,
-        2.0,
-        &edge,
+        music.centre_x() - 3.0,
+        music.centre_y() - 3.0,
+        11.0,
+        &purple,
     );
+    circle(
+        target,
+        music.centre_x() + 3.0,
+        music.centre_y() + 3.0,
+        8.0,
+        &orange,
+    );
+    ring_ellipse(target, music.centre_x(), music.centre_y(), 25.6, 2.0, &edge);
     arc(
         target,
         factory,
@@ -630,7 +702,13 @@ fn draw_discs(
     )?;
 
     // Settings disc: face with a gear.
-    circle(target, settings.centre_x(), settings.centre_y(), 27.0, &face);
+    circle(
+        target,
+        settings.centre_x(),
+        settings.centre_y(),
+        27.0,
+        &face,
+    );
     ring_ellipse(
         target,
         settings.centre_x(),
@@ -640,7 +718,13 @@ fn draw_discs(
         &edge,
     );
     let gear_brush = brush(target, palette.ink2)?;
-    gear(target, settings.centre_x(), settings.centre_y(), &gear_brush, style);
+    gear(
+        target,
+        settings.centre_x(),
+        settings.centre_y(),
+        &gear_brush,
+        style,
+    );
     Ok(())
 }
 
@@ -668,7 +752,12 @@ fn draw_card(
         title,
         13.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(area.left + 16.0, area.top + 14.0, area.right() - 16.0, area.top + 34.0),
+        rect(
+            area.left + 16.0,
+            area.top + 14.0,
+            area.right() - 16.0,
+            area.top + 34.0,
+        ),
         &ink,
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
@@ -679,7 +768,12 @@ fn draw_card(
         &big,
         26.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(area.left + 16.0, area.top + 38.0, area.right() - 16.0, area.top + 74.0),
+        rect(
+            area.left + 16.0,
+            area.top + 38.0,
+            area.right() - 16.0,
+            area.top + 74.0,
+        ),
         &ink,
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
@@ -689,7 +783,12 @@ fn draw_card(
         "Live, over the last second",
         11.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(area.left + 16.0, area.top + 74.0, area.right() - 16.0, area.top + 92.0),
+        rect(
+            area.left + 16.0,
+            area.top + 74.0,
+            area.right() - 16.0,
+            area.top + 92.0,
+        ),
         &ink2,
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
@@ -714,7 +813,11 @@ fn draw_card(
             3.0,
         );
         fill_rr(target, &track, &row_track);
-        let share = if row == 0 { value } else { (value * 1.08).min(1.0) };
+        let share = if row == 0 {
+            value
+        } else {
+            (value * 1.08).min(1.0)
+        };
         let fill = rounded_rect(
             RectF::new(
                 area.left + 16.0,
@@ -757,8 +860,20 @@ fn draw_music(
     fill_rr(target, &art_shape, &art);
     let purple = brush(target, color(0x7b, 0x4b, 0xd8, 1.0))?;
     let orange = brush(target, color(0xe8, 0x87, 0x3c, 1.0))?;
-    circle(target, art_rect.left + 24.0, art_rect.top + 24.0, 20.0, &purple);
-    circle(target, art_rect.left + 34.0, art_rect.top + 32.0, 14.0, &orange);
+    circle(
+        target,
+        art_rect.left + 24.0,
+        art_rect.top + 24.0,
+        20.0,
+        &purple,
+    );
+    circle(
+        target,
+        art_rect.left + 34.0,
+        art_rect.top + 32.0,
+        14.0,
+        &orange,
+    );
 
     let ink = brush(target, palette.ink)?;
     let ink2 = brush(target, palette.ink2)?;
@@ -769,7 +884,12 @@ fn draw_music(
         "Slow Motion",
         15.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(area.left + 94.0, area.top + 20.0, area.right() - 22.0, area.top + 40.0),
+        rect(
+            area.left + 94.0,
+            area.top + 20.0,
+            area.right() - 22.0,
+            area.top + 40.0,
+        ),
         &ink,
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
@@ -779,7 +899,12 @@ fn draw_music(
         "Norlith focus mix",
         11.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(area.left + 94.0, area.top + 41.0, area.right() - 22.0, area.top + 58.0),
+        rect(
+            area.left + 94.0,
+            area.top + 41.0,
+            area.right() - 22.0,
+            area.top + 58.0,
+        ),
         &ink2,
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
@@ -789,7 +914,12 @@ fn draw_music(
         "1:12 / 3:24",
         10.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(area.left + 94.0, area.top + 62.0, area.right() - 22.0, area.top + 78.0),
+        rect(
+            area.left + 94.0,
+            area.top + 62.0,
+            area.right() - 22.0,
+            area.top + 78.0,
+        ),
         &ink3,
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
@@ -844,7 +974,14 @@ fn draw_sheet(
     for (index, row) in rows.iter().enumerate() {
         let top = area.top + 16.0 + index as f32 * 46.0;
         if index > 0 {
-            fill_rect(target, area.left + 14.0, top - 6.0, area.width - 28.0, 1.0, &separator);
+            fill_rect(
+                target,
+                area.left + 14.0,
+                top - 6.0,
+                area.width - 28.0,
+                1.0,
+                &separator,
+            );
         }
         text(
             target,
@@ -892,7 +1029,13 @@ fn draw_cue(
         fill_rr(target, &halo, &glow);
     }
     if let Ok(core) = brush(target, faded(palette.light, opacity)) {
-        let bar = rr(centre_x - half, origin_y - height / 2.0, half * 2.0, height, half.min(3.0));
+        let bar = rr(
+            centre_x - half,
+            origin_y - height / 2.0,
+            half * 2.0,
+            height,
+            half.min(3.0),
+        );
         fill_rr(target, &bar, &core);
     }
 }
@@ -934,8 +1077,8 @@ pub fn draw_scene(
             RailVariant::Balloon => {
                 slab_present = u >= timings.rail_in;
                 for index in 0..RING_COUNT {
-                    let start = timings.row_start
-                        + timings.row_stagger * (index as f32 - 1.0).abs();
+                    let start =
+                        timings.row_start + timings.row_stagger * (index as f32 - 1.0).abs();
                     let enter = if u < 0.0 {
                         0.0
                     } else {
@@ -949,8 +1092,7 @@ pub fn draw_scene(
             RailVariant::Slide => {
                 slab_present = u >= 30.0;
                 if u >= 0.0 && u < 240.0 {
-                    slab_shift =
-                        (1.0 - ease_out(u / 240.0)) * (SLAB_WIDTH_DIP + 14.0) * dir;
+                    slab_shift = (1.0 - ease_out(u / 240.0)) * (SLAB_WIDTH_DIP + 14.0) * dir;
                 }
                 for index in 0..RING_COUNT {
                     let enter = if u < 0.0 {
@@ -965,11 +1107,7 @@ pub fn draw_scene(
             }
             RailVariant::Fade => {
                 for index in 0..RING_COUNT {
-                    let enter = if u < 0.0 {
-                        0.0
-                    } else {
-                        ease_out(u / 160.0)
-                    };
+                    let enter = if u < 0.0 { 0.0 } else { ease_out(u / 160.0) };
                     ring_enter[index] = enter;
                     ring_dx[index] = (1.0 - enter) * 14.0 * dir;
                     ring_scale[index] = 0.9 + 0.1 * enter;
@@ -995,11 +1133,7 @@ pub fn draw_scene(
     set_transform(target, base);
 
     // The light on the screen edge at the pointer's row.
-    if !settled_scene
-        && scene.variant != RailVariant::Fade
-        && u >= 0.0
-        && u < timings.glow_total
-    {
+    if !settled_scene && scene.variant != RailVariant::Fade && u >= 0.0 && u < timings.glow_total {
         let grow = ease_out(u / timings.glow_in);
         let dim = if u > timings.glow_in + timings.glow_hold {
             1.0 - ((u - (timings.glow_in + timings.glow_hold)) / timings.glow_out)

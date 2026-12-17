@@ -2,11 +2,9 @@
 
 use norlith_core::settings::{AppTheme, CleanerSettings};
 use windows::core::PCWSTR;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Foundation::ERROR_SUCCESS;
-use windows::Win32::System::Registry::{
-    RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD,
-};
+use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 
 /// Whether Windows is set to light app surfaces. Dark is the fallback.
 pub fn system_is_light() -> bool {
@@ -98,9 +96,21 @@ pub fn palette(light: bool) -> Palette {
 
 /// Green at idle, amber at half, red at full, as the reference ramp defines.
 pub fn ramp(share: f32) -> D2D1_COLOR_F {
-    const GREEN: [f32; 3] = [0x5f as f32 / 255.0, 0xd3 as f32 / 255.0, 0x9a as f32 / 255.0];
-    const AMBER: [f32; 3] = [0xff as f32 / 255.0, 0xc2 as f32 / 255.0, 0x4d as f32 / 255.0];
-    const RED: [f32; 3] = [0xff as f32 / 255.0, 0x6b as f32 / 255.0, 0x5e as f32 / 255.0];
+    const GREEN: [f32; 3] = [
+        0x5f as f32 / 255.0,
+        0xd3 as f32 / 255.0,
+        0x9a as f32 / 255.0,
+    ];
+    const AMBER: [f32; 3] = [
+        0xff as f32 / 255.0,
+        0xc2 as f32 / 255.0,
+        0x4d as f32 / 255.0,
+    ];
+    const RED: [f32; 3] = [
+        0xff as f32 / 255.0,
+        0x6b as f32 / 255.0,
+        0x5e as f32 / 255.0,
+    ];
 
     let share = share.clamp(0.0, 1.0);
     let (from, to, t) = if share <= 0.5 {

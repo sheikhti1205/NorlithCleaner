@@ -538,9 +538,18 @@ mod tests {
     fn reads_sections_and_elements_from_a_task_definition() {
         let root = parse(SAMPLE).unwrap();
         assert_eq!(root.local_name(), "Task");
-        assert_eq!(root.value_in_section("Principal", "RunLevel"), Some("HighestAvailable"));
-        assert_eq!(root.value_in_section("Principal", "UserId"), Some("S-1-5-21-1"));
-        assert_eq!(root.value_in_section("LogonTrigger", "UserId"), Some("PC\\jdoe"));
+        assert_eq!(
+            root.value_in_section("Principal", "RunLevel"),
+            Some("HighestAvailable")
+        );
+        assert_eq!(
+            root.value_in_section("Principal", "UserId"),
+            Some("S-1-5-21-1")
+        );
+        assert_eq!(
+            root.value_in_section("LogonTrigger", "UserId"),
+            Some("PC\\jdoe")
+        );
         assert_eq!(
             root.value_in_section("Exec", "Command"),
             Some("\"C:\\Program Files\\R&D\\NorlithCleaner.exe\"")
@@ -557,7 +566,10 @@ mod tests {
     fn setting_a_flag_updates_an_existing_element() {
         let mut root = parse(SAMPLE).unwrap();
         assert!(root.set_nested_flag(&["Triggers", "LogonTrigger"], "Enabled", false));
-        assert_eq!(root.value_in_section("LogonTrigger", "Enabled"), Some("false"));
+        assert_eq!(
+            root.value_in_section("LogonTrigger", "Enabled"),
+            Some("false")
+        );
     }
 
     #[test]
@@ -585,6 +597,9 @@ mod tests {
 
     #[test]
     fn entities_and_numeric_references_decode() {
-        assert_eq!(decode_entities("a&amp;b&lt;c&gt;d&quot;e&apos;f&#65;&#x42;"), "a&b<c>d\"e'fAB");
+        assert_eq!(
+            decode_entities("a&amp;b&lt;c&gt;d&quot;e&apos;f&#65;&#x42;"),
+            "a&b<c>d\"e'fAB"
+        );
     }
 }

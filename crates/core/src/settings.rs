@@ -114,7 +114,9 @@ impl CleanerSettings {
 
     /// The single scale factor the rail is drawn through.
     pub fn rail_scale(&self) -> f32 {
-        self.rail_size_dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP) as f32 / RAIL_WIDTH_DIP as f32
+        self.rail_size_dip
+            .clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP) as f32
+            / RAIL_WIDTH_DIP as f32
     }
 }
 
@@ -341,7 +343,10 @@ impl SettingsStore for JsonSettingsStore {
 
     fn save(&self, settings: &CleanerSettings) -> Result<(), SettingsStoreError> {
         let mut document = Map::new();
-        document.insert("version".to_string(), json!(JsonSettingsStore::CURRENT_VERSION));
+        document.insert(
+            "version".to_string(),
+            json!(JsonSettingsStore::CURRENT_VERSION),
+        );
         document.insert(
             "operations".to_string(),
             Value::Array(
@@ -449,9 +454,7 @@ fn strip_comments_and_trailing_commas(text: &str) -> String {
 
         if current == '/' && index + 1 < source.len() && source[index + 1] == '*' {
             index += 2;
-            while index + 1 < source.len()
-                && !(source[index] == '*' && source[index + 1] == '/')
-            {
+            while index + 1 < source.len() && !(source[index] == '*' && source[index + 1] == '/') {
                 index += 1;
             }
             index = (index + 2).min(source.len());
@@ -718,7 +721,10 @@ mod tests {
 
         assert_eq!(
             result.settings.operations,
-            vec![MemoryOperation::WorkingSets, MemoryOperation::SystemFileCache]
+            vec![
+                MemoryOperation::WorkingSets,
+                MemoryOperation::SystemFileCache
+            ]
         );
         let warning = result.warning.unwrap();
         assert!(warning.contains("PurgeEverything"));
@@ -766,7 +772,10 @@ mod tests {
         .unwrap();
         let store = JsonSettingsStore::new(dir.file());
         let result = store.load();
-        assert_eq!(result.settings.operations, vec![MemoryOperation::StandbyList]);
+        assert_eq!(
+            result.settings.operations,
+            vec![MemoryOperation::StandbyList]
+        );
         assert!(result.warning.is_none());
     }
 
@@ -780,7 +789,10 @@ mod tests {
         .unwrap();
         let store = JsonSettingsStore::new(dir.file());
         let result = store.load();
-        assert_eq!(result.settings.operations, vec![MemoryOperation::StandbyList]);
+        assert_eq!(
+            result.settings.operations,
+            vec![MemoryOperation::StandbyList]
+        );
     }
 
     #[test]
@@ -977,7 +989,10 @@ mod tests {
             })
             .unwrap();
 
-        assert_eq!(session.current().operations, vec![MemoryOperation::WorkingSets]);
+        assert_eq!(
+            session.current().operations,
+            vec![MemoryOperation::WorkingSets]
+        );
         assert_eq!(session.current().theme, AppTheme::Dark);
     }
 

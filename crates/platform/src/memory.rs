@@ -9,7 +9,7 @@ use norlith_core::memory::{MemorySnapshot, MemorySnapshotProvider, MemorySnapsho
 use norlith_core::operations::{MemoryOperation, MemoryOperationExecutor, OperationOutcome};
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, GENERIC_READ, GENERIC_WRITE, HANDLE, ERROR_NOT_ALL_ASSIGNED,
+    CloseHandle, GetLastError, ERROR_NOT_ALL_ASSIGNED, GENERIC_READ, GENERIC_WRITE, HANDLE,
 };
 use windows::Win32::Security::{
     AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_ENABLED,
@@ -188,7 +188,10 @@ fn empty_working_sets(operation: MemoryOperation) -> OperationOutcome {
         return failure;
     }
 
-    from_status(operation, set_memory_list_command(MEMORY_EMPTY_WORKING_SETS))
+    from_status(
+        operation,
+        set_memory_list_command(MEMORY_EMPTY_WORKING_SETS),
+    )
 }
 
 fn flush_modified_page_list(operation: MemoryOperation) -> OperationOutcome {
@@ -196,7 +199,10 @@ fn flush_modified_page_list(operation: MemoryOperation) -> OperationOutcome {
         return failure;
     }
 
-    from_status(operation, set_memory_list_command(MEMORY_FLUSH_MODIFIED_LIST))
+    from_status(
+        operation,
+        set_memory_list_command(MEMORY_FLUSH_MODIFIED_LIST),
+    )
 }
 
 fn combine_physical_pages(operation: MemoryOperation) -> OperationOutcome {
@@ -226,7 +232,11 @@ fn reconcile_registry(operation: MemoryOperation) -> OperationOutcome {
     // build starts requiring one, the status it returns says so and the message
     // carries the code.
     let status = unsafe {
-        NtSetSystemInformation(SYSTEM_REGISTRY_RECONCILIATION_INFORMATION, std::ptr::null(), 0)
+        NtSetSystemInformation(
+            SYSTEM_REGISTRY_RECONCILIATION_INFORMATION,
+            std::ptr::null(),
+            0,
+        )
     };
 
     from_status(operation, status)
@@ -283,7 +293,11 @@ fn flush_drive_caches(operation: MemoryOperation) -> OperationOutcome {
     };
 
     if drives.is_empty() {
-        return failure(operation, 0, "No fixed drive was found to flush.".to_string());
+        return failure(
+            operation,
+            0,
+            "No fixed drive was found to flush.".to_string(),
+        );
     }
 
     let mut failures: Vec<String> = Vec::new();
@@ -338,10 +352,7 @@ fn flush_drive_caches(operation: MemoryOperation) -> OperationOutcome {
         failure(
             operation,
             0,
-            format!(
-                "Some drives could not be flushed. {}",
-                failures.join(" ")
-            ),
+            format!("Some drives could not be flushed. {}", failures.join(" ")),
         )
     }
 }
@@ -465,9 +476,8 @@ fn try_enable(privilege: &str) -> Result<(), u32> {
             }],
         };
 
-        if let Err(_) = unsafe {
-            AdjustTokenPrivileges(token, false, Some(&state), 0, None, None)
-        } {
+        if let Err(_) = unsafe { AdjustTokenPrivileges(token, false, Some(&state), 0, None, None) }
+        {
             return Err(unsafe { GetLastError().0 });
         }
 
@@ -532,9 +542,7 @@ pub(crate) fn describe_win32(error: u32) -> String {
     let mut buffer = vec![0u16; 1024];
     let length = unsafe {
         FormatMessageW(
-            FORMAT_MESSAGE_OPTIONS(
-                FORMAT_MESSAGE_FROM_SYSTEM.0 | FORMAT_MESSAGE_IGNORE_INSERTS.0,
-            ),
+            FORMAT_MESSAGE_OPTIONS(FORMAT_MESSAGE_FROM_SYSTEM.0 | FORMAT_MESSAGE_IGNORE_INSERTS.0),
             None,
             error,
             0,

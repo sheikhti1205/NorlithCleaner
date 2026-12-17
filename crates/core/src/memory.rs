@@ -84,7 +84,11 @@ impl MemoryDisplay {
         }
 
         let value = (part as f64 / total as f64) * 100.0;
-        if value > 100.0 { 100.0 } else { value }
+        if value > 100.0 {
+            100.0
+        } else {
+            value
+        }
     }
 }
 

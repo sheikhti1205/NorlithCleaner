@@ -230,8 +230,7 @@ impl CleanupPresetCatalog {
             return CleanupPreset::Conservative;
         }
 
-        let advanced =
-            MemoryOperationCatalog::in_execution_order(&MemoryOperation::ALL.to_vec());
+        let advanced = MemoryOperationCatalog::in_execution_order(&MemoryOperation::ALL.to_vec());
 
         if selected == advanced {
             return CleanupPreset::Advanced;
@@ -551,14 +550,11 @@ impl CleanupCoordinator {
         let spawned = thread::Builder::new()
             .name(format!("norlith-op-{}", operation.name()))
             .spawn(move || {
-                let outcome = match catch_unwind(AssertUnwindSafe(|| executor.execute(operation)))
-                {
+                let outcome = match catch_unwind(AssertUnwindSafe(|| executor.execute(operation))) {
                     Ok(outcome) => outcome,
-                    Err(payload) => OperationOutcome::failure(
-                        operation,
-                        0,
-                        panic_message(payload.as_ref()),
-                    ),
+                    Err(payload) => {
+                        OperationOutcome::failure(operation, 0, panic_message(payload.as_ref()))
+                    }
                 };
 
                 let _ = sender.send(outcome);
@@ -681,7 +677,10 @@ mod tests {
         fn get_snapshot(&self) -> Result<MemorySnapshot, MemorySnapshotUnavailable> {
             let index = self.reads.fetch_add(1, Ordering::SeqCst);
             if self.fail_first && index == 0 {
-                return Err(MemorySnapshotUnavailable::new(5, "Memory could not be read."));
+                return Err(MemorySnapshotUnavailable::new(
+                    5,
+                    "Memory could not be read.",
+                ));
             }
             let value = self.available[index.min(self.available.len() - 1)];
             Ok(MemorySnapshot {
@@ -825,7 +824,10 @@ mod tests {
 
         let report = coordinator
             .run(
-                &[MemoryOperation::ModifiedPageList, MemoryOperation::SystemFileCache],
+                &[
+                    MemoryOperation::ModifiedPageList,
+                    MemoryOperation::SystemFileCache,
+                ],
                 None,
                 None,
             )
@@ -844,7 +846,11 @@ mod tests {
     }
 
     impl BlockingExecutor {
-        fn new() -> (Self, Arc<(Mutex<bool>, Condvar)>, Arc<(Mutex<bool>, Condvar)>) {
+        fn new() -> (
+            Self,
+            Arc<(Mutex<bool>, Condvar)>,
+            Arc<(Mutex<bool>, Condvar)>,
+        ) {
             let entered = Arc::new((Mutex::new(false), Condvar::new()));
             let release = Arc::new((Mutex::new(false), Condvar::new()));
             (
@@ -895,13 +901,12 @@ mod tests {
     fn a_second_run_is_refused_while_the_first_is_still_running() {
         let (executor, entered, release_flag) = BlockingExecutor::new();
         let calls = Arc::clone(&executor.calls);
-        let coordinator = CleanupCoordinator::new(
-            Arc::new(FixedProvider::new(&[])),
-            Arc::new(executor),
-        );
+        let coordinator =
+            CleanupCoordinator::new(Arc::new(FixedProvider::new(&[])), Arc::new(executor));
 
         let first = thread::scope(|scope| {
-            let handle = scope.spawn(|| coordinator.run(&[MemoryOperation::StandbyList], None, None));
+            let handle =
+                scope.spawn(|| coordinator.run(&[MemoryOperation::StandbyList], None, None));
             wait_until_entered(&entered);
             assert!(coordinator.is_running());
 
@@ -1006,9 +1011,8 @@ mod tests {
 
         // First run enters the operation and times out; wait for it to be entered.
         let first = thread::scope(|scope| {
-            let handle = scope.spawn(|| {
-                coordinator.run(&[MemoryOperation::LowPriorityStandbyList], None, None)
-            });
+            let handle = scope
+                .spawn(|| coordinator.run(&[MemoryOperation::LowPriorityStandbyList], None, None));
             wait_until_entered(&entered);
             let report = handle.join().unwrap().unwrap();
             assert!(!report.outcomes[0].succeeded);

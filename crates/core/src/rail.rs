@@ -212,17 +212,15 @@ impl RailLayout {
         let ring_x = slab_left + SLAB_WIDTH_DIP / 2.0;
         let mut ring_centres = [(0.0, 0.0); RING_COUNT];
         for (index, centre) in ring_centres.iter_mut().enumerate() {
-            *centre = (ring_x, rail_top + FIRST_RING_DIP + RING_PITCH_DIP * index as f32);
+            *centre = (
+                ring_x,
+                rail_top + FIRST_RING_DIP + RING_PITCH_DIP * index as f32,
+            );
         }
 
         let disc_left = slab_left + (SLAB_WIDTH_DIP - DISC_DIAMETER_DIP) / 2.0;
         let music_top = rail_top + SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP;
-        let music_disc = RectF::new(
-            disc_left,
-            music_top,
-            DISC_DIAMETER_DIP,
-            DISC_DIAMETER_DIP,
-        );
+        let music_disc = RectF::new(disc_left, music_top, DISC_DIAMETER_DIP, DISC_DIAMETER_DIP);
         let settings_disc = RectF::new(
             disc_left,
             music_top + DISC_DIAMETER_DIP + DISC_GAP_DIP,
@@ -242,9 +240,7 @@ impl RailLayout {
             RailEdge::Left => work.left,
         };
         let anchor_top = work.top + (rail_top - 18.0) * scale;
-        let window_top = anchor_top
-            .min(work.bottom() - window_height)
-            .max(work.top);
+        let window_top = anchor_top.min(work.bottom() - window_height).max(work.top);
         let window = RectF::new(window_left, window_top, window_width, window_height);
 
         // The activator sits on the work-area edge itself, never on the slab.
@@ -275,7 +271,10 @@ impl RailLayout {
 
     /// Converts a work-area rail-DIP point to physical screen pixels.
     pub fn to_screen(&self, x: f32, y: f32) -> (f32, f32) {
-        (self.work.left + x * self.scale, self.work.top + y * self.scale)
+        (
+            self.work.left + x * self.scale,
+            self.work.top + y * self.scale,
+        )
     }
 
     /// Converts a physical screen point to work-area rail-DIPs.
@@ -569,7 +568,10 @@ mod tests {
         assert!((layout.work_width_rail - layout.slab.right() - EDGE_GAP_DIP).abs() < 0.001);
 
         let (screen_x, _) = layout.to_screen(layout.slab.left, 0.0);
-        assert!((layout.work.right() - (screen_x + layout.slab.width * layout.scale) - 12.0).abs() < 0.01);
+        assert!(
+            (layout.work.right() - (screen_x + layout.slab.width * layout.scale) - 12.0).abs()
+                < 0.01
+        );
     }
 
     #[test]
@@ -619,9 +621,17 @@ mod tests {
 
     #[test]
     fn short_work_areas_keep_the_rail_inside_the_work_area() {
-        let layout = RailLayout::compute(RectF::new(0.0, 0.0, 1366.0, 640.0), 96.0, 51, RailEdge::Right);
+        let layout = RailLayout::compute(
+            RectF::new(0.0, 0.0, 1366.0, 640.0),
+            96.0,
+            51,
+            RailEdge::Right,
+        );
         assert!(layout.slab.top >= 0.0);
-        assert!(layout.slab.bottom() + DISC_GAP_SLAB_DIP + DISC_DIAMETER_DIP * 2.0 + DISC_GAP_DIP <= 640.0 / layout.scale + 0.01);
+        assert!(
+            layout.slab.bottom() + DISC_GAP_SLAB_DIP + DISC_DIAMETER_DIP * 2.0 + DISC_GAP_DIP
+                <= 640.0 / layout.scale + 0.01
+        );
         assert!(layout.window.top >= 0.0);
         assert!(layout.window.bottom() <= 640.0 + 0.01);
     }

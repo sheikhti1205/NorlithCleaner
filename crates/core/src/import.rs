@@ -131,7 +131,11 @@ fn read_areas(source: &dyn LegacySettingsSource) -> Option<i32> {
 
     let mut areas = 0i32;
     let mut any = false;
-    for name in text.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+    for name in text
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
         any = true;
         if let Some(flag) = flag_value(name) {
             areas |= flag;
@@ -286,11 +290,17 @@ mod tests {
             true,
             &[
                 (MEMORY_AREAS_VALUE_NAME, LegacyValue::Text("32".to_string())),
-                (RUN_ON_STARTUP_VALUE_NAME, LegacyValue::Text("1".to_string())),
+                (
+                    RUN_ON_STARTUP_VALUE_NAME,
+                    LegacyValue::Text("1".to_string()),
+                ),
             ],
         );
         let preview = try_read(&source).unwrap();
-        assert_eq!(preview.operations, vec![MemoryOperation::LowPriorityStandbyList]);
+        assert_eq!(
+            preview.operations,
+            vec![MemoryOperation::LowPriorityStandbyList]
+        );
         assert!(preview.run_at_logon);
     }
 

@@ -10,17 +10,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use norlith_core::rail::{
-    Machine, Phase, PointerInput, RailLayout, RailPanel, RectF, FRAME_MS,
-    NEAR_EDGE_DIP, POLL_FAR_MS, POLL_NEAR_MS,
+    Machine, Phase, PointerInput, RailLayout, RailPanel, RectF, FRAME_MS, NEAR_EDGE_DIP,
+    POLL_FAR_MS, POLL_NEAR_MS,
 };
 use windows::core::{w, Interface, PCWSTR};
-use windows::Win32::Foundation::{
-    HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
-};
+use windows::Win32::Foundation::{HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateDevice, ID2D1Device, ID2D1DeviceContext, ID2D1Factory,
-    ID2D1RenderTarget,
+    D2D1CreateDevice, ID2D1Device, ID2D1DeviceContext, ID2D1Factory, ID2D1RenderTarget,
 };
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0,
@@ -47,14 +44,12 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::Shell::{
-    SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE,
-    QUNS_RUNNING_D3D_FULL_SCREEN,
+    SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetAncestor, GetClassNameW,
-    GetCursorPos, GetWindowRect, IsWindowVisible, KillTimer, PostMessageW, RegisterClassW, SetCursorPos, SetTimer, SetWindowPos,
-    ShowWindow, WindowFromPoint,
-    GA_ROOT, SWP_NOACTIVATE, SWP_NOZORDER,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetAncestor, GetClassNameW, GetCursorPos,
+    GetWindowRect, IsWindowVisible, KillTimer, PostMessageW, RegisterClassW, SetCursorPos,
+    SetTimer, SetWindowPos, ShowWindow, WindowFromPoint, GA_ROOT, SWP_NOACTIVATE, SWP_NOZORDER,
     SW_HIDE, SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_CLOSE, WM_DISPLAYCHANGE,
     WM_DPICHANGED, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_NCHITTEST, WM_RBUTTONDOWN, WM_SETTINGCHANGE,
     WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
@@ -284,9 +279,9 @@ impl Composed {
                     DXGI_ALPHA_MODE_PREMULTIPLIED,
                 )
                 .map_err(|error| format!("the rail surface could not be resized: {error}"))?;
-            self.visual
-                .SetContent(&surface)
-                .map_err(|error| format!("the resized rail surface could not be attached: {error}"))?;
+            self.visual.SetContent(&surface).map_err(|error| {
+                format!("the resized rail surface could not be attached: {error}")
+            })?;
             self.composition
                 .Commit()
                 .map_err(|error| format!("the rail resize could not be committed: {error}"))?;
@@ -328,7 +323,6 @@ impl Composed {
         }
         Ok(())
     }
-
 }
 
 struct RailRuntime {
@@ -556,7 +550,12 @@ impl RailRuntime {
 
     fn rebuild_layout(&mut self) {
         let settings = self.shell.current_settings();
-        let next = RailLayout::compute(self.work, self.dpi, settings.rail_size_dip, settings.rail_edge);
+        let next = RailLayout::compute(
+            self.work,
+            self.dpi,
+            settings.rail_size_dip,
+            settings.rail_edge,
+        );
         if next == self.layout {
             return;
         }
@@ -584,8 +583,12 @@ impl RailRuntime {
     fn slab_screen_rect(&self) -> (i32, i32, i32, i32) {
         let left = (self.work.left + self.layout.slab.left * self.layout.scale) as i32;
         let top = (self.work.top + self.layout.slab.top * self.layout.scale) as i32;
-        let width = (self.layout.slab.width * self.layout.scale).round().max(1.0) as i32;
-        let height = (self.layout.slab.height * self.layout.scale).round().max(1.0) as i32;
+        let width = (self.layout.slab.width * self.layout.scale)
+            .round()
+            .max(1.0) as i32;
+        let height = (self.layout.slab.height * self.layout.scale)
+            .round()
+            .max(1.0) as i32;
         (left, top, width, height)
     }
 
@@ -716,7 +719,10 @@ impl RailRuntime {
             panel: self.panel,
             values: self.values,
         };
-        match self.composed.draw(&self.factory, &self.write, &self.layout, &scene) {
+        match self
+            .composed
+            .draw(&self.factory, &self.write, &self.layout, &scene)
+        {
             Ok(()) => self.last_draw = "ok".to_string(),
             Err(error) => {
                 self.last_draw = error.clone();
@@ -817,10 +823,7 @@ impl RailRuntime {
             Phase::Armed => {}
         }
 
-        let opened = self
-            .machine
-            .opened_at_ms()
-            .map(|at| now.saturating_sub(at));
+        let opened = self.machine.opened_at_ms().map(|at| now.saturating_sub(at));
         let animating = match phase {
             Phase::Open => opened.map_or(false, |ms| ms < ENTRANCE_MS),
             Phase::Closing => true,

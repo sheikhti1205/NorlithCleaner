@@ -50,17 +50,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
     IsIconic, IsWindowVisible, LoadCursorW, LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage,
-    RegisterClassW, SetForegroundWindow, ShowWindow, TranslateMessage,
-    IDC_ARROW, IDI_APPLICATION, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MSG, SW_HIDE, SW_RESTORE,
-    SW_SHOW, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WNDCLASSW,
-    WS_OVERLAPPEDWINDOW,
+    RegisterClassW, SetForegroundWindow, ShowWindow, TranslateMessage, IDC_ARROW, IDI_APPLICATION,
+    MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MSG, SW_HIDE, SW_RESTORE, SW_SHOW, WINDOW_EX_STYLE,
+    WM_APP, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 use crate::state::{Page, Shell, WM_APP_CLEAN_DONE, WM_APP_SETTINGS_CHANGED};
 use crate::tray::{
-    Tray, WM_APP_TRAY_ACTIVATED, WM_APP_TRAY_CLEAN, WM_APP_TRAY_EXIT,
-    WM_APP_TRAY_RECOVERY_FAILED,
+    Tray, WM_APP_TRAY_ACTIVATED, WM_APP_TRAY_CLEAN, WM_APP_TRAY_EXIT, WM_APP_TRAY_RECOVERY_FAILED,
 };
 
 const WINDOW_CLASS: PCWSTR = w!("NorlithCleanerMainWindow");
@@ -605,9 +603,7 @@ fn run() -> u8 {
 
     let atom = unsafe { RegisterClassW(&class) };
     if atom == 0 {
-        eprintln!(
-            "Norlith Cleaner could not start: the window class could not be registered."
-        );
+        eprintln!("Norlith Cleaner could not start: the window class could not be registered.");
         return 1;
     }
 
@@ -671,18 +667,17 @@ fn run() -> u8 {
         usage: D2D1_RENDER_TARGET_USAGE_NONE,
         minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
     };
-    let target: ID2D1HwndRenderTarget = match unsafe {
-        factory.CreateHwndRenderTarget(&render_properties, &properties)
-    } {
-        Ok(target) => target,
-        Err(error) => {
-            eprintln!("Norlith Cleaner could not start: the window target failed: {error}");
-            unsafe {
-                let _ = DestroyWindow(window);
+    let target: ID2D1HwndRenderTarget =
+        match unsafe { factory.CreateHwndRenderTarget(&render_properties, &properties) } {
+            Ok(target) => target,
+            Err(error) => {
+                eprintln!("Norlith Cleaner could not start: the window target failed: {error}");
+                unsafe {
+                    let _ = DestroyWindow(window);
+                }
+                return 1;
             }
-            return 1;
-        }
-    };
+        };
 
     // The icon exists before the window appears, so closing the window never
     // finds itself without a place to go.
@@ -805,9 +800,8 @@ fn run_self_check(
     summary.push_str(&format!("program={program}\n"));
 
     if tray_created && tray_restart != Some(true) {
-        summary.push_str(
-            "problem=tray the icon did not come back after the Explorer-restart message",
-        );
+        summary
+            .push_str("problem=tray the icon did not come back after the Explorer-restart message");
         if let Some(message) = tray_setup_failure {
             summary.push_str(&format!(" ({message})"));
         }

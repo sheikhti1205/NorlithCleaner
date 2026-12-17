@@ -157,7 +157,10 @@ fn read_value(key: HKEY, name: &str) -> Option<LegacyValue> {
             .chunks_exact(2)
             .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
             .collect();
-        let length = units.iter().position(|unit| *unit == 0).unwrap_or(units.len());
+        let length = units
+            .iter()
+            .position(|unit| *unit == 0)
+            .unwrap_or(units.len());
         let text = String::from_utf16_lossy(&units[..length]);
         return Some(LegacyValue::Text(text));
     }

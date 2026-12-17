@@ -5,8 +5,8 @@ use std::ffi::c_void;
 use std::fs::File;
 use std::io::BufWriter;
 
-use windows::Win32::Foundation::RECT;
 use norlith_core::rail::{RailLayout, RectF};
+use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
 };
@@ -21,8 +21,8 @@ use windows::Win32::Graphics::DirectWrite::{
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
-    SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HDC,
-    HGDIOBJ, ROP_CODE, SRCCOPY,
+    SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HDC, HGDIOBJ,
+    ROP_CODE, SRCCOPY,
 };
 
 use crate::paint;
@@ -51,11 +51,11 @@ impl Dib {
             info.bmiHeader.biCompression = BI_RGB.0;
 
             let mut bits: *mut c_void = std::ptr::null_mut();
-            let created =
-                CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0);
+            let created = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0);
             ReleaseDC(None, screen);
 
-            let bitmap = created.map_err(|error| format!("The picture bitmap could not be created: {error}"))?;
+            let bitmap = created
+                .map_err(|error| format!("The picture bitmap could not be created: {error}"))?;
             let previous = SelectObject(memory, HGDIOBJ(bitmap.0));
             Ok(Dib {
                 memory,
@@ -118,9 +118,8 @@ pub fn capture_page(
     let dib = Dib::new(width_i, height_i)?;
 
     unsafe {
-        let factory: ID2D1Factory =
-            D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)
-                .map_err(|error| format!("The drawing factory could not be created: {error}"))?;
+        let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)
+            .map_err(|error| format!("The drawing factory could not be created: {error}"))?;
         let target: ID2D1DCRenderTarget = factory
             .CreateDCRenderTarget(&properties())
             .map_err(|error| format!("The picture target could not be created: {error}"))?;
@@ -160,8 +159,8 @@ pub fn capture_page(
         index += step;
     }
 
-    let file = File::create(path)
-        .map_err(|error| format!("The picture could not be written: {error}"))?;
+    let file =
+        File::create(path).map_err(|error| format!("The picture could not be written: {error}"))?;
     let mut encoder = png::Encoder::new(BufWriter::new(file), width, height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);

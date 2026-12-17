@@ -37,11 +37,9 @@ pub fn task_name_for(user_id: &str) -> String {
 
     let cleaned: String = account
         .chars()
-        .map(|character| {
-            match character {
-                '\\' | '/' | ':' | '"' | '<' | '>' | '|' | '?' | '*' => '-',
-                other => other,
-            }
+        .map(|character| match character {
+            '\\' | '/' | ':' | '"' | '<' | '>' | '|' | '?' | '*' => '-',
+            other => other,
         })
         .collect();
 
@@ -156,12 +154,7 @@ impl WindowsAutoStartRegistration {
 
     fn points_at_this_program(&self, xml: &str) -> bool {
         let sid = self.account_sid();
-        matches_definition(
-            xml,
-            &self.executable_path,
-            &self.user_id,
-            sid.as_deref(),
-        )
+        matches_definition(xml, &self.executable_path, &self.user_id, sid.as_deref())
     }
 
     /// The account's security identifier, or `None` when it cannot be resolved. Read once
@@ -235,8 +228,8 @@ impl AutoStartRegistration for WindowsAutoStartRegistration {
             return Ok(());
         }
 
-        let definition_path = std::env::temp_dir()
-            .join(format!("norlith-task-{}.xml", unique_token()));
+        let definition_path =
+            std::env::temp_dir().join(format!("norlith-task-{}.xml", unique_token()));
 
         let definition = write_task_definition(&self.executable_path, &self.user_id);
 
@@ -453,15 +446,16 @@ pub fn current_user_name() -> Option<String> {
             return None;
         }
         buffer = vec![0u16; size as usize];
-        let second =
-            unsafe { GetUserNameExW(NAME_SAM_COMPATIBLE, buffer.as_mut_ptr(), &mut size) };
+        let second = unsafe { GetUserNameExW(NAME_SAM_COMPATIBLE, buffer.as_mut_ptr(), &mut size) };
         if second == 0 {
             return None;
         }
     }
 
     let length = (size as usize).min(buffer.len());
-    let text = String::from_utf16_lossy(&buffer[..length]).trim().to_string();
+    let text = String::from_utf16_lossy(&buffer[..length])
+        .trim()
+        .to_string();
 
     if text.is_empty() {
         None
@@ -641,7 +635,10 @@ mod tests {
     fn a_task_stored_with_an_account_sid_matches() {
         let mut xml = definition("PC\\jdoe", "C:\\Apps\\NorlithCleaner.exe");
         let sid = "S-1-5-21-100-200-300-1001";
-        xml = xml.replace("<UserId>PC\\jdoe</UserId>", &format!("<UserId>{sid}</UserId>"));
+        xml = xml.replace(
+            "<UserId>PC\\jdoe</UserId>",
+            &format!("<UserId>{sid}</UserId>"),
+        );
         assert!(matches_definition(
             &xml,
             "C:\\Apps\\NorlithCleaner.exe",
@@ -667,11 +664,7 @@ mod tests {
             None
         ));
         // Only the trigger disabled leaves the task enabled.
-        let trigger_off = xml.replacen(
-            "<Enabled>true</Enabled>",
-            "<Enabled>false</Enabled>",
-            1,
-        );
+        let trigger_off = xml.replacen("<Enabled>true</Enabled>", "<Enabled>false</Enabled>", 1);
         assert!(!matches_definition(
             &trigger_off,
             "C:\\Apps\\NorlithCleaner.exe",
@@ -703,10 +696,7 @@ mod tests {
 
     #[test]
     fn utf16_files_carry_the_bom_and_round_trip() {
-        let path = std::env::temp_dir().join(format!(
-            "norlith-test-{}.xml",
-            unique_token()
-        ));
+        let path = std::env::temp_dir().join(format!("norlith-test-{}.xml", unique_token()));
         let text = "<?xml version=\"1.0\"?>\r\n<Task>caf\u{00e9}</Task>";
         write_utf16_file(&path, text).unwrap();
         let bytes = fs::read(&path).unwrap();

@@ -33,16 +33,8 @@ jobs:
       - name: Install Rust check components
         run: rustup component add rustfmt clippy
 
-      # Report formatting drift while the port is active so a one-time reformat
-      # can land separately from functional changes.
-      - name: Check workspace formatting (advisory)
-        id: rustfmt
-        continue-on-error: true
+      - name: Check workspace formatting
         run: cargo fmt --all --check
-
-      - name: Report formatting check failure
-        if: steps.rustfmt.outcome == 'failure'
-        run: Write-Output "::warning title=Rust formatting check failed::See the rustfmt step for the diff or error."
 
       # Report warnings while the port establishes its lint baseline.
       - name: Lint the workspace
@@ -56,19 +48,6 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 1
-
-      # Temporary helper: hand back rustfmt's output for the one-time format commit.
-      - name: Format the workspace
-        run: |
-          rustup component add rustfmt
-          cargo fmt --all
-
-      - name: Upload the formatted sources
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
-        with:
-          name: fmt-crates
-          path: crates/
-          if-no-files-found: error
 
       - name: Report the toolchain
         shell: pwsh

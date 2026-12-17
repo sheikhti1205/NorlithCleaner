@@ -26,13 +26,13 @@ use windows::core::{w, Interface};
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D_SIZE_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW,
-    D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN,
+    D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_F,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateDevice, D2D1CreateFactory, ID2D1Brush, ID2D1DCRenderTarget, ID2D1Device,
-    ID2D1DeviceContext, ID2D1Factory, ID2D1PathGeometry, ID2D1RenderTarget,
-    D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_SMALL, D2D1_ELLIPSE,
+    ID2D1DeviceContext, ID2D1Factory, ID2D1PathGeometry, ID2D1RenderTarget, D2D1_ARC_SEGMENT,
+    D2D1_ARC_SIZE_SMALL, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_RENDER_TARGET_PROPERTIES,
     D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
     D2D1_SWEEP_DIRECTION_CLOCKWISE,
@@ -53,7 +53,9 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
 };
 use windows::Win32::Graphics::Dwm::{DwmFlush, DwmIsCompositionEnabled};
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM,
+};
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
@@ -86,7 +88,9 @@ const PERCENT_SIZE: f32 = 15.0;
 const READINGS: [f32; 4] = [0.42, 0.18, 0.71, 0.09];
 
 fn main() -> AnyResult<()> {
-    let mode = std::env::args().nth(1).unwrap_or_else(|| "drawing".to_owned());
+    let mode = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "drawing".to_owned());
 
     match mode.as_str() {
         // The drawing on its own. This is the picture that must always be right:
@@ -303,10 +307,8 @@ fn draw_rail(hwnd: HWND) -> AnyResult<Composed> {
             ),
         )?;
 
-        let context: ID2D1DeviceContext = stage(
-            "BeginDraw",
-            surface.BeginDraw(None, &mut POINT::default()),
-        )?;
+        let context: ID2D1DeviceContext =
+            stage("BeginDraw", surface.BeginDraw(None, &mut POINT::default()))?;
         println!("norlith spike: surface acquired, drawing");
         let drawn = draw(&context);
         let closed = stage("EndDraw", surface.EndDraw());
@@ -345,9 +347,7 @@ fn draw(target: &ID2D1RenderTarget) -> AnyResult<()> {
         target.Clear(Some(&empty as *const D2D1_COLOR_F));
 
         let background = rgba(0.0, 0.0, 0.0, 1.0);
-        let surface_brush: ID2D1Brush = target
-            .CreateSolidColorBrush(&background, None)?
-            .cast()?;
+        let surface_brush: ID2D1Brush = target.CreateSolidColorBrush(&background, None)?.cast()?;
         let slab = D2D1_ROUNDED_RECT {
             rect: D2D_RECT_F {
                 left: 0.0,
@@ -379,9 +379,7 @@ fn draw(target: &ID2D1RenderTarget) -> AnyResult<()> {
             };
             target.DrawEllipse(&ring, &track, RING_STROKE, None);
 
-            let load = target
-                .CreateSolidColorBrush(&ramp(*share), None)?
-                .cast()?;
+            let load = target.CreateSolidColorBrush(&ramp(*share), None)?.cast()?;
             arc(target, &load, centre, *share)?;
 
             let label = format!("{}%", (share * 100.0).round() as i32);
@@ -537,8 +535,7 @@ impl Dib {
             info.bmiHeader.biCompression = BI_RGB.0;
 
             let mut bits: *mut c_void = std::ptr::null_mut();
-            let created =
-                CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0);
+            let created = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0);
             ReleaseDC(None, screen);
 
             let bitmap = created?;
@@ -556,8 +553,9 @@ impl Dib {
     /// The bitmap as straight RGBA. A copy of the screen carries no alpha, so its
     /// byte is overwritten rather than trusted.
     fn rgba(&self, width: i32, height: i32, keep_alpha: bool) -> Vec<u8> {
-        let pixels =
-            unsafe { std::slice::from_raw_parts(self.bits as *const u8, (width * height * 4) as usize) };
+        let pixels = unsafe {
+            std::slice::from_raw_parts(self.bits as *const u8, (width * height * 4) as usize)
+        };
 
         let mut out = Vec::with_capacity(pixels.len());
         for pixel in pixels.chunks_exact(4) {
@@ -698,13 +696,7 @@ fn photograph_window(layered: bool, path: &str) -> AnyResult<Strip> {
     Ok(strip)
 }
 
-fn photograph_screen(
-    left: i32,
-    top: i32,
-    width: i32,
-    height: i32,
-    path: &str,
-) -> AnyResult<Strip> {
+fn photograph_screen(left: i32, top: i32, width: i32, height: i32, path: &str) -> AnyResult<Strip> {
     let dib = Dib::new(width, height)?;
 
     unsafe {

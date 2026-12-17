@@ -29,6 +29,9 @@ mod tests {
     fn the_path_sits_under_local_app_data() {
         let path = default_path();
         assert_eq!(path.file_name().unwrap(), "settings.json");
-        assert_eq!(path.parent().unwrap().file_name().unwrap(), "Norlith Cleaner");
+        assert_eq!(
+            path.parent().unwrap().file_name().unwrap(),
+            "Norlith Cleaner"
+        );
     }
 }

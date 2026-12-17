@@ -283,18 +283,14 @@ impl Shell {
                 *self.sign_in_message.lock().unwrap() = Some(message.clone());
                 return;
             }
-            AutoStart::Ready(registration) => capture_sign_in(
-                registration,
-                saved,
-                |registered| {
-                    session
-                        .change(|settings| CleanerSettings {
-                            run_at_logon: registered,
-                            ..settings.clone()
-                        })
-                        .map_err(|error| error.to_string())
-                },
-            ),
+            AutoStart::Ready(registration) => capture_sign_in(registration, saved, |registered| {
+                session
+                    .change(|settings| CleanerSettings {
+                        run_at_logon: registered,
+                        ..settings.clone()
+                    })
+                    .map_err(|error| error.to_string())
+            }),
         };
 
         *self.sign_in_machine.lock().unwrap() = result.machine;
@@ -610,12 +606,7 @@ impl Shell {
                 }
                 std::ptr::copy_nonoverlapping(wide.as_ptr(), pointer as *mut u16, wide.len());
                 let _ = GlobalUnlock(handle);
-                if SetClipboardData(
-                    CF_UNICODETEXT.0 as u32,
-                    Some(HANDLE(handle.0)),
-                )
-                .is_err()
-                {
+                if SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(handle.0))).is_err() {
                     let _ = CloseClipboard();
                     return Err("The clipboard refused the diagnostics report.".to_string());
                 }

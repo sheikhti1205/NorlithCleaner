@@ -13,23 +13,23 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use norlith_core::diagnostics::build_report;
 use norlith_core::memory::{MemorySnapshotProvider, MemorySnapshotUnavailable};
 use norlith_core::operations::{
-    CleanupCoordinator, MemoryOperation, MemoryOperationCatalog, OperationOutcome,
-    MemoryOperationExecutor,
+    CleanupCoordinator, MemoryOperation, MemoryOperationCatalog, MemoryOperationExecutor,
+    OperationOutcome,
 };
 use norlith_core::settings::{CleanerSettings, JsonSettingsStore, SettingsStore};
 use norlith_core::startup::{AutoStartRegistration, AutoStartState};
 use norlith_platform::diagnostics::diagnostics_input;
-use norlith_platform::memory::{
-    WindowsMemoryOperationExecutor, WindowsMemorySnapshotProvider,
-};
-use norlith_platform::xml;
+use norlith_platform::memory::{WindowsMemoryOperationExecutor, WindowsMemorySnapshotProvider};
 use norlith_platform::startup::{write_utf16_file, WindowsAutoStartRegistration};
+use norlith_platform::xml;
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
 };
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
-use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, GetProcessHandleCount};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentProcessId, GetProcessHandleCount,
+};
 
 /// Tracks bytes handed out by the global allocator so the soak check measures what the
 /// program is still holding, the way the managed check measured live managed bytes.
@@ -90,7 +90,9 @@ fn main() -> std::process::ExitCode {
         "soak" => soak_check(seconds(&arguments)),
         "ui" => {
             if arguments.len() < 3 {
-                eprintln!("usage: norlith-probe ui <published executable> <folder for the page images>");
+                eprintln!(
+                    "usage: norlith-probe ui <published executable> <folder for the page images>"
+                );
                 2
             } else {
                 check_ui(&arguments[1], &arguments[2])
@@ -201,10 +203,7 @@ fn is_call_defect(status: i32) -> bool {
 
 /// Creates a task, reads it back, removes it, and confirms it is gone.
 fn check_auto_start() -> u8 {
-    let unique = format!(
-        "Norlith Cleaner probe {}",
-        &unique_token()[..8]
-    );
+    let unique = format!("Norlith Cleaner probe {}", &unique_token()[..8]);
 
     let mut problems = 0u32;
 
@@ -234,9 +233,7 @@ fn cycle(registration: &WindowsAutoStartRegistration) -> u32 {
     match initial {
         Ok(AutoStartState::NotRegistered) => {}
         Ok(other) => {
-            eprintln!(
-                "{label}expected NotRegistered before the task exists, got {other:?}"
-            );
+            eprintln!("{label}expected NotRegistered before the task exists, got {other:?}");
             return 1;
         }
         Err(error) => {
@@ -257,9 +254,7 @@ fn cycle(registration: &WindowsAutoStartRegistration) -> u32 {
             Err(error) => eprintln!("{label}after create:  error: {error}"),
         }
         if !matches!(after_create, Ok(AutoStartState::Registered)) {
-            eprintln!(
-                "{label}expected Registered after creating the task"
-            );
+            eprintln!("{label}expected Registered after creating the task");
             dump_task(&task_name);
             return 1;
         }
@@ -366,10 +361,7 @@ fn cycle(registration: &WindowsAutoStartRegistration) -> u32 {
 }
 
 /// Re-registers an existing task after changing one element of its definition.
-fn rewrite_task(
-    task_name: &str,
-    change: impl FnOnce(&mut xml::XmlElement) -> bool,
-) -> i32 {
+fn rewrite_task(task_name: &str, change: impl FnOnce(&mut xml::XmlElement) -> bool) -> i32 {
     let (exit_code, xml_text, error) = run_schtasks(&["/Query", "/TN", task_name, "/XML"]);
 
     if exit_code != 0 {
@@ -392,10 +384,7 @@ fn rewrite_task(
         return 1;
     }
 
-    let path = std::env::temp_dir().join(format!(
-        "norlith-probe-{}.xml",
-        unique_token()
-    ));
+    let path = std::env::temp_dir().join(format!("norlith-probe-{}.xml", unique_token()));
 
     if let Err(write_error) = write_utf16_file(&path, &root.to_document_string()) {
         eprintln!("the changed task definition could not be written: {write_error}");
@@ -404,14 +393,8 @@ fn rewrite_task(
 
     let path_text = path.to_string_lossy().to_string();
     let result = (|| -> i32 {
-        let (exit_code, output, error) = run_schtasks(&[
-            "/Create",
-            "/TN",
-            task_name,
-            "/XML",
-            &path_text,
-            "/F",
-        ]);
+        let (exit_code, output, error) =
+            run_schtasks(&["/Create", "/TN", task_name, "/XML", &path_text, "/F"]);
 
         if exit_code != 0 {
             eprintln!("the task could not be registered again: {exit_code}");
@@ -449,7 +432,11 @@ fn run_schtasks(arguments: &[&str]) -> (i32, String, String) {
             String::from_utf8_lossy(&output.stdout).trim().to_string(),
             String::from_utf8_lossy(&output.stderr).trim().to_string(),
         ),
-        Err(error) => (-1, String::new(), format!("schtasks.exe could not be run: {error}")),
+        Err(error) => (
+            -1,
+            String::new(),
+            format!("schtasks.exe could not be run: {error}"),
+        ),
     }
 }
 
@@ -471,10 +458,7 @@ const MAX_HANDLE_GROWTH: i64 = 64;
 const MAX_LIVE_GROWTH_BYTES: i64 = 16 * 1024 * 1024;
 
 fn soak_check(seconds: u64) -> u8 {
-    let directory = std::env::temp_dir().join(format!(
-        "norlith-soak-{}",
-        unique_token()
-    ));
+    let directory = std::env::temp_dir().join(format!("norlith-soak-{}", unique_token()));
 
     if let Err(error) = std::fs::create_dir_all(&directory) {
         eprintln!("the soak folder could not be created: {error}");
@@ -485,10 +469,7 @@ fn soak_check(seconds: u64) -> u8 {
         let store = JsonSettingsStore::new(directory.join("settings.json"));
         let provider = Arc::new(WindowsMemorySnapshotProvider::new());
 
-        let coordinator = CleanupCoordinator::new(
-            provider.clone(),
-            Arc::new(NoOperationExecutor),
-        );
+        let coordinator = CleanupCoordinator::new(provider.clone(), Arc::new(NoOperationExecutor));
 
         // The first pass warms everything up: the thread pool, the serializer and the
         // settings file. Measuring before that would count warm-up as growth.
@@ -579,14 +560,14 @@ fn iterate(
             ..CleanerSettings::default_settings()
         };
 
-        store
-            .save(&settings)
-            .map_err(|error| error.to_string())?;
+        store.save(&settings).map_err(|error| error.to_string())?;
 
         let loaded = store.load();
 
         if let Some(warning) = loaded.warning {
-            return Err(format!("The settings did not survive a save and a load: {warning}"));
+            return Err(format!(
+                "The settings did not survive a save and a load: {warning}"
+            ));
         }
 
         let input = diagnostics_input(
@@ -623,9 +604,7 @@ fn check(name: &str, after: i64, before: i64, allowed_growth: i64) -> u32 {
         return 0;
     }
 
-    eprintln!(
-        "{name} grew by {growth}, which is more than the {allowed_growth} allowed"
-    );
+    eprintln!("{name} grew by {growth}, which is more than the {allowed_growth} allowed");
     1
 }
 
@@ -725,7 +704,11 @@ fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn spawn_program(executable: &str, arguments: &[&str], working_dir: Option<&std::path::Path>) -> std::io::Result<std::process::Child> {
+fn spawn_program(
+    executable: &str,
+    arguments: &[&str],
+    working_dir: Option<&std::path::Path>,
+) -> std::io::Result<std::process::Child> {
     let mut command = Command::new(executable);
     command.args(arguments);
     if let Some(directory) = working_dir {
@@ -734,7 +717,10 @@ fn spawn_program(executable: &str, arguments: &[&str], working_dir: Option<&std:
     command.spawn()
 }
 
-fn wait_for_exit(process: &mut std::process::Child, limit: Duration) -> Option<std::process::ExitStatus> {
+fn wait_for_exit(
+    process: &mut std::process::Child,
+    limit: Duration,
+) -> Option<std::process::ExitStatus> {
     let deadline = Instant::now() + limit;
     loop {
         match process.try_wait() {
@@ -771,7 +757,11 @@ fn check_ui(executable: &str, folder: &str) -> u8 {
     }
 
     let problems = check_window(executable) + check_pages(executable, folder);
-    if problems == 0 { 0 } else { 1 }
+    if problems == 0 {
+        0
+    } else {
+        1
+    }
 }
 
 fn check_window(executable: &str) -> u32 {
@@ -823,9 +813,8 @@ fn check_window(executable: &str) -> u32 {
         }
 
         let mut answer = 0usize;
-        let answered = unsafe {
-            SendMessageTimeoutW(window, 0, 0, 0, 0x0001 | 0x0002, 5000, &mut answer)
-        };
+        let answered =
+            unsafe { SendMessageTimeoutW(window, 0, 0, 0, 0x0001 | 0x0002, 5000, &mut answer) };
         if answered == 0 {
             eprintln!("window: the window is visible but does not answer");
             return 1;
@@ -901,17 +890,14 @@ fn check_pages(executable: &str, folder: &str) -> u32 {
     let directory = std::path::Path::new(executable)
         .parent()
         .map(|value| value.to_path_buf());
-    let mut process = match spawn_program(
-        executable,
-        &["--self-check", folder],
-        directory.as_deref(),
-    ) {
-        Ok(process) => process,
-        Err(error) => {
-            eprintln!("pages: the program could not be started: {error}");
-            return 1;
-        }
-    };
+    let mut process =
+        match spawn_program(executable, &["--self-check", folder], directory.as_deref()) {
+            Ok(process) => process,
+            Err(error) => {
+                eprintln!("pages: the program could not be started: {error}");
+                return 1;
+            }
+        };
 
     let result = (|| -> u32 {
         let Some(status) = wait_for_exit(&mut process, Duration::from_secs(180)) else {
@@ -1009,7 +995,9 @@ fn read_summary(folder: &std::path::Path) -> u32 {
             problems += 1;
         }
         let image = folder.join(format!("{expected}.png"));
-        let size = std::fs::metadata(&image).map(|meta| meta.len()).unwrap_or(0);
+        let size = std::fs::metadata(&image)
+            .map(|meta| meta.len())
+            .unwrap_or(0);
         if size < 4096 {
             eprintln!("pages: {expected}.png is missing or empty");
             problems += 1;
@@ -1046,8 +1034,8 @@ fn check_page_write(executable: &str, folder: &str) -> u8 {
         return 2;
     }
 
-    let executable_path = std::path::absolute(executable)
-        .unwrap_or_else(|_| std::path::PathBuf::from(executable));
+    let executable_path =
+        std::path::absolute(executable).unwrap_or_else(|_| std::path::PathBuf::from(executable));
     let executable_text = executable_path.to_string_lossy().to_string();
 
     let settings_path = norlith_platform::settings_location::default_path();
@@ -1089,7 +1077,14 @@ fn check_page_write(executable: &str, folder: &str) -> u8 {
             eprintln!("{label}the sign-in task was not registered, so the check cannot run");
             return 1;
         }
-        if render_and_read("with the task registered", executable, folder, &settings_path, true) != 0 {
+        if render_and_read(
+            "with the task registered",
+            executable,
+            folder,
+            &settings_path,
+            true,
+        ) != 0
+        {
             return 1;
         }
         if let Err(error) = registration.set_enabled(false) {
@@ -1100,7 +1095,13 @@ fn check_page_write(executable: &str, folder: &str) -> u8 {
             eprintln!("{label}the sign-in task is still there, so the second half cannot run");
             return 1;
         }
-        render_and_read("with the task removed", executable, folder, &settings_path, false)
+        render_and_read(
+            "with the task removed",
+            executable,
+            folder,
+            &settings_path,
+            false,
+        )
     })();
 
     let mut problems = 0u32;
@@ -1122,7 +1123,10 @@ fn check_page_write(executable: &str, folder: &str) -> u8 {
     for path in [settings_path, temporary] {
         if path.exists() {
             if let Err(error) = std::fs::remove_file(&path) {
-                eprintln!("page-write: {} could not be removed: {error}", path.display());
+                eprintln!(
+                    "page-write: {} could not be removed: {error}",
+                    path.display()
+                );
                 problems += 1;
             }
         }
@@ -1210,9 +1214,9 @@ fn render_and_read(
             "page-write: {context}, the file should say {} and it holds: {contents}",
             if expected { "yes" } else { "no" }
         ),
-        Err(error) => eprintln!(
-            "page-write: {context}, and the file could not be read to show why: {error}"
-        ),
+        Err(error) => {
+            eprintln!("page-write: {context}, and the file could not be read to show why: {error}")
+        }
     }
     1
 }

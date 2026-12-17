@@ -4,10 +4,12 @@ use norlith_core::memory::MemoryDisplay;
 use norlith_core::operations::{
     CleanupPreset, CleanupPresetCatalog, MemoryOperation, MemoryOperationCatalog, OperationRisk,
 };
-use norlith_core::settings::{AppTheme, CleanerSettings, RailEdge, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP};
+use norlith_core::settings::{
+    AppTheme, CleanerSettings, RailEdge, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP,
+};
 
 use windows::core::{w, Result};
-use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Brush, ID2D1RenderTarget, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ROUNDED_RECT,
 };
@@ -80,7 +82,13 @@ fn draw_page(
     let page = shell.current_page();
 
     // Sidebar.
-    let sidebar = rounded(SIDEBAR_LEFT, 16.0, SIDEBAR_WIDTH, (height - 32.0).max(120.0), 14.0);
+    let sidebar = rounded(
+        SIDEBAR_LEFT,
+        16.0,
+        SIDEBAR_WIDTH,
+        (height - 32.0).max(120.0),
+        14.0,
+    );
     let _ = unsafe { target.FillRoundedRectangle(&sidebar, &panel) };
     text(
         target,
@@ -101,7 +109,10 @@ fn draw_page(
         &secondary,
     )?;
 
-    for (index, item) in [Page::Overview, Page::Cleanup, Page::Settings].iter().enumerate() {
+    for (index, item) in [Page::Overview, Page::Cleanup, Page::Settings]
+        .iter()
+        .enumerate()
+    {
         let y = 124.0 + index as f32 * 52.0;
         let selected = *item == page;
         if selected {
@@ -142,16 +153,16 @@ fn draw_page(
 
     match page {
         Page::Overview => draw_overview(
-            target, write, shell, palette, right, &ink, &secondary, &panel, &accent,
-            &on_accent, &track, &border,
+            target, write, shell, palette, right, &ink, &secondary, &panel, &accent, &on_accent,
+            &track, &border,
         )?,
         Page::Cleanup => draw_cleanup(
-            target, write, shell, settings, right, &ink, &secondary, &panel_alt, &accent,
-            &hover, &border, &on_accent,
+            target, write, shell, settings, right, &ink, &secondary, &panel_alt, &accent, &hover,
+            &border, &on_accent,
         )?,
         Page::Settings => draw_settings(
-            target, write, shell, settings, right, &ink, &secondary, &panel_alt, &accent,
-            &hover, &border, &on_accent, &track, &panel,
+            target, write, shell, settings, right, &ink, &secondary, &panel_alt, &accent, &hover,
+            &border, &on_accent, &track, &panel,
         )?,
     }
 
@@ -214,7 +225,8 @@ fn draw_overview(
     let reading = shell.memory_snapshot();
     if let Some(snapshot) = reading.snapshot {
         let used = snapshot.used_physical_bytes();
-        let share = (MemoryDisplay::percent_of(used, snapshot.total_physical_bytes) / 100.0).clamp(0.0, 1.0) as f32;
+        let share = (MemoryDisplay::percent_of(used, snapshot.total_physical_bytes) / 100.0)
+            .clamp(0.0, 1.0) as f32;
         let figure = format!("{:.0}%", share * 100.0);
         text(
             target,
@@ -252,7 +264,9 @@ fn draw_overview(
             rect(CONTENT_LEFT + 236.0, 188.0, right - 24.0, 210.0),
             secondary,
         )?;
-        let commit_used = snapshot.commit_charge_bytes.min(snapshot.commit_limit_bytes);
+        let commit_used = snapshot
+            .commit_charge_bytes
+            .min(snapshot.commit_limit_bytes);
         let commit = format!(
             "Commit {} of {}",
             MemoryDisplay::format_bytes(commit_used),
@@ -308,7 +322,12 @@ fn draw_overview(
         if running { "Cleaning…" } else { "Clean now" },
         14.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(clean_rect.left + 14.0, clean_rect.top + 8.0, clean_rect.right - 4.0, clean_rect.top + 30.0),
+        rect(
+            clean_rect.left + 14.0,
+            clean_rect.top + 8.0,
+            clean_rect.right - 4.0,
+            clean_rect.top + 30.0,
+        ),
         on_accent,
     )?;
     let refresh_rect = rect(CONTENT_LEFT + 186.0, 274.0, CONTENT_LEFT + 304.0, 310.0);
@@ -319,7 +338,12 @@ fn draw_overview(
         "Refresh",
         14.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(refresh_rect.left + 14.0, refresh_rect.top + 8.0, refresh_rect.right - 4.0, refresh_rect.top + 30.0),
+        rect(
+            refresh_rect.left + 14.0,
+            refresh_rect.top + 8.0,
+            refresh_rect.right - 4.0,
+            refresh_rect.top + 30.0,
+        ),
         ink,
     )?;
     text(
@@ -417,7 +441,12 @@ fn draw_cleanup(
         "Restore recommended",
         12.0,
         DWRITE_FONT_WEIGHT_NORMAL,
-        rect(restore_rect.left + 10.0, restore_rect.top + 9.0, restore_rect.right - 2.0, restore_rect.top + 31.0),
+        rect(
+            restore_rect.left + 10.0,
+            restore_rect.top + 9.0,
+            restore_rect.right - 2.0,
+            restore_rect.top + 31.0,
+        ),
         ink,
     )?;
 
@@ -561,16 +590,31 @@ fn draw_settings(
         )?;
     }
 
-    section("Starting with Windows", layout.left_x, 172.0, layout.left_right)?;
+    section(
+        "Starting with Windows",
+        layout.left_x,
+        172.0,
+        layout.left_right,
+    )?;
     let sign_in = shell.sign_in_registered();
-    button(target, layout.sign, if sign_in { accent } else { panel_alt }, 8.0);
+    button(
+        target,
+        layout.sign,
+        if sign_in { accent } else { panel_alt },
+        8.0,
+    );
     text(
         target,
         write,
         if sign_in { "On" } else { "Off" },
         13.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.sign.left + 16.0, layout.sign.top + 8.0, layout.sign.right, layout.sign.top + 30.0),
+        rect(
+            layout.sign.left + 16.0,
+            layout.sign.top + 8.0,
+            layout.sign.right,
+            layout.sign.top + 30.0,
+        ),
         if sign_in { on_accent } else { ink },
     )?;
     text(
@@ -579,7 +623,12 @@ fn draw_settings(
         "Start when I sign in",
         12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.sign.right + 8.0, layout.sign.top + 6.0, layout.left_right, layout.sign.top + 28.0),
+        rect(
+            layout.sign.right + 8.0,
+            layout.sign.top + 6.0,
+            layout.left_right,
+            layout.sign.top + 28.0,
+        ),
         ink,
     )?;
     text(
@@ -591,9 +640,12 @@ fn draw_settings(
         rect(layout.left_x, 232.0, layout.left_right, 262.0),
         secondary,
     )?;
-    let sign_note = shell
-        .sign_in_message()
-        .unwrap_or_else(|| format!("The sign-in entry is {}.", crate::state::registered_word(sign_in)));
+    let sign_note = shell.sign_in_message().unwrap_or_else(|| {
+        format!(
+            "The sign-in entry is {}.",
+            crate::state::registered_word(sign_in)
+        )
+    });
     text(
         target,
         write,
@@ -608,7 +660,11 @@ fn draw_settings(
     button(
         target,
         layout.close,
-        if settings.close_to_tray { accent } else { panel_alt },
+        if settings.close_to_tray {
+            accent
+        } else {
+            panel_alt
+        },
         8.0,
     );
     text(
@@ -617,8 +673,17 @@ fn draw_settings(
         if settings.close_to_tray { "On" } else { "Off" },
         13.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.close.left + 16.0, layout.close.top + 8.0, layout.close.right, layout.close.top + 30.0),
-        if settings.close_to_tray { on_accent } else { ink },
+        rect(
+            layout.close.left + 16.0,
+            layout.close.top + 8.0,
+            layout.close.right,
+            layout.close.top + 30.0,
+        ),
+        if settings.close_to_tray {
+            on_accent
+        } else {
+            ink
+        },
     )?;
     text(
         target,
@@ -626,7 +691,12 @@ fn draw_settings(
         "Keep running when the window is closed",
         12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.close.right + 8.0, layout.close.top + 4.0, layout.left_right, layout.close.top + 38.0),
+        rect(
+            layout.close.right + 8.0,
+            layout.close.top + 4.0,
+            layout.left_right,
+            layout.close.top + 38.0,
+        ),
         ink,
     )?;
     text(
@@ -656,7 +726,12 @@ fn draw_settings(
         "Copy diagnostics",
         12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.diagnostics.left + 10.0, layout.diagnostics.top + 8.0, layout.diagnostics.right - 2.0, layout.diagnostics.top + 30.0),
+        rect(
+            layout.diagnostics.left + 10.0,
+            layout.diagnostics.top + 8.0,
+            layout.diagnostics.right - 2.0,
+            layout.diagnostics.top + 30.0,
+        ),
         ink,
     )?;
 
@@ -665,7 +740,11 @@ fn draw_settings(
     button(
         target,
         layout.rail,
-        if settings.rail_enabled { accent } else { panel_alt },
+        if settings.rail_enabled {
+            accent
+        } else {
+            panel_alt
+        },
         8.0,
     );
     text(
@@ -674,8 +753,17 @@ fn draw_settings(
         if settings.rail_enabled { "On" } else { "Off" },
         13.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.rail.left + 16.0, layout.rail.top + 8.0, layout.rail.right, layout.rail.top + 30.0),
-        if settings.rail_enabled { on_accent } else { ink },
+        rect(
+            layout.rail.left + 16.0,
+            layout.rail.top + 8.0,
+            layout.rail.right,
+            layout.rail.top + 30.0,
+        ),
+        if settings.rail_enabled {
+            on_accent
+        } else {
+            ink
+        },
     )?;
     text(
         target,
@@ -683,7 +771,12 @@ fn draw_settings(
         "Show the edge rail",
         12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.rail.right + 8.0, layout.rail.top + 6.0, layout.right_right, layout.rail.top + 28.0),
+        rect(
+            layout.rail.right + 8.0,
+            layout.rail.top + 6.0,
+            layout.right_right,
+            layout.rail.top + 28.0,
+        ),
         ink,
     )?;
 
@@ -706,7 +799,12 @@ fn draw_settings(
         "Left edge",
         12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.edge_left.left + 10.0, layout.edge_left.top + 8.0, layout.edge_left.right - 2.0, layout.edge_left.top + 30.0),
+        rect(
+            layout.edge_left.left + 10.0,
+            layout.edge_left.top + 8.0,
+            layout.edge_left.right - 2.0,
+            layout.edge_left.top + 30.0,
+        ),
         if left_selected { on_accent } else { ink },
     )?;
     text(
@@ -715,7 +813,12 @@ fn draw_settings(
         "Right edge",
         12.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.edge_right.left + 10.0, layout.edge_right.top + 8.0, layout.edge_right.right - 2.0, layout.edge_right.top + 30.0),
+        rect(
+            layout.edge_right.left + 10.0,
+            layout.edge_right.top + 8.0,
+            layout.edge_right.right - 2.0,
+            layout.edge_right.top + 30.0,
+        ),
         if left_selected { ink } else { on_accent },
     )?;
 
@@ -732,7 +835,14 @@ fn draw_settings(
     let dip = shell.slider_value();
     let fraction = (dip.saturating_sub(RAIL_SIZE_MIN_DIP)) as f32
         / (RAIL_SIZE_MAX_DIP - RAIL_SIZE_MIN_DIP) as f32;
-    line(target, slider.left, slider.top + 11.0, slider.right - slider.left, 6.0, track);
+    line(
+        target,
+        slider.left,
+        slider.top + 11.0,
+        slider.right - slider.left,
+        6.0,
+        track,
+    );
     line(
         target,
         slider.left,
@@ -743,7 +853,12 @@ fn draw_settings(
     );
     let knob_x = slider.left + (slider.right - slider.left) * fraction;
     let knob = D2D1_ROUNDED_RECT {
-        rect: rect(knob_x - 8.0, slider.top + 3.0, knob_x + 8.0, slider.top + 23.0),
+        rect: rect(
+            knob_x - 8.0,
+            slider.top + 3.0,
+            knob_x + 8.0,
+            slider.top + 23.0,
+        ),
         radiusX: 8.0,
         radiusY: 8.0,
     };
@@ -776,7 +891,12 @@ fn draw_settings(
         "Review what would be imported",
         11.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(layout.import.left + 10.0, layout.import.top + 9.0, layout.import.right - 2.0, layout.import.top + 31.0),
+        rect(
+            layout.import.left + 10.0,
+            layout.import.top + 9.0,
+            layout.import.right - 2.0,
+            layout.import.top + 31.0,
+        ),
         ink,
     )?;
     let import_note = match &shell.import_preview {
@@ -867,7 +987,12 @@ fn settings_layout(width: f32) -> SettingsLayout {
     let light = (usable * 0.27).floor();
     let themes = [
         rect(left_x, 128.0, left_x + follow, 158.0),
-        rect(left_x + follow + 6.0, 128.0, left_x + follow + 6.0 + light, 158.0),
+        rect(
+            left_x + follow + 6.0,
+            128.0,
+            left_x + follow + 6.0 + light,
+            158.0,
+        ),
         rect(left_x + follow + 12.0 + light, 128.0, left_right, 158.0),
     ];
     let edge_width = (column - 6.0) / 2.0;
@@ -893,19 +1018,26 @@ fn settings_layout(width: f32) -> SettingsLayout {
 pub fn slider_value_at(width: f32, x: f32) -> u32 {
     let slider = settings_layout(width).slider;
     let fraction = ((x - slider.left) / (slider.right - slider.left)).clamp(0.0, 1.0);
-    (RAIL_SIZE_MIN_DIP as f32 + (RAIL_SIZE_MAX_DIP - RAIL_SIZE_MIN_DIP) as f32 * fraction).round() as u32
+    (RAIL_SIZE_MIN_DIP as f32 + (RAIL_SIZE_MAX_DIP - RAIL_SIZE_MIN_DIP) as f32 * fraction).round()
+        as u32
 }
 
 /// Returns whether a point is on the rail-size slider.
 pub fn on_slider(width: f32, x: f32, y: f32) -> bool {
     let slider = settings_layout(width).slider;
-    x >= slider.left - 10.0 && x <= slider.right + 10.0 && y >= slider.top - 8.0 && y <= slider.bottom + 8.0
+    x >= slider.left - 10.0
+        && x <= slider.right + 10.0
+        && y >= slider.top - 8.0
+        && y <= slider.bottom + 8.0
 }
 
 /// What control is under a pointer, with the current width of the window.
 pub fn hit(shell: &Shell, width: f32, x: f32, y: f32) -> Option<Action> {
     let right = (width - 32.0).max(CONTENT_LEFT + 280.0);
-    for (index, page) in [Page::Overview, Page::Cleanup, Page::Settings].iter().enumerate() {
+    for (index, page) in [Page::Overview, Page::Cleanup, Page::Settings]
+        .iter()
+        .enumerate()
+    {
         let top = 124.0 + index as f32 * 52.0;
         if x >= 28.0 && x <= 220.0 && y >= top && y <= top + 44.0 {
             return Some(Action::Navigate(*page));
@@ -914,18 +1046,10 @@ pub fn hit(shell: &Shell, width: f32, x: f32, y: f32) -> Option<Action> {
 
     match shell.current_page() {
         Page::Overview => {
-            if x >= CONTENT_LEFT + 24.0
-                && x <= CONTENT_LEFT + 174.0
-                && y >= 274.0
-                && y <= 310.0
-            {
+            if x >= CONTENT_LEFT + 24.0 && x <= CONTENT_LEFT + 174.0 && y >= 274.0 && y <= 310.0 {
                 return Some(Action::Clean);
             }
-            if x >= CONTENT_LEFT + 186.0
-                && x <= CONTENT_LEFT + 304.0
-                && y >= 274.0
-                && y <= 310.0
-            {
+            if x >= CONTENT_LEFT + 186.0 && x <= CONTENT_LEFT + 304.0 && y >= 274.0 && y <= 310.0 {
                 return Some(Action::Refresh);
             }
         }
@@ -996,12 +1120,7 @@ pub fn hit(shell: &Shell, width: f32, x: f32, y: f32) -> Option<Action> {
 }
 
 /// Draws the whole window onto whatever render target is supplied.
-pub fn draw(
-    target: &ID2D1RenderTarget,
-    shell: &Shell,
-    width: f32,
-    height: f32,
-) {
+pub fn draw(target: &ID2D1RenderTarget, shell: &Shell, width: f32, height: f32) {
     let settings = shell.current_settings();
     let light = theme::is_light(&settings);
     let palette = theme::palette(light);
@@ -1077,13 +1196,7 @@ fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
     }
 }
 
-fn rounded(
-    left: f32,
-    top: f32,
-    width: f32,
-    height: f32,
-    radius: f32,
-) -> D2D1_ROUNDED_RECT {
+fn rounded(left: f32, top: f32, width: f32, height: f32, radius: f32) -> D2D1_ROUNDED_RECT {
     D2D1_ROUNDED_RECT {
         rect: D2D_RECT_F {
             left,
