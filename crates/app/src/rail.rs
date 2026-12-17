@@ -555,6 +555,53 @@ impl RailRuntime {
         self.dirty = true;
     }
 
+    fn slab_screen_rect(&self) -> (i32, i32, i32, i32) {
+        let left = (self.work.left + self.layout.slab.left * self.layout.scale) as i32;
+        let top = (self.work.top + self.layout.slab.top * self.layout.scale) as i32;
+        let width = (self.layout.slab.width * self.layout.scale).round().max(1.0) as i32;
+        let height = (self.layout.slab.height * self.layout.scale).round().max(1.0) as i32;
+        (left, top, width, height)
+    }
+
+    /// Reads the slab's screen pixels: the probe colour, and counts of
+    /// saturated (ring colour) and near-white (text or light slab) samples.
+    fn screen_slab(&self) -> (u32, i32, i32) {
+        let (area_left, area_top, area_width, area_height) = self.slab_screen_rect();
+        let sx = (self.work.left + (self.layout.slab.left + 34.0) * self.layout.scale) as i32;
+        let sy = (self.work.top + (self.layout.slab.top + 30.0) * self.layout.scale) as i32;
+        unsafe {
+            let dc = GetDC(None);
+            let pixel = GetPixel(dc, sx, sy).0;
+            let (mut saturated, mut light) = (0i32, 0i32);
+            for y in (area_top..area_top + area_height).step_by(2) {
+                for x in (area_left..area_left + area_width).step_by(2) {
+                    let p = GetPixel(dc, x, y).0;
+                    let (r, g, b) = (
+                        (p & 0xff) as i32,
+                        ((p >> 8) & 0xff) as i32,
+                        ((p >> 16) & 0xff) as i32,
+                    );
+                    if r.max(g).max(b) - r.min(g).min(b) > 60 {
+                        saturated += 1;
+                    }
+                    if r > 220 && g > 220 && b > 220 {
+                        light += 1;
+                    }
+                }
+            }
+            ReleaseDC(None, dc);
+            (pixel, saturated, light)
+        }
+    }
+
+    /// Whether the slab is showing on screen: a light slab fills the area with
+    /// near-white samples; a dark slab and its coloured rings bring saturated
+    /// samples. Plain desktop underneath has neither in these numbers.
+    fn rail_on_screen(&self) -> bool {
+        let (_, saturated, light) = self.screen_slab();
+        light > 500 || saturated > 10
+    }
+
     fn photograph(&self, capture: &Capture) {
         let folder = capture.folder.as_path();
         let visible = unsafe { IsWindowVisible(self.hwnd).as_bool() };
@@ -587,40 +634,11 @@ impl RailRuntime {
                 rect.bottom
             ));
             line.push_str(&format!("last-draw={}\n", self.last_draw));
+            let (area_left, area_top, area_width, area_height) = self.slab_screen_rect();
             let sx = (self.work.left + (self.layout.slab.left + 34.0) * self.layout.scale) as i32;
             let sy = (self.work.top + (self.layout.slab.top + 30.0) * self.layout.scale) as i32;
-            let pixel = unsafe {
-                let dc = GetDC(None);
-                let pixel = GetPixel(dc, sx, sy);
-                ReleaseDC(None, dc);
-                pixel
-            };
-            line.push_str(&format!("slab-probe=({sx},{sy}) pixel={:#08x}\n", pixel.0));
-            let area_left = (self.work.left + self.layout.slab.left * self.layout.scale) as i32;
-            let area_top = (self.work.top + self.layout.slab.top * self.layout.scale) as i32;
-            let area_width = (self.layout.slab.width * self.layout.scale).round().max(1.0) as i32;
-            let area_height = (self.layout.slab.height * self.layout.scale).round().max(1.0) as i32;
-            let (mut saturated, mut light) = (0i32, 0i32);
-            unsafe {
-                let dc = GetDC(None);
-                for y in (area_top..area_top + area_height).step_by(2) {
-                    for x in (area_left..area_left + area_width).step_by(2) {
-                        let p = GetPixel(dc, x, y).0;
-                        let (r, g, b) = (
-                            (p & 0xff) as i32,
-                            ((p >> 8) & 0xff) as i32,
-                            ((p >> 16) & 0xff) as i32,
-                        );
-                        if r.max(g).max(b) - r.min(g).min(b) > 60 {
-                            saturated += 1;
-                        }
-                        if r > 220 && g > 220 && b > 220 {
-                            light += 1;
-                        }
-                    }
-                }
-                ReleaseDC(None, dc);
-            }
+            let (pixel, saturated, light) = self.screen_slab();
+            line.push_str(&format!("slab-probe=({sx},{sy}) pixel={pixel:#08x}\n"));
             line.push_str(&format!(
                 "slab-screen=({area_left},{area_top},{area_width},{area_height}) saturated={saturated} light={light}\n"
             ));
@@ -826,6 +844,20 @@ impl RailRuntime {
             if let Some(capture) = self.capture.as_mut() {
                 capture.stage = 1;
                 capture.drawn_at = Some(Instant::now());
+                capture.due = Instant::now() + Duration::from_millis(150);
+            }
+            return;
+        }
+        // DWM can take a moment to present the committed frame; wait for the
+        // slab to appear on screen, but not longer than two seconds.
+        let still_young = self
+            .capture
+            .as_ref()
+            .and_then(|capture| capture.drawn_at)
+            .map(|at| at.elapsed() < Duration::from_millis(2000))
+            .unwrap_or(false);
+        if still_young && !self.rail_on_screen() {
+            if let Some(capture) = self.capture.as_mut() {
                 capture.due = Instant::now() + Duration::from_millis(150);
             }
             return;

@@ -144,6 +144,9 @@ jobs:
           if (-not (Select-String -LiteralPath $capture -Pattern 'rail-window=rail-window\.png colours=[1-9]')) {
             throw "The rail capture produced no screen picture."
           }
+          if (-not (Select-String -LiteralPath $capture -Pattern '^slab-screen=.*(saturated=[1-9]|light=[1-9])')) {
+            throw "The photographed screen shows no rail pixels."
+          }
 
       - name: Attach the page images
         if: always()
