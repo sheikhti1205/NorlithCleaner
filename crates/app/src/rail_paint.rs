@@ -1895,15 +1895,7 @@ pub fn draw_scene(
         }
         RailPanel::Music => {
             let area = layout.music_rect();
-            draw_music(
-                target,
-                factory,
-                write,
-                &palette,
-                layout,
-                area,
-                &scene.music,
-            )?;
+            draw_music(target, factory, write, &palette, layout, area, &scene.music)?;
         }
         RailPanel::Sheet => {
             let area = layout.sheet_rect();
