@@ -15,7 +15,7 @@ use norlith_core::rail::{
 };
 use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::{
-    HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, WPARAM,
+    HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::Direct2D::{
@@ -39,6 +39,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
     GetDC, GetMonitorInfoW, GetPixel, MonitorFromPoint, ReleaseDC, MONITORINFO,
     MONITOR_DEFAULTTONEAREST,
@@ -51,8 +52,8 @@ use windows::Win32::UI::Shell::{
     QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetAncestor, GetClassNameW, GetCursorPos,
-    IsWindowVisible, KillTimer, PostMessageW, RegisterClassW, SetCursorPos, SetTimer, SetWindowPos,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetAncestor, GetClassNameW,
+    GetCursorPos, GetWindowRect, IsWindowVisible, KillTimer, PostMessageW, RegisterClassW, SetCursorPos, SetTimer, SetWindowPos,
     ShowWindow, WindowFromPoint,
     GA_ROOT, SWP_NOACTIVATE, SWP_NOZORDER,
     SW_HIDE, SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_CLOSE, WM_DISPLAYCHANGE,
@@ -541,21 +542,79 @@ impl RailRuntime {
         let visible = unsafe { IsWindowVisible(self.hwnd).as_bool() };
         let mut line = format!("visible={visible}\n");
         if visible {
-            // Commit once more now that the window has been shown and pumped:
-            // the window manager only has somewhere to put the visual then.
+            // Commit, let DWM settle, then commit the settled frame again.
             self.dirty = true;
             self.redraw_now();
+            unsafe {
+                let _ = DwmFlush();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            self.redraw_now();
+            unsafe {
+                let _ = DwmFlush();
+            }
+            let mut rect = RECT::default();
+            let got_rect = unsafe { GetWindowRect(self.hwnd, &mut rect).is_ok() };
+            line.push_str(&format!(
+                "phase: open={} closing={} hidden={} opened={:?} window-rect-ok={got_rect} rect=({},{},{},{})\n",
+                self.machine.phase() == Phase::Open,
+                self.machine.phase() == Phase::Closing,
+                self.machine.phase() == Phase::Hidden,
+                self.machine.opened_at_ms(),
+                rect.left,
+                rect.top,
+                rect.right,
+                rect.bottom
+            ));
             let sx = (self.work.left + (self.layout.slab.left + 34.0) * self.layout.scale) as i32;
             let sy = (self.work.top + (self.layout.slab.top + 30.0) * self.layout.scale) as i32;
-            let pixel = unsafe {
+            let (pixel, top_class) = unsafe {
                 let dc = GetDC(None);
                 let pixel = GetPixel(dc, sx, sy);
                 ReleaseDC(None, dc);
-                pixel
+                let mut buffer = [0u16; 64];
+                let at = WindowFromPoint(POINT { x: sx, y: sy });
+                let top_class = if at.0.is_null() {
+                    String::new()
+                } else {
+                    let length = GetClassNameW(at, &mut buffer).max(0) as usize;
+                    String::from_utf16_lossy(&buffer[..length.min(buffer.len())])
+                };
+                (pixel, top_class)
             };
             line.push_str(&format!(
-                "slab-probe=({sx},{sy}) pixel={:#08x}\n",
+                "slab-probe=({sx},{sy}) pixel={:#08x} top-class={top_class}\n",
                 pixel.0
+            ));
+            let area_left = (self.work.left + self.layout.slab.left * self.layout.scale) as i32;
+            let area_top = (self.work.top + self.layout.slab.top * self.layout.scale) as i32;
+            let area_width = (self.layout.slab.width * self.layout.scale).round().max(1.0) as i32;
+            let area_height = (self.layout.slab.height * self.layout.scale).round().max(1.0) as i32;
+            let (mut saturated, mut light) = (0i32, 0i32);
+            unsafe {
+                let dc = GetDC(None);
+                for y in (area_top..area_top + area_height).step_by(2) {
+                    for x in (area_left..area_left + area_width).step_by(2) {
+                        let p = GetPixel(dc, x, y).0;
+                        let (r, g, b) = (
+                            (p & 0xff) as i32,
+                            ((p >> 8) & 0xff) as i32,
+                            ((p >> 16) & 0xff) as i32,
+                        );
+                        let high = r.max(g).max(b);
+                        let low = r.min(g).min(b);
+                        if high - low > 60 {
+                            saturated += 1;
+                        }
+                        if r > 220 && g > 220 && b > 220 {
+                            light += 1;
+                        }
+                    }
+                }
+                ReleaseDC(None, dc);
+            }
+            line.push_str(&format!(
+                "slab-screen=({area_left},{area_top},{area_width},{area_height}) saturated={saturated} light={light}\n"
             ));
             let path = folder.join("rail-window.png");
             match crate::render::capture_screen(self.work, &path) {
