@@ -41,8 +41,7 @@ impl Media {
         }
         let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
             .ok()
-            .and_then(wait)
-            .ok();
+            .and_then(|operation| wait(operation).ok());
         Media {
             manager,
             info: MediaInfo::default(),
@@ -151,7 +150,9 @@ fn ticks(time: TimeSpan) -> i64 {
 }
 
 fn text(value: windows::core::Result<windows::core::HSTRING>) -> String {
-    value.map(|text| text.to_string()).unwrap_or_default()
+    value
+        .map(|text| String::from_utf16_lossy(&text))
+        .unwrap_or_default()
 }
 
 /// Turns a source app user model id such as `Spotify.exe` or
