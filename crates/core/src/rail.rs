@@ -41,6 +41,12 @@ pub const STACK_HEIGHT_DIP: f32 =
 /// How far inboard from the screen edge the rail window reaches. Wide enough
 /// for the widest panel plus the slab and the float gap.
 pub const REACH_DIP: f32 = 392.0;
+/// How much farther inboard a fallback disc sits than a centred disc below
+/// the slab.
+const INBOARD_DISC_SHIFT_DIP: f32 =
+    (SLAB_WIDTH_DIP - DISC_DIAMETER_DIP) / 2.0 + DISC_GAP_SLAB_DIP + DISC_DIAMETER_DIP;
+/// Half the 1 DIP stroke the renderer centres on panel outlines.
+const PANEL_INK_PAD_DIP: f32 = 0.5;
 /// The window's height around the centred stack, with room for the panels.
 pub const WINDOW_HEIGHT_DIP: f32 = 624.0;
 
@@ -194,9 +200,15 @@ impl RailLayout {
         let work_height_rail = work.height / scale;
 
         let fit = work_height_rail - STACK_HEIGHT_DIP;
+        let fallback_reach = REACH_DIP + INBOARD_DISC_SHIFT_DIP;
+        let inboard_discs = fit < 0.0
+            && work_height_rail >= SLAB_HEIGHT_DIP + PANEL_INK_PAD_DIP * 2.0
+            && work_width_rail >= fallback_reach;
         let reserve = 10.0_f32.min(fit.max(0.0));
         let min_gap = EDGE_GAP_DIP.min((fit.max(0.0) / 2.0).floor());
-        let rail_top = if fit >= 0.0 {
+        let rail_top = if inboard_discs {
+            PANEL_INK_PAD_DIP
+        } else if fit >= 0.0 {
             let half = (fit / 2.0).round();
             half.min((fit - reserve).max(min_gap)).max(min_gap)
         } else {
@@ -218,8 +230,22 @@ impl RailLayout {
             );
         }
 
-        let disc_left = slab_left + (SLAB_WIDTH_DIP - DISC_DIAMETER_DIP) / 2.0;
-        let music_top = rail_top + SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP;
+        let (disc_left, music_top) = if inboard_discs {
+            // The approved slab still fits but the normal stack below it does
+            // not. Keep the slab at its edge and lay both 54 DIP discs beside
+            // it on the inboard side, centred on the slab's height.
+            let left = match edge {
+                RailEdge::Right => slab.left - DISC_GAP_SLAB_DIP - DISC_DIAMETER_DIP,
+                RailEdge::Left => slab.right() + DISC_GAP_SLAB_DIP,
+            };
+            let pair_height = DISC_DIAMETER_DIP * 2.0 + DISC_GAP_DIP;
+            (left, slab.top + (SLAB_HEIGHT_DIP - pair_height) / 2.0)
+        } else {
+            (
+                slab_left + (SLAB_WIDTH_DIP - DISC_DIAMETER_DIP) / 2.0,
+                rail_top + SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP,
+            )
+        };
         let music_disc = RectF::new(disc_left, music_top, DISC_DIAMETER_DIP, DISC_DIAMETER_DIP);
         let settings_disc = RectF::new(
             disc_left,
@@ -229,8 +255,13 @@ impl RailLayout {
         );
 
         // The window covers the reach inboard from the edge and follows the
-        // slab vertically, clamped to the work area.
-        let window_width = (REACH_DIP * scale).round().min(work.width).max(1.0);
+        // slab vertically, clamped to the work area. The inboard fallback
+        // rounds its wider reach outward so panel ink stays inside the surface.
+        let window_width = if inboard_discs {
+            (fallback_reach * scale).ceil().min(work.width).max(1.0)
+        } else {
+            (REACH_DIP * scale).round().min(work.width).max(1.0)
+        };
         let window_height = (WINDOW_HEIGHT_DIP * scale)
             .round()
             .min(work.height)
@@ -285,10 +316,36 @@ impl RailLayout {
         )
     }
 
+    /// The bounds of the slab and both separate discs, in rail-DIPs.
+    fn rail_bounds(&self) -> RectF {
+        let left = self
+            .slab
+            .left
+            .min(self.music_disc.left)
+            .min(self.settings_disc.left);
+        let top = self
+            .slab
+            .top
+            .min(self.music_disc.top)
+            .min(self.settings_disc.top);
+        let right = self
+            .slab
+            .right()
+            .max(self.music_disc.right())
+            .max(self.settings_disc.right());
+        let bottom = self
+            .slab
+            .bottom()
+            .max(self.music_disc.bottom())
+            .max(self.settings_disc.bottom());
+        RectF::new(left, top, right - left, bottom - top)
+    }
+
     /// How far the pointer is from the open rail, in monitor DIPs.
     pub fn distance_to_rail(&self, x: f32, y: f32) -> f32 {
-        let nearest_x = x.clamp(self.slab.left, self.slab.right());
-        let nearest_y = y.clamp(self.slab.top, self.settings_disc.bottom());
+        let bounds = self.rail_bounds();
+        let nearest_x = x.clamp(bounds.left, bounds.right());
+        let nearest_y = y.clamp(bounds.top, bounds.bottom());
         let dx = (x - nearest_x) / self.dpi_scale;
         let dy = (y - nearest_y) / self.dpi_scale;
         (dx * dx + dy * dy).sqrt()
@@ -307,15 +364,25 @@ pub enum RailPanel {
 }
 
 impl RailLayout {
+    fn discs_inboard(&self) -> bool {
+        self.music_disc.right() < self.slab.left || self.music_disc.left > self.slab.right()
+    }
+
     /// The card beside a ring, centred on it and clamped inside the work area.
     pub fn card_rect(&self, ring: usize) -> RectF {
         let height = CARD_HEIGHT_DIP;
+        let pad = if self.discs_inboard() {
+            PANEL_INK_PAD_DIP
+        } else {
+            0.0
+        };
         let top = (self.ring_centres[ring.min(RING_COUNT - 1)].1 - height / 2.0)
-            .min(self.work_height_rail - height)
-            .max(0.0);
+            .min(self.work_height_rail - height - pad)
+            .max(pad);
+        let bounds = self.rail_bounds();
         let left = match self.edge {
-            RailEdge::Right => self.slab.left - CARD_GAP_DIP - CARD_WIDTH_DIP,
-            RailEdge::Left => self.slab.right() + CARD_GAP_DIP,
+            RailEdge::Right => bounds.left - CARD_GAP_DIP - CARD_WIDTH_DIP,
+            RailEdge::Left => bounds.right() + CARD_GAP_DIP,
         };
         RectF::new(left, top, CARD_WIDTH_DIP, height)
     }
@@ -375,12 +442,7 @@ impl RailLayout {
     /// Whether a rail-DIP point keeps the rail open: anywhere over its column
     /// (slab, discs and the gaps between them) or over the open panel.
     pub fn keeps_open(&self, x: f32, y: f32, panel: RailPanel) -> bool {
-        let column = RectF::new(
-            self.slab.left - 8.0,
-            self.slab.top - 8.0,
-            self.slab.width + 16.0,
-            self.settings_disc.bottom() + 8.0 - (self.slab.top - 8.0),
-        );
+        let column = self.rail_bounds().grow(8.0);
         if column.contains(x, y) {
             return true;
         }
@@ -642,25 +704,114 @@ mod tests {
 
     #[test]
     fn the_music_command_stays_reachable_when_the_full_rail_cannot_fit() {
-        // 1366x696 usable pixels at 150% with the 68 DIP rail: the stacked
-        // rail is taller than the work area, so the music activation disc as
-        // currently laid out drops below it (its top lands at 703.5 px). Any
-        // approved fit or fallback still has to keep the disc reachable inside
-        // the work area on both edges.
+        // 1366x696 usable pixels at 150% with the 68 DIP rail: the stack is
+        // taller than the work area while the approved slab still fits, so the
+        // slab stays at its edge and both 54 DIP discs sit inboard alongside it,
+        // with every panel's ink inside the work area and extended surface.
         let work = RectF::new(0.0, 0.0, 1366.0, 696.0);
-        for edge in [RailEdge::Left, RailEdge::Right] {
+        let eps = 0.01_f32;
+        let mut disc_tops = [(0.0_f32, 0.0_f32); 2];
+        for (index, edge) in [RailEdge::Left, RailEdge::Right].into_iter().enumerate() {
             let layout = RailLayout::compute(work, 144.0, 68, edge);
-            let (left, top) = layout.to_screen(layout.music_disc.left, layout.music_disc.top);
-            let (right, bottom) =
-                layout.to_screen(layout.music_disc.right(), layout.music_disc.bottom());
+            assert!((layout.scale - 1.5).abs() < 0.0001);
+            assert!((layout.slab.width - SLAB_WIDTH_DIP).abs() < 0.001);
+            assert!((layout.slab.height - SLAB_HEIGHT_DIP).abs() < 0.001);
+
+            let check_inside = |area: RectF, name: &str| {
+                let (left, top) = layout.to_screen(area.left, area.top);
+                let (right, bottom) = layout.to_screen(area.right(), area.bottom());
+                assert!(
+                    left >= work.left - eps
+                        && top >= work.top - eps
+                        && right <= work.right() + eps
+                        && bottom <= work.bottom() + eps,
+                    "{edge:?}: {name} ({left}, {top})-({right}, {bottom}) is outside the work area {work:?}"
+                );
+                assert!(
+                    left >= layout.window.left - eps
+                        && top >= layout.window.top - eps
+                        && right <= layout.window.right() + eps
+                        && bottom <= layout.window.bottom() + eps,
+                    "{edge:?}: {name} ({left}, {top})-({right}, {bottom}) is outside the rail window {:?}",
+                    layout.window
+                );
+            };
+            check_inside(layout.slab.grow(PANEL_INK_PAD_DIP), "slab ink");
+            check_inside(layout.music_disc, "music disc");
+            check_inside(layout.settings_disc, "settings disc");
+            check_inside(layout.music_rect().grow(PANEL_INK_PAD_DIP), "music panel ink");
+            check_inside(layout.sheet_rect().grow(PANEL_INK_PAD_DIP), "sheet ink");
+            for ring in 0..RING_COUNT {
+                let card = layout.card_rect(ring);
+                let name = format!("ring {ring} card ink");
+                check_inside(card.grow(PANEL_INK_PAD_DIP), &name);
+                match edge {
+                    RailEdge::Right => {
+                        assert!(card.right() <= layout.music_disc.left - CARD_GAP_DIP + eps);
+                        assert!(card.right() <= layout.settings_disc.left - CARD_GAP_DIP + eps);
+                    }
+                    RailEdge::Left => {
+                        assert!(card.left >= layout.music_disc.right() + CARD_GAP_DIP - eps);
+                        assert!(card.left >= layout.settings_disc.right() + CARD_GAP_DIP - eps);
+                    }
+                }
+            }
+
+            for disc in [layout.music_disc, layout.settings_disc] {
+                assert!((disc.width - DISC_DIAMETER_DIP).abs() < 0.001);
+                assert!((disc.height - DISC_DIAMETER_DIP).abs() < 0.001);
+                assert!(disc.width > 0.0 && disc.height > 0.0);
+            }
+            let gap = DISC_GAP_SLAB_DIP;
+            match edge {
+                RailEdge::Right => {
+                    assert!((layout.slab.left - layout.music_disc.right() - gap).abs() < 0.001);
+                    assert!((layout.slab.left - layout.settings_disc.right() - gap).abs() < 0.001);
+                }
+                RailEdge::Left => {
+                    assert!((layout.music_disc.left - layout.slab.right() - gap).abs() < 0.001);
+                    assert!((layout.settings_disc.left - layout.slab.right() - gap).abs() < 0.001);
+                }
+            }
             assert!(
-                left >= work.left - 0.01
-                    && top >= work.top - 0.01
-                    && right <= work.right() + 0.01
-                    && bottom <= work.bottom() + 0.01,
-                "{edge:?}: music disc ({left}, {top})-({right}, {bottom}) is outside the work area {work:?}"
+                (layout.settings_disc.top - layout.music_disc.bottom() - DISC_GAP_DIP).abs() < 0.001
             );
+            disc_tops[index] = (layout.music_disc.top, layout.settings_disc.top);
+
+            for (disc, is_music) in [(layout.music_disc, true), (layout.settings_disc, false)] {
+                let (screen_x, screen_y) = layout.to_screen(disc.centre_x(), disc.centre_y());
+                let (x, y) = layout.from_screen(screen_x, screen_y);
+                assert!((x - disc.centre_x()).abs() < eps);
+                assert!((y - disc.centre_y()).abs() < eps);
+                if is_music {
+                    assert!(layout.in_music_disc(x, y) && !layout.in_settings_disc(x, y));
+                } else {
+                    assert!(layout.in_settings_disc(x, y) && !layout.in_music_disc(x, y));
+                }
+                assert!(!layout.in_slab(x, y));
+                assert!(layout.distance_to_rail(x, y) <= eps);
+                for panel in [RailPanel::None, RailPanel::Music, RailPanel::Sheet] {
+                    assert!(layout.keeps_open(x, y, panel));
+                }
+            }
+
+            let gap_x = match edge {
+                RailEdge::Right => (layout.music_disc.right() + layout.slab.left) / 2.0,
+                RailEdge::Left => (layout.slab.right() + layout.music_disc.left) / 2.0,
+            };
+            let gap_y = layout.music_disc.centre_y();
+            assert!(layout.keeps_open(gap_x, gap_y, RailPanel::None));
+            let disc_gap_y = (layout.music_disc.bottom() + layout.settings_disc.top) / 2.0;
+            assert!(layout.keeps_open(layout.music_disc.centre_x(), disc_gap_y, RailPanel::None));
+            let (outside_x, outside_y) = match edge {
+                RailEdge::Right => (layout.music_disc.left - 100.0, gap_y),
+                RailEdge::Left => (layout.music_disc.right() + 100.0, gap_y),
+            };
+            assert!(!layout.keeps_open(outside_x, outside_y, RailPanel::None));
+            assert!(layout.distance_to_rail(outside_x, outside_y) > 0.0);
         }
+        assert!((disc_tops[0].0 - disc_tops[1].0).abs() < 0.001);
+        assert!((disc_tops[0].1 - disc_tops[1].1).abs() < 0.001);
     }
 
     #[test]
