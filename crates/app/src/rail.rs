@@ -20,7 +20,7 @@ use windows::Win32::Foundation::{
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateDevice, ID2D1Device, ID2D1DeviceContext, ID2D1Factory,
-    ID2D1RenderTarget, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    ID2D1RenderTarget,
 };
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0,
@@ -621,7 +621,9 @@ impl RailRuntime {
             // presented and the scene's transform is at fault; if not, the window
             // or its composition is not on screen at all.
             let mut magic_offset = POINT::default();
-            if let Ok(context) = unsafe { self.composed.surface.BeginDraw(None, &mut magic_offset) } {
+            let magic_draw: windows::core::Result<ID2D1DeviceContext> =
+                unsafe { self.composed.surface.BeginDraw(None, &mut magic_offset) };
+            if let Ok(context) = magic_draw {
                 let magenta = D2D1_COLOR_F {
                     r: 1.0,
                     g: 0.0,
