@@ -148,6 +148,7 @@ pub fn capture_after_activation(folder: &Path) {
                 due: Instant::now() + Duration::from_millis(CAPTURE_DELAY_MS),
                 stage: 0,
                 drawn_at: None,
+                attempts: 0,
             });
         } else {
             eprintln!("Norlith Cleaner rail capture: the rail window is not running.");
@@ -359,6 +360,7 @@ struct Capture {
     due: Instant,
     stage: u8,
     drawn_at: Option<Instant>,
+    attempts: u8,
 }
 
 fn cursor_point() -> POINT {
@@ -886,17 +888,19 @@ impl RailRuntime {
             }
             return;
         }
-        // DWM can take a moment to present the committed frame; wait for the
-        // slab to appear on screen, but not longer than two seconds.
-        let still_young = self
-            .capture
-            .as_ref()
-            .and_then(|capture| capture.drawn_at)
-            .map(|at| at.elapsed() < Duration::from_millis(2000))
-            .unwrap_or(false);
-        if still_young && !self.rail_on_screen() {
+        // If the composed surface is not on screen yet (DWM can lag, and a
+        // display wake can drop the committed frame), draw the settled frame
+        // again before giving up.
+        let (needs_retry, retries_left) = match &self.capture {
+            Some(capture) => (!self.rail_on_screen(), capture.attempts < 8),
+            None => (false, false),
+        };
+        if needs_retry && retries_left {
+            self.redraw_now();
             if let Some(capture) = self.capture.as_mut() {
-                capture.due = Instant::now() + Duration::from_millis(150);
+                capture.attempts += 1;
+                capture.drawn_at = Some(Instant::now());
+                capture.due = Instant::now() + Duration::from_millis(180);
             }
             return;
         }
