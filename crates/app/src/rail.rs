@@ -616,31 +616,83 @@ impl RailRuntime {
             line.push_str(&format!(
                 "slab-screen=({area_left},{area_top},{area_width},{area_height}) saturated={saturated} light={light}\n"
             ));
-            // Diagnostic: a solid rectangle drawn with identity transform straight
-            // onto the composition surface. If the screen shows it, the surface is
-            // presented and the scene's transform is at fault; if not, the window
-            // or its composition is not on screen at all.
+            // Diagnostic: three probe rectangles straight on the composition
+            // surface. Identity magenta at the origin, green through a
+            // translation, and cyan at the real slab coordinates through the
+            // scene's own base matrix. Where each lands tells whether the window
+            // presents, whether SetTransform applies, and whether the mapping is
+            // at fault.
             let mut magic_offset = POINT::default();
             let magic_draw: windows::core::Result<ID2D1DeviceContext> =
                 unsafe { self.composed.surface.BeginDraw(None, &mut magic_offset) };
             if let Ok(context) = magic_draw {
+                let target: &ID2D1RenderTarget = &context;
+                let fill = |left: f32, top: f32, right: f32, bottom: f32, color: D2D1_COLOR_F| {
+                    if let Ok(brush) = unsafe { target.CreateSolidColorBrush(&color, None) } {
+                        let area = D2D_RECT_F {
+                            left,
+                            top,
+                            right,
+                            bottom,
+                        };
+                        unsafe {
+                            target.FillRectangle(&area, &brush);
+                        }
+                    }
+                };
                 let magenta = D2D1_COLOR_F {
                     r: 1.0,
                     g: 0.0,
                     b: 1.0,
                     a: 1.0,
                 };
-                if let Ok(brush) = unsafe { context.CreateSolidColorBrush(&magenta, None) } {
-                    let area = D2D_RECT_F {
-                        left: 0.0,
-                        top: 0.0,
-                        right: 40.0,
-                        bottom: 40.0,
-                    };
-                    unsafe {
-                        context.FillRectangle(&area, &brush);
-                    }
+                let green = D2D1_COLOR_F {
+                    r: 0.0,
+                    g: 1.0,
+                    b: 0.0,
+                    a: 1.0,
+                };
+                let cyan = D2D1_COLOR_F {
+                    r: 0.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 1.0,
+                };
+                let identity = windows::Foundation::Numerics::Matrix3x2::identity();
+                unsafe {
+                    target.SetTransform(&identity);
                 }
+                fill(0.0, 0.0, 40.0, 40.0, magenta);
+                let shifted = windows::Foundation::Numerics::Matrix3x2 {
+                    m11: 1.0,
+                    m12: 0.0,
+                    m21: 0.0,
+                    m22: 1.0,
+                    m31: 60.0,
+                    m32: 80.0,
+                };
+                unsafe {
+                    target.SetTransform(&shifted);
+                }
+                fill(0.0, 0.0, 20.0, 20.0, green);
+                let base = windows::Foundation::Numerics::Matrix3x2 {
+                    m11: self.layout.scale,
+                    m12: 0.0,
+                    m21: 0.0,
+                    m22: self.layout.scale,
+                    m31: self.layout.work.left - self.layout.window.left,
+                    m32: self.layout.work.top - self.layout.window.top,
+                };
+                unsafe {
+                    target.SetTransform(&base);
+                }
+                fill(
+                    self.layout.slab.left,
+                    self.layout.slab.top,
+                    self.layout.slab.right(),
+                    self.layout.slab.bottom(),
+                    cyan,
+                );
                 let _ = unsafe { self.composed.surface.EndDraw() };
                 let _ = unsafe { self.composed.composition.Commit() };
                 unsafe {
@@ -667,9 +719,57 @@ impl RailRuntime {
                 };
                 (pixel, class)
             };
+            let shifted_pixel = unsafe {
+                let dc = GetDC(None);
+                let pixel = GetPixel(dc, rect.left + 65, rect.top + 85);
+                ReleaseDC(None, dc);
+                pixel
+            };
+            let untransformed_pixel = unsafe {
+                let dc = GetDC(None);
+                let pixel = GetPixel(dc, rect.left + 5, rect.top + 5);
+                ReleaseDC(None, dc);
+                pixel
+            };
+            let (cyan_pixel, cyan_saturated) = unsafe {
+                let dc = GetDC(None);
+                let pixel = GetPixel(dc, sx, sy);
+                let mut saturated = 0i32;
+                for y in (area_top..area_top + area_height).step_by(2) {
+                    for x in (area_left..area_left + area_width).step_by(2) {
+                        let p = GetPixel(dc, x, y).0;
+                        let (r, g, b) = (
+                            (p & 0xff) as i32,
+                            ((p >> 8) & 0xff) as i32,
+                            ((p >> 16) & 0xff) as i32,
+                        );
+                        if r.max(g).max(b) - r.min(g).min(b) > 60 {
+                            saturated += 1;
+                        }
+                    }
+                }
+                ReleaseDC(None, dc);
+                (pixel, saturated)
+            };
             line.push_str(&format!(
                 "magic-probe=({magic_x},{magic_y}) pixel={:#08x} class={inside_class}\n",
                 magic_pixel.0
+            ));
+            line.push_str(&format!(
+                "shifted-probe=({},{}) pixel={:#08x}\n",
+                rect.left + 65,
+                rect.top + 85,
+                shifted_pixel.0
+            ));
+            line.push_str(&format!(
+                "untransformed-probe=({},{}) pixel={:#08x}\n",
+                rect.left + 5,
+                rect.top + 5,
+                untransformed_pixel.0
+            ));
+            line.push_str(&format!(
+                "cyan-probe=({sx},{sy}) pixel={:#08x} slab-saturated={cyan_saturated}\n",
+                cyan_pixel.0
             ));
             let path = folder.join("rail-window.png");
             match crate::render::capture_screen(self.work, &path) {
