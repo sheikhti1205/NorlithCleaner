@@ -641,6 +641,29 @@ mod tests {
     }
 
     #[test]
+    fn the_music_command_stays_reachable_when_the_full_rail_cannot_fit() {
+        // 1366x696 usable pixels at 150% with the 68 DIP rail: the stacked
+        // rail is taller than the work area, so the music activation disc as
+        // currently laid out drops below it (its top lands at 703.5 px). Any
+        // approved fit or fallback still has to keep the disc reachable inside
+        // the work area on both edges.
+        let work = RectF::new(0.0, 0.0, 1366.0, 696.0);
+        for edge in [RailEdge::Left, RailEdge::Right] {
+            let layout = RailLayout::compute(work, 144.0, 68, edge);
+            let (left, top) = layout.to_screen(layout.music_disc.left, layout.music_disc.top);
+            let (right, bottom) =
+                layout.to_screen(layout.music_disc.right(), layout.music_disc.bottom());
+            assert!(
+                left >= work.left - 0.01
+                    && top >= work.top - 0.01
+                    && right <= work.right() + 0.01
+                    && bottom <= work.bottom() + 0.01,
+                "{edge:?}: music disc ({left}, {top})-({right}, {bottom}) is outside the work area {work:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_pointer_has_to_dwell_eighty_milliseconds_before_waking_the_rail() {
         let mut machine = Machine::new();
         let enter = PointerInput {
