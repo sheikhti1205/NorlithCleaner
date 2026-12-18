@@ -235,3 +235,73 @@ fn run() -> u8 {
 fn main() -> ExitCode {
     ExitCode::from(run())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{diagnostic_shell, InMemorySettingsStore, RefusingExecutor};
+    use norlith_core::operations::{MemoryOperation, MemoryOperationExecutor};
+    use norlith_core::settings::{CleanerSettings, SettingsStore};
+
+    #[test]
+    fn the_in_memory_store_keeps_settings_for_the_process_only() {
+        let store = InMemorySettingsStore::new();
+        let loaded = store.load();
+        assert_eq!(loaded.settings, CleanerSettings::default_settings());
+        assert_eq!(
+            loaded.warning.as_deref(),
+            Some(
+                "NorlithCleanerDiagnostic keeps settings in memory only; \
+                 changes are discarded when it exits.",
+            )
+        );
+
+        let mut changed = CleanerSettings::default_settings();
+        changed.run_at_logon = true;
+        changed.rail_size_dip = 64;
+        assert!(store.save(&changed).is_ok());
+
+        let reloaded = store.load();
+        assert_eq!(reloaded.settings, changed);
+        assert!(reloaded.warning.is_some());
+    }
+
+    #[test]
+    fn the_executor_refuses_every_memory_operation() {
+        let executor = RefusingExecutor;
+        for operation in MemoryOperation::ALL {
+            let outcome = executor.execute(operation);
+            assert_eq!(outcome.operation, operation);
+            assert!(!outcome.succeeded);
+            assert_eq!(outcome.native_error_code, 0);
+            assert_eq!(
+                outcome.failure_message.as_deref(),
+                Some("NorlithCleanerDiagnostic does not run memory cleanup.")
+            );
+        }
+    }
+
+    #[test]
+    fn the_diagnostic_shell_refuses_cleanup_import_and_sign_in() {
+        let shell = diagnostic_shell();
+        assert!(shell.diagnostic);
+
+        shell.start_cleanup();
+        assert!(!shell.is_running());
+        assert!(shell.last_run().is_none());
+        assert_eq!(shell.status_text(), "NorlithCleanerDiagnostic does not run memory cleanup.");
+
+        shell.import_legacy();
+        assert_eq!(
+            shell.status_text(),
+            "NorlithCleanerDiagnostic does not read or import legacy settings."
+        );
+
+        shell.toggle_auto_start();
+        assert!(!shell.sign_in_registered());
+        assert!(!shell.current_settings().run_at_logon);
+        assert_eq!(
+            shell.sign_in_message().as_deref(),
+            Some("NorlithCleanerDiagnostic does not read or change a sign-in task.")
+        );
+    }
+}

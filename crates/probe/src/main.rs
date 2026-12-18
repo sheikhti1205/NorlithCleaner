@@ -4,6 +4,7 @@
 //! The harness runs on a disposable machine and undoes everything it does.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::BTreeMap;
 use std::mem::size_of;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
@@ -25,7 +26,8 @@ use norlith_platform::xml;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, Thread32First, Thread32Next,
+    PROCESSENTRY32W, TH32CS_SNAPPROCESS, TH32CS_SNAPTHREAD, THREADENTRY32,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
@@ -39,8 +41,8 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, LoadCursorW, LoadIconW,
     PeekMessageW, RegisterClassExW, ShowWindow, TranslateMessage, UnregisterClassW, HICON,
-    IDC_ARROW, IDI_APPLICATION, MSG, PM_REMOVE, SW_SHOW, WINDOW_EX_STYLE, WM_CLOSE, WNDCLASSEXW,
-    WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    IDC_ARROW, IDI_APPLICATION, MSG, PM_REMOVE, SW_SHOW, WINDOW_EX_STYLE, WM_APP, WM_CLOSE,
+    WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 
 /// Tracks bytes handed out by the global allocator so the soak check measures what the
@@ -91,7 +93,7 @@ fn main() -> std::process::ExitCode {
 
     let Some(command) = arguments.first() else {
         eprintln!(
-            "usage: norlith-probe <auto-start|operations|soak|ui|page-write|diagnostic-desktop-witness|diagnostic-ui> [seconds or paths]"
+            "usage: norlith-probe <auto-start|operations|soak|ui|page-write|diagnostic-desktop-witness|diagnostic-ui|diagnostic-isolation> [seconds or paths]"
         );
         return std::process::ExitCode::from(2);
     };
@@ -124,6 +126,14 @@ fn main() -> std::process::ExitCode {
                 2
             } else {
                 check_diagnostic_ui(&arguments[1])
+            }
+        }
+        "diagnostic-isolation" => {
+            if arguments.len() < 3 {
+                eprintln!("usage: norlith-probe diagnostic-isolation <executable> <fresh folder>");
+                2
+            } else {
+                check_diagnostic_isolation(&arguments[1], &arguments[2])
             }
         }
         "diagnostic-desktop-witness" => {
@@ -1051,6 +1061,655 @@ fn check_diagnostic_ui(executable: &str) -> u8 {
         terminate_child(&mut process);
     }
     result
+}
+
+/* ── Diagnostic runtime isolation ─────────────────────────────────────────── */
+
+// The live diagnostic check proves the main window and the hidden rail exist and
+// answer. This check starts the same executable with its per-user folders redirected
+// into a fresh scratch folder and checks what is true at sampled points while it is
+// live: the launched process owns both windows, no child process of the launched pid
+// was sampled before the triggers, after both triggers while it was still running or
+// after exit, the process stays alive and its main window still answers after the tray
+// Activated and Clean commands are posted, the tray Exit command closes it with code 0,
+// and nothing
+// is added, removed or rewritten under the redirected profile folders or under the
+// runner's real settings folder. The scratch folder is removed again on every exit.
+//
+// Whether the tray Clean command refused cleanup is not observed here; the diagnostic
+// shell's refusals are covered by the capability tests in crates/app/src/diagnostic.rs
+// and by the feature boundary. The seeded sentinel proves only that the diagnostic
+// neither wrote to nor removed the seeded file; that it does not read the file follows
+// from the in-memory store tests and the feature boundary, not from this check.
+
+/// Tray commands the shared host handles (crates/app/src/tray.rs), posted to the
+/// main window the way the tray window posts them.
+const WM_APP_TRAY_ACTIVATED: u32 = WM_APP + 10;
+const WM_APP_TRAY_CLEAN: u32 = WM_APP + 11;
+const WM_APP_TRAY_EXIT: u32 = WM_APP + 12;
+
+const DIAGNOSTIC_MAIN_CLASS: &str = "NorlithCleanerDiagnosticMainWindow";
+const DIAGNOSTIC_MAIN_TITLE: &str = "Norlith Cleaner Diagnostic";
+const DIAGNOSTIC_RAIL_CLASS: &str = "NorlithCleanerDiagnosticRailWindow";
+const DIAGNOSTIC_SENTINEL: &[u8] =
+    b"{\"sentinel\":\"norlith-diagnostic-isolation\",\"write\":\"never\"}\n";
+
+/// Reads every folder and file under one root into a map of relative path to bytes.
+/// Folders are recorded with a trailing slash so a new empty folder is reported too,
+/// and an existing root records itself as `"./"` so an absent root and an existing
+/// empty root compare as different.
+fn snapshot_tree(root: &std::path::Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let mut entries = BTreeMap::new();
+    let exists = root
+        .try_exists()
+        .map_err(|error| format!("{} could not be checked: {error}", root.display()))?;
+    if !exists {
+        return Ok(entries);
+    }
+    entries.insert("./".to_string(), Vec::new());
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(folder) = pending.pop() {
+        let listing = std::fs::read_dir(&folder)
+            .map_err(|error| format!("{} could not be listed: {error}", folder.display()))?;
+        for item in listing {
+            let item = item
+                .map_err(|error| format!("{} could not be listed: {error}", folder.display()))?;
+            let path = item.path();
+            let kind = item
+                .file_type()
+                .map_err(|error| format!("{} could not be inspected: {error}", path.display()))?;
+            let relative = path
+                .strip_prefix(root)
+                .map_err(|error| format!("{} escaped its root: {error}", path.display()))?
+                .to_string_lossy()
+                .replace('\\', "/");
+            if kind.is_dir() {
+                entries.insert(format!("{relative}/"), Vec::new());
+                pending.push(path);
+            } else if kind.is_file() {
+                let bytes = std::fs::read(&path)
+                    .map_err(|error| format!("{} could not be read: {error}", path.display()))?;
+                entries.insert(relative, bytes);
+            } else {
+                entries.insert(relative, b"<not a regular file>".to_vec());
+            }
+        }
+    }
+    Ok(entries)
+}
+
+/// Lists the entries that were added, removed or changed between two snapshots.
+fn compare_snapshots(
+    before: &BTreeMap<String, Vec<u8>>,
+    after: &BTreeMap<String, Vec<u8>>,
+) -> Vec<String> {
+    let mut changes = Vec::new();
+    for (path, bytes) in after {
+        match before.get(path) {
+            None => changes.push(format!("new {path}")),
+            Some(earlier) if earlier != bytes => changes.push(format!("changed {path}")),
+            Some(_) => {}
+        }
+    }
+    for path in before.keys() {
+        if !after.contains_key(path) {
+            changes.push(format!("removed {path}"));
+        }
+    }
+    changes
+}
+
+fn snapshot_profiles(
+    roots: &[(&str, &std::path::Path)],
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let mut combined = BTreeMap::new();
+    for &(label, root) in roots {
+        for (path, bytes) in snapshot_tree(root)? {
+            let key = if path == "./" {
+                format!("{label}/")
+            } else {
+                format!("{label}/{path}")
+            };
+            combined.insert(key, bytes);
+        }
+    }
+    Ok(combined)
+}
+
+/// Launches the diagnostic with its per-user folders pointed at the scratch folder.
+fn spawn_isolated(
+    executable: &str,
+    local_app_data: &std::path::Path,
+    roaming_app_data: &std::path::Path,
+    temporary: &std::path::Path,
+    working_dir: Option<&std::path::Path>,
+) -> std::io::Result<std::process::Child> {
+    let mut command = Command::new(executable);
+    command
+        .env("LOCALAPPDATA", local_app_data)
+        .env("APPDATA", roaming_app_data)
+        .env("TEMP", temporary)
+        .env("TMP", temporary);
+    if let Some(directory) = working_dir {
+        command.current_dir(directory);
+    }
+    command.spawn()
+}
+
+fn wait_for_owned_window(
+    class: &[u16],
+    title: Option<&[u16]>,
+    pid: u32,
+    process: &mut std::process::Child,
+    deadline: Instant,
+    require_visible: bool,
+) -> Result<isize, String> {
+    loop {
+        if let Ok(Some(status)) = process.try_wait() {
+            return Err(format!(
+                "the program exited with code {} before the window appeared",
+                status.code().unwrap_or(-1)
+            ));
+        }
+        let title_pointer = match title {
+            Some(value) => value.as_ptr(),
+            None => std::ptr::null(),
+        };
+        let candidate = unsafe { FindWindowW(class.as_ptr(), title_pointer) };
+        if candidate != 0 {
+            let visible = unsafe { IsWindowVisible(candidate) } != 0;
+            let mut owner = 0u32;
+            unsafe { GetWindowThreadProcessId(candidate, &mut owner) };
+            if owner == pid && (!require_visible || visible) {
+                return Ok(candidate);
+            }
+        }
+        if Instant::now() >= deadline {
+            if require_visible {
+                return Err("no owned visible window appeared before the deadline".to_string());
+            }
+            return Err("no owned window appeared before the deadline".to_string());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn window_answers(window: isize, timeout_ms: u32) -> bool {
+    let mut answer = 0usize;
+    let flags = 0x0001 | 0x0002;
+    unsafe { SendMessageTimeoutW(window, 0, 0, 0, flags, timeout_ms, &mut answer) != 0 }
+}
+
+fn post_command(window: isize, message: u32) -> bool {
+    unsafe { PostMessageW(window, message, 0, 0) != 0 }
+}
+
+/// Stops with a reason if the diagnostic exited or stopped answering after a command.
+fn check_alive(hwnd: isize, process: &mut std::process::Child, step: &str) -> Result<(), String> {
+    match process.try_wait() {
+        Ok(None) => {}
+        Ok(Some(status)) => {
+            return Err(format!(
+                "the diagnostic exited with code {} after {step}",
+                status.code().unwrap_or(-1)
+            ));
+        }
+        Err(error) => {
+            return Err(format!("the diagnostic state could not be read after {step}: {error}"));
+        }
+    }
+    if !window_answers(hwnd, 5000) {
+        return Err(format!("the diagnostic main window stopped answering after {step}"));
+    }
+    Ok(())
+}
+
+/// The process IDs whose parent is `parent`, read from one tool-help snapshot. The
+/// check samples this at three points; it is not a continuous watch.
+fn child_processes_of(parent: u32) -> Result<Vec<u32>, String> {
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+            .map_err(|error| format!("the process list could not be read: {error}"))?;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut children = Vec::new();
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            if entry.th32ParentProcessID == parent && entry.th32ProcessID != parent {
+                children.push(entry.th32ProcessID);
+            }
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+        Ok(children)
+    }
+}
+
+fn process_list(children: &[u32]) -> String {
+    if children.is_empty() {
+        return "none".to_string();
+    }
+    children
+        .iter()
+        .map(|pid| pid.to_string())
+        .collect::<Vec<String>>()
+        .join(",")
+}
+
+fn kill_process_tree(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let text = pid.to_string();
+    let _ = Command::new("taskkill.exe")
+        .args(["/PID", text.as_str(), "/T", "/F"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+/// Exercises the snapshot comparator on a throwaway folder that never overlaps the
+/// seeded sentinel's tree, and removes that folder once the comparison is taken; its
+/// own error paths leave removal to the scratch cleanup.
+fn comparator_fixture(folder: &std::path::Path) -> Result<Vec<String>, String> {
+    let write = |name: &str, bytes: &[u8]| -> Result<(), String> {
+        std::fs::write(folder.join(name), bytes)
+            .map_err(|error| format!("fixture {name} could not be written: {error}"))
+    };
+    std::fs::create_dir_all(folder)
+        .map_err(|error| format!("fixture could not be created: {error}"))?;
+    write("changed.txt", b"before")?;
+    write("removed.txt", b"still here")?;
+    let before = snapshot_tree(folder)?;
+    write("changed.txt", b"after")?;
+    write("new.txt", b"new")?;
+    std::fs::remove_file(folder.join("removed.txt"))
+        .map_err(|error| format!("fixture removed.txt could not be removed: {error}"))?;
+    let after = snapshot_tree(folder)?;
+    let changes = compare_snapshots(&before, &after);
+    std::fs::remove_dir_all(folder)
+        .map_err(|error| format!("fixture could not be removed: {error}"))?;
+    if folder.try_exists().unwrap_or(true) {
+        return Err(format!("the fixture folder {} was left behind", folder.display()));
+    }
+    Ok(changes)
+}
+
+/// Removes a scratch tree this check created, reporting the result without hiding a
+/// failure that already happened.
+fn remove_scratch(scratch: &std::path::Path) -> bool {
+    match std::fs::remove_dir_all(scratch) {
+        Ok(()) => {
+            println!("diagnostic-isolation: scratch removed {}", scratch.display());
+            true
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(error) => {
+            eprintln!(
+                "diagnostic-isolation: scratch {} could not be removed: {error}",
+                scratch.display()
+            );
+            false
+        }
+    }
+}
+
+fn check_diagnostic_isolation(executable: &str, scratch: &str) -> u8 {
+    if !std::path::Path::new(executable).exists() {
+        eprintln!("diagnostic-isolation: no executable at {executable}");
+        return 2;
+    }
+
+    let scratch = std::path::Path::new(scratch);
+    if scratch.try_exists().unwrap_or(true) {
+        eprintln!(
+            "diagnostic-isolation: the scratch folder {} already exists; refusing stale state",
+            scratch.display()
+        );
+        return 2;
+    }
+
+    let local = scratch.join("localappdata");
+    let roaming = scratch.join("appdata");
+    let temporary = scratch.join("temp");
+    let sentinel_folder = local.join("Norlith Cleaner");
+    let sentinel_path = sentinel_folder.join("settings.json");
+    for folder in [&local, &roaming, &temporary, &sentinel_folder] {
+        if let Err(error) = std::fs::create_dir_all(folder) {
+            eprintln!(
+                "diagnostic-isolation: {} could not be created: {error}",
+                folder.display()
+            );
+            let _ = remove_scratch(scratch);
+            return 2;
+        }
+    }
+    if let Err(error) = std::fs::write(&sentinel_path, DIAGNOSTIC_SENTINEL) {
+        eprintln!("diagnostic-isolation: the sentinel could not be written: {error}");
+        let _ = remove_scratch(scratch);
+        return 2;
+    }
+    println!("diagnostic-isolation: scratch {}", scratch.display());
+    println!(
+        "diagnostic-isolation: sentinel seeded at {} bytes={}",
+        sentinel_path.display(),
+        DIAGNOSTIC_SENTINEL.len()
+    );
+
+    let profile_roots = [
+        ("localappdata", local.as_path()),
+        ("appdata", roaming.as_path()),
+        ("temp", temporary.as_path()),
+    ];
+    let runner_folder = match std::env::var_os("LOCALAPPDATA") {
+        Some(base) => std::path::PathBuf::from(base).join("Norlith Cleaner"),
+        None => {
+            eprintln!("diagnostic-isolation: LOCALAPPDATA is not set; cannot compare it");
+            let _ = remove_scratch(scratch);
+            return 2;
+        }
+    };
+    let profile_before = match snapshot_profiles(&profile_roots) {
+        Ok(before) => before,
+        Err(error) => {
+            eprintln!("diagnostic-isolation: the profile snapshot failed: {error}");
+            let _ = remove_scratch(scratch);
+            return 2;
+        }
+    };
+    let runner_before = match snapshot_tree(&runner_folder) {
+        Ok(before) => before,
+        Err(error) => {
+            eprintln!("diagnostic-isolation: the runner snapshot failed: {error}");
+            let _ = remove_scratch(scratch);
+            return 2;
+        }
+    };
+    println!(
+        "diagnostic-isolation: before launch profile-entries={} runner-settings-entries={} at {}",
+        profile_before.len(),
+        runner_before.len(),
+        runner_folder.display()
+    );
+
+    let directory = std::path::Path::new(executable)
+        .parent()
+        .map(|path| path.to_path_buf());
+    let mut process =
+        match spawn_isolated(executable, &local, &roaming, &temporary, directory.as_deref()) {
+            Ok(process) => process,
+            Err(error) => {
+                eprintln!(
+                    "diagnostic-isolation: the program could not be started: {error}. This check needs a desktop."
+                );
+                let _ = remove_scratch(scratch);
+                return 1;
+            }
+        };
+    let pid = process.id();
+    println!(
+        "diagnostic-isolation: launched {executable} pid={pid} with LOCALAPPDATA, APPDATA, TEMP and TMP redirected to {}",
+        scratch.display()
+    );
+
+    let result = (|| -> Result<(), String> {
+        let main_class = wide(DIAGNOSTIC_MAIN_CLASS);
+        let main_title = wide(DIAGNOSTIC_MAIN_TITLE);
+        let rail_class = wide(DIAGNOSTIC_RAIL_CLASS);
+
+        let window_deadline = Instant::now() + Duration::from_secs(15);
+        let window = match wait_for_owned_window(
+            &main_class,
+            Some(main_title.as_slice()),
+            pid,
+            &mut process,
+            window_deadline,
+            true,
+        ) {
+            Ok(window) => window,
+            Err(reason) => return Err(format!("visible diagnostic main window: {reason}")),
+        };
+        if !window_answers(window, 5000) {
+            return Err("the diagnostic main window does not answer".to_string());
+        }
+        println!(
+            "diagnostic-isolation: main window class={DIAGNOSTIC_MAIN_CLASS} title=\"{DIAGNOSTIC_MAIN_TITLE}\" visible=yes owner={pid} answers=yes"
+        );
+
+        let rail_deadline = Instant::now() + Duration::from_secs(10);
+        let rail = match wait_for_owned_window(
+            &rail_class,
+            None,
+            pid,
+            &mut process,
+            rail_deadline,
+            false,
+        ) {
+            Ok(rail) => rail,
+            Err(reason) => return Err(format!("hidden diagnostic rail window: {reason}")),
+        };
+        if unsafe { IsWindowVisible(rail) } != 0 {
+            return Err("the diagnostic rail window started visible".to_string());
+        }
+        println!(
+            "diagnostic-isolation: rail window class={DIAGNOSTIC_RAIL_CLASS} hidden=yes owner={pid}"
+        );
+
+        let children = match child_processes_of(pid) {
+            Ok(children) => children,
+            Err(error) => return Err(error),
+        };
+        if !children.is_empty() {
+            return Err(format!(
+                "the diagnostic had child process(es) before any trigger: {}",
+                process_list(&children)
+            ));
+        }
+        println!("diagnostic-isolation: child-processes before-trigger=none");
+
+        if !post_command(window, WM_APP_TRAY_ACTIVATED) {
+            return Err("WM_APP_TRAY_ACTIVATED could not be posted".to_string());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        if let Err(reason) = check_alive(window, &mut process, "the tray Activated command") {
+            return Err(reason);
+        }
+        println!(
+            "diagnostic-isolation: trigger tray-activated WM_APP+10 posted=yes alive=yes answers=yes"
+        );
+
+        if !post_command(window, WM_APP_TRAY_CLEAN) {
+            return Err("WM_APP_TRAY_CLEAN could not be posted".to_string());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        if let Err(reason) = check_alive(window, &mut process, "the tray Clean command") {
+            return Err(reason);
+        }
+        println!(
+            "diagnostic-isolation: trigger tray-clean WM_APP+11 posted=yes alive=yes answers=yes"
+        );
+
+        let children = match child_processes_of(pid) {
+            Ok(children) => children,
+            Err(error) => return Err(error),
+        };
+        if !children.is_empty() {
+            return Err(format!(
+                "the diagnostic had child process(es) while running: {}",
+                process_list(&children)
+            ));
+        }
+        println!("diagnostic-isolation: child-processes during-run=none");
+
+        let exit_started = Instant::now();
+        if !post_command(window, WM_APP_TRAY_EXIT) {
+            return Err("WM_APP_TRAY_EXIT could not be posted".to_string());
+        }
+        println!("diagnostic-isolation: trigger tray-exit WM_APP+12 posted=yes");
+        let Some(status) = wait_for_exit(&mut process, Duration::from_secs(10)) else {
+            return Err("the diagnostic did not exit within 10 s of tray Exit".to_string());
+        };
+        let code = status.code().unwrap_or(-1);
+        if code != 0 {
+            return Err(format!("the diagnostic exited with code {code} after tray Exit"));
+        }
+        println!(
+            "diagnostic-isolation: exit code=0 after={}ms",
+            exit_started.elapsed().as_millis()
+        );
+
+        let gone_deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let main_left = unsafe { FindWindowW(main_class.as_ptr(), main_title.as_ptr()) };
+            let rail_left = unsafe { FindWindowW(rail_class.as_ptr(), std::ptr::null()) };
+            if main_left == 0 && rail_left == 0 {
+                break;
+            }
+            if Instant::now() >= gone_deadline {
+                return Err(format!(
+                    "a diagnostic window survived exit: main=0x{main_left:X} rail=0x{rail_left:X}"
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        println!("diagnostic-isolation: windows-gone main=yes rail=yes");
+
+        let child_deadline = Instant::now() + Duration::from_secs(5);
+        let mut leftover = match child_processes_of(pid) {
+            Ok(children) => children,
+            Err(error) => return Err(format!("child check after exit: {error}")),
+        };
+        while !leftover.is_empty() && Instant::now() < child_deadline {
+            std::thread::sleep(Duration::from_millis(100));
+            leftover = match child_processes_of(pid) {
+                Ok(children) => children,
+                Err(error) => return Err(format!("child check after exit: {error}")),
+            };
+        }
+        if !leftover.is_empty() {
+            for child in &leftover {
+                kill_process_tree(*child);
+            }
+            return Err(format!(
+                "the diagnostic left child process(es) after exit: {}",
+                process_list(&leftover)
+            ));
+        }
+        println!("diagnostic-isolation: child-processes after-exit=none");
+
+        let sentinel_after = match std::fs::read(&sentinel_path) {
+            Ok(bytes) => bytes,
+            Err(error) => return Err(format!("seeded sentinel could not be read: {error}")),
+        };
+        if sentinel_after != DIAGNOSTIC_SENTINEL {
+            return Err("the seeded sentinel changed or was removed during the run".to_string());
+        }
+        println!(
+            "diagnostic-isolation: sentinel unchanged=yes bytes={} path=localappdata/Norlith Cleaner/settings.json",
+            sentinel_after.len()
+        );
+
+        let after = match snapshot_profiles(&profile_roots) {
+            Ok(after) => after,
+            Err(error) => return Err(format!("snapshot after run failed: {error}")),
+        };
+        let changes = compare_snapshots(&profile_before, &after);
+        if !changes.is_empty() {
+            for change in &changes {
+                eprintln!("diagnostic-isolation: profile change: {change}");
+            }
+            return Err(format!(
+                "the diagnostic changed {} entry/entries under the redirected profiles",
+                changes.len()
+            ));
+        }
+        println!(
+            "diagnostic-isolation: profile snapshot entries before={} after={} changed=0 added=0 removed=0",
+            profile_before.len(),
+            after.len()
+        );
+
+        let runner_after = match snapshot_tree(&runner_folder) {
+            Ok(after) => after,
+            Err(error) => return Err(format!("runner settings snapshot failed: {error}")),
+        };
+        let runner_changes = compare_snapshots(&runner_before, &runner_after);
+        if !runner_changes.is_empty() {
+            for change in &runner_changes {
+                eprintln!("diagnostic-isolation: runner settings change: {change}");
+            }
+            return Err(format!(
+                "the runner settings folder {} changed during the run",
+                runner_folder.display()
+            ));
+        }
+        println!(
+            "diagnostic-isolation: runner-settings-folder {} entries before={} after={} unchanged=yes",
+            runner_folder.display(),
+            runner_before.len(),
+            runner_after.len()
+        );
+
+        let fixture = scratch.join("comparator-fixture");
+        let fixture_changes = match comparator_fixture(&fixture) {
+            Ok(changes) => changes,
+            Err(error) => return Err(error),
+        };
+        let changed = fixture_changes
+            .iter()
+            .any(|line| line == "changed changed.txt");
+        let added = fixture_changes.iter().any(|line| line == "new new.txt");
+        let removed = fixture_changes
+            .iter()
+            .any(|line| line == "removed removed.txt");
+        if !(changed && added && removed && fixture_changes.len() == 3) {
+            return Err(format!(
+                "the comparator missed a negative fixture change: {fixture_changes:?}"
+            ));
+        }
+        println!(
+            "diagnostic-isolation: negative-fixture changed=detected added=detected removed=detected fixture=scratch/comparator-fixture removed-before-return=yes"
+        );
+
+        let sentinel_final = match std::fs::read(&sentinel_path) {
+            Ok(bytes) => bytes,
+            Err(error) => return Err(format!("seeded sentinel is gone after fixture: {error}")),
+        };
+        if sentinel_final != DIAGNOSTIC_SENTINEL {
+            return Err("the negative fixture altered the positive sentinel".to_string());
+        }
+        println!("diagnostic-isolation: sentinel unchanged-after-negative-fixture=yes");
+        Ok(())
+    })();
+
+    match result {
+        Ok(()) => {
+            if !remove_scratch(scratch) {
+                eprintln!("diagnostic-isolation: failed: the scratch folder could not be removed");
+                return 1;
+            }
+            println!("diagnostic-isolation: ok pid {pid}");
+            0
+        }
+        Err(reason) => {
+            eprintln!("diagnostic-isolation: failed: {reason}");
+            terminate_child(&mut process);
+            let leftovers = child_processes_of(pid).unwrap_or_default();
+            if !leftovers.is_empty() {
+                for child in &leftovers {
+                    kill_process_tree(*child);
+                }
+                eprintln!(
+                    "diagnostic-isolation: killed leftover child process(es) {}",
+                    process_list(&leftovers)
+                );
+            }
+            let _ = remove_scratch(scratch);
+            1
+        }
+    }
 }
 
 fn check_pages(executable: &str, folder: &str) -> u32 {

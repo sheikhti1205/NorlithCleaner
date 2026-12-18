@@ -295,6 +295,21 @@ jobs:
         timeout-minutes: 2
         run: .\target\debug\norlith-probe.exe diagnostic-ui target\release\NorlithCleanerDiagnostic.exe
 
+      - name: Test the diagnostic capability refusals
+        timeout-minutes: 3
+        run: cargo test --release -p norlith-app --no-default-features --features diagnostic --bin NorlithCleanerDiagnostic
+
+      - name: Check diagnostic runtime isolation
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $folder = Join-Path "${{ runner.temp }}" 'diagnostic-isolation'
+          if (Test-Path -LiteralPath $folder) {
+            throw "The diagnostic isolation scratch folder $folder already exists."
+          }
+          & .\target\debug\norlith-probe.exe diagnostic-isolation 'target\release\NorlithCleanerDiagnostic.exe' $folder
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   # A standard user is not an administrator, so the shell treats its window and
   # notification-area icon differently from the runner's. This job proves the probe's
   # desktop witness as a genuinely fresh standard account, and it checks the child's
