@@ -24,6 +24,7 @@ pub enum OverlayKind {
     Dialog,
 }
 
+#[derive(Clone, Debug)]
 struct OverlayLayer {
     kind: OverlayKind,
     order: Vec<FocusId>,
@@ -260,7 +261,10 @@ mod tests {
         assert_eq!(focus.overlay_kind(), Some(OverlayKind::Search));
         assert_eq!(focus.close_overlay_of(OverlayKind::Dialog), None);
         assert_eq!(focus.overlay_depth(), 1);
-        assert_eq!(focus.close_overlay_of(OverlayKind::Search), Some(FocusId::new("page")));
+        assert_eq!(
+            focus.close_overlay_of(OverlayKind::Search),
+            Some(FocusId::new("page"))
+        );
         assert_eq!(focus.overlay_depth(), 0);
     }
 

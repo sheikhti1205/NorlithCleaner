@@ -103,7 +103,8 @@ impl MotionState {
         }
         let from = self.timeline.sample(name, now_ms);
         let from = from.unwrap_or(to);
-        self.timeline.retarget(name, to, now_ms, duration_ms, easing);
+        self.timeline
+            .retarget(name, to, now_ms, duration_ms, easing);
         if from == to {
             self.timeline.set(name, to);
         }
@@ -121,7 +122,8 @@ impl MotionState {
 
     pub fn is_settled(&self, now_ms: u64) -> bool {
         self.timeline.all_settled_with_reduced(self.reduced, now_ms)
-            && (self.reduced || (self.thumb.is_settled() && self.pill.is_settled() && self.check.is_settled()))
+            && (self.reduced
+                || (self.thumb.is_settled() && self.pill.is_settled() && self.check.is_settled()))
     }
 
     /// Advances the springs by the elapsed time since the last tick.
@@ -152,7 +154,18 @@ impl MotionState {
     pub fn snap_all(&mut self, now_ms: u64) {
         let _ = now_ms;
         for name in [
-            PAGE, SIDEBAR, SEARCH, CARDS, CHART, BAR, THEME, DIALOG, TOAST, ALERT, RESULT, BUSY,
+            PAGE,
+            SIDEBAR,
+            SEARCH,
+            CARDS,
+            CHART,
+            BAR,
+            THEME,
+            DIALOG,
+            TOAST,
+            ALERT,
+            RESULT,
+            BUSY,
             RAIL_PREVIEW,
         ] {
             if let Some(value) = self.timeline.track(name).map(|tween| tween.to()) {

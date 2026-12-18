@@ -238,7 +238,8 @@ impl<'a> Canvas<'a> {
     ) {
         let shape = rounded(bounds, radius);
         let _ = unsafe {
-            self.target.DrawRoundedRectangle(&shape, brush, stroke_width, None::<&ID2D1StrokeStyle>)
+            self.target
+                .DrawRoundedRectangle(&shape, brush, stroke_width, None::<&ID2D1StrokeStyle>)
         };
     }
 
@@ -257,7 +258,8 @@ impl<'a> Canvas<'a> {
     ) {
         let shape = circle(cx, cy, radius);
         let _ = unsafe {
-            self.target.DrawEllipse(&shape, brush, stroke_width, None::<&ID2D1StrokeStyle>)
+            self.target
+                .DrawEllipse(&shape, brush, stroke_width, None::<&ID2D1StrokeStyle>)
         };
     }
 
@@ -311,15 +313,7 @@ impl<'a> Canvas<'a> {
         weight: DWRITE_FONT_WEIGHT,
         brush: &ID2D1Brush,
     ) {
-        let _ = self.text(
-            value,
-            bounds,
-            size,
-            weight,
-            TextAlign::Center,
-            true,
-            brush,
-        );
+        let _ = self.text(value, bounds, size, weight, TextAlign::Center, true, brush);
     }
 
     pub fn text_display(&self, value: &str, bounds: D2D_RECT_F, brush: &ID2D1Brush) {
@@ -472,13 +466,7 @@ impl<'a> Canvas<'a> {
         );
     }
 
-    pub fn button(
-        &self,
-        bounds: D2D_RECT_F,
-        label: &str,
-        kind: ButtonKind,
-        visual: ButtonVisual,
-    ) {
+    pub fn button(&self, bounds: D2D_RECT_F, label: &str, kind: ButtonKind, visual: ButtonVisual) {
         let (fill, label_brush, stroke) = if visual == ButtonVisual::Disabled {
             (
                 Some(brush_ref(&self.brushes.track)),
@@ -523,9 +511,11 @@ impl<'a> Canvas<'a> {
                     Some(brush_ref(&self.brushes.border)),
                 ),
                 (ButtonKind::Ghost, _) => (None, brush_ref(&self.brushes.ink), None),
-                (ButtonKind::Danger, ButtonVisual::Hover) => {
-                    (Some(brush_ref(&self.brushes.rose)), brush_ref(&self.brushes.on_accent), None)
-                }
+                (ButtonKind::Danger, ButtonVisual::Hover) => (
+                    Some(brush_ref(&self.brushes.rose)),
+                    brush_ref(&self.brushes.on_accent),
+                    None,
+                ),
                 (ButtonKind::Danger, _) => (
                     Some(brush_ref(&self.brushes.danger_soft)),
                     brush_ref(&self.brushes.rose),
@@ -781,12 +771,7 @@ pub fn toggle_thumb_rect(bounds: D2D_RECT_F, thumb_t: f32) -> D2D_RECT_F {
     let travel = (width(bounds) - diameter - pad * 2.0).max(0.0);
     let t = clamp01(thumb_t);
     let left = bounds.left + pad + travel * t;
-    rect(
-        left,
-        bounds.top + pad,
-        left + diameter,
-        bounds.bottom - pad,
-    )
+    rect(left, bounds.top + pad, left + diameter, bounds.bottom - pad)
 }
 
 /// Clamps a scroll offset into the scrollable range of its content.

@@ -166,14 +166,11 @@ fn draw_page(
             target, write, shell, settings, right, &ink, &secondary, &panel_alt, &accent, &hover,
             &border, &on_accent, &track, &panel,
         )?,
-        Page::Cpu
-        | Page::Memory
-        | Page::Gpu
-        | Page::Storage
-        | Page::Battery
-        | Page::Activity => draw_placeholder(
-            target, write, page, right, &ink, &secondary, &panel, &border,
-        )?,
+        Page::Cpu | Page::Memory | Page::Gpu | Page::Storage | Page::Battery | Page::Activity => {
+            draw_placeholder(
+                target, write, page, right, &ink, &secondary, &panel, &border,
+            )?
+        }
     }
 
     let status = shell.status_text();
@@ -1177,12 +1174,7 @@ pub fn hit(shell: &Shell, width: f32, x: f32, y: f32) -> Option<Action> {
                 return Some(Action::SetRailSize(slider_value_at(width, x)));
             }
         }
-        Page::Cpu
-        | Page::Memory
-        | Page::Gpu
-        | Page::Storage
-        | Page::Battery
-        | Page::Activity => {}
+        Page::Cpu | Page::Memory | Page::Gpu | Page::Storage | Page::Battery | Page::Activity => {}
     }
     None
 }

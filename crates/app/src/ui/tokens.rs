@@ -242,10 +242,7 @@ mod tests {
 
     fn assert_contrast(name: &str, foreground: D2D1_COLOR_F, background: D2D1_COLOR_F, min: f32) {
         let ratio = contrast_ratio(foreground, background);
-        assert!(
-            ratio >= min,
-            "{name} contrast {ratio:.2} is below {min:.1}"
-        );
+        assert!(ratio >= min, "{name} contrast {ratio:.2} is below {min:.1}");
     }
 
     #[test]
