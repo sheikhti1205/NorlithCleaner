@@ -190,8 +190,11 @@ public static class WitnessHost
 
     const int TokenQuery = 0x0008;
     const int TokenUser = 1;
+    const int TokenGroups = 2;
     const int TokenElevation = 20;
     const int TokenIntegrityLevel = 25;
+    // SE_GROUP_ENABLED from winnt.h: the group is enabled in the token.
+    const int SeGroupEnabled = 0x00000004;
 
     // SE_OBJECT_TYPE: SE_WINDOW_OBJECT is 7 (1 would be SE_FILE_OBJECT). Used for
     // the window station and desktop handles only.
@@ -267,6 +270,18 @@ public static class WitnessHost
     {
         public IntPtr Sid;
         public int Attributes;
+    }
+
+    // winnt.h TOKEN_GROUPS: DWORD GroupCount followed by an inline
+    // SID_AND_ATTRIBUTES Groups[] array. The single inline element makes
+    // Marshal.OffsetOf report the first group at the correct offset: 8 on x64
+    // after the alignment padding, 4 on x86. Never hard-code that offset; read
+    // it with OffsetOf and step with Marshal.SizeOf(SID_AND_ATTRIBUTES).
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TOKEN_GROUPS
+    {
+        public int GroupCount;
+        public SID_AND_ATTRIBUTES FirstGroup;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -697,29 +712,45 @@ public static class WitnessHost
 
     public static bool IsMember(IntPtr token, string sidString)
     {
-        IntPtr sid;
-        if (!ConvertStringSidToSidW(sidString, out sid))
-        {
-            throw new Win32Exception(
-                Marshal.GetLastWin32Error(),
-                "The SID " + sidString + " could not be converted.");
-        }
-
+        // A process primary token is not an impersonation token, so
+        // CheckTokenMembership cannot inspect it. Read TokenGroups instead and
+        // look for an enabled group with the requested SID.
+        IntPtr buffer = ReadToken(token, TokenGroups);
         try
         {
-            int member;
-            if (!CheckTokenMembership(token, sid, out member))
+            // Read only the DWORD GroupCount here; marshalling the whole struct
+            // would read past a buffer that holds no inline groups.
+            int count = Marshal.ReadInt32(buffer);
+
+            // The groups are inline after GroupCount. OffsetOf accounts for the
+            // x64 alignment padding before the first SID_AND_ATTRIBUTES.
+            IntPtr first = IntPtr.Add(
+                buffer,
+                Marshal.OffsetOf(typeof(TOKEN_GROUPS), "FirstGroup").ToInt32());
+            int stride = Marshal.SizeOf(typeof(SID_AND_ATTRIBUTES));
+
+            for (int index = 0; index < count; index++)
             {
-                throw new Win32Exception(
-                    Marshal.GetLastWin32Error(),
-                    "CheckTokenMembership failed for " + sidString + ".");
+                var group = (SID_AND_ATTRIBUTES)Marshal.PtrToStructure(
+                    IntPtr.Add(first, index * stride),
+                    typeof(SID_AND_ATTRIBUTES));
+                if ((group.Attributes & SeGroupEnabled) == 0)
+                {
+                    continue;
+                }
+
+                string groupSid = new SecurityIdentifier(group.Sid).Value;
+                if (string.Equals(groupSid, sidString, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
             }
 
-            return member != 0;
+            return false;
         }
         finally
         {
-            LocalFree(sid);
+            Marshal.FreeHGlobal(buffer);
         }
     }
 
@@ -827,9 +858,6 @@ public static class WitnessHost
         IntPtr information,
         int informationLength,
         out int returnLength);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    public static extern bool CheckTokenMembership(IntPtr tokenHandle, IntPtr sidToCheck, out int isMember);
 
     [DllImport("advapi32.dll")]
     public static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
