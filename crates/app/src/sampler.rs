@@ -11,7 +11,7 @@ use std::mem::size_of;
 use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIAdapter3, IDXGIFactory1, DXGI_ADAPTER_DESC1,
+    CreateDXGIFactory1, IDXGIAdapter3, IDXGIFactory1,
     DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO,
 };
 use windows::Win32::Storage::FileSystem::{
@@ -1031,8 +1031,7 @@ fn dxgi_adapter_name() -> Result<String, String> {
         .map_err(|error| format!("The graphics factory could not be created: {error}"))?;
     let adapter = unsafe { factory.EnumAdapters1(0) }
         .map_err(|error| format!("No graphics adapter could be opened: {error}"))?;
-    let mut desc = DXGI_ADAPTER_DESC1::default();
-    unsafe { adapter.GetDesc1(&mut desc) }
+    let desc = unsafe { adapter.GetDesc1() }
         .map_err(|error| format!("The graphics adapter description could not be read: {error}"))?;
     let name = utf16_lossy_nul(&desc.Description);
     if name.is_empty() {

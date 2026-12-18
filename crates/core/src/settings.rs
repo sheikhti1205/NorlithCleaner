@@ -8,8 +8,10 @@ use std::sync::Mutex;
 
 use serde_json::{json, Map, Value};
 
+use crate::alerts::{AlertConfig, QuietWindow};
 use crate::operations::{CleanupPresetCatalog, MemoryOperation, MemoryOperationCatalog};
 use crate::rail::RailVariant;
+use crate::schedule::{CleanupSchedule, ScheduleTrigger};
 
 /// Which colour scheme the window uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,8 +91,84 @@ pub const RAIL_SIZE_MAX_DIP: u32 = 68;
 /// The rail size a fresh install uses, in DIPs (0.75 of the reviewed size).
 pub const RAIL_SIZE_DEFAULT_DIP: u32 = 51;
 
+/// Thresholds, cooldown and quiet mode for the health alerts. Defaults match
+/// `core::alerts::AlertConfig`; tray notifications stay off until enabled.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HealthAlertSettings {
+    pub enabled: bool,
+    pub memory_used_threshold_percent: f32,
+    pub disk_free_threshold_percent: f32,
+    pub battery_low_threshold_percent: f32,
+    pub battery_health_threshold_percent: f32,
+    pub memory_used_hysteresis: f32,
+    pub disk_free_hysteresis: f32,
+    pub battery_low_hysteresis: f32,
+    pub battery_health_hysteresis: f32,
+    pub cooldown_minutes: u32,
+    pub tray_notifications: bool,
+    pub quiet_mode_manual: bool,
+    pub quiet_window: Option<QuietWindow>,
+}
+
+impl HealthAlertSettings {
+    pub fn default_settings() -> Self {
+        let config = AlertConfig::default();
+        Self {
+            enabled: true,
+            memory_used_threshold_percent: config.memory_used_threshold_percent,
+            disk_free_threshold_percent: config.disk_free_threshold_percent,
+            battery_low_threshold_percent: config.battery_low_threshold_percent,
+            battery_health_threshold_percent: config.battery_health_threshold_percent,
+            memory_used_hysteresis: config.memory_used_hysteresis,
+            disk_free_hysteresis: config.disk_free_hysteresis,
+            battery_low_hysteresis: config.battery_low_hysteresis,
+            battery_health_hysteresis: config.battery_health_hysteresis,
+            cooldown_minutes: (config.cooldown_ms / 60_000) as u32,
+            tray_notifications: false,
+            quiet_mode_manual: config.quiet_mode,
+            quiet_window: config.quiet_window,
+        }
+    }
+
+    /// The evaluator configuration these settings describe.
+    pub fn alert_config(&self) -> AlertConfig {
+        AlertConfig {
+            memory_used_threshold_percent: self.memory_used_threshold_percent,
+            memory_used_hysteresis: self.memory_used_hysteresis,
+            disk_free_threshold_percent: self.disk_free_threshold_percent,
+            disk_free_hysteresis: self.disk_free_hysteresis,
+            battery_low_threshold_percent: self.battery_low_threshold_percent,
+            battery_low_hysteresis: self.battery_low_hysteresis,
+            battery_health_threshold_percent: self.battery_health_threshold_percent,
+            battery_health_hysteresis: self.battery_health_hysteresis,
+            cooldown_ms: self.cooldown_ms(),
+            quiet_mode: self.quiet_mode_manual,
+            quiet_window: self.quiet_window,
+        }
+    }
+
+    /// The notification cooldown in milliseconds, saturating for huge values.
+    pub fn cooldown_ms(&self) -> u64 {
+        u64::from(self.cooldown_minutes).saturating_mul(60_000)
+    }
+
+    /// Whether tray notifications are suppressed at this local minute of day.
+    pub fn is_quiet_at(&self, local_minute_of_day: u16) -> bool {
+        self.quiet_mode_manual
+            || self
+                .quiet_window
+                .is_some_and(|window| window.contains(local_minute_of_day))
+    }
+}
+
+impl Default for HealthAlertSettings {
+    fn default() -> Self {
+        HealthAlertSettings::default_settings()
+    }
+}
+
 /// What the program remembers between launches. A valid instance is always usable.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CleanerSettings {
     pub operations: Vec<MemoryOperation>,
     pub run_at_logon: bool,
@@ -100,6 +178,11 @@ pub struct CleanerSettings {
     pub rail_edge: RailEdge,
     pub rail_size_dip: u32,
     pub rail_variant: RailVariant,
+    pub health_alerts: HealthAlertSettings,
+    /// Cleanup schedules, persisted with their last run so cooldowns survive a restart.
+    pub schedules: Vec<CleanupSchedule>,
+    /// Process names never trimmed by scheduled runs, matched by `core::schedule`.
+    pub protected_process_names: Vec<String>,
 }
 
 impl CleanerSettings {
@@ -113,6 +196,9 @@ impl CleanerSettings {
             rail_edge: RailEdge::Right,
             rail_size_dip: RAIL_SIZE_DEFAULT_DIP,
             rail_variant: RailVariant::Balloon,
+            health_alerts: HealthAlertSettings::default_settings(),
+            schedules: Vec::new(),
+            protected_process_names: Vec::new(),
         }
     }
 
@@ -131,7 +217,7 @@ impl Default for CleanerSettings {
 }
 
 /// The result of reading the settings file.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SettingsLoadResult {
     pub settings: CleanerSettings,
     pub warning: Option<String>,
@@ -326,6 +412,15 @@ impl SettingsStore for JsonSettingsStore {
             .map(RailVariant::parse)
             .unwrap_or(RailVariant::Balloon);
 
+        let health_alerts = parse_health_alerts(&document, &mut warnings);
+        let schedules = parse_schedules(&document, &mut warnings);
+        let protected_process_names = parse_protected_names(
+            &document,
+            "protectedProcessNames",
+            &mut warnings,
+            "protected process names",
+        );
+
         SettingsLoadResult {
             settings: CleanerSettings {
                 operations: selected,
@@ -336,6 +431,9 @@ impl SettingsStore for JsonSettingsStore {
                 rail_edge,
                 rail_size_dip,
                 rail_variant,
+                health_alerts,
+                schedules,
+                protected_process_names,
             },
             warning: if warnings.is_empty() {
                 None
@@ -376,6 +474,24 @@ impl SettingsStore for JsonSettingsStore {
             "railVariant".to_string(),
             json!(settings.rail_variant.name()),
         );
+        document.insert(
+            "healthAlerts".to_string(),
+            health_alerts_to_value(&settings.health_alerts),
+        );
+        document.insert(
+            "schedules".to_string(),
+            Value::Array(settings.schedules.iter().map(schedule_to_value).collect()),
+        );
+        document.insert(
+            "protectedProcessNames".to_string(),
+            Value::Array(
+                settings
+                    .protected_process_names
+                    .iter()
+                    .map(|name| Value::String(name.clone()))
+                    .collect(),
+            ),
+        );
 
         let json_text = serde_json::to_string_pretty(&Value::Object(document))
             .map_err(|error| SettingsStoreError::new(error.to_string()))?;
@@ -404,6 +520,545 @@ impl SettingsStore for JsonSettingsStore {
             SettingsStoreError::new(format!("The settings file could not be replaced: {error}"))
         })
     }
+}
+
+fn parse_bool_field(
+    value: &Value,
+    key: &str,
+    default: bool,
+    warnings: &mut Vec<String>,
+    label: &str,
+) -> bool {
+    match get_ci(value, key) {
+        None => default,
+        Some(Value::Bool(flag)) => *flag,
+        Some(_) => {
+            warnings.push(format!(
+                "The {label} is not true or false; the default is in use."
+            ));
+            default
+        }
+    }
+}
+
+fn parse_percent_field(
+    value: &Value,
+    key: &str,
+    default: f32,
+    warnings: &mut Vec<String>,
+    label: &str,
+) -> f32 {
+    match get_ci(value, key) {
+        None => default,
+        Some(field) => match field.as_f64() {
+            Some(number) if number.is_finite() && (0.0..=100.0).contains(&number) => {
+                number as f32
+            }
+            _ => {
+                warnings.push(format!(
+                    "The {label} is not a percentage from 0 to 100; the default is in use."
+                ));
+                default
+            }
+        },
+    }
+}
+
+fn parse_cooldown_minutes(
+    value: &Value,
+    key: &str,
+    default: u32,
+    warnings: &mut Vec<String>,
+    label: &str,
+) -> u32 {
+    let minutes = match get_ci(value, key) {
+        None => return default,
+        Some(field) => field.as_u64(),
+    };
+    match minutes.and_then(|number| u32::try_from(number).ok()) {
+        Some(minutes) => minutes,
+        None => {
+            warnings.push(format!(
+                "The {label} is not a whole number of minutes; the default is in use."
+            ));
+            default
+        }
+    }
+}
+
+fn parse_quiet_window(value: &Value, warnings: &mut Vec<String>) -> Option<QuietWindow> {
+    let Some(field) = get_ci(value, "quietWindow") else {
+        return None;
+    };
+    if field.is_null() {
+        return None;
+    }
+    if !field.is_object() {
+        warnings.push(
+            "The quiet window in the settings file is not an object and was ignored.".to_string(),
+        );
+        return None;
+    }
+
+    let minute = |key: &str| -> Option<u16> {
+        let number = get_ci(field, key)?.as_u64()?;
+        let minute = u16::try_from(number).ok()?;
+        (minute < QuietWindow::MINUTES_PER_DAY).then_some(minute)
+    };
+
+    match (minute("startMinute"), minute("endMinute")) {
+        (Some(start_minute), Some(end_minute)) => Some(QuietWindow {
+            start_minute,
+            end_minute,
+        }),
+        _ => {
+            warnings.push(
+                "The quiet window needs a start and end minute and was ignored.".to_string(),
+            );
+            None
+        }
+    }
+}
+
+fn parse_health_alerts(document: &Value, warnings: &mut Vec<String>) -> HealthAlertSettings {
+    let defaults = HealthAlertSettings::default_settings();
+    let Some(value) = get_ci(document, "healthAlerts") else {
+        return defaults;
+    };
+    if !value.is_object() {
+        warnings.push(
+            "The health alert settings are not an object; the defaults are in use.".to_string(),
+        );
+        return defaults;
+    }
+
+    HealthAlertSettings {
+        enabled: parse_bool_field(
+            value,
+            "enabled",
+            defaults.enabled,
+            warnings,
+            "health alerts enabled flag",
+        ),
+        memory_used_threshold_percent: parse_percent_field(
+            value,
+            "memoryUsedThresholdPercent",
+            defaults.memory_used_threshold_percent,
+            warnings,
+            "memory pressure threshold",
+        ),
+        disk_free_threshold_percent: parse_percent_field(
+            value,
+            "diskFreeThresholdPercent",
+            defaults.disk_free_threshold_percent,
+            warnings,
+            "low disk threshold",
+        ),
+        battery_low_threshold_percent: parse_percent_field(
+            value,
+            "batteryLowThresholdPercent",
+            defaults.battery_low_threshold_percent,
+            warnings,
+            "battery low threshold",
+        ),
+        battery_health_threshold_percent: parse_percent_field(
+            value,
+            "batteryHealthThresholdPercent",
+            defaults.battery_health_threshold_percent,
+            warnings,
+            "battery health threshold",
+        ),
+        memory_used_hysteresis: parse_percent_field(
+            value,
+            "memoryUsedHysteresis",
+            defaults.memory_used_hysteresis,
+            warnings,
+            "memory pressure hysteresis",
+        ),
+        disk_free_hysteresis: parse_percent_field(
+            value,
+            "diskFreeHysteresis",
+            defaults.disk_free_hysteresis,
+            warnings,
+            "low disk hysteresis",
+        ),
+        battery_low_hysteresis: parse_percent_field(
+            value,
+            "batteryLowHysteresis",
+            defaults.battery_low_hysteresis,
+            warnings,
+            "battery low hysteresis",
+        ),
+        battery_health_hysteresis: parse_percent_field(
+            value,
+            "batteryHealthHysteresis",
+            defaults.battery_health_hysteresis,
+            warnings,
+            "battery health hysteresis",
+        ),
+        cooldown_minutes: parse_cooldown_minutes(
+            value,
+            "cooldownMinutes",
+            defaults.cooldown_minutes,
+            warnings,
+            "alert cooldown",
+        ),
+        tray_notifications: parse_bool_field(
+            value,
+            "trayNotifications",
+            defaults.tray_notifications,
+            warnings,
+            "tray notifications flag",
+        ),
+        quiet_mode_manual: parse_bool_field(
+            value,
+            "quietModeManual",
+            defaults.quiet_mode_manual,
+            warnings,
+            "quiet mode setting",
+        ),
+        quiet_window: parse_quiet_window(value, warnings),
+    }
+}
+
+fn health_alerts_to_value(settings: &HealthAlertSettings) -> Value {
+    let mut object = Map::new();
+    object.insert("enabled".to_string(), json!(settings.enabled));
+    object.insert(
+        "memoryUsedThresholdPercent".to_string(),
+        json!(settings.memory_used_threshold_percent),
+    );
+    object.insert(
+        "diskFreeThresholdPercent".to_string(),
+        json!(settings.disk_free_threshold_percent),
+    );
+    object.insert(
+        "batteryLowThresholdPercent".to_string(),
+        json!(settings.battery_low_threshold_percent),
+    );
+    object.insert(
+        "batteryHealthThresholdPercent".to_string(),
+        json!(settings.battery_health_threshold_percent),
+    );
+    object.insert(
+        "memoryUsedHysteresis".to_string(),
+        json!(settings.memory_used_hysteresis),
+    );
+    object.insert(
+        "diskFreeHysteresis".to_string(),
+        json!(settings.disk_free_hysteresis),
+    );
+    object.insert(
+        "batteryLowHysteresis".to_string(),
+        json!(settings.battery_low_hysteresis),
+    );
+    object.insert(
+        "batteryHealthHysteresis".to_string(),
+        json!(settings.battery_health_hysteresis),
+    );
+    object.insert(
+        "cooldownMinutes".to_string(),
+        json!(settings.cooldown_minutes),
+    );
+    object.insert(
+        "trayNotifications".to_string(),
+        json!(settings.tray_notifications),
+    );
+    object.insert(
+        "quietModeManual".to_string(),
+        json!(settings.quiet_mode_manual),
+    );
+    let quiet_window = match settings.quiet_window {
+        Some(window) => {
+            let mut quiet = Map::new();
+            quiet.insert("startMinute".to_string(), json!(window.start_minute));
+            quiet.insert("endMinute".to_string(), json!(window.end_minute));
+            Value::Object(quiet)
+        }
+        None => Value::Null,
+    };
+    object.insert("quietWindow".to_string(), quiet_window);
+    Value::Object(object)
+}
+
+fn parse_protected_names(
+    value: &Value,
+    key: &str,
+    warnings: &mut Vec<String>,
+    label: &str,
+) -> Vec<String> {
+    let Some(field) = get_ci(value, key) else {
+        return Vec::new();
+    };
+    let Some(items) = field.as_array() else {
+        warnings.push(format!("The {label} are not a list and were ignored."));
+        return Vec::new();
+    };
+
+    let mut names: Vec<String> = Vec::new();
+    let mut ignored = false;
+    for item in items {
+        match item.as_str() {
+            Some(name) if !name.trim().is_empty() => names.push(name.to_string()),
+            _ => ignored = true,
+        }
+    }
+    if ignored {
+        warnings.push(format!(
+            "Some {label} are not valid names and were ignored."
+        ));
+    }
+    names
+}
+
+fn parse_schedule_trigger(value: &Value) -> Option<ScheduleTrigger> {
+    let trigger = get_ci(value, "trigger")?;
+    if !trigger.is_object() {
+        return None;
+    }
+    let kind = get_ci(trigger, "kind").and_then(Value::as_str)?;
+    let normalized: String = kind
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    match normalized.as_str() {
+        "signin" => Some(ScheduleTrigger::SignIn),
+        "interval" => {
+            let minutes = get_ci(trigger, "minutes").and_then(Value::as_u64)?;
+            let minutes = u32::try_from(minutes).ok()?;
+            if minutes == 0 {
+                return None;
+            }
+            Some(ScheduleTrigger::Interval { minutes })
+        }
+        "lowmemory" => {
+            let percent = get_ci(trigger, "thresholdPercent").and_then(Value::as_f64)?;
+            if !percent.is_finite() || percent <= 0.0 || percent > 100.0 {
+                return None;
+            }
+            Some(ScheduleTrigger::LowMemory {
+                threshold_percent: percent as f32,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn schedule_trigger_to_value(trigger: ScheduleTrigger) -> Value {
+    let mut object = Map::new();
+    match trigger {
+        ScheduleTrigger::SignIn => {
+            object.insert("kind".to_string(), json!("sign-in"));
+        }
+        ScheduleTrigger::Interval { minutes } => {
+            object.insert("kind".to_string(), json!("interval"));
+            object.insert("minutes".to_string(), json!(minutes));
+        }
+        ScheduleTrigger::LowMemory { threshold_percent } => {
+            object.insert("kind".to_string(), json!("low-memory"));
+            object.insert("thresholdPercent".to_string(), json!(threshold_percent));
+        }
+    }
+    Value::Object(object)
+}
+
+fn parse_schedule_operations(
+    value: &Value,
+    warnings: &mut Vec<String>,
+    id: &str,
+) -> Vec<MemoryOperation> {
+    let Some(field) = get_ci(value, "operations") else {
+        warnings.push(format!(
+            "The cleanup schedule {id} has no operations list and was ignored."
+        ));
+        return Vec::new();
+    };
+    let Some(items) = field.as_array() else {
+        warnings.push(format!(
+            "The operations for cleanup schedule {id} are not a list and were ignored."
+        ));
+        return Vec::new();
+    };
+
+    let mut operations: Vec<MemoryOperation> = Vec::new();
+    let mut dropped: Vec<String> = Vec::new();
+    for item in items {
+        let Some(name) = item.as_str() else {
+            continue;
+        };
+        if name.trim().is_empty() {
+            continue;
+        }
+        if let Some(operation) = MemoryOperation::parse(name) {
+            if !operations.contains(&operation) {
+                operations.push(operation);
+            }
+        } else {
+            dropped.push(name.to_string());
+        }
+    }
+    if !dropped.is_empty() {
+        warnings.push(format!(
+            "Cleanup schedule {id} has unrecognised operations that were ignored: {}.",
+            dropped.join(", ")
+        ));
+    }
+    MemoryOperationCatalog::in_execution_order(&operations)
+}
+
+fn parse_last_run_ms(value: &Value, warnings: &mut Vec<String>, id: &str) -> Option<u64> {
+    match get_ci(value, "lastRunMs") {
+        None | Some(Value::Null) => None,
+        Some(field) => match field.as_u64() {
+            Some(ms) => Some(ms),
+            None => {
+                warnings.push(format!(
+                    "The last run time for cleanup schedule {id} is not valid and was ignored."
+                ));
+                None
+            }
+        },
+    }
+}
+
+fn parse_schedule(value: &Value, warnings: &mut Vec<String>) -> Option<CleanupSchedule> {
+    if !value.is_object() {
+        warnings.push(
+            "A cleanup schedule entry is not an object and was ignored.".to_string(),
+        );
+        return None;
+    }
+
+    let id = match get_ci(value, "id").and_then(Value::as_str) {
+        Some(id) if !id.trim().is_empty() => id.to_string(),
+        _ => {
+            warnings.push("A cleanup schedule has no id and was ignored.".to_string());
+            return None;
+        }
+    };
+
+    let name = match get_ci(value, "name").and_then(Value::as_str) {
+        Some(name) if !name.trim().is_empty() => name.to_string(),
+        _ => {
+            warnings.push(format!(
+                "The cleanup schedule {id} has no name and was ignored."
+            ));
+            return None;
+        }
+    };
+
+    let Some(trigger) = parse_schedule_trigger(value) else {
+        warnings.push(format!(
+            "The cleanup schedule {id} has no usable trigger and was ignored."
+        ));
+        return None;
+    };
+
+    let operations = parse_schedule_operations(value, warnings, &id);
+    let enabled = parse_bool_field(
+        value,
+        "enabled",
+        false,
+        warnings,
+        "cleanup schedule enabled flag",
+    );
+    let protected_process_names = parse_protected_names(
+        value,
+        "protectedProcessNames",
+        warnings,
+        "protected process names",
+    );
+    let cooldown_minutes = parse_cooldown_minutes(
+        value,
+        "cooldownMinutes",
+        0,
+        warnings,
+        "schedule cooldown",
+    );
+    let last_run_ms = parse_last_run_ms(value, warnings, &id);
+
+    Some(CleanupSchedule {
+        id,
+        name,
+        operations,
+        trigger,
+        enabled,
+        protected_process_names,
+        cooldown_minutes,
+        last_run_ms,
+    })
+}
+
+fn parse_schedules(document: &Value, warnings: &mut Vec<String>) -> Vec<CleanupSchedule> {
+    let Some(field) = get_ci(document, "schedules") else {
+        return Vec::new();
+    };
+    let Some(items) = field.as_array() else {
+        warnings.push(
+            "The cleanup schedules are not a list and were ignored.".to_string(),
+        );
+        return Vec::new();
+    };
+
+    let mut schedules: Vec<CleanupSchedule> = Vec::new();
+    for item in items {
+        let Some(schedule) = parse_schedule(item, warnings) else {
+            continue;
+        };
+        if schedules.iter().any(|existing| existing.id == schedule.id) {
+            warnings.push(format!(
+                "A cleanup schedule {} appears more than once; the duplicate was ignored.",
+                schedule.id
+            ));
+        } else {
+            schedules.push(schedule);
+        }
+    }
+    schedules
+}
+
+fn schedule_to_value(schedule: &CleanupSchedule) -> Value {
+    let mut object = Map::new();
+    object.insert("id".to_string(), json!(schedule.id.as_str()));
+    object.insert("name".to_string(), json!(schedule.name.as_str()));
+    object.insert(
+        "operations".to_string(),
+        Value::Array(
+            schedule
+                .operations
+                .iter()
+                .map(|operation| Value::String(operation.name().to_string()))
+                .collect(),
+        ),
+    );
+    object.insert(
+        "trigger".to_string(),
+        schedule_trigger_to_value(schedule.trigger),
+    );
+    object.insert("enabled".to_string(), json!(schedule.enabled));
+    object.insert(
+        "protectedProcessNames".to_string(),
+        Value::Array(
+            schedule
+                .protected_process_names
+                .iter()
+                .map(|name| Value::String(name.clone()))
+                .collect(),
+        ),
+    );
+    object.insert(
+        "cooldownMinutes".to_string(),
+        json!(schedule.cooldown_minutes),
+    );
+    object.insert(
+        "lastRunMs".to_string(),
+        match schedule.last_run_ms {
+            Some(value) => json!(value),
+            None => Value::Null,
+        },
+    );
+    Value::Object(object)
 }
 
 /// Finds a property name without regard to case, matching the original reader.
@@ -1099,5 +1754,399 @@ mod tests {
         let store = JsonSettingsStore::new(dir.file());
         let result = store.load();
         assert_eq!(result.settings.rail_size_dip, RAIL_SIZE_MAX_DIP);
+    }
+
+    #[test]
+    fn health_alert_defaults_match_the_evaluator_and_start_enabled_without_notifications() {
+        let settings = CleanerSettings::default_settings();
+        let alerts = &settings.health_alerts;
+        let defaults = AlertConfig::default();
+        assert!(alerts.enabled);
+        assert_eq!(alerts.memory_used_threshold_percent, 85.0);
+        assert_eq!(alerts.disk_free_threshold_percent, 10.0);
+        assert_eq!(alerts.battery_low_threshold_percent, 20.0);
+        assert_eq!(alerts.battery_health_threshold_percent, 80.0);
+        assert_eq!(
+            alerts.memory_used_hysteresis,
+            defaults.memory_used_hysteresis
+        );
+        assert_eq!(alerts.disk_free_hysteresis, defaults.disk_free_hysteresis);
+        assert_eq!(
+            alerts.battery_low_hysteresis,
+            defaults.battery_low_hysteresis
+        );
+        assert_eq!(
+            alerts.battery_health_hysteresis,
+            defaults.battery_health_hysteresis
+        );
+        assert_eq!(alerts.cooldown_minutes, 15);
+        assert_eq!(alerts.cooldown_ms(), defaults.cooldown_ms);
+        assert!(!alerts.tray_notifications);
+        assert!(!alerts.quiet_mode_manual);
+        assert!(alerts.quiet_window.is_none());
+        assert_eq!(alerts.alert_config(), defaults);
+        assert!(settings.schedules.is_empty());
+        assert!(settings.protected_process_names.is_empty());
+    }
+
+    #[test]
+    fn health_alert_settings_round_trip() {
+        let dir = TempDir::new();
+        let store = JsonSettingsStore::new(dir.file());
+        let quiet_window = QuietWindow {
+            start_minute: 22 * 60,
+            end_minute: 6 * 60,
+        };
+        let original = CleanerSettings {
+            health_alerts: HealthAlertSettings {
+                enabled: false,
+                memory_used_threshold_percent: 90.5,
+                disk_free_threshold_percent: 12.5,
+                battery_low_threshold_percent: 25.0,
+                battery_health_threshold_percent: 75.0,
+                memory_used_hysteresis: 4.0,
+                disk_free_hysteresis: 2.0,
+                battery_low_hysteresis: 6.0,
+                battery_health_hysteresis: 7.0,
+                cooldown_minutes: 20,
+                tray_notifications: true,
+                quiet_mode_manual: true,
+                quiet_window: Some(quiet_window),
+            },
+            ..CleanerSettings::default_settings()
+        };
+        store.save(&original).unwrap();
+
+        let json = fs::read_to_string(dir.file()).unwrap();
+        assert!(json.contains("\"healthAlerts\""));
+        assert!(json.contains("\"quietWindow\""));
+        assert!(json.contains("\"startMinute\": 1320"));
+        assert!(json.contains("\"endMinute\": 360"));
+
+        let result = store.load();
+        assert!(result.warning.is_none());
+        assert_eq!(result.settings, original);
+        let config = result.settings.health_alerts.alert_config();
+        assert_eq!(config.memory_used_threshold_percent, 90.5);
+        assert_eq!(config.cooldown_ms, 20 * 60_000);
+        assert!(config.quiet_mode);
+        assert_eq!(config.quiet_window, Some(quiet_window));
+        assert!(result.settings.health_alerts.is_quiet_at(23 * 60));
+        assert!(!result.settings.health_alerts.is_quiet_at(12 * 60));
+    }
+
+    #[test]
+    fn corrupt_health_alert_fields_fall_back_to_defaults_with_warnings() {
+        let dir = TempDir::new();
+        fs::write(
+            dir.file(),
+            r#"{
+                "operations": ["StandbyList"],
+                "healthAlerts": {
+                    "enabled": "yes",
+                    "memoryUsedThresholdPercent": 150,
+                    "diskFreeThresholdPercent": "low",
+                    "batteryLowThresholdPercent": 15.0,
+                    "batteryHealthThresholdPercent": null,
+                    "memoryUsedHysteresis": -1,
+                    "diskFreeHysteresis": 2.5,
+                    "batteryLowHysteresis": "big",
+                    "batteryHealthHysteresis": 101,
+                    "cooldownMinutes": -5,
+                    "trayNotifications": 1,
+                    "quietModeManual": "on",
+                    "quietWindow": { "startMinute": 2000, "endMinute": 60 }
+                }
+            }"#,
+        )
+        .unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        let result = store.load();
+
+        assert!(result.warning.is_some());
+        let alerts = result.settings.health_alerts;
+        let defaults = HealthAlertSettings::default_settings();
+        assert!(alerts.enabled);
+        assert_eq!(
+            alerts.memory_used_threshold_percent,
+            defaults.memory_used_threshold_percent
+        );
+        assert_eq!(
+            alerts.disk_free_threshold_percent,
+            defaults.disk_free_threshold_percent
+        );
+        assert_eq!(alerts.battery_low_threshold_percent, 15.0);
+        assert_eq!(
+            alerts.battery_health_threshold_percent,
+            defaults.battery_health_threshold_percent
+        );
+        assert_eq!(
+            alerts.memory_used_hysteresis,
+            defaults.memory_used_hysteresis
+        );
+        assert_eq!(alerts.disk_free_hysteresis, 2.5);
+        assert_eq!(
+            alerts.battery_low_hysteresis,
+            defaults.battery_low_hysteresis
+        );
+        assert_eq!(
+            alerts.battery_health_hysteresis,
+            defaults.battery_health_hysteresis
+        );
+        assert_eq!(alerts.cooldown_minutes, defaults.cooldown_minutes);
+        assert!(!alerts.tray_notifications);
+        assert!(!alerts.quiet_mode_manual);
+        assert!(alerts.quiet_window.is_none());
+    }
+
+    #[test]
+    fn a_non_object_health_alert_section_falls_back_with_a_warning() {
+        let dir = TempDir::new();
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["StandbyList"], "healthAlerts": [] }"#,
+        )
+        .unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        let result = store.load();
+
+        assert_eq!(
+            result.settings.health_alerts,
+            HealthAlertSettings::default_settings()
+        );
+        assert!(result.warning.is_some());
+    }
+
+    #[test]
+    fn cleanup_schedules_round_trip_with_triggers_protected_names_and_last_run() {
+        let dir = TempDir::new();
+        let store = JsonSettingsStore::new(dir.file());
+
+        let mut sign_in = CleanupSchedule::new(
+            "sign-in",
+            "At sign in",
+            ScheduleTrigger::SignIn,
+            vec![MemoryOperation::LowPriorityStandbyList],
+        );
+        sign_in.enabled = true;
+        sign_in.protected_process_names = vec!["chrome.exe".to_string()];
+        sign_in.cooldown_minutes = 5;
+        sign_in.last_run_ms = Some(1_700_000_000_000);
+
+        let hourly = CleanupSchedule::new(
+            "hourly",
+            "Hourly cleanup",
+            ScheduleTrigger::Interval { minutes: 60 },
+            vec![MemoryOperation::StandbyList, MemoryOperation::WorkingSets],
+        );
+        assert!(!hourly.enabled);
+
+        let mut low_memory = CleanupSchedule::new(
+            "low-memory",
+            "Low memory",
+            ScheduleTrigger::LowMemory {
+                threshold_percent: 88.5,
+            },
+            vec![MemoryOperation::SystemFileCache],
+        );
+        low_memory.enabled = true;
+        low_memory.cooldown_minutes = 30;
+        low_memory.last_run_ms = Some(42);
+
+        let original = CleanerSettings {
+            schedules: vec![sign_in, hourly, low_memory],
+            protected_process_names: vec!["chrome.exe".to_string(), "game.exe".to_string()],
+            ..CleanerSettings::default_settings()
+        };
+        store.save(&original).unwrap();
+
+        let json = fs::read_to_string(dir.file()).unwrap();
+        assert!(json.contains("\"trigger\""));
+        assert!(json.contains("\"kind\": \"sign-in\""));
+        assert!(json.contains("\"kind\": \"interval\""));
+        assert!(json.contains("\"kind\": \"low-memory\""));
+        assert!(json.contains("\"lastRunMs\": null"));
+        assert!(json.contains("\"protectedProcessNames\""));
+
+        let result = store.load();
+        assert!(result.warning.is_none());
+        assert_eq!(result.settings, original);
+        assert!(!result.settings.schedules[1].enabled);
+        assert!(result.settings.schedules[1].last_run_ms.is_none());
+    }
+
+    #[test]
+    fn an_old_settings_file_without_new_keys_gets_the_new_defaults_without_warnings() {
+        let dir = TempDir::new();
+        fs::write(
+            dir.file(),
+            r#"{
+                "version": 1,
+                "operations": ["WorkingSets"],
+                "runAtLogon": true,
+                "theme": "AMOLED"
+            }"#,
+        )
+        .unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        let result = store.load();
+
+        assert!(result.warning.is_none());
+        assert_eq!(
+            result.settings.operations,
+            vec![MemoryOperation::WorkingSets]
+        );
+        assert!(result.settings.run_at_logon);
+        assert_eq!(result.settings.theme, AppTheme::Amoled);
+        assert_eq!(
+            result.settings.health_alerts,
+            HealthAlertSettings::default_settings()
+        );
+        assert!(result.settings.schedules.is_empty());
+        assert!(result.settings.protected_process_names.is_empty());
+    }
+
+    #[test]
+    fn new_settings_read_from_a_hand_edited_file_with_comments_trailing_commas_and_unknown_keys() {
+        let dir = TempDir::new();
+        fs::write(
+            dir.file(),
+            r#"{
+  // Dashboard settings.
+  "operations": ["StandbyList",],
+  "theme": "AMOLED",
+  "unknownTopLevel": { "keep": true },
+  "protectedProcessNames": ["chrome.exe",],
+  "healthAlerts": {
+    /* custom threshold */
+    "memoryUsedThresholdPercent": 90.0,
+    "unknownAlertKey": 7,
+  },
+  "schedules": [
+    {
+      "id": "low-mem",
+      "name": "Low memory",
+      "operations": ["LowPriorityStandbyList",],
+      "trigger": { "kind": "low-memory", "thresholdPercent": 80.0, },
+      "enabled": true,
+      "unknownScheduleKey": "x",
+    },
+  ],
+}"#,
+        )
+        .unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        let result = store.load();
+
+        assert!(result.warning.is_none());
+        assert_eq!(result.settings.theme, AppTheme::Amoled);
+        assert_eq!(
+            result.settings.health_alerts.memory_used_threshold_percent,
+            90.0
+        );
+        assert_eq!(
+            result.settings.health_alerts.disk_free_threshold_percent,
+            10.0
+        );
+        assert_eq!(
+            result.settings.protected_process_names,
+            vec!["chrome.exe".to_string()]
+        );
+        assert_eq!(result.settings.schedules.len(), 1);
+        let schedule = &result.settings.schedules[0];
+        assert_eq!(schedule.id, "low-mem");
+        assert_eq!(schedule.name, "Low memory");
+        assert_eq!(
+            schedule.operations,
+            vec![MemoryOperation::LowPriorityStandbyList]
+        );
+        match schedule.trigger {
+            ScheduleTrigger::LowMemory { threshold_percent } => {
+                assert_eq!(threshold_percent, 80.0);
+            }
+            other => panic!("expected a low-memory trigger, got {other:?}"),
+        }
+        assert!(schedule.enabled);
+        assert_eq!(schedule.cooldown_minutes, 0);
+        assert!(schedule.protected_process_names.is_empty());
+        assert!(schedule.last_run_ms.is_none());
+    }
+
+    #[test]
+    fn a_schedule_without_enabled_defaults_to_disabled_and_unknown_operation_is_dropped() {
+        let dir = TempDir::new();
+        fs::write(
+            dir.file(),
+            r#"{
+                "operations": ["StandbyList"],
+                "schedules": [
+                    {
+                        "id": "nightly",
+                        "name": "Nightly",
+                        "operations": ["WorkingSets", "PurgeEverything"],
+                        "trigger": { "kind": "SignIn" }
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        let result = store.load();
+
+        assert_eq!(result.settings.schedules.len(), 1);
+        let schedule = &result.settings.schedules[0];
+        assert!(!schedule.enabled);
+        assert_eq!(schedule.operations, vec![MemoryOperation::WorkingSets]);
+        let warning = result.warning.unwrap();
+        assert!(warning.contains("PurgeEverything"));
+    }
+
+    #[test]
+    fn corrupt_schedule_and_protected_process_fields_fall_back_safely() {
+        let dir = TempDir::new();
+        fs::write(
+            dir.file(),
+            r#"{
+                "operations": ["StandbyList"],
+                "protectedProcessNames": 42,
+                "schedules": [
+                    "not a schedule",
+                    { "id": "no-trigger", "name": "No trigger", "operations": ["StandbyList"] },
+                    { "id": "bad-trigger", "name": "Bad", "trigger": { "kind": "solar" } },
+                    {
+                        "id": "bad-interval",
+                        "name": "Bad",
+                        "trigger": { "kind": "interval", "minutes": 0 }
+                    },
+                    {
+                        "id": "bad-fields",
+                        "name": "Bad fields",
+                        "operations": ["StandbyList"],
+                        "trigger": { "kind": "sign-in" },
+                        "enabled": "maybe",
+                        "protectedProcessNames": ["chrome.exe", 4],
+                        "cooldownMinutes": -3,
+                        "lastRunMs": "yesterday"
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        let result = store.load();
+
+        assert!(result.warning.is_some());
+        assert!(result.settings.protected_process_names.is_empty());
+        assert_eq!(result.settings.schedules.len(), 1);
+        let schedule = &result.settings.schedules[0];
+        assert_eq!(schedule.id, "bad-fields");
+        assert!(!schedule.enabled);
+        assert_eq!(
+            schedule.protected_process_names,
+            vec!["chrome.exe".to_string()]
+        );
+        assert_eq!(schedule.cooldown_minutes, 0);
+        assert!(schedule.last_run_ms.is_none());
+        assert_eq!(schedule.trigger, ScheduleTrigger::SignIn);
     }
 }
