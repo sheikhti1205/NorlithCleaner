@@ -16,6 +16,7 @@ mod rail;
 mod rail_paint;
 mod render;
 mod sampler;
+mod schedules;
 mod state;
 mod theme;
 mod tray;
