@@ -325,11 +325,7 @@ pub fn selected_index(selection: usize, count: usize) -> Option<usize> {
 }
 
 /// Visible result window around the selected item for a fixed row capacity.
-pub fn visible_result_range(
-    total: usize,
-    selection: usize,
-    visible: usize,
-) -> (usize, usize) {
+pub fn visible_result_range(total: usize, selection: usize, visible: usize) -> (usize, usize) {
     if total == 0 || visible == 0 {
         return (0, 0);
     }
@@ -405,9 +401,10 @@ mod tests {
             .count();
         assert_eq!(pages, PAGE_REGISTRY.len());
         for row in SettingsRow::ALL {
-            assert!(index.items().iter().any(|item| {
-                item.action == SearchAction::OpenSettingsRow(row)
-            }));
+            assert!(index
+                .items()
+                .iter()
+                .any(|item| { item.action == SearchAction::OpenSettingsRow(row) }));
         }
         for theme in [
             AppTheme::Light,

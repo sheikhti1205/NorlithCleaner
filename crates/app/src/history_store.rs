@@ -312,7 +312,9 @@ impl HistoryStore {
 /// `path`, removing the temporary file if anything fails.
 #[cfg(feature = "product")]
 fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
-    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty());
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
     if let Some(parent) = parent {
         fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
     }
@@ -326,11 +328,11 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
             .map_err(|error| format!("{}: {error}", temp_path.display()))?;
         file.write_all(text.as_bytes())
             .map_err(|error| format!("{}: {error}", temp_path.display()))?;
-        file.sync_all().map_err(|error| format!("{}: {error}", temp_path.display()))?;
+        file.sync_all()
+            .map_err(|error| format!("{}: {error}", temp_path.display()))?;
         drop(file);
-        fs::rename(&temp_path, path).map_err(|error| {
-            format!("{} -> {}: {error}", temp_path.display(), path.display())
-        })?;
+        fs::rename(&temp_path, path)
+            .map_err(|error| format!("{} -> {}: {error}", temp_path.display(), path.display()))?;
         Ok(())
     })();
     if result.is_err() {
@@ -386,7 +388,10 @@ mod tests {
         assert!(store.record_metric(61_000, MetricId("cpu.total"), "percent", 22.5));
         assert_eq!(store.tracking_started_at(), Some(1));
         assert_eq!(store.metric_names(), vec!["cpu.total".to_string()]);
-        assert_eq!(store.history().metric_names(), vec!["cpu.total".to_string()]);
+        assert_eq!(
+            store.history().metric_names(),
+            vec!["cpu.total".to_string()]
+        );
 
         let live = store.series("cpu.total", Range::Live).unwrap();
         assert_eq!(live.provenance, Provenance::History);
@@ -428,13 +433,7 @@ mod tests {
             Provenance::History,
             Provenance::Unavailable,
         ] {
-            assert!(!store.record_with_provenance(
-                1_000,
-                "gpu.usage",
-                "percent",
-                50.0,
-                provenance,
-            ));
+            assert!(!store.record_with_provenance(1_000, "gpu.usage", "percent", 50.0, provenance,));
         }
         assert!(store.is_empty());
         assert_eq!(store.tracking_started_at(), None);
@@ -525,7 +524,10 @@ mod tests {
     fn default_path_lives_beside_settings_in_local_app_data() {
         let path = HistoryStore::default_path().expect("product builds have a history path");
         assert_eq!(path.file_name().unwrap(), "history.json");
-        assert_eq!(path.parent().unwrap().file_name().unwrap(), "Norlith Cleaner");
+        assert_eq!(
+            path.parent().unwrap().file_name().unwrap(),
+            "Norlith Cleaner"
+        );
         let settings = norlith_platform::settings_location::default_path();
         assert_eq!(path.parent().unwrap(), settings.parent().unwrap());
     }
@@ -623,7 +625,10 @@ mod tests {
         let mut corrupt = HistoryStore::open_path(path.as_path());
         let outcome = corrupt.load();
         assert!(matches!(&outcome, LoadOutcome::Unreadable(_)));
-        assert!(outcome.warning().unwrap_or_default().contains("not valid JSON"));
+        assert!(outcome
+            .warning()
+            .unwrap_or_default()
+            .contains("not valid JSON"));
         assert!(corrupt.is_empty());
         assert_eq!(corrupt.tracking_started_at(), None);
         assert_eq!(corrupt.snapshot(), HistorySnapshot::default());

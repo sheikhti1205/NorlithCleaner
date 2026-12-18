@@ -8,7 +8,9 @@ use windows::core::Result;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use crate::ui::focus::{FocusId, FocusState, OverlayKind};
-use crate::ui::tokens::{RADIUS_CONTROL, RADIUS_DIALOG, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5};
+use crate::ui::tokens::{
+    RADIUS_CONTROL, RADIUS_DIALOG, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5,
+};
 use crate::ui::widgets::{
     brush_ref, contains, height, inset, rect, width, ButtonKind, ButtonVisual, Canvas,
 };
@@ -156,9 +158,7 @@ pub fn close_focus(focus: &mut FocusState) -> Option<FocusId> {
 /// Outcome of dismissing a modal with outside click, X or Escape.
 pub fn close_choice(dialog: &Dialog, reason: DialogCloseReason) -> DialogChoice {
     match reason {
-        DialogCloseReason::Outside
-        | DialogCloseReason::CloseButton
-        | DialogCloseReason::Escape => {
+        DialogCloseReason::Outside | DialogCloseReason::CloseButton | DialogCloseReason::Escape => {
             if dialog.destructive {
                 DialogChoice::Cancel
             } else {
@@ -284,7 +284,12 @@ pub fn paint(
         return Ok(());
     }
     canvas.fill_round(bounds, RADIUS_DIALOG, brush_ref(&canvas.brushes.card));
-    canvas.stroke_round(bounds, RADIUS_DIALOG, brush_ref(&canvas.brushes.border), 1.0);
+    canvas.stroke_round(
+        bounds,
+        RADIUS_DIALOG,
+        brush_ref(&canvas.brushes.border),
+        1.0,
+    );
 
     let close = measured.close_button;
     if width(close) > 0.0 && height(close) > 0.0 {
@@ -395,12 +400,8 @@ mod tests {
 
     #[test]
     fn constructors_set_kind_buttons_and_destructive_flag() {
-        let confirm = Dialog::confirmation(
-            "Clean now?",
-            "Runs the selected operations.",
-            "Clean",
-            true,
-        );
+        let confirm =
+            Dialog::confirmation("Clean now?", "Runs the selected operations.", "Clean", true);
         assert_eq!(confirm.kind, DialogKind::Confirmation);
         assert_eq!(confirm.confirm_label.as_deref(), Some("Clean"));
         assert_eq!(confirm.cancel_label.as_deref(), Some("Cancel"));
@@ -443,10 +444,7 @@ mod tests {
     #[test]
     fn dialog_focus_traps_and_restores_the_previous_control() {
         let mut focus = FocusState::new();
-        focus.set_order([
-            FocusId::new("sidebar-brand"),
-            FocusId::new("nav-overview"),
-        ]);
+        focus.set_order([FocusId::new("sidebar-brand"), FocusId::new("nav-overview")]);
         focus.focus(FocusId::new("nav-overview"));
         let dialog = Dialog::confirmation("Clean now?", "Body", "Clean", true);
         assert!(open_focus(&mut focus, &dialog));
@@ -464,24 +462,29 @@ mod tests {
     #[test]
     fn dialog_layout_hits_buttons_inside_and_outside() {
         let window = rect(0.0, 0.0, 760.0, 620.0);
-        let dialog = Dialog::confirmation(
-            "Clean now?",
-            "Runs the selected operations.",
-            "Clean",
-            true,
-        );
+        let dialog =
+            Dialog::confirmation("Clean now?", "Runs the selected operations.", "Clean", true);
         let measured = layout(window, &dialog);
         assert!(contains(window, measured.bounds.left, measured.bounds.top));
         assert_eq!(
-            measured.hit(measured.confirm_button.left + 4.0, measured.confirm_button.top + 4.0),
+            measured.hit(
+                measured.confirm_button.left + 4.0,
+                measured.confirm_button.top + 4.0
+            ),
             DialogHit::Confirm
         );
         assert_eq!(
-            measured.hit(measured.cancel_button.left + 4.0, measured.cancel_button.top + 4.0),
+            measured.hit(
+                measured.cancel_button.left + 4.0,
+                measured.cancel_button.top + 4.0
+            ),
             DialogHit::Cancel
         );
         assert_eq!(
-            measured.hit(measured.close_button.left + 4.0, measured.close_button.top + 4.0),
+            measured.hit(
+                measured.close_button.left + 4.0,
+                measured.close_button.top + 4.0
+            ),
             DialogHit::Close
         );
         assert_eq!(
@@ -494,7 +497,10 @@ mod tests {
     #[test]
     fn focus_order_omits_missing_buttons_and_keeps_close() {
         let receipt = Dialog::receipt("Done", "Body", Vec::<String>::new());
-        assert_eq!(focus_order(&receipt), vec![DIALOG_CONFIRM_ID, DIALOG_CLOSE_ID]);
+        assert_eq!(
+            focus_order(&receipt),
+            vec![DIALOG_CONFIRM_ID, DIALOG_CLOSE_ID]
+        );
         let confirmation = Dialog::confirmation("Sure?", "Body", "Go", false);
         assert_eq!(
             focus_order(&confirmation),

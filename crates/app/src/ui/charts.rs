@@ -710,8 +710,7 @@ fn hit_line(input: &ChartInput<'_>, plot: chart::Rect, cursor: chart::Point) -> 
         if !series_drawable(series) {
             continue;
         }
-        let Some(point_index) =
-            chart::nearest_x_index(&series.points, domains.x, plot, cursor.x)
+        let Some(point_index) = chart::nearest_x_index(&series.points, domains.x, plot, cursor.x)
         else {
             continue;
         };
@@ -949,11 +948,8 @@ pub fn draw_presentation_selector(
         .iter()
         .position(|&item| item == selected)
         .unwrap_or(0);
-    let hovered_index = hovered.and_then(|value| {
-        presentations
-            .iter()
-            .position(|&item| item == value)
-    });
+    let hovered_index =
+        hovered.and_then(|value| presentations.iter().position(|&item| item == value));
     canvas.segmented(bounds, &labels, selected_index, None, hovered_index);
 }
 
@@ -1050,7 +1046,12 @@ pub fn axis_y_label_rect(axis: D2D_RECT_F, center_y: f32, label_height: f32) -> 
     };
     let max_top = (axis.bottom - height_value).max(axis.top);
     let top = (center_y - height_value * 0.5).clamp(axis.top, max_top);
-    rect(axis.left, top, axis.right, (top + height_value).min(axis.bottom))
+    rect(
+        axis.left,
+        top,
+        axis.right,
+        (top + height_value).min(axis.bottom),
+    )
 }
 
 /// Label box on the horizontal axis, clamped inside the axis strip.
@@ -1062,7 +1063,12 @@ pub fn axis_x_label_rect(axis: D2D_RECT_F, center_x: f32, label_width: f32) -> D
     };
     let max_left = (axis.right - width_value).max(axis.left);
     let left = (center_x - width_value * 0.5).clamp(axis.left, max_left);
-    rect(left, axis.top, (left + width_value).min(axis.right), axis.bottom)
+    rect(
+        left,
+        axis.top,
+        (left + width_value).min(axis.right),
+        axis.bottom,
+    )
 }
 
 /// Evenly spaced category indices for a limited number of x labels.
@@ -1344,7 +1350,11 @@ fn fill_polygon(canvas: &Canvas<'_>, points: &[chart::Point], brush: &ID2D1Brush
         sink.Close().is_ok()
     };
     if closed {
-        let _ = unsafe { canvas.target.FillGeometry(&path, brush, None::<&ID2D1Brush>) };
+        let _ = unsafe {
+            canvas
+                .target
+                .FillGeometry(&path, brush, None::<&ID2D1Brush>)
+        };
     }
 }
 
@@ -1664,8 +1674,7 @@ pub fn draw_ring_chart(canvas: &Canvas<'_>, bounds: D2D_RECT_F, spec: &RingSpec<
         160,
     );
     fill_polygon(canvas, &track, brush_ref(&canvas.brushes.track));
-    let sweep = chart::clamp_fraction(spec.fraction)
-        * chart::clamp_fraction(reveal as f64);
+    let sweep = chart::clamp_fraction(spec.fraction) * chart::clamp_fraction(reveal as f64);
     if sweep > 0.0 {
         draw_ring_arcs(
             canvas,
@@ -2267,9 +2276,10 @@ mod tests {
 
     #[test]
     fn line_domains_cover_points_and_keep_degenerate_series_drawable() {
-        let data = [
-            series(Provenance::Live, &[(0, 10.0), (10, 20.0), (20, 15.0)]),
-        ];
+        let data = [series(
+            Provenance::Live,
+            &[(0, 10.0), (10, 20.0), (20, 15.0)],
+        )];
         let domains = line_domains(&data);
         close(domains.x.min, 0.0);
         close(domains.x.max, 20.0);
@@ -2341,12 +2351,10 @@ mod tests {
 
     #[test]
     fn hit_test_tracks_nearest_line_sample_and_formats_tooltip() {
-        let data = [
-            series(
-                Provenance::Live,
-                &[(3600, 10.0), (7200, 20.0), (10800, 15.0)],
-            ),
-        ];
+        let data = [series(
+            Provenance::Live,
+            &[(3600, 10.0), (7200, 20.0), (10800, 15.0)],
+        )];
         let spec = input(&data, ChartPresentation::Line);
         let bounds = rect(0.0, 0.0, 200.0, 120.0);
         let domains = line_domains(&data);
@@ -2375,8 +2383,8 @@ mod tests {
         assert!(geometry.domain.max >= 4.0);
         let segment = geometry.segments[0];
         let center = segment.rect.center();
-        let hit = hit_test(&spec, bounds, center.x as f32, center.y as f32)
-            .expect("expected bar hit");
+        let hit =
+            hit_test(&spec, bounds, center.x as f32, center.y as f32).expect("expected bar hit");
         assert_eq!(hit.series_index, 0);
         assert_eq!(hit.sample.value, 2.0);
         assert_eq!(hit.value_text, "2%");
@@ -2437,7 +2445,10 @@ mod tests {
         assert!(clip_polygon_x(&square, -1.0).is_empty());
         let points = [
             SeriesPoint { at: 0, value: 0.0 },
-            SeriesPoint { at: 10, value: 10.0 },
+            SeriesPoint {
+                at: 10,
+                value: 10.0,
+            },
         ];
         let domain = chart::Domain::new(0.0, 10.0);
         let plot = chart::Rect::new(0.0, 0.0, 100.0, 50.0);

@@ -11,8 +11,8 @@ use std::mem::size_of;
 use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIAdapter3, IDXGIFactory1,
-    DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO,
+    CreateDXGIFactory1, IDXGIAdapter3, IDXGIFactory1, DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
+    DXGI_QUERY_VIDEO_MEMORY_INFO,
 };
 use windows::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW,
@@ -1368,7 +1368,7 @@ mod tests {
 
     #[test]
     fn adapter_desc_names_stop_at_the_nul_and_trim() {
-        let mut units = [0u16; 8];
+        let mut units = [0u16; 16];
         for (index, unit) in " Intel Arc ".encode_utf16().enumerate() {
             units[index] = unit;
         }
