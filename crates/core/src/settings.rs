@@ -17,6 +17,7 @@ pub enum AppTheme {
     System,
     Light,
     Dark,
+    Amoled,
 }
 
 impl AppTheme {
@@ -25,6 +26,7 @@ impl AppTheme {
             AppTheme::System => "System",
             AppTheme::Light => "Light",
             AppTheme::Dark => "Dark",
+            AppTheme::Amoled => "AMOLED",
         }
     }
 
@@ -34,6 +36,8 @@ impl AppTheme {
             AppTheme::Light
         } else if trimmed.eq_ignore_ascii_case("Dark") {
             AppTheme::Dark
+        } else if trimmed.eq_ignore_ascii_case("AMOLED") {
+            AppTheme::Amoled
         } else {
             AppTheme::System
         }
@@ -747,6 +751,37 @@ mod tests {
         );
         assert!(result.settings.run_at_logon);
         assert!(result.warning.is_some());
+    }
+
+    #[test]
+    fn app_theme_names_and_parsing_include_amoled() {
+        assert_eq!(AppTheme::System.name(), "System");
+        assert_eq!(AppTheme::Light.name(), "Light");
+        assert_eq!(AppTheme::Dark.name(), "Dark");
+        assert_eq!(AppTheme::Amoled.name(), "AMOLED");
+        assert_eq!(AppTheme::parse("amoled"), AppTheme::Amoled);
+        assert_eq!(AppTheme::parse(" AMOLED "), AppTheme::Amoled);
+        assert_eq!(AppTheme::parse("dark"), AppTheme::Dark);
+        assert_eq!(AppTheme::parse("Light"), AppTheme::Light);
+        assert_eq!(AppTheme::parse("Midnight"), AppTheme::System);
+        assert_eq!(AppTheme::Amoled.to_string(), "AMOLED");
+    }
+
+    #[test]
+    fn amoled_survives_a_save_and_a_load() {
+        let dir = TempDir::new();
+        let store = JsonSettingsStore::new(dir.file());
+        store
+            .save(&CleanerSettings {
+                theme: AppTheme::Amoled,
+                ..CleanerSettings::default_settings()
+            })
+            .unwrap();
+        let json = fs::read_to_string(dir.file()).unwrap();
+        assert!(json.contains("\"theme\": \"AMOLED\""));
+        let result = store.load();
+        assert_eq!(result.settings.theme, AppTheme::Amoled);
+        assert!(result.warning.is_none());
     }
 
     #[test]

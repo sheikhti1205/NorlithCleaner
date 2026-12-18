@@ -3,10 +3,17 @@
 //! Nothing here touches Windows. The platform crate makes the native calls and the app
 //! draws the interface, both reading the tables and rules defined in this crate.
 
+pub mod alerts;
+pub mod chart;
 pub mod diagnostics;
 pub mod import;
 pub mod memory;
+pub mod metrics;
+pub mod motion;
 pub mod operations;
+pub mod preview;
 pub mod rail;
+pub mod report;
+pub mod schedule;
 pub mod settings;
 pub mod startup;

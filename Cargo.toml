@@ -3,6 +3,7 @@ members = ["crates/spike", "crates/core", "crates/platform", "crates/probe", "cr
 resolver = "2"
 
 [workspace.package]
+version = "0.0.0"
 edition = "2021"
 # `windows` 0.101 needs 1.85; declaring less would let cargo resolve an older
 # `windows` and quietly change the API under us.

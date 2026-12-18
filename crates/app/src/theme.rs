@@ -34,7 +34,7 @@ pub fn system_is_light() -> bool {
 pub fn is_light(settings: &CleanerSettings) -> bool {
     match settings.theme {
         AppTheme::Light => true,
-        AppTheme::Dark => false,
+        AppTheme::Dark | AppTheme::Amoled => false,
         AppTheme::System => system_is_light(),
     }
 }

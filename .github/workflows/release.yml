@@ -138,6 +138,25 @@ jobs:
           "archive=NorlithCleaner-$version-win-x64.zip" >> $env:GITHUB_OUTPUT
           Write-Host "version $version, pre-release: $prerelease"
 
+      # The package version shown in the app comes from the same tag that names the release.
+      # Stamp only the workspace package version; no other file or tag is changed here.
+      - name: Stamp the tag version into the workspace
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $path = "Cargo.toml"
+          $text = Get-Content -LiteralPath $path -Raw
+          $pattern = '(?ms)^(\[workspace\.package\][^\[]*?^version\s*=\s*")[^"]*(")'
+          $found = [regex]::Matches($text, $pattern)
+          if ($found.Count -ne 1) {
+            throw "Expected exactly one [workspace.package] version line in Cargo.toml, found $($found.Count). Nothing is released."
+          }
+          $match = $found[0]
+          $stamped = $text.Substring(0, $match.Index) + $match.Groups[1].Value + $env:VERSION + $match.Groups[2].Value + $text.Substring($match.Index + $match.Length)
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) $path), $stamped)
+          Write-Host "stamped workspace version $env:VERSION"
+
       # A release build that has not had the tests run against it is not a release.
       - name: Test the core and platform crates
         run: cargo test -p norlith-core -p norlith-platform
