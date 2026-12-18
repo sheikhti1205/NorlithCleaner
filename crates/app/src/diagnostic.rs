@@ -288,7 +288,10 @@ mod tests {
         shell.start_cleanup();
         assert!(!shell.is_running());
         assert!(shell.last_run().is_none());
-        assert_eq!(shell.status_text(), "NorlithCleanerDiagnostic does not run memory cleanup.");
+        assert_eq!(
+            shell.status_text(),
+            "NorlithCleanerDiagnostic does not run memory cleanup."
+        );
 
         shell.import_legacy();
         assert_eq!(

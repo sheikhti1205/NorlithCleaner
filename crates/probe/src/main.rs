@@ -1112,8 +1112,8 @@ fn snapshot_tree(root: &std::path::Path) -> Result<BTreeMap<String, Vec<u8>>, St
         let listing = std::fs::read_dir(&folder)
             .map_err(|error| format!("{} could not be listed: {error}", folder.display()))?;
         for item in listing {
-            let item = item
-                .map_err(|error| format!("{} could not be listed: {error}", folder.display()))?;
+            let item =
+                item.map_err(|error| format!("{} could not be listed: {error}", folder.display()))?;
             let path = item.path();
             let kind = item
                 .file_type()
@@ -1255,11 +1255,15 @@ fn check_alive(hwnd: isize, process: &mut std::process::Child, step: &str) -> Re
             ));
         }
         Err(error) => {
-            return Err(format!("the diagnostic state could not be read after {step}: {error}"));
+            return Err(format!(
+                "the diagnostic state could not be read after {step}: {error}"
+            ));
         }
     }
     if !window_answers(hwnd, 5000) {
-        return Err(format!("the diagnostic main window stopped answering after {step}"));
+        return Err(format!(
+            "the diagnostic main window stopped answering after {step}"
+        ));
     }
     Ok(())
 }
@@ -1332,7 +1336,10 @@ fn comparator_fixture(folder: &std::path::Path) -> Result<Vec<String>, String> {
     std::fs::remove_dir_all(folder)
         .map_err(|error| format!("fixture could not be removed: {error}"))?;
     if folder.try_exists().unwrap_or(true) {
-        return Err(format!("the fixture folder {} was left behind", folder.display()));
+        return Err(format!(
+            "the fixture folder {} was left behind",
+            folder.display()
+        ));
     }
     Ok(changes)
 }
@@ -1342,7 +1349,10 @@ fn comparator_fixture(folder: &std::path::Path) -> Result<Vec<String>, String> {
 fn remove_scratch(scratch: &std::path::Path) -> bool {
     match std::fs::remove_dir_all(scratch) {
         Ok(()) => {
-            println!("diagnostic-isolation: scratch removed {}", scratch.display());
+            println!(
+                "diagnostic-isolation: scratch removed {}",
+                scratch.display()
+            );
             true
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
@@ -1437,17 +1447,22 @@ fn check_diagnostic_isolation(executable: &str, scratch: &str) -> u8 {
     let directory = std::path::Path::new(executable)
         .parent()
         .map(|path| path.to_path_buf());
-    let mut process =
-        match spawn_isolated(executable, &local, &roaming, &temporary, directory.as_deref()) {
-            Ok(process) => process,
-            Err(error) => {
-                eprintln!(
-                    "diagnostic-isolation: the program could not be started: {error}. This check needs a desktop."
-                );
-                let _ = remove_scratch(scratch);
-                return 1;
-            }
-        };
+    let mut process = match spawn_isolated(
+        executable,
+        &local,
+        &roaming,
+        &temporary,
+        directory.as_deref(),
+    ) {
+        Ok(process) => process,
+        Err(error) => {
+            eprintln!(
+                "diagnostic-isolation: the program could not be started: {error}. This check needs a desktop."
+            );
+            let _ = remove_scratch(scratch);
+            return 1;
+        }
+    };
     let pid = process.id();
     println!(
         "diagnostic-isolation: launched {executable} pid={pid} with LOCALAPPDATA, APPDATA, TEMP and TMP redirected to {}",
@@ -1479,17 +1494,12 @@ fn check_diagnostic_isolation(executable: &str, scratch: &str) -> u8 {
         );
 
         let rail_deadline = Instant::now() + Duration::from_secs(10);
-        let rail = match wait_for_owned_window(
-            &rail_class,
-            None,
-            pid,
-            &mut process,
-            rail_deadline,
-            false,
-        ) {
-            Ok(rail) => rail,
-            Err(reason) => return Err(format!("hidden diagnostic rail window: {reason}")),
-        };
+        let rail =
+            match wait_for_owned_window(&rail_class, None, pid, &mut process, rail_deadline, false)
+            {
+                Ok(rail) => rail,
+                Err(reason) => return Err(format!("hidden diagnostic rail window: {reason}")),
+            };
         if unsafe { IsWindowVisible(rail) } != 0 {
             return Err("the diagnostic rail window started visible".to_string());
         }
@@ -1553,7 +1563,9 @@ fn check_diagnostic_isolation(executable: &str, scratch: &str) -> u8 {
         };
         let code = status.code().unwrap_or(-1);
         if code != 0 {
-            return Err(format!("the diagnostic exited with code {code} after tray Exit"));
+            return Err(format!(
+                "the diagnostic exited with code {code} after tray Exit"
+            ));
         }
         println!(
             "diagnostic-isolation: exit code=0 after={}ms",
