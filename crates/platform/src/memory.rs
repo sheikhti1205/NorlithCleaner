@@ -14,7 +14,7 @@ use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::GetLastError;
 #[cfg(feature = "product")]
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_NOT_ALL_ASSIGNED, GENERIC_READ, GENERIC_WRITE, HANDLE,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_NOT_ALL_ASSIGNED, GENERIC_READ, GENERIC_WRITE, HANDLE,
 };
 #[cfg(feature = "product")]
 use windows::Win32::Security::{
@@ -32,10 +32,18 @@ use windows::Win32::System::Diagnostics::Debug::{
     FORMAT_MESSAGE_OPTIONS,
 };
 #[cfg(feature = "product")]
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+#[cfg(feature = "product")]
 use windows::Win32::System::Memory::SetSystemFileCacheSize;
+#[cfg(feature = "product")]
+use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 #[cfg(feature = "product")]
-use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_INFORMATION, PROCESS_SET_QUOTA,
+};
 #[cfg(feature = "product")]
 use windows::Win32::System::WindowsProgramming::DRIVE_FIXED;
 
@@ -43,6 +51,15 @@ use windows::Win32::System::WindowsProgramming::DRIVE_FIXED;
 #[cfg(feature = "product")]
 pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Whether a process name matches the protected list.
+///
+/// Matching trims surrounding spaces and ignores ASCII case, the same rule
+/// `norlith_core::schedule::is_protected` applies to saved schedules. Blank names
+/// and blank entries never match.
+pub fn is_protected_process_name<P: AsRef<str>>(name: &str, protected_process_names: &[P]) -> bool {
+    norlith_core::schedule::is_protected(name, protected_process_names)
 }
 
 /// `ERROR_NO_SUCH_PRIVILEGE`.
@@ -167,12 +184,34 @@ pub fn capture_snapshot() -> Result<MemorySnapshot, MemorySnapshotUnavailable> {
 /// privileges disabled, so skipping that step makes the operation fail with a status that
 /// reads like a permission problem it is not.
 #[cfg(feature = "product")]
-pub struct WindowsMemoryOperationExecutor;
+pub struct WindowsMemoryOperationExecutor {
+    protected_process_names: Vec<String>,
+}
 
 #[cfg(feature = "product")]
 impl WindowsMemoryOperationExecutor {
     pub fn new() -> Self {
-        Self
+        Self {
+            protected_process_names: Vec::new(),
+        }
+    }
+
+    /// Creates an executor that skips the named processes during working-set trimming.
+    pub fn with_protected_process_names<I, S>(protected_process_names: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self {
+            protected_process_names: protected_process_names
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+        }
+    }
+
+    pub fn protected_process_names(&self) -> &[String] {
+        &self.protected_process_names
     }
 }
 
@@ -189,7 +228,9 @@ impl MemoryOperationExecutor for WindowsMemoryOperationExecutor {
         match operation {
             MemoryOperation::LowPriorityStandbyList => purge_standby_list(operation, true),
             MemoryOperation::StandbyList => purge_standby_list(operation, false),
-            MemoryOperation::WorkingSets => empty_working_sets(operation),
+            MemoryOperation::WorkingSets => {
+                empty_working_sets(operation, &self.protected_process_names)
+            }
             MemoryOperation::ModifiedPageList => flush_modified_page_list(operation),
             MemoryOperation::CombinedPageList => combine_physical_pages(operation),
             MemoryOperation::RegistryCache => reconcile_registry(operation),
@@ -215,15 +256,118 @@ fn purge_standby_list(operation: MemoryOperation, low_priority: bool) -> Operati
 }
 
 #[cfg(feature = "product")]
-fn empty_working_sets(operation: MemoryOperation) -> OperationOutcome {
+fn empty_working_sets(
+    operation: MemoryOperation,
+    protected_process_names: &[String],
+) -> OperationOutcome {
     if let Some(failure) = privilege_failure(operation, PROFILE_SINGLE_PROCESS) {
         return failure;
     }
 
-    from_status(
-        operation,
-        set_memory_list_command(MEMORY_EMPTY_WORKING_SETS),
-    )
+    if protected_process_names.is_empty() {
+        return from_status(
+            operation,
+            set_memory_list_command(MEMORY_EMPTY_WORKING_SETS),
+        );
+    }
+
+    empty_unprotected_working_sets(operation, protected_process_names)
+}
+
+/// Trims each process working set separately while skipping protected names.
+///
+/// The whole-machine call cannot exclude a named process, so a protected list uses
+/// this path instead. Processes the operating system will not let this program open
+/// (such as idle or system processes) are left alone; other failures are reported.
+#[cfg(feature = "product")]
+fn empty_unprotected_working_sets(
+    operation: MemoryOperation,
+    protected_process_names: &[String],
+) -> OperationOutcome {
+    let snapshot = match unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) } {
+        Ok(handle) => handle,
+        Err(_) => {
+            let error = unsafe { GetLastError().0 };
+            return win32_failure(
+                operation,
+                "The list of running processes could not be read",
+                error,
+            );
+        }
+    };
+
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+
+    if unsafe { Process32FirstW(snapshot, &mut entry) }.is_err() {
+        let error = unsafe { GetLastError().0 };
+        let _ = unsafe { CloseHandle(snapshot) };
+        return win32_failure(
+            operation,
+            "The list of running processes could not be read",
+            error,
+        );
+    }
+
+    let mut failures: Vec<String> = Vec::new();
+
+    loop {
+        let process_name = utf16_buffer_to_string(&entry.szExeFile);
+        let process_id = entry.th32ProcessID;
+
+        if process_id != 0 && !is_protected_process_name(&process_name, protected_process_names) {
+            match trim_process_working_set(process_id) {
+                Ok(()) => {}
+                Err(error) if error == ERROR_ACCESS_DENIED.0 => {}
+                Err(error) => failures.push(format!(
+                    "{process_name} ({process_id}): {}",
+                    describe_win32(error)
+                )),
+            }
+        }
+
+        if unsafe { Process32NextW(snapshot, &mut entry) }.is_err() {
+            break;
+        }
+    }
+
+    let _ = unsafe { CloseHandle(snapshot) };
+
+    if failures.is_empty() {
+        success(operation)
+    } else {
+        failure(
+            operation,
+            0,
+            format!(
+                "Some processes could not release their working sets. {}",
+                failures.join(" ")
+            ),
+        )
+    }
+}
+
+#[cfg(feature = "product")]
+fn trim_process_working_set(process_id: u32) -> Result<(), u32> {
+    let handle = match unsafe {
+        OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_INFORMATION, false, process_id)
+    } {
+        Ok(handle) => handle,
+        Err(_) => return Err(unsafe { GetLastError().0 }),
+    };
+
+    let outcome = match unsafe { EmptyWorkingSet(handle) } {
+        Ok(()) => Ok(()),
+        Err(_) => Err(unsafe { GetLastError().0 }),
+    };
+    let _ = unsafe { CloseHandle(handle) };
+    outcome
+}
+
+#[cfg(feature = "product")]
+fn utf16_buffer_to_string(buffer: &[u16]) -> String {
+    let length = buffer.iter().position(|unit| *unit == 0).unwrap_or(buffer.len());
+    String::from_utf16_lossy(&buffer[..length])
 }
 
 #[cfg(feature = "product")]
@@ -638,5 +782,38 @@ mod tests {
     #[test]
     fn wide_strings_are_nul_terminated() {
         assert_eq!(wide("ab"), vec!['a' as u16, 'b' as u16, 0]);
+    }
+
+    #[test]
+    fn protected_process_matching_is_trimmed_and_case_insensitive() {
+        let protected = vec![" chrome.exe ".to_string(), "GAME.EXE".to_string()];
+        assert!(is_protected_process_name("chrome.exe", &protected));
+        assert!(is_protected_process_name(" CHROME.EXE ", &protected));
+        assert!(is_protected_process_name("game.exe", &protected));
+        assert!(!is_protected_process_name("notepad.exe", &protected));
+        assert!(!is_protected_process_name("", &protected));
+        assert!(!is_protected_process_name("   ", &protected));
+        assert!(!is_protected_process_name(
+            "notepad.exe",
+            &[] as &[String]
+        ));
+
+        let blank_entries = vec!["".to_string(), "   ".to_string()];
+        assert!(!is_protected_process_name("notepad.exe", &blank_entries));
+    }
+
+    #[test]
+    fn the_executor_keeps_its_protected_names() {
+        let executor = WindowsMemoryOperationExecutor::with_protected_process_names(["chrome.exe"]);
+        assert_eq!(executor.protected_process_names().len(), 1);
+        assert_eq!(executor.protected_process_names()[0], "chrome.exe");
+        assert!(WindowsMemoryOperationExecutor::new().protected_process_names().is_empty());
+    }
+
+    #[test]
+    fn fixed_wide_buffers_stop_at_the_first_nul() {
+        let buffer = ['a' as u16, 'b' as u16, 0, 'c' as u16];
+        assert_eq!(utf16_buffer_to_string(&buffer), "ab");
+        assert_eq!(utf16_buffer_to_string(&[0, 'x' as u16]), "");
     }
 }
