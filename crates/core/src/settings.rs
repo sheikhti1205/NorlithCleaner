@@ -1831,8 +1831,12 @@ mod tests {
         assert_eq!(config.cooldown_ms, 20 * 60_000);
         assert!(config.quiet_mode);
         assert_eq!(config.quiet_window, Some(quiet_window));
-        assert!(result.settings.health_alerts.is_quiet_at(23 * 60));
-        assert!(!result.settings.health_alerts.is_quiet_at(12 * 60));
+        assert!(result.settings.health_alerts.is_quiet_at(12 * 60));
+        let mut window_only = result.settings.health_alerts.clone();
+        window_only.quiet_mode_manual = false;
+        assert!(window_only.is_quiet_at(23 * 60));
+        assert!(window_only.is_quiet_at(5 * 60 + 59));
+        assert!(!window_only.is_quiet_at(12 * 60));
     }
 
     #[test]

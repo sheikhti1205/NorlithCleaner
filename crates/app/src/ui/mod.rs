@@ -4,8 +4,11 @@
 //! One layout model feeds painting and hit testing. Page modules and the host
 //! wiring compose these helpers instead of recalculating shell geometry.
 
+pub mod charts;
+pub mod dialogs;
 pub mod focus;
 pub mod motion;
+pub mod search;
 pub mod tokens;
 pub mod widgets;
 
@@ -332,6 +335,38 @@ pub fn search_palette_hit(layout: &ShellLayout, x: f32, y: f32) -> bool {
     contains(layout.search_palette, x, y)
 }
 
+/// Close control inside the search field.
+pub fn search_close_bounds(layout: &ShellLayout) -> D2D_RECT_F {
+    let field = search_field_bounds(layout);
+    let size = 24.0_f32.min(height(field)).min(width(field));
+    let top = field.top + (height(field) - size) / 2.0;
+    let right = (field.right - SPACE_2).max(field.left);
+    let left = (right - size).max(field.left);
+    rect(left, top, right, top + size)
+}
+
+/// Whether a pointer lands on the search overlay's close control.
+pub fn search_close_hit(layout: &ShellLayout, x: f32, y: f32) -> bool {
+    contains(search_close_bounds(layout), x, y)
+}
+
+/// Number of result rows that fit inside the palette without clipping.
+pub fn search_result_capacity(layout: &ShellLayout) -> usize {
+    let mut count = 0usize;
+    while count < 64 && search_result_bounds(layout, count).is_some() {
+        count += 1;
+    }
+    count
+}
+
+/// Visible row slot under a point, before applying the scroll window.
+pub fn search_row_slot_at(layout: &ShellLayout, x: f32, y: f32) -> Option<usize> {
+    let capacity = search_result_capacity(layout);
+    (0..capacity).find(|slot| {
+        search_result_bounds(layout, *slot).map_or(false, |bounds| contains(bounds, x, y))
+    })
+}
+
 /// Height of the search input row inside the palette.
 pub const SEARCH_FIELD_HEIGHT: f32 = 36.0;
 /// Height of one search result row.
@@ -352,7 +387,7 @@ pub fn search_result_bounds(layout: &ShellLayout, index: usize) -> Option<D2D_RE
     let field = search_field_bounds(layout);
     let top = field.bottom + SPACE_2 + index as f32 * (SEARCH_RESULT_HEIGHT + SPACE_1);
     let bottom = top + SEARCH_RESULT_HEIGHT;
-    if top >= bottom || bottom > palette.bottom - SPACE_3 {
+    if top >= bottom || bottom > palette.bottom - SPACE_6 {
         return None;
     }
     Some(rect(
@@ -474,6 +509,12 @@ pub struct ShellFrame<'a> {
     pub search_focused: bool,
     pub scrollbar_hovered: bool,
     pub scroll: ScrollContainer,
+    pub search_results: &'a [search::SearchItem],
+    pub search_selection: usize,
+    pub hovered_result: Option<usize>,
+    pub search_field_focused: bool,
+    pub search_close_focused: bool,
+    pub search_close_hovered: bool,
 }
 
 impl<'a> ShellFrame<'a> {
@@ -490,6 +531,12 @@ impl<'a> ShellFrame<'a> {
             search_focused: false,
             scrollbar_hovered: false,
             scroll,
+            search_results: &[],
+            search_selection: 0,
+            hovered_result: None,
+            search_field_focused: false,
+            search_close_focused: false,
+            search_close_hovered: false,
         }
     }
 }
@@ -773,6 +820,17 @@ pub fn paint_search_overlay(
         brush_ref(&canvas.brushes.border_strong),
         1.0,
     );
+    if frame.search_field_focused {
+        canvas.focus_ring(field, RADIUS_CONTROL);
+    }
+    let close = search_close_bounds(layout);
+    let text_right = (close.left - SPACE_2).max(field.left + SPACE_3);
+    let text_bounds = rect(
+        field.left + SPACE_3,
+        field.top,
+        text_right,
+        field.bottom,
+    );
     let empty = frame.search_query.is_empty();
     let label = if empty {
         "Search pages and actions"
@@ -786,7 +844,7 @@ pub fn paint_search_overlay(
     };
     canvas.text(
         label,
-        inset(field, SPACE_3, 0.0),
+        text_bounds,
         TYPE_BODY,
         DWRITE_FONT_WEIGHT_NORMAL,
         TextAlign::Leading,
@@ -794,21 +852,141 @@ pub fn paint_search_overlay(
         label_brush,
     )?;
 
-    let hint_top = field.bottom + SPACE_3;
-    let hint_bottom = (hint_top + 44.0).min(palette.bottom - SPACE_3);
+    if width(close) > 0.0 && height(close) > 0.0 {
+        if frame.search_close_hovered {
+            canvas.fill_round(close, RADIUS_CHIP, brush_ref(&canvas.brushes.card_hover));
+        }
+        if frame.search_close_focused {
+            canvas.focus_ring(close, RADIUS_CHIP);
+        }
+        let icon = brush_ref(&canvas.brushes.muted);
+        let mark = inset(close, 7.0, 7.0);
+        canvas.line(mark.left, mark.top, mark.right, mark.bottom, 1.6, icon);
+        canvas.line(mark.right, mark.top, mark.left, mark.bottom, 1.6, icon);
+    }
+
+    let capacity = search_result_capacity(layout);
+    let total = frame.search_results.len();
+    if total == 0 {
+        let top = field.bottom + SPACE_3;
+        let bottom = (top + 24.0).min(palette.bottom - SPACE_3);
+        if bottom > top {
+            let message = if frame.search_query.trim().is_empty() {
+                "No pages or actions available."
+            } else {
+                "No results match this search."
+            };
+            canvas.text_small(
+                message,
+                rect(field.left, top, field.right, bottom),
+                brush_ref(&canvas.brushes.muted),
+            );
+        }
+    } else {
+        let selection = frame.search_selection.min(total - 1);
+        let (start, visible) = search::visible_result_range(total, selection, capacity);
+        for slot in 0..visible {
+            let index = start + slot;
+            let Some(item) = frame.search_results.get(index) else {
+                continue;
+            };
+            let Some(bounds) = search_result_bounds(layout, slot) else {
+                continue;
+            };
+            let selected = index == selection;
+            let hovered = frame.hovered_result == Some(index);
+            if selected {
+                canvas.fill_round(
+                    bounds,
+                    RADIUS_CONTROL,
+                    brush_ref(&canvas.brushes.accent_soft),
+                );
+            } else if hovered {
+                canvas.fill_round(
+                    bounds,
+                    RADIUS_CONTROL,
+                    brush_ref(&canvas.brushes.card_hover),
+                );
+            }
+            if selected && frame.search_field_focused {
+                canvas.focus_ring(bounds, RADIUS_CONTROL);
+            }
+            let group_width = (width(bounds) * 0.3).clamp(48.0, 120.0);
+            let title_right = (bounds.right - group_width - SPACE_2).max(bounds.left + SPACE_2);
+            canvas.text(
+                item.title,
+                rect(
+                    bounds.left + SPACE_3,
+                    bounds.top,
+                    title_right,
+                    bounds.bottom,
+                ),
+                TYPE_BODY,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                TextAlign::Leading,
+                true,
+                brush_ref(&canvas.brushes.ink),
+            )?;
+            let group_left = (bounds.right - group_width - SPACE_2).max(bounds.left);
+            let group_bounds = rect(
+                group_left,
+                bounds.top,
+                (bounds.right - SPACE_3).max(group_left),
+                bounds.bottom,
+            );
+            if width(group_bounds) > 0.0 {
+                canvas.text(
+                    item.group,
+                    group_bounds,
+                    TYPE_CAPTION,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    TextAlign::Trailing,
+                    true,
+                    brush_ref(&canvas.brushes.muted),
+                )?;
+            }
+        }
+    }
+
+    let hint_bottom = palette.bottom - SPACE_2;
+    let hint_top = (hint_bottom - 16.0).max(field.bottom + SPACE_2);
     if hint_bottom > hint_top {
-        canvas.text_small(
-            "Type to filter pages and settings. Up and Down move, Enter opens, Esc closes.",
-            rect(
-                field.left,
-                hint_top,
-                field.right,
-                hint_bottom,
-            ),
+        canvas.text_micro(
+            "Type to filter. Up and Down move, Enter opens, Esc closes.",
+            rect(field.left, hint_top, field.right, hint_bottom),
             brush_ref(&canvas.brushes.muted),
         );
     }
     Ok(())
+}
+
+/// Paints the shared modal dialog above everything else.
+pub fn paint_dialog_overlay(
+    canvas: &Canvas,
+    layout: &ShellLayout,
+    dialog: &dialogs::Dialog,
+    focused: Option<FocusId>,
+    hovered: Option<dialogs::DialogHit>,
+) -> Result<()> {
+    let measured = dialog_layout(layout, dialog);
+    dialogs::paint(
+        canvas,
+        window_bounds(layout),
+        &measured,
+        dialog,
+        focused,
+        hovered,
+    )
+}
+
+/// Full client rectangle in DIPs for modal layout.
+pub fn window_bounds(layout: &ShellLayout) -> D2D_RECT_F {
+    rect(0.0, 0.0, layout.width, layout.height)
+}
+
+/// Measures a modal inside the current client bounds.
+pub fn dialog_layout(layout: &ShellLayout, dialog: &dialogs::Dialog) -> dialogs::DialogLayout {
+    dialogs::layout(window_bounds(layout), dialog)
 }
 
 /// Shared fallback body for pages whose dedicated module has not landed yet.
@@ -866,6 +1044,108 @@ pub fn paint_placeholder_page(canvas: &Canvas, layout: &ShellLayout, page: Page)
             ),
             brush_ref(&canvas.brushes.muted),
         );
+    }
+}
+
+/// Scrollable extent below the placeholder viewport.
+pub const PLACEHOLDER_SCROLL_EXTENT: f32 = 320.0;
+
+/// Content height of a placeholder page, always taller than its viewport.
+pub fn placeholder_content_height(layout: &ShellLayout) -> f32 {
+    height(content_viewport(layout)) + PLACEHOLDER_SCROLL_EXTENT
+}
+
+/// Placeholder page body shifted by the active scroll container offset.
+pub fn paint_placeholder_page_scrolled(
+    canvas: &Canvas,
+    layout: &ShellLayout,
+    page: Page,
+    scroll_offset: f32,
+) {
+    let viewport = content_viewport(layout);
+    if width(viewport) <= 0.0 || height(viewport) <= 0.0 {
+        return;
+    }
+    let content_height = placeholder_content_height(layout);
+    let offset = widgets::clamp_scroll_offset(
+        scroll_offset,
+        content_height,
+        height(viewport),
+    );
+    let right = (viewport.right - SPACE_4).max(viewport.left);
+    let visible = |top: f32, tall: f32| -> Option<D2D_RECT_F> {
+        let top = viewport.top + top - offset;
+        let bottom = top + tall;
+        if bottom <= viewport.top || top >= viewport.bottom {
+            return None;
+        }
+        Some(rect(
+            viewport.left,
+            top.max(viewport.top),
+            right,
+            bottom.min(viewport.bottom),
+        ))
+    };
+
+    if let Some(bounds) = visible(0.0, 36.0) {
+        canvas.text_display(page.title(), bounds, brush_ref(&canvas.brushes.ink));
+    }
+    if let Some(bounds) = visible(36.0 + SPACE_1, 36.0) {
+        canvas.text_small(
+            page.subtitle(),
+            bounds,
+            brush_ref(&canvas.brushes.muted),
+        );
+    }
+    let card_top = 36.0 + SPACE_1 + 36.0 + SPACE_4;
+    if let Some(bounds) = visible(card_top, 132.0) {
+        canvas.card(bounds);
+        let inner = inset(bounds, SPACE_5, SPACE_5);
+        if height(inner) > 44.0 && width(inner) > 0.0 {
+            canvas.section_header(
+                rect(inner.left, inner.top, inner.right, inner.top + 24.0),
+                "Not built yet",
+                None,
+            );
+            canvas.text_small(
+                "This page's live view is not built yet. Its route and shared shell are in place.",
+                rect(
+                    inner.left,
+                    inner.top + 32.0,
+                    inner.right,
+                    inner.top + 82.0,
+                ),
+                brush_ref(&canvas.brushes.muted),
+            );
+        }
+    }
+
+    let mut row_top = card_top + 132.0 + SPACE_4;
+    let mut index = 1usize;
+    while row_top + 80.0 <= content_height - SPACE_5 {
+        if let Some(bounds) = visible(row_top, 80.0) {
+            canvas.card(bounds);
+            let inner = inset(bounds, SPACE_5, SPACE_3);
+            if width(inner) > 0.0 && height(inner) > 20.0 {
+                canvas.section_header(
+                    rect(inner.left, inner.top, inner.right, inner.top + 24.0),
+                    &format!("Section {index}"),
+                    None,
+                );
+                canvas.text_small(
+                    "Not built yet.",
+                    rect(
+                        inner.left,
+                        inner.top + 28.0,
+                        inner.right,
+                        inner.top + 52.0,
+                    ),
+                    brush_ref(&canvas.brushes.muted),
+                );
+            }
+        }
+        row_top += 80.0 + SPACE_3;
+        index += 1;
     }
 }
 
@@ -1066,5 +1346,65 @@ mod tests {
         unique.dedup();
         assert_eq!(unique.len(), order.len());
         assert!(search_button_hit(&shell_layout(760.0, 620.0, false), 730.0, 28.0));
+    }
+
+    #[test]
+    fn search_close_and_result_rows_hit_measured_bounds() {
+        let layout = shell_layout(760.0, 620.0, false);
+        let field = search_field_bounds(&layout);
+        let close = search_close_bounds(&layout);
+        assert!(width(close) > 0.0 && height(close) > 0.0);
+        assert!(contains(field, close.left, close.top));
+        assert!(contains(field, close.right, close.bottom));
+        assert!(search_close_hit(&layout, close.left + 1.0, close.top + 1.0));
+        let capacity = search_result_capacity(&layout);
+        assert!(capacity > 0);
+        let first = search_result_bounds(&layout, 0).unwrap();
+        assert_eq!(
+            search_row_slot_at(&layout, first.left + 2.0, first.top + 2.0),
+            Some(0)
+        );
+        assert_eq!(search_row_slot_at(&layout, field.left, field.bottom), None);
+    }
+
+    #[test]
+    fn placeholder_content_scrolls_to_its_last_section() {
+        let layout = shell_layout(760.0, 620.0, false);
+        let viewport = content_viewport(&layout);
+        let content = placeholder_content_height(&layout);
+        assert!(content > height(viewport));
+        let mut scroll = ScrollContainer::new(height(viewport));
+        scroll.set_content_height(content);
+        scroll.scroll_by(10_000.0);
+        assert_eq!(scroll.offset, content - height(viewport));
+        assert!(scroll.scrollbar(layout.scrollbar_track).is_some());
+        let mut frame = ShellFrame::for_page(Page::Cpu, scroll);
+        frame.search_open = true;
+        frame.search_query = "cpu";
+        assert!(frame.search_results.is_empty());
+        assert_eq!(frame.search_selection, 0);
+    }
+
+    #[test]
+    fn dialog_helpers_center_the_modal_in_the_shell_window() {
+        let layout = shell_layout(760.0, 620.0, false);
+        let dialog = dialogs::Dialog::confirmation(
+            "Clean now?",
+            "Runs the selected operations.",
+            "Clean",
+            true,
+        );
+        let measured = dialog_layout(&layout, &dialog);
+        let window = window_bounds(&layout);
+        assert!(contains(window, measured.bounds.left, measured.bounds.top));
+        assert!(contains(window, measured.bounds.right, measured.bounds.bottom));
+        assert_eq!(measured.hit(2.0, 2.0), dialogs::DialogHit::Outside);
+        assert_eq!(
+            measured.hit(
+                measured.confirm_button.left + 2.0,
+                measured.confirm_button.top + 2.0
+            ),
+            dialogs::DialogHit::Confirm
+        );
     }
 }

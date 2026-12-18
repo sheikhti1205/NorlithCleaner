@@ -1,0 +1,504 @@
+//! Shared modal dialogs: confirmation, receipt, export and alert surfaces.
+//!
+//! Pure state and hit rules live here so pages and the host can open, trap and
+//! dismiss the same dialog without duplicating behavior. Painting uses the
+//! shared `ui::widgets` canvas and tokens.
+
+use windows::core::Result;
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+
+use crate::ui::focus::{FocusId, FocusState, OverlayKind};
+use crate::ui::tokens::{RADIUS_CONTROL, RADIUS_DIALOG, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5};
+use crate::ui::widgets::{
+    brush_ref, contains, height, inset, rect, width, ButtonKind, ButtonVisual, Canvas,
+};
+
+/// Focus ids shared by every dialog surface.
+pub const DIALOG_CONFIRM_ID: FocusId = FocusId::new("dialog-confirm");
+pub const DIALOG_CANCEL_ID: FocusId = FocusId::new("dialog-cancel");
+pub const DIALOG_CLOSE_ID: FocusId = FocusId::new("dialog-close");
+
+/// What the modal is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DialogKind {
+    Confirmation,
+    Receipt,
+    Export,
+    Alert,
+}
+
+/// What the user chose, or how the modal was dismissed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DialogChoice {
+    Confirm,
+    Cancel,
+    Dismiss,
+}
+
+/// How a modal was closed without pressing one of its labelled buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DialogCloseReason {
+    Outside,
+    CloseButton,
+    Escape,
+}
+
+/// One modal's text and button set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dialog {
+    pub kind: DialogKind,
+    pub title: String,
+    pub body: String,
+    pub detail_lines: Vec<String>,
+    pub confirm_label: Option<String>,
+    pub cancel_label: Option<String>,
+    pub destructive: bool,
+}
+
+impl Dialog {
+    /// A confirmation with a destructive or ordinary confirm button.
+    pub fn confirmation(
+        title: impl Into<String>,
+        body: impl Into<String>,
+        confirm_label: impl Into<String>,
+        destructive: bool,
+    ) -> Self {
+        Self {
+            kind: DialogKind::Confirmation,
+            title: title.into(),
+            body: body.into(),
+            detail_lines: Vec::new(),
+            confirm_label: Some(confirm_label.into()),
+            cancel_label: Some("Cancel".to_string()),
+            destructive,
+        }
+    }
+
+    /// A read-only receipt after a completed operation.
+    pub fn receipt(
+        title: impl Into<String>,
+        body: impl Into<String>,
+        detail_lines: impl IntoIterator<Item = String>,
+    ) -> Self {
+        Self {
+            kind: DialogKind::Receipt,
+            title: title.into(),
+            body: body.into(),
+            detail_lines: detail_lines.into_iter().collect(),
+            confirm_label: Some("Done".to_string()),
+            cancel_label: None,
+            destructive: false,
+        }
+    }
+
+    /// A local export prompt with its report details listed.
+    pub fn export(
+        title: impl Into<String>,
+        body: impl Into<String>,
+        detail_lines: impl IntoIterator<Item = String>,
+    ) -> Self {
+        Self {
+            kind: DialogKind::Export,
+            title: title.into(),
+            body: body.into(),
+            detail_lines: detail_lines.into_iter().collect(),
+            confirm_label: Some("Export".to_string()),
+            cancel_label: Some("Cancel".to_string()),
+            destructive: false,
+        }
+    }
+
+    /// An alert with one acknowledgement button.
+    pub fn alert(title: impl Into<String>, body: impl Into<String>) -> Self {
+        Self {
+            kind: DialogKind::Alert,
+            title: title.into(),
+            body: body.into(),
+            detail_lines: Vec::new(),
+            confirm_label: Some("OK".to_string()),
+            cancel_label: None,
+            destructive: false,
+        }
+    }
+
+    pub fn has_confirm(&self) -> bool {
+        self.confirm_label.is_some()
+    }
+
+    pub fn has_cancel(&self) -> bool {
+        self.cancel_label.is_some()
+    }
+}
+
+/// Focus order inside a modal. The overlay trap keeps focus on these ids.
+pub fn focus_order(dialog: &Dialog) -> Vec<FocusId> {
+    let mut order = Vec::with_capacity(3);
+    if dialog.has_confirm() {
+        order.push(DIALOG_CONFIRM_ID);
+    }
+    if dialog.has_cancel() {
+        order.push(DIALOG_CANCEL_ID);
+    }
+    order.push(DIALOG_CLOSE_ID);
+    order
+}
+
+/// Opens a dialog overlay in the focus state, capturing keyboard and pointer.
+pub fn open_focus(focus: &mut FocusState, dialog: &Dialog) -> bool {
+    focus.open_overlay(OverlayKind::Dialog, focus_order(dialog))
+}
+
+/// Closes the top dialog overlay and restores the focus it replaced.
+pub fn close_focus(focus: &mut FocusState) -> Option<FocusId> {
+    focus.close_overlay_of(OverlayKind::Dialog)
+}
+
+/// Outcome of dismissing a modal with outside click, X or Escape.
+pub fn close_choice(dialog: &Dialog, reason: DialogCloseReason) -> DialogChoice {
+    match reason {
+        DialogCloseReason::Outside
+        | DialogCloseReason::CloseButton
+        | DialogCloseReason::Escape => {
+            if dialog.destructive {
+                DialogChoice::Cancel
+            } else {
+                DialogChoice::Dismiss
+            }
+        }
+    }
+}
+
+/// Where a pointer landed inside or around an open modal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DialogHit {
+    Confirm,
+    Cancel,
+    Close,
+    Inside,
+    Outside,
+}
+
+/// Measured rectangles for one dialog in window bounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DialogLayout {
+    pub bounds: D2D_RECT_F,
+    pub close_button: D2D_RECT_F,
+    pub confirm_button: D2D_RECT_F,
+    pub cancel_button: D2D_RECT_F,
+}
+
+impl DialogLayout {
+    pub fn hit(&self, x: f32, y: f32) -> DialogHit {
+        if contains(self.close_button, x, y) {
+            return DialogHit::Close;
+        }
+        if contains(self.confirm_button, x, y) {
+            return DialogHit::Confirm;
+        }
+        if contains(self.cancel_button, x, y) {
+            return DialogHit::Cancel;
+        }
+        if contains(self.bounds, x, y) {
+            DialogHit::Inside
+        } else {
+            DialogHit::Outside
+        }
+    }
+}
+
+/// Center a modal in the window and place its close and action buttons.
+pub fn layout(window: D2D_RECT_F, dialog: &Dialog) -> DialogLayout {
+    let window_width = width(window).max(0.0);
+    let window_height = height(window).max(0.0);
+    let body_lines = dialog.body.lines().count().max(1) as f32;
+    let detail_height = dialog.detail_lines.len() as f32 * 18.0;
+    let button_height = if dialog.has_confirm() || dialog.has_cancel() {
+        52.0
+    } else {
+        0.0
+    };
+    let desired_height = SPACE_5 * 2.0 + 30.0 + body_lines * 18.0 + detail_height + button_height;
+    let dialog_width = 440.0_f32.min((window_width - SPACE_4 * 2.0).max(0.0));
+    let dialog_height = desired_height.min((window_height - SPACE_4 * 2.0).max(0.0));
+    let left = window.left + (window_width - dialog_width) / 2.0;
+    let top = window.top + (window_height - dialog_height) / 2.0;
+    let bounds = rect(left, top, left + dialog_width, top + dialog_height);
+
+    let close_size = 28.0_f32.min(width(bounds)).min(height(bounds));
+    let close_button = if close_size > 0.0 {
+        rect(
+            bounds.right - SPACE_3 - close_size,
+            bounds.top + SPACE_3,
+            bounds.right - SPACE_3,
+            bounds.top + SPACE_3 + close_size,
+        )
+    } else {
+        rect(0.0, 0.0, 0.0, 0.0)
+    };
+
+    let button_top = (bounds.bottom - SPACE_5 - 34.0).max(bounds.top);
+    let confirm = if dialog.has_confirm() {
+        let button_width = 112.0_f32.min((width(bounds) - SPACE_4 * 2.0).max(0.0));
+        let right = bounds.right - SPACE_5;
+        let left = (right - button_width).max(bounds.left);
+        rect(left, button_top, left + button_width, button_top + 34.0)
+    } else {
+        rect(0.0, 0.0, 0.0, 0.0)
+    };
+    let cancel = if dialog.has_cancel() {
+        let button_width = 112.0_f32.min((width(bounds) - SPACE_4 * 2.0).max(0.0));
+        let right = if dialog.has_confirm() {
+            confirm.left - SPACE_2
+        } else {
+            bounds.right - SPACE_5
+        };
+        let left = (right - button_width).max(bounds.left);
+        rect(left, button_top, left + button_width, button_top + 34.0)
+    } else {
+        rect(0.0, 0.0, 0.0, 0.0)
+    };
+
+    DialogLayout {
+        bounds,
+        close_button,
+        confirm_button: confirm,
+        cancel_button: cancel,
+    }
+}
+
+/// Paints the modal over the window. Callers paint it after the shell and page.
+pub fn paint(
+    canvas: &Canvas,
+    window: D2D_RECT_F,
+    measured: &DialogLayout,
+    dialog: &Dialog,
+    focused: Option<FocusId>,
+    hovered: Option<DialogHit>,
+) -> Result<()> {
+    if width(window) <= 0.0 || height(window) <= 0.0 {
+        return Ok(());
+    }
+    canvas.fill_rect(window, brush_ref(&canvas.brushes.veil));
+    let bounds = measured.bounds;
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return Ok(());
+    }
+    canvas.fill_round(bounds, RADIUS_DIALOG, brush_ref(&canvas.brushes.card));
+    canvas.stroke_round(bounds, RADIUS_DIALOG, brush_ref(&canvas.brushes.border), 1.0);
+
+    let close = measured.close_button;
+    if width(close) > 0.0 && height(close) > 0.0 {
+        if hovered == Some(DialogHit::Close) {
+            canvas.fill_round(close, RADIUS_CONTROL, brush_ref(&canvas.brushes.card_hover));
+        }
+        if focused == Some(DIALOG_CLOSE_ID) {
+            canvas.focus_ring(close, RADIUS_CONTROL);
+        }
+        let inset_close = inset(close, SPACE_2, SPACE_2);
+        let icon = brush_ref(&canvas.brushes.muted);
+        canvas.line(
+            inset_close.left,
+            inset_close.top,
+            inset_close.right,
+            inset_close.bottom,
+            1.6,
+            icon,
+        );
+        canvas.line(
+            inset_close.right,
+            inset_close.top,
+            inset_close.left,
+            inset_close.bottom,
+            1.6,
+            icon,
+        );
+    }
+
+    let inner = inset(bounds, SPACE_5, SPACE_5);
+    let title_right = if width(close) > 0.0 {
+        (close.left - SPACE_2).max(inner.left)
+    } else {
+        inner.right
+    };
+    let title_bounds = rect(
+        inner.left,
+        inner.top,
+        title_right,
+        (inner.top + 28.0).min(inner.bottom),
+    );
+    canvas.text_heading(&dialog.title, title_bounds, brush_ref(&canvas.brushes.ink));
+
+    let buttons_top = if dialog.has_confirm() {
+        measured.confirm_button.top
+    } else if dialog.has_cancel() {
+        measured.cancel_button.top
+    } else {
+        bounds.bottom - SPACE_4
+    };
+    let body_top = title_bounds.bottom + SPACE_2;
+    let body_bottom = (buttons_top - SPACE_3).max(body_top);
+    let detail_height = dialog.detail_lines.len() as f32 * 18.0;
+    let body_height = (body_bottom - body_top - detail_height).max(22.0);
+    let body_bounds = rect(
+        inner.left,
+        body_top,
+        inner.right,
+        (body_top + body_height).min(body_bottom),
+    );
+    canvas.text_small(&dialog.body, body_bounds, brush_ref(&canvas.brushes.muted));
+    let mut line_top = body_bounds.bottom + SPACE_1;
+    for line in &dialog.detail_lines {
+        if line_top + 18.0 > body_bottom + 0.5 {
+            break;
+        }
+        canvas.text_caption(
+            line,
+            rect(inner.left, line_top, inner.right, line_top + 18.0),
+            brush_ref(&canvas.brushes.muted),
+        );
+        line_top += 18.0;
+    }
+
+    if let (true, Some(label)) = (dialog.has_confirm(), dialog.confirm_label.as_deref()) {
+        let bounds = measured.confirm_button;
+        let kind = if dialog.destructive {
+            ButtonKind::Danger
+        } else {
+            ButtonKind::Primary
+        };
+        let visual = if focused == Some(DIALOG_CONFIRM_ID) {
+            ButtonVisual::Focused
+        } else if hovered == Some(DialogHit::Confirm) {
+            ButtonVisual::Hover
+        } else {
+            ButtonVisual::Rest
+        };
+        canvas.button(bounds, label, kind, visual);
+    }
+    if let (true, Some(label)) = (dialog.has_cancel(), dialog.cancel_label.as_deref()) {
+        let bounds = measured.cancel_button;
+        let visual = if focused == Some(DIALOG_CANCEL_ID) {
+            ButtonVisual::Focused
+        } else if hovered == Some(DialogHit::Cancel) {
+            ButtonVisual::Hover
+        } else {
+            ButtonVisual::Rest
+        };
+        canvas.button(bounds, label, ButtonKind::Secondary, visual);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn constructors_set_kind_buttons_and_destructive_flag() {
+        let confirm = Dialog::confirmation(
+            "Clean now?",
+            "Runs the selected operations.",
+            "Clean",
+            true,
+        );
+        assert_eq!(confirm.kind, DialogKind::Confirmation);
+        assert_eq!(confirm.confirm_label.as_deref(), Some("Clean"));
+        assert_eq!(confirm.cancel_label.as_deref(), Some("Cancel"));
+        assert!(confirm.destructive);
+        assert!(confirm.has_confirm() && confirm.has_cancel());
+
+        let receipt = Dialog::receipt("Finished", "Done", ["one".to_string()]);
+        assert_eq!(receipt.kind, DialogKind::Receipt);
+        assert!(receipt.has_confirm() && !receipt.has_cancel());
+
+        let export = Dialog::export("Export", "Choose a file", Vec::<String>::new());
+        assert_eq!(export.kind, DialogKind::Export);
+        assert!(export.has_cancel());
+
+        let alert = Dialog::alert("Heads up", "Something happened");
+        assert_eq!(alert.kind, DialogKind::Alert);
+        assert!(alert.has_confirm() && !alert.has_cancel());
+    }
+
+    #[test]
+    fn destructive_dialogs_cancel_on_outside_x_and_escape() {
+        let destructive = Dialog::confirmation("Clean now?", "Body", "Clean", true);
+        for reason in [
+            DialogCloseReason::Outside,
+            DialogCloseReason::CloseButton,
+            DialogCloseReason::Escape,
+        ] {
+            assert_eq!(close_choice(&destructive, reason), DialogChoice::Cancel);
+        }
+        let ordinary = Dialog::alert("Notice", "Body");
+        for reason in [
+            DialogCloseReason::Outside,
+            DialogCloseReason::CloseButton,
+            DialogCloseReason::Escape,
+        ] {
+            assert_eq!(close_choice(&ordinary, reason), DialogChoice::Dismiss);
+        }
+    }
+
+    #[test]
+    fn dialog_focus_traps_and_restores_the_previous_control() {
+        let mut focus = FocusState::new();
+        focus.set_order([
+            FocusId::new("sidebar-brand"),
+            FocusId::new("nav-overview"),
+        ]);
+        focus.focus(FocusId::new("nav-overview"));
+        let dialog = Dialog::confirmation("Clean now?", "Body", "Clean", true);
+        assert!(open_focus(&mut focus, &dialog));
+        assert_eq!(focus.active(), Some(DIALOG_CONFIRM_ID));
+        assert_eq!(focus.overlay_kind(), Some(OverlayKind::Dialog));
+        assert_eq!(focus.focus_next(), Some(DIALOG_CANCEL_ID));
+        assert_eq!(focus.focus_next(), Some(DIALOG_CLOSE_ID));
+        assert_eq!(focus.focus_next(), Some(DIALOG_CONFIRM_ID));
+        assert_eq!(focus.active(), Some(DIALOG_CONFIRM_ID));
+        assert_eq!(close_focus(&mut focus), Some(FocusId::new("nav-overview")));
+        assert!(!focus.captures_input());
+        assert_eq!(focus.active(), Some(FocusId::new("nav-overview")));
+    }
+
+    #[test]
+    fn dialog_layout_hits_buttons_inside_and_outside() {
+        let window = rect(0.0, 0.0, 760.0, 620.0);
+        let dialog = Dialog::confirmation(
+            "Clean now?",
+            "Runs the selected operations.",
+            "Clean",
+            true,
+        );
+        let measured = layout(window, &dialog);
+        assert!(contains(window, measured.bounds.left, measured.bounds.top));
+        assert_eq!(
+            measured.hit(measured.confirm_button.left + 4.0, measured.confirm_button.top + 4.0),
+            DialogHit::Confirm
+        );
+        assert_eq!(
+            measured.hit(measured.cancel_button.left + 4.0, measured.cancel_button.top + 4.0),
+            DialogHit::Cancel
+        );
+        assert_eq!(
+            measured.hit(measured.close_button.left + 4.0, measured.close_button.top + 4.0),
+            DialogHit::Close
+        );
+        assert_eq!(
+            measured.hit(measured.bounds.left + 2.0, measured.bounds.top + 40.0),
+            DialogHit::Inside
+        );
+        assert_eq!(measured.hit(2.0, 2.0), DialogHit::Outside);
+    }
+
+    #[test]
+    fn focus_order_omits_missing_buttons_and_keeps_close() {
+        let receipt = Dialog::receipt("Done", "Body", Vec::<String>::new());
+        assert_eq!(focus_order(&receipt), vec![DIALOG_CONFIRM_ID, DIALOG_CLOSE_ID]);
+        let confirmation = Dialog::confirmation("Sure?", "Body", "Go", false);
+        assert_eq!(
+            focus_order(&confirmation),
+            vec![DIALOG_CONFIRM_ID, DIALOG_CANCEL_ID, DIALOG_CLOSE_ID]
+        );
+    }
+}

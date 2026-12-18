@@ -1,0 +1,2676 @@
+//! Shared chart rendering over Direct2D and DirectWrite.
+//!
+//! Every chart is laid out from pure helpers in this module and from the
+//! geometry in `norlith_core::chart`, so hit testing, axes, labels and drawn
+//! marks share one set of numbers. Painting consumes animation values sampled
+//! by the host through `ui::motion::MotionState`; no timer is started here.
+
+use norlith_core::chart;
+use norlith_core::metrics::{
+    MetricUnit, Provenance, Range, Series, SeriesPoint, NO_VALUE_REASON, UNAVAILABLE_TEXT,
+};
+
+use windows::Foundation::Numerics::Vector2;
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D_RECT_F,
+};
+use windows::Win32::Graphics::Direct2D::ID2D1Brush;
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+};
+
+use crate::ui::motion::{MotionState, BAR, CHART};
+use crate::ui::tokens::{
+    with_alpha, RADIUS_CHIP, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_MICRO,
+    TYPE_SECTION, TYPE_SMALL,
+};
+use crate::ui::widgets::{
+    brush_ref, clamp01, height, inset, rect, segment_hit, width, Canvas, ChipTone, TextAlign,
+};
+
+/// Gap between bars inside one grouped category, in DIPs.
+pub const BAR_GAP: f64 = 3.0;
+/// Fraction of a category slot reserved as spacing around grouped bars.
+pub const BAR_GROUP_PADDING: f64 = 0.24;
+
+const HEADER_HEIGHT: f32 = 24.0;
+const LEGEND_HEIGHT: f32 = 20.0;
+const X_AXIS_HEIGHT: f32 = 18.0;
+const Y_AXIS_WIDTH: f32 = 52.0;
+
+/// One chart series colour role.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeriesColor {
+    Blue,
+    Teal,
+    Mauve,
+    Slate,
+    Mint,
+    Amber,
+    Rose,
+}
+
+/// Default series colour order.
+pub const DEFAULT_SERIES_COLORS: [SeriesColor; 4] = [
+    SeriesColor::Blue,
+    SeriesColor::Teal,
+    SeriesColor::Mauve,
+    SeriesColor::Slate,
+];
+
+/// Default colour for the series at `index`, cycling the chart palette.
+pub fn default_series_color(index: usize) -> SeriesColor {
+    DEFAULT_SERIES_COLORS[index % DEFAULT_SERIES_COLORS.len()]
+}
+
+/// Resolves a series colour from the active theme tokens.
+pub fn token_color(tokens: &crate::ui::tokens::Tokens, color: SeriesColor) -> D2D1_COLOR_F {
+    match color {
+        SeriesColor::Blue => tokens.chart_blue,
+        SeriesColor::Teal => tokens.chart_teal,
+        SeriesColor::Mauve => tokens.chart_mauve,
+        SeriesColor::Slate => tokens.chart_slate,
+        SeriesColor::Mint => tokens.mint,
+        SeriesColor::Amber => tokens.amber,
+        SeriesColor::Rose => tokens.rose,
+    }
+}
+
+fn series_brush<'a>(canvas: &'a Canvas<'_>, color: SeriesColor) -> &'a ID2D1Brush {
+    match color {
+        SeriesColor::Blue => brush_ref(&canvas.brushes.chart_blue),
+        SeriesColor::Teal => brush_ref(&canvas.brushes.chart_teal),
+        SeriesColor::Mauve => brush_ref(&canvas.brushes.chart_mauve),
+        SeriesColor::Slate => brush_ref(&canvas.brushes.chart_slate),
+        SeriesColor::Mint => brush_ref(&canvas.brushes.mint),
+        SeriesColor::Amber => brush_ref(&canvas.brushes.amber),
+        SeriesColor::Rose => brush_ref(&canvas.brushes.rose),
+    }
+}
+
+/// Which drawing a chart uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChartPresentation {
+    Line,
+    Area,
+    Bars,
+    GroupedBars,
+    StackedBars,
+    Ring,
+    Donut,
+    Sparkline,
+}
+
+impl ChartPresentation {
+    /// Every presentation, in selector order.
+    pub const ALL: [ChartPresentation; 8] = [
+        ChartPresentation::Line,
+        ChartPresentation::Area,
+        ChartPresentation::Bars,
+        ChartPresentation::GroupedBars,
+        ChartPresentation::StackedBars,
+        ChartPresentation::Ring,
+        ChartPresentation::Donut,
+        ChartPresentation::Sparkline,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ChartPresentation::Line => "Line",
+            ChartPresentation::Area => "Area",
+            ChartPresentation::Bars => "Bars",
+            ChartPresentation::GroupedBars => "Grouped",
+            ChartPresentation::StackedBars => "Stacked",
+            ChartPresentation::Ring => "Ring",
+            ChartPresentation::Donut => "Donut",
+            ChartPresentation::Sparkline => "Spark",
+        }
+    }
+
+    /// Matches a presentation label without regard to case or surrounding space.
+    pub fn from_label(value: &str) -> Option<Self> {
+        let trimmed = value.trim();
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|presentation| trimmed.eq_ignore_ascii_case(presentation.label()))
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|&presentation| presentation == self)
+            .unwrap_or(0)
+    }
+
+    pub fn uses_axes(self) -> bool {
+        matches!(
+            self,
+            ChartPresentation::Line
+                | ChartPresentation::Area
+                | ChartPresentation::Bars
+                | ChartPresentation::GroupedBars
+                | ChartPresentation::StackedBars
+        )
+    }
+
+    pub fn is_bar(self) -> bool {
+        matches!(
+            self,
+            ChartPresentation::Bars
+                | ChartPresentation::GroupedBars
+                | ChartPresentation::StackedBars
+        )
+    }
+}
+
+/// Input for one shared chart card.
+#[derive(Clone, Copy, Debug)]
+pub struct ChartInput<'a> {
+    pub title: &'a str,
+    pub unit: MetricUnit,
+    pub range: Range,
+    pub series: &'a [Series],
+    /// Optional display labels, in series order; the metric id is the fallback.
+    pub labels: &'a [&'a str],
+    /// Optional colours, in series order; the default palette is the fallback.
+    pub colors: &'a [SeriesColor],
+    pub presentation: ChartPresentation,
+    /// Baseline for area charts and the zero reference for bars.
+    pub baseline: f64,
+    /// Full scale for a ring gauge; `None` uses 100.
+    pub full_scale: Option<f64>,
+    /// Reason shown when the series reports `Provenance::Unavailable`.
+    pub unavailable_reason: Option<&'a str>,
+}
+
+impl ChartInput<'_> {
+    pub fn series_label(&self, index: usize) -> &str {
+        if let Some(label) = self.labels.get(index) {
+            return *label;
+        }
+        self.series
+            .get(index)
+            .map(|series| series.metric.as_str())
+            .unwrap_or("")
+    }
+
+    pub fn series_color(&self, index: usize) -> SeriesColor {
+        self.colors
+            .get(index)
+            .copied()
+            .unwrap_or(default_series_color(index))
+    }
+}
+
+/// Reason text for the unavailable state, never empty.
+pub fn unavailable_reason<'a>(input: &'a ChartInput<'_>) -> &'a str {
+    match input.unavailable_reason {
+        Some(reason) if !reason.trim().is_empty() => reason,
+        _ => NO_VALUE_REASON,
+    }
+}
+
+/// Chart state derived from provenance and finite sample presence.
+pub fn chart_state(input: &ChartInput<'_>) -> chart::ChartState {
+    if input.series.is_empty() {
+        return chart::ChartState::Empty;
+    }
+    let mut any_usable = false;
+    let mut any_ready = false;
+    for series in input.series {
+        match chart::classify_series(series) {
+            chart::ChartState::Ready => {
+                any_usable = true;
+                any_ready = true;
+            }
+            chart::ChartState::Empty => {
+                any_usable = true;
+            }
+            chart::ChartState::Unavailable => {}
+        }
+    }
+    if any_ready {
+        chart::ChartState::Ready
+    } else if any_usable {
+        chart::ChartState::Empty
+    } else {
+        chart::ChartState::Unavailable
+    }
+}
+
+/// Visible label and tone for a provenance badge.
+pub fn provenance_badge(provenance: Provenance) -> Option<(&'static str, ChipTone)> {
+    match provenance {
+        Provenance::Preview => Some(("Preview", ChipTone::Warning)),
+        Provenance::Estimate => Some(("Estimate", ChipTone::Accent)),
+        Provenance::History => Some(("History", ChipTone::Neutral)),
+        Provenance::Live => Some(("Live", ChipTone::Success)),
+        Provenance::Unavailable => None,
+    }
+}
+
+/// Provenances present in the chart, ordered so Preview is listed first.
+pub fn header_provenances(series: &[Series]) -> Vec<Provenance> {
+    let mut found = Vec::new();
+    for provenance in [
+        Provenance::Preview,
+        Provenance::Estimate,
+        Provenance::History,
+        Provenance::Live,
+    ] {
+        if series.iter().any(|item| item.provenance == provenance) {
+            found.push(provenance);
+        }
+    }
+    found
+}
+
+fn series_drawable(series: &Series) -> bool {
+    !matches!(series.provenance, Provenance::Unavailable)
+        && series.points.iter().any(|point| point.value.is_finite())
+}
+
+/// Latest finite sample in a series.
+pub fn latest_value(series: &Series) -> Option<f64> {
+    series
+        .points
+        .iter()
+        .rev()
+        .find(|point| point.value.is_finite())
+        .map(|point| point.value)
+}
+
+/// Animation values consumed by chart painting.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChartMotion {
+    /// Left-to-right reveal, bar growth or ring sweep, `0..=1`.
+    pub reveal: f32,
+}
+
+impl ChartMotion {
+    /// Final, settled drawing with no reveal.
+    pub const SETTLED: Self = Self { reveal: 1.0 };
+
+    pub fn from_reveal(reveal: f32) -> Self {
+        Self {
+            reveal: clamp01(reveal),
+        }
+    }
+
+    /// Builds the reveal from the host's shared motion state. Reduced motion
+    /// and unset channels resolve to the settled frame.
+    pub fn from_state(state: &MotionState, now_ms: u64, presentation: ChartPresentation) -> Self {
+        let reveal = if presentation.is_bar() {
+            state.sample(BAR, now_ms)
+        } else {
+            state.sample(CHART, now_ms)
+        };
+        Self::from_reveal(reveal.unwrap_or(1.0))
+    }
+}
+
+/// Measured regions of one chart card.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChartLayout {
+    pub card: D2D_RECT_F,
+    pub header: D2D_RECT_F,
+    pub plot: D2D_RECT_F,
+    pub y_axis: D2D_RECT_F,
+    pub x_axis: D2D_RECT_F,
+    pub legend: D2D_RECT_F,
+}
+
+/// Pure layout for a chart card. Every region stays inside `bounds` and keeps
+/// non-negative size, even for very small input.
+pub fn chart_layout(bounds: D2D_RECT_F, show_legend: bool, show_axes: bool) -> ChartLayout {
+    let inner = inset(bounds, SPACE_4, SPACE_4);
+    let header_bottom = (inner.top + HEADER_HEIGHT).min(inner.bottom);
+    let header = rect(inner.left, inner.top, inner.right, header_bottom);
+    let body_top = (header.bottom + SPACE_2).min(inner.bottom);
+    let legend_height = if show_legend { LEGEND_HEIGHT } else { 0.0 };
+    let legend_top = (inner.bottom - legend_height).max(body_top);
+    let legend = if show_legend {
+        rect(inner.left, legend_top, inner.right, inner.bottom)
+    } else {
+        rect(inner.left, inner.bottom, inner.right, inner.bottom)
+    };
+    let body_bottom = if show_legend {
+        (legend_top - SPACE_2).max(body_top)
+    } else {
+        inner.bottom
+    };
+    if !show_axes {
+        let plot = rect(inner.left, body_top, inner.right, body_bottom);
+        return ChartLayout {
+            card: bounds,
+            header,
+            plot,
+            y_axis: rect(inner.left, body_top, inner.left, body_top),
+            x_axis: rect(inner.left, body_bottom, inner.right, body_bottom),
+            legend,
+        };
+    }
+    let plot_left = (inner.left + Y_AXIS_WIDTH).min(inner.right);
+    let body_height = (body_bottom - body_top).max(0.0);
+    let x_axis_height = X_AXIS_HEIGHT.min(body_height);
+    let x_axis_top = (body_bottom - x_axis_height).max(body_top);
+    let plot_bottom = (x_axis_top - SPACE_1).max(body_top);
+    let plot = rect(plot_left, body_top, inner.right, plot_bottom);
+    let y_axis = rect(
+        inner.left,
+        body_top,
+        (plot_left - SPACE_1).max(inner.left),
+        plot_bottom,
+    );
+    let x_axis = rect(plot_left, x_axis_top, inner.right, body_bottom);
+    ChartLayout {
+        card: bounds,
+        header,
+        plot,
+        y_axis,
+        x_axis,
+        legend,
+    }
+}
+
+/// Value output of a line or area chart's axes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LineDomains {
+    pub x: chart::Domain,
+    pub y: chart::Domain,
+}
+
+fn pad_d2d(bounds: D2D_RECT_F) -> chart::Rect {
+    chart::Rect::from_ltrb(
+        bounds.left as f64,
+        bounds.top as f64,
+        bounds.right as f64,
+        bounds.bottom as f64,
+    )
+}
+
+fn to_d2d(plot: chart::Rect) -> D2D_RECT_F {
+    rect(
+        plot.x as f32,
+        plot.y as f32,
+        plot.right() as f32,
+        plot.bottom() as f32,
+    )
+}
+
+/// Computes the shared time and value domains for line and area charts.
+pub fn line_domains(series: &[Series]) -> LineDomains {
+    let mut x_min = f64::INFINITY;
+    let mut x_max = f64::NEG_INFINITY;
+    let mut y_min = f64::INFINITY;
+    let mut y_max = f64::NEG_INFINITY;
+    let mut found = false;
+    for item in series {
+        if !series_drawable(item) {
+            continue;
+        }
+        for point in &item.points {
+            if !point.value.is_finite() {
+                continue;
+            }
+            found = true;
+            let at = point.at as f64;
+            if at < x_min {
+                x_min = at;
+            }
+            if at > x_max {
+                x_max = at;
+            }
+            if point.value < y_min {
+                y_min = point.value;
+            }
+            if point.value > y_max {
+                y_max = point.value;
+            }
+        }
+    }
+    if !found {
+        return LineDomains {
+            x: chart::Domain::empty(),
+            y: chart::Domain::empty(),
+        };
+    }
+    let x = chart::Domain::new(x_min, x_max);
+    let extent = chart::Domain::new(y_min, y_max);
+    let y = chart::nice_domain(extent.padded(0.08), 4);
+    LineDomains { x, y }
+}
+
+/// Scales finite samples into plot pixels, preserving order.
+pub fn scaled_points(
+    points: &[SeriesPoint],
+    x_domain: chart::Domain,
+    y_domain: chart::Domain,
+    plot: chart::Rect,
+) -> Vec<chart::Point> {
+    points
+        .iter()
+        .filter(|point| point.value.is_finite())
+        .map(|point| {
+            chart::Point::new(
+                chart::scale_x(x_domain, plot, point.at as f64),
+                chart::scale_y(y_domain, plot, point.value),
+            )
+        })
+        .collect()
+}
+
+/// Clips a left-to-right polyline to `x <= max_x`, interpolating the cut edge.
+pub fn clip_polyline_x(points: &[chart::Point], max_x: f64) -> Vec<chart::Point> {
+    if points.is_empty() || !max_x.is_finite() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (index, &point) in points.iter().enumerate() {
+        if point.x <= max_x {
+            out.push(point);
+        } else if index == 0 {
+            return Vec::new();
+        } else if points[index - 1].x < max_x {
+            let last = points[index - 1];
+            let dx = point.x - last.x;
+            let t = if dx.abs() > 1e-9 {
+                (max_x - last.x) / dx
+            } else {
+                0.0
+            };
+            out.push(chart::Point::new(
+                max_x,
+                last.y + (point.y - last.y) * t.clamp(0.0, 1.0),
+            ));
+            break;
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// Clips a polygon to `x <= max_x` with Sutherland-Hodgman clipping.
+pub fn clip_polygon_x(points: &[chart::Point], max_x: f64) -> Vec<chart::Point> {
+    if points.len() < 3 || !max_x.is_finite() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut previous = points[points.len() - 1];
+    let mut previous_inside = previous.x <= max_x;
+    for &current in points {
+        let inside = current.x <= max_x;
+        if inside != previous_inside {
+            let dx = current.x - previous.x;
+            let t = if dx.abs() > 1e-9 {
+                (max_x - previous.x) / dx
+            } else {
+                0.0
+            };
+            let y = previous.y + (current.y - previous.y) * t.clamp(0.0, 1.0);
+            out.push(chart::Point::new(max_x, y));
+        }
+        if inside {
+            out.push(current);
+        }
+        previous = current;
+        previous_inside = inside;
+    }
+    out
+}
+
+/// Grows a bar from the zero baseline by `progress` (`0..=1`).
+pub fn grow_bar(segment: chart::Rect, baseline_y: f64, progress: f32) -> chart::Rect {
+    let amount = chart::clamp_fraction(progress as f64);
+    let baseline = if baseline_y.is_finite() {
+        baseline_y
+    } else {
+        0.0
+    };
+    let first = baseline + (segment.y - baseline) * amount;
+    let second = baseline + ((segment.y + segment.height) - baseline) * amount;
+    let top = first.min(second);
+    let bottom = first.max(second);
+    chart::Rect::new(segment.x, top, segment.width, (bottom - top).max(0.0))
+}
+
+/// One category of aligned bar values, preserving series indices.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BarCategory {
+    pub at: i64,
+    pub values: Vec<Option<f64>>,
+}
+
+/// Aligns finite samples across series onto ascending timestamps for bars.
+pub fn bar_categories(series: &[Series]) -> Vec<BarCategory> {
+    if series.is_empty() {
+        return Vec::new();
+    }
+    let aligned = chart::align_series(series);
+    if aligned.is_empty() {
+        return Vec::new();
+    }
+    let usable: Vec<bool> = series
+        .iter()
+        .map(|item| !matches!(item.provenance, Provenance::Unavailable))
+        .collect();
+    let mut categories = Vec::new();
+    for (timestamp_index, &at) in aligned.timestamps.iter().enumerate() {
+        let values: Vec<Option<f64>> = aligned
+            .values
+            .iter()
+            .enumerate()
+            .map(|(series_index, per_series)| {
+                if usable[series_index] {
+                    per_series[timestamp_index]
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if values.iter().any(|value| value.is_some()) {
+            categories.push(BarCategory { at, values });
+        }
+    }
+    categories
+}
+
+fn domain_for_categories(categories: &[BarCategory]) -> chart::Domain {
+    let mut min = f64::INFINITY;
+    let mut max = f64::NEG_INFINITY;
+    let mut found = false;
+    for category in categories {
+        for value in &category.values {
+            if let Some(value) = value {
+                if value.is_finite() {
+                    found = true;
+                    if *value < min {
+                        min = *value;
+                    }
+                    if *value > max {
+                        max = *value;
+                    }
+                }
+            }
+        }
+    }
+    if !found {
+        return chart::Domain::empty();
+    }
+    let base = chart::Domain::new(min.min(0.0), max.max(0.0));
+    chart::nice_domain(base, 4)
+}
+
+/// Vertical domain for bar charts, always including the zero baseline.
+pub fn bar_domain(series: &[Series]) -> chart::Domain {
+    let categories = bar_categories(series);
+    domain_for_categories(&categories)
+}
+
+/// Measured bar layout for one chart.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BarGeometry {
+    pub categories: Vec<BarCategory>,
+    pub domain: chart::Domain,
+    pub segments: Vec<chart::BarSegment>,
+}
+
+/// Lays out grouped or stacked bars in `plot_bounds`.
+pub fn bar_geometry(input: &ChartInput<'_>, plot_bounds: D2D_RECT_F) -> BarGeometry {
+    let plot = pad_d2d(plot_bounds);
+    let categories = bar_categories(input.series);
+    let domain = domain_for_categories(&categories);
+    if plot.is_empty() || domain.is_empty() || categories.is_empty() {
+        return BarGeometry {
+            categories,
+            domain,
+            segments: Vec::new(),
+        };
+    }
+    let values: Vec<Vec<f64>> = categories
+        .iter()
+        .map(|category| {
+            category
+                .values
+                .iter()
+                .map(|value| value.unwrap_or(f64::NAN))
+                .collect()
+        })
+        .collect();
+    let slices: Vec<&[f64]> = values.iter().map(|values| values.as_slice()).collect();
+    let segments = if matches!(input.presentation, ChartPresentation::StackedBars) {
+        chart::stacked_bars(plot, domain, &slices, BAR_GROUP_PADDING)
+    } else {
+        chart::grouped_bars(plot, domain, &slices, BAR_GROUP_PADDING, BAR_GAP)
+    };
+    BarGeometry {
+        categories,
+        domain,
+        segments,
+    }
+}
+
+/// Finds the topmost bar under a cursor.
+pub fn bar_hit(segments: &[chart::BarSegment], cursor: chart::Point) -> Option<chart::BarSegment> {
+    if !cursor.is_finite() {
+        return None;
+    }
+    segments
+        .iter()
+        .rev()
+        .find(|segment| segment.rect.contains(cursor))
+        .copied()
+}
+
+/// One sample hit used for crosshair and tooltip rendering.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChartHit {
+    pub series_index: usize,
+    pub point_index: Option<usize>,
+    pub sample: SeriesPoint,
+    pub pixel: chart::Point,
+    pub series_label: String,
+    pub value_text: String,
+    pub time_text: String,
+}
+
+/// Resolves the nearest sample or bar under a cursor in plot bounds.
+pub fn hit_test(
+    input: &ChartInput<'_>,
+    plot_bounds: D2D_RECT_F,
+    cursor_x: f32,
+    cursor_y: f32,
+) -> Option<ChartHit> {
+    let plot = pad_d2d(plot_bounds);
+    if plot.is_empty() || !cursor_x.is_finite() || !cursor_y.is_finite() {
+        return None;
+    }
+    let cursor = chart::Point::new(cursor_x as f64, cursor_y as f64);
+    if !plot.contains(cursor) {
+        return None;
+    }
+    if input.presentation.is_bar() {
+        return hit_bar(input, plot_bounds, cursor);
+    }
+    match input.presentation {
+        ChartPresentation::Line | ChartPresentation::Area => hit_line(input, plot, cursor),
+        _ => None,
+    }
+}
+
+fn hit_line(input: &ChartInput<'_>, plot: chart::Rect, cursor: chart::Point) -> Option<ChartHit> {
+    let domains = line_domains(input.series);
+    if domains.x.is_empty() || domains.y.is_empty() {
+        return None;
+    }
+    let mut best: Option<(usize, usize, SeriesPoint, chart::Point, f64)> = None;
+    for (series_index, series) in input.series.iter().enumerate() {
+        if !series_drawable(series) {
+            continue;
+        }
+        let Some(point_index) =
+            chart::nearest_x_index(&series.points, domains.x, plot, cursor.x)
+        else {
+            continue;
+        };
+        let sample = series.points[point_index];
+        let pixel = chart::Point::new(
+            chart::scale_x(domains.x, plot, sample.at as f64),
+            chart::scale_y(domains.y, plot, sample.value),
+        );
+        let distance = (pixel.x - cursor.x).abs();
+        let replace = match best {
+            None => true,
+            Some((_, _, _, _, best_distance)) => distance < best_distance,
+        };
+        if replace {
+            best = Some((series_index, point_index, sample, pixel, distance));
+        }
+    }
+    let (series_index, point_index, sample, pixel, _) = best?;
+    Some(ChartHit {
+        series_index,
+        point_index: Some(point_index),
+        sample,
+        pixel,
+        series_label: input.series_label(series_index).to_string(),
+        value_text: input.unit.format_value(sample.value),
+        time_text: format_time_label(sample.at, input.range),
+    })
+}
+
+fn hit_bar(
+    input: &ChartInput<'_>,
+    plot_bounds: D2D_RECT_F,
+    cursor: chart::Point,
+) -> Option<ChartHit> {
+    let geometry = bar_geometry(input, plot_bounds);
+    let segment = bar_hit(&geometry.segments, cursor)?;
+    let at = geometry.categories.get(segment.category)?.at;
+    let sample = SeriesPoint {
+        at,
+        value: segment.value,
+    };
+    Some(ChartHit {
+        series_index: segment.series,
+        point_index: None,
+        sample,
+        pixel: segment.rect.center(),
+        series_label: input.series_label(segment.series).to_string(),
+        value_text: input.unit.format_value(segment.value),
+        time_text: format_time_label(at, input.range),
+    })
+}
+
+/// Formats an axis tick with the unit's own display rules.
+pub fn format_tick(unit: MetricUnit, value: f64) -> String {
+    unit.format_value(value)
+}
+
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    let year = year + if month <= 2 { 1 } else { 0 };
+    (year, month as u32, day as u32)
+}
+
+/// Formats a timestamp compactly for the selected range, in UTC.
+pub fn format_time_label(at: i64, range: Range) -> String {
+    let days = at.div_euclid(86_400);
+    let day_seconds = at.rem_euclid(86_400);
+    let hour = day_seconds / 3_600;
+    let minute = (day_seconds % 3_600) / 60;
+    let second = day_seconds % 60;
+    let (year, month, day) = civil_from_days(days);
+    match range {
+        Range::Live => format!("{hour:02}:{minute:02}:{second:02}"),
+        Range::Day => format!("{hour:02}:{minute:02}"),
+        Range::Week => format!("{month:02}-{day:02}"),
+        Range::Month | Range::Lifetime => format!("{year:04}-{month:02}"),
+    }
+}
+
+/// Shortens a label to at most `max_chars` characters, ending in an ellipsis.
+pub fn truncate_label(value: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let count = value.chars().count();
+    if count <= max_chars {
+        return value.to_string();
+    }
+    if max_chars == 1 {
+        return "…".to_string();
+    }
+    let mut out: String = value.chars().take(max_chars - 1).collect();
+    out.push('…');
+    out
+}
+
+/// Fits a label to an approximate pixel width for the given font size.
+pub fn fit_text(value: &str, available_width: f32, font_size: f32) -> String {
+    if value.is_empty() || !available_width.is_finite() || available_width <= 0.0 {
+        return String::new();
+    }
+    if !font_size.is_finite() || font_size <= 0.0 {
+        return String::new();
+    }
+    let char_width = font_size * 0.62;
+    let max_chars = (available_width / char_width).floor() as usize;
+    truncate_label(value, max_chars)
+}
+
+/// Wraps text into at most `max_lines` lines of `max_chars` characters.
+pub fn wrap_lines(value: &str, max_chars: usize, max_lines: usize) -> Vec<String> {
+    if max_chars == 0 || max_lines == 0 {
+        return Vec::new();
+    }
+    let words: Vec<&str> = value.split_whitespace().collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut index = 0;
+    while index < words.len() && lines.len() < max_lines {
+        let word = words[index];
+        let word_len = word.chars().count();
+        if word_len > max_chars {
+            let chunk: String = word.chars().take(max_chars).collect();
+            lines.push(chunk);
+            index += 1;
+            continue;
+        }
+        let mut line = String::new();
+        while index < words.len() {
+            let word = words[index];
+            let extra = if line.is_empty() { 0 } else { 1 };
+            let needed = line.chars().count() + extra + word.chars().count();
+            if needed > max_chars {
+                break;
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+            index += 1;
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
+    }
+    if index < words.len() {
+        if let Some(last) = lines.last_mut() {
+            let kept: String = last.chars().take(max_chars.saturating_sub(1)).collect();
+            *last = format!("{kept}…");
+        }
+    }
+    lines
+}
+
+/// Labels for the five range chips, in display order.
+pub fn range_chip_labels() -> [&'static str; 5] {
+    [
+        Range::Live.short_label(),
+        Range::Day.short_label(),
+        Range::Week.short_label(),
+        Range::Month.short_label(),
+        Range::Lifetime.short_label(),
+    ]
+}
+
+/// Position of a range in the chip row.
+pub fn range_chip_index(range: Range) -> usize {
+    Range::ALL
+        .iter()
+        .position(|&item| item == range)
+        .unwrap_or(0)
+}
+
+/// Range for a chip position.
+pub fn range_chip_at(index: usize) -> Option<Range> {
+    Range::ALL.get(index).copied()
+}
+
+/// Which range chip a pointer lands on.
+pub fn range_chip_hit(bounds: D2D_RECT_F, x: f32, y: f32) -> Option<Range> {
+    let index = segment_hit(bounds, Range::ALL.len(), x, y)?;
+    range_chip_at(index)
+}
+
+/// Draws the shared range chip row.
+pub fn draw_range_chips(
+    canvas: &Canvas<'_>,
+    bounds: D2D_RECT_F,
+    selected: Range,
+    hovered: Option<Range>,
+) {
+    let labels = range_chip_labels();
+    let selected_index = range_chip_index(selected);
+    let hovered_index = hovered.map(range_chip_index);
+    canvas.segmented(bounds, &labels, selected_index, None, hovered_index);
+}
+
+/// Which presentation a pointer selects inside a selector of `presentations`.
+pub fn presentation_selector_hit(
+    bounds: D2D_RECT_F,
+    presentations: &[ChartPresentation],
+    x: f32,
+    y: f32,
+) -> Option<ChartPresentation> {
+    let index = segment_hit(bounds, presentations.len(), x, y)?;
+    presentations.get(index).copied()
+}
+
+/// Draws a presentation selector over the supplied presentations.
+pub fn draw_presentation_selector(
+    canvas: &Canvas<'_>,
+    bounds: D2D_RECT_F,
+    presentations: &[ChartPresentation],
+    selected: ChartPresentation,
+    hovered: Option<ChartPresentation>,
+) {
+    if presentations.is_empty() {
+        return;
+    }
+    let labels: Vec<&str> = presentations
+        .iter()
+        .map(|presentation| presentation.label())
+        .collect();
+    let selected_index = presentations
+        .iter()
+        .position(|&item| item == selected)
+        .unwrap_or(0);
+    let hovered_index = hovered.and_then(|value| {
+        presentations
+            .iter()
+            .position(|&item| item == value)
+    });
+    canvas.segmented(bounds, &labels, selected_index, None, hovered_index);
+}
+
+/// Default badge width estimate for a short provenance label.
+pub fn badge_width(label: &str) -> f32 {
+    label.chars().count() as f32 * 7.0 + SPACE_3 + SPACE_2
+}
+
+/// A legend entry with an optional formatted value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LegendEntry<'a> {
+    pub label: &'a str,
+    pub color: SeriesColor,
+    pub value: Option<&'a str>,
+}
+
+/// Equal horizontal slots for legend items.
+pub fn legend_slots(bounds: D2D_RECT_F, count: usize) -> Vec<D2D_RECT_F> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let slot_width = width(bounds) / count as f32;
+    (0..count)
+        .map(|index| {
+            let left = bounds.left + slot_width * index as f32;
+            let right = if index + 1 == count {
+                bounds.right
+            } else {
+                left + slot_width
+            };
+            rect(left, bounds.top, right, bounds.bottom)
+        })
+        .collect()
+}
+
+/// Equal vertical slots for stacked legends.
+pub fn stacked_slots(bounds: D2D_RECT_F, count: usize) -> Vec<D2D_RECT_F> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let slot_height = height(bounds) / count as f32;
+    (0..count)
+        .map(|index| {
+            let top = bounds.top + slot_height * index as f32;
+            let bottom = if index + 1 == count {
+                bounds.bottom
+            } else {
+                top + slot_height
+            };
+            rect(bounds.left, top, bounds.right, bottom)
+        })
+        .collect()
+}
+
+fn combined_legend_text(label: &str, value: Option<&str>) -> String {
+    match value {
+        Some(value) if !value.is_empty() => format!("{label}  {value}"),
+        _ => label.to_string(),
+    }
+}
+
+/// Draws a single-row legend inside `bounds`.
+pub fn draw_legend(canvas: &Canvas<'_>, bounds: D2D_RECT_F, entries: &[LegendEntry<'_>]) {
+    if entries.is_empty() || width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let slots = legend_slots(bounds, entries.len());
+    let center_y = bounds.top + height(bounds) * 0.5;
+    for (slot, entry) in slots.iter().zip(entries.iter()) {
+        let dot_x = slot.left + SPACE_1 + 3.0;
+        canvas.fill_circle(dot_x, center_y, 3.0, series_brush(canvas, entry.color));
+        let text_left = (dot_x + 3.0 + SPACE_2).min(slot.right);
+        let text_bounds = rect(text_left, slot.top, slot.right, slot.bottom);
+        let text = combined_legend_text(entry.label, entry.value);
+        draw_text_fit(
+            canvas,
+            &text,
+            text_bounds,
+            TYPE_CAPTION,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Leading,
+            true,
+            brush_ref(&canvas.brushes.muted),
+        );
+    }
+}
+
+/// Label box on the vertical axis, clamped inside the axis column.
+pub fn axis_y_label_rect(axis: D2D_RECT_F, center_y: f32, label_height: f32) -> D2D_RECT_F {
+    let height_value = if label_height.is_finite() {
+        label_height.max(0.0).min(height(axis))
+    } else {
+        0.0
+    };
+    let max_top = (axis.bottom - height_value).max(axis.top);
+    let top = (center_y - height_value * 0.5).clamp(axis.top, max_top);
+    rect(axis.left, top, axis.right, (top + height_value).min(axis.bottom))
+}
+
+/// Label box on the horizontal axis, clamped inside the axis strip.
+pub fn axis_x_label_rect(axis: D2D_RECT_F, center_x: f32, label_width: f32) -> D2D_RECT_F {
+    let width_value = if label_width.is_finite() {
+        label_width.max(0.0).min(width(axis))
+    } else {
+        0.0
+    };
+    let max_left = (axis.right - width_value).max(axis.left);
+    let left = (center_x - width_value * 0.5).clamp(axis.left, max_left);
+    rect(left, axis.top, (left + width_value).min(axis.right), axis.bottom)
+}
+
+/// Evenly spaced category indices for a limited number of x labels.
+pub fn category_tick_indices(count: usize, max_ticks: usize) -> Vec<usize> {
+    if count == 0 || max_ticks == 0 {
+        return Vec::new();
+    }
+    if count <= max_ticks {
+        return (0..count).collect();
+    }
+    if max_ticks == 1 {
+        return vec![0];
+    }
+    let mut out = Vec::new();
+    for step in 0..max_ticks {
+        let index = step * (count - 1) / (max_ticks - 1);
+        if out.last().copied() != Some(index) {
+            out.push(index);
+        }
+    }
+    out
+}
+
+/// Normalizes raw slice values into positive shares summing to one.
+pub fn slice_fractions(values: &[f64]) -> Vec<f64> {
+    let cleaned: Vec<f64> = values
+        .iter()
+        .map(|&value| {
+            if value.is_finite() && value > 0.0 {
+                value
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let total: f64 = cleaned.iter().sum();
+    if !total.is_finite() || total <= 0.0 {
+        return vec![0.0; values.len()];
+    }
+    cleaned.into_iter().map(|value| value / total).collect()
+}
+
+/// One slice of a donut chart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DonutSlice<'a> {
+    pub label: &'a str,
+    pub value: f64,
+    pub color: SeriesColor,
+}
+
+/// Measured regions and radii of a donut chart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DonutLayout {
+    pub ring: D2D_RECT_F,
+    pub legend: D2D_RECT_F,
+    pub center: chart::Point,
+    pub outer_radius: f64,
+    pub inner_radius: f64,
+}
+
+/// Pure donut layout: ring beside the legend when wide, stacked when narrow.
+pub fn donut_layout(bounds: D2D_RECT_F) -> DonutLayout {
+    let area = inset(bounds, SPACE_3, SPACE_3);
+    let area_width = width(area);
+    let area_height = height(area);
+    let (ring, legend) = if area_width >= area_height * 1.4 && area_height > 40.0 {
+        let ring = rect(area.left, area.top, area.left + area_height, area.bottom);
+        let legend_left = (ring.right + SPACE_3).min(area.right);
+        let legend = rect(legend_left, area.top, area.right, area.bottom);
+        (ring, legend)
+    } else {
+        let legend_height = (area_height * 0.28).clamp(18.0, 64.0).min(area_height);
+        let legend_top = (area.bottom - legend_height).max(area.top);
+        let ring = rect(area.left, area.top, area.right, legend_top);
+        let legend = rect(area.left, legend_top, area.right, area.bottom);
+        (ring, legend)
+    };
+    let size = width(ring).min(height(ring));
+    let outer_radius = (size * 0.5 - 2.0).max(0.0) as f64;
+    let inner_radius = outer_radius * 0.62;
+    let center = chart::Point::new(
+        ring.left as f64 + width(ring) as f64 * 0.5,
+        ring.top as f64 + height(ring) as f64 * 0.5,
+    );
+    DonutLayout {
+        ring,
+        legend,
+        center,
+        outer_radius,
+        inner_radius,
+    }
+}
+
+/// Which donut slice lies under a cursor.
+pub fn donut_hit(
+    fractions: &[f64],
+    center: chart::Point,
+    outer_radius: f64,
+    inner_radius: f64,
+    start_angle: f64,
+    cursor: chart::Point,
+) -> Option<usize> {
+    if !center.is_finite()
+        || !cursor.is_finite()
+        || !outer_radius.is_finite()
+        || outer_radius <= 0.0
+        || !inner_radius.is_finite()
+        || !start_angle.is_finite()
+    {
+        return None;
+    }
+    let dx = cursor.x - center.x;
+    let dy = cursor.y - center.y;
+    let distance = dx.hypot(dy);
+    if distance > outer_radius || distance <= inner_radius.max(0.0) {
+        return None;
+    }
+    let tau = std::f64::consts::TAU;
+    let point_angle = dy.atan2(dx);
+    let mut sweep = point_angle - start_angle;
+    while sweep < 0.0 {
+        sweep += tau;
+    }
+    while sweep >= tau {
+        sweep -= tau;
+    }
+    let normalized = sweep / tau;
+    let cleaned: Vec<f64> = fractions
+        .iter()
+        .map(|&fraction| {
+            if fraction.is_finite() && fraction > 0.0 {
+                fraction.min(1.0)
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let total: f64 = cleaned.iter().sum();
+    if !total.is_finite() || total <= 0.0 {
+        return None;
+    }
+    let mut running = 0.0;
+    let mut last_positive = None;
+    for (index, fraction) in cleaned.iter().enumerate() {
+        if *fraction <= 0.0 {
+            continue;
+        }
+        last_positive = Some(index);
+        let share = fraction / total;
+        if normalized < running + share {
+            return Some(index);
+        }
+        running += share;
+    }
+    last_positive
+}
+
+/// Center, outer radius and inner radius of a ring gauge.
+pub fn ring_geometry(bounds: D2D_RECT_F) -> (chart::Point, f64, f64) {
+    let center = chart::Point::new(
+        bounds.left as f64 + width(bounds) as f64 * 0.5,
+        bounds.top as f64 + height(bounds) as f64 * 0.5,
+    );
+    let size = width(bounds).min(height(bounds));
+    let outer = (size * 0.5 - 4.0).max(0.0) as f64;
+    let thickness = (outer * 0.22).clamp(5.0, 16.0).min(outer);
+    let inner = (outer - thickness).max(0.0);
+    (center, outer, inner)
+}
+
+/// Gauge fraction from a reading and an optional full scale (default 100).
+pub fn gauge_fraction(value: f64, full_scale: Option<f64>) -> f64 {
+    if !value.is_finite() {
+        return 0.0;
+    }
+    let scale = full_scale
+        .filter(|scale| scale.is_finite() && *scale > 0.0)
+        .unwrap_or(100.0);
+    chart::clamp_fraction(value / scale)
+}
+
+/// Center label, caption and sweep of a ring gauge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RingSpec<'a> {
+    pub fraction: f64,
+    pub color: SeriesColor,
+    pub center_label: &'a str,
+    pub caption: &'a str,
+}
+
+/// Estimated tooltip size from its two lines.
+pub fn tooltip_size(title: &str, detail: &str) -> (f32, f32) {
+    let title_chars = title.chars().count() as f32;
+    let detail_chars = detail.chars().count() as f32;
+    let chars = title_chars.max(detail_chars);
+    let width = (chars * TYPE_CAPTION * 0.62 + SPACE_4).clamp(96.0, 240.0);
+    let height = if detail.is_empty() { 30.0 } else { 46.0 };
+    (width, height)
+}
+
+/// Places a tooltip near an anchor, flipping and clamping inside `bounds`.
+pub fn place_tooltip(bounds: D2D_RECT_F, anchor: chart::Point, size: (f32, f32)) -> D2D_RECT_F {
+    let bounds_width = width(bounds);
+    let bounds_height = height(bounds);
+    if bounds_width <= 0.0 || bounds_height <= 0.0 {
+        return rect(bounds.left, bounds.top, bounds.left, bounds.top);
+    }
+    let tip_width = if size.0.is_finite() {
+        size.0.max(0.0).min(bounds_width)
+    } else {
+        0.0
+    };
+    let tip_height = if size.1.is_finite() {
+        size.1.max(0.0).min(bounds_height)
+    } else {
+        0.0
+    };
+    let margin = 4.0_f32.min(bounds_width * 0.5).min(bounds_height * 0.5);
+    let gap = 10.0;
+    let anchor_x = if anchor.x.is_finite() {
+        anchor.x as f32
+    } else {
+        bounds.left
+    };
+    let anchor_y = if anchor.y.is_finite() {
+        anchor.y as f32
+    } else {
+        bounds.top
+    };
+    let mut left = anchor_x + gap;
+    if left + tip_width > bounds.right - margin {
+        left = anchor_x - gap - tip_width;
+    }
+    let max_left = (bounds.right - margin - tip_width).max(bounds.left + margin);
+    let left = left.clamp(bounds.left + margin, max_left);
+    let mut top = anchor_y - tip_height * 0.5;
+    if top < bounds.top + margin {
+        top = anchor_y + gap;
+    }
+    if top + tip_height > bounds.bottom - margin {
+        top = anchor_y - gap - tip_height;
+    }
+    let max_top = (bounds.bottom - margin - tip_height).max(bounds.top + margin);
+    let top = top.clamp(bounds.top + margin, max_top);
+    rect(
+        left,
+        top,
+        (left + tip_width).min(bounds.right),
+        (top + tip_height).min(bounds.bottom),
+    )
+}
+
+fn fill_polygon(canvas: &Canvas<'_>, points: &[chart::Point], brush: &ID2D1Brush) {
+    if points.len() < 3 {
+        return;
+    }
+    let Ok(factory) = unsafe { canvas.target.GetFactory() } else {
+        return;
+    };
+    let Ok(path) = unsafe { factory.CreatePathGeometry() } else {
+        return;
+    };
+    let Ok(sink) = unsafe { path.Open() } else {
+        return;
+    };
+    let first = Vector2 {
+        x: points[0].x as f32,
+        y: points[0].y as f32,
+    };
+    let closed = unsafe {
+        sink.BeginFigure(first, D2D1_FIGURE_BEGIN_FILLED);
+        for point in points.iter().skip(1) {
+            sink.AddLine(Vector2 {
+                x: point.x as f32,
+                y: point.y as f32,
+            });
+        }
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close().is_ok()
+    };
+    if closed {
+        let _ = unsafe { canvas.target.FillGeometry(&path, brush, None::<&ID2D1Brush>) };
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_text_fit(
+    canvas: &Canvas<'_>,
+    value: &str,
+    bounds: D2D_RECT_F,
+    size: f32,
+    weight: DWRITE_FONT_WEIGHT,
+    align: TextAlign,
+    vertical_center: bool,
+    brush: &ID2D1Brush,
+) {
+    if value.is_empty() || width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let fitted = fit_text(value, width(bounds), size);
+    let _ = canvas.text(&fitted, bounds, size, weight, align, vertical_center, brush);
+}
+
+fn draw_header(canvas: &Canvas<'_>, layout: &ChartLayout, input: &ChartInput<'_>) {
+    if height(layout.header) <= 0.0 {
+        return;
+    }
+    let badge_top = (layout.header.top + 2.0).min(layout.header.bottom);
+    let badge_bottom = (badge_top + 18.0).min(layout.header.bottom);
+    let mut right = layout.header.right;
+    let provenances = header_provenances(input.series);
+    for provenance in provenances {
+        let Some((label, tone)) = provenance_badge(provenance) else {
+            continue;
+        };
+        let badge = badge_width(label);
+        if right - badge < layout.header.left {
+            break;
+        }
+        let badge_rect = rect(right - badge, badge_top, right, badge_bottom);
+        if height(badge_rect) > 0.0 {
+            canvas.chip(badge_rect, label, tone);
+        }
+        right -= badge + SPACE_1;
+    }
+    let title_right = (right - SPACE_2).max(layout.header.left);
+    let title_bounds = rect(
+        layout.header.left,
+        layout.header.top,
+        title_right,
+        layout.header.bottom,
+    );
+    draw_text_fit(
+        canvas,
+        input.title,
+        title_bounds,
+        TYPE_SECTION,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        TextAlign::Leading,
+        true,
+        brush_ref(&canvas.brushes.ink),
+    );
+}
+
+fn draw_y_axis(
+    canvas: &Canvas<'_>,
+    layout: &ChartLayout,
+    domain: chart::Domain,
+    unit: MetricUnit,
+    grid: bool,
+) {
+    let plot = pad_d2d(layout.plot);
+    if plot.is_empty() || width(layout.y_axis) <= 0.0 {
+        return;
+    }
+    let ticks = chart::nice_ticks(domain, chart::DEFAULT_TICK_TARGET);
+    let grid_brush = brush_ref(&canvas.brushes.border);
+    for tick in ticks {
+        if !domain.contains(tick) {
+            continue;
+        }
+        let y = chart::scale_y(domain, plot, tick) as f32;
+        if y < layout.plot.top - 0.5 || y > layout.plot.bottom + 0.5 {
+            continue;
+        }
+        if grid {
+            canvas.line(layout.plot.left, y, layout.plot.right, y, 1.0, grid_brush);
+        }
+        let label_bounds = axis_y_label_rect(layout.y_axis, y, 14.0);
+        let label = fit_text(&format_tick(unit, tick), width(label_bounds), TYPE_MICRO);
+        if !label.is_empty() {
+            let _ = canvas.text(
+                &label,
+                label_bounds,
+                TYPE_MICRO,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                TextAlign::Trailing,
+                true,
+                brush_ref(&canvas.brushes.muted),
+            );
+        }
+    }
+}
+
+fn draw_line_x_axis(
+    canvas: &Canvas<'_>,
+    layout: &ChartLayout,
+    input: &ChartInput<'_>,
+    domains: LineDomains,
+) {
+    if domains.x.is_empty() || width(layout.x_axis) <= 0.0 || height(layout.x_axis) <= 0.0 {
+        return;
+    }
+    let plot = pad_d2d(layout.plot);
+    let ticks = chart::nice_ticks(domains.x, 4);
+    let mut last_right = layout.x_axis.left;
+    for tick in ticks {
+        if !domains.x.contains(tick) {
+            continue;
+        }
+        let x = chart::scale_x(domains.x, plot, tick) as f32;
+        if x < layout.plot.left - 0.5 || x > layout.plot.right + 0.5 {
+            continue;
+        }
+        let bounds = axis_x_label_rect(layout.x_axis, x, 56.0);
+        if bounds.left < last_right {
+            continue;
+        }
+        last_right = bounds.right;
+        let label = format_time_label(tick.round() as i64, input.range);
+        draw_text_fit(
+            canvas,
+            &label,
+            bounds,
+            TYPE_MICRO,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Center,
+            true,
+            brush_ref(&canvas.brushes.muted),
+        );
+    }
+}
+
+fn draw_bar_x_axis(
+    canvas: &Canvas<'_>,
+    layout: &ChartLayout,
+    input: &ChartInput<'_>,
+    categories: &[BarCategory],
+) {
+    if categories.is_empty()
+        || width(layout.plot) <= 0.0
+        || width(layout.x_axis) <= 0.0
+        || height(layout.x_axis) <= 0.0
+    {
+        return;
+    }
+    let slot_width = width(layout.plot) / categories.len() as f32;
+    let indices = category_tick_indices(categories.len(), 5);
+    let mut last_right = layout.x_axis.left;
+    for index in indices {
+        let center_x = layout.plot.left + slot_width * (index as f32 + 0.5);
+        let bounds = axis_x_label_rect(layout.x_axis, center_x, 56.0);
+        if bounds.left < last_right {
+            continue;
+        }
+        last_right = bounds.right;
+        let label = format_time_label(categories[index].at, input.range);
+        draw_text_fit(
+            canvas,
+            &label,
+            bounds,
+            TYPE_MICRO,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Center,
+            true,
+            brush_ref(&canvas.brushes.muted),
+        );
+    }
+}
+
+fn draw_line_body(
+    canvas: &Canvas<'_>,
+    layout: &ChartLayout,
+    input: &ChartInput<'_>,
+    motion: ChartMotion,
+) {
+    let plot_bounds = layout.plot;
+    let plot = pad_d2d(plot_bounds);
+    if plot.is_empty() {
+        return;
+    }
+    let domains = line_domains(input.series);
+    if domains.x.is_empty() || domains.y.is_empty() {
+        draw_empty_state(canvas, plot_bounds, "No samples for this range.");
+        return;
+    }
+    draw_y_axis(canvas, layout, domains.y, input.unit, true);
+    draw_line_x_axis(canvas, layout, input, domains);
+    let reveal = clamp01(motion.reveal);
+    if reveal <= 0.0 {
+        return;
+    }
+    let cutoff_x = plot.x + plot.width * reveal as f64;
+    let max_points = (width(plot_bounds) as usize).clamp(2, 1024);
+    let area_mode = matches!(input.presentation, ChartPresentation::Area);
+    for (series_index, series) in input.series.iter().enumerate() {
+        if !series_drawable(series) {
+            continue;
+        }
+        let color = input.series_color(series_index);
+        let sampled = chart::downsample_series(series, max_points);
+        if sampled.is_empty() {
+            continue;
+        }
+        if area_mode {
+            let polygon = chart::area_polygon(&sampled, domains.x, domains.y, plot, input.baseline);
+            if polygon.len() >= 3 {
+                let clipped = if reveal >= 1.0 {
+                    polygon
+                } else {
+                    clip_polygon_x(&polygon, cutoff_x)
+                };
+                if clipped.len() >= 3 {
+                    let fill = with_alpha(token_color(canvas.tokens, color), 0.18);
+                    if let Ok(brush) = canvas.brush(fill) {
+                        fill_polygon(canvas, &clipped, brush_ref(&brush));
+                    }
+                }
+            }
+        }
+        let line_points = scaled_points(&sampled, domains.x, domains.y, plot);
+        let shown = if reveal >= 1.0 {
+            line_points.clone()
+        } else {
+            clip_polyline_x(&line_points, cutoff_x)
+        };
+        let brush = series_brush(canvas, color);
+        for pair in shown.windows(2) {
+            canvas.line(
+                pair[0].x as f32,
+                pair[0].y as f32,
+                pair[1].x as f32,
+                pair[1].y as f32,
+                2.0,
+                brush,
+            );
+        }
+        if let Some(last) = line_points.last().filter(|_| reveal >= 1.0) {
+            canvas.fill_circle(last.x as f32, last.y as f32, 2.5, brush);
+        }
+    }
+}
+
+fn draw_bar_body(
+    canvas: &Canvas<'_>,
+    layout: &ChartLayout,
+    input: &ChartInput<'_>,
+    motion: ChartMotion,
+) {
+    let geometry = bar_geometry(input, layout.plot);
+    if geometry.domain.is_empty() || geometry.segments.is_empty() {
+        draw_empty_state(canvas, layout.plot, "No samples for this range.");
+        return;
+    }
+    draw_y_axis(canvas, layout, geometry.domain, input.unit, true);
+    draw_bar_x_axis(canvas, layout, input, &geometry.categories);
+    let plot = pad_d2d(layout.plot);
+    let baseline_y = chart::scale_y(geometry.domain, plot, 0.0);
+    let reveal = clamp01(motion.reveal);
+    if reveal <= 0.0 {
+        return;
+    }
+    for segment in &geometry.segments {
+        let grown = if reveal >= 1.0 {
+            segment.rect
+        } else {
+            grow_bar(segment.rect, baseline_y, reveal)
+        };
+        if grown.width <= 0.0 || grown.height <= 0.0 {
+            continue;
+        }
+        let color = input.series_color(segment.series);
+        let bounds = to_d2d(grown);
+        let radius = (grown.width.min(grown.height) * 0.25).clamp(0.0, 3.0) as f32;
+        canvas.fill_round(bounds, radius, series_brush(canvas, color));
+    }
+}
+
+fn draw_ring_arcs(
+    canvas: &Canvas<'_>,
+    center: chart::Point,
+    outer: f64,
+    inner: f64,
+    fraction: f64,
+    brush: &ID2D1Brush,
+) {
+    let progress = chart::clamp_fraction(fraction);
+    if progress <= 0.0 || outer <= 0.0 {
+        return;
+    }
+    let (start, end) = chart::arc_angles(chart::TOP_ANGLE, progress);
+    let steps = (160.0 * progress).ceil() as usize;
+    let polygon = chart::ring_arc_polygon(center, outer, inner, start, end, steps);
+    fill_polygon(canvas, &polygon, brush);
+}
+
+/// Draws a ring gauge with a center label and caption.
+pub fn draw_ring_chart(canvas: &Canvas<'_>, bounds: D2D_RECT_F, spec: &RingSpec<'_>, reveal: f32) {
+    let (center, outer, inner) = ring_geometry(bounds);
+    if outer <= 0.0 || width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let track = chart::ring_arc_polygon(
+        center,
+        outer,
+        inner,
+        chart::TOP_ANGLE,
+        chart::TOP_ANGLE + std::f64::consts::TAU,
+        160,
+    );
+    fill_polygon(canvas, &track, brush_ref(&canvas.brushes.track));
+    let sweep = chart::clamp_fraction(spec.fraction)
+        * chart::clamp_fraction(reveal as f64);
+    if sweep > 0.0 {
+        draw_ring_arcs(
+            canvas,
+            center,
+            outer,
+            inner,
+            sweep,
+            series_brush(canvas, spec.color),
+        );
+    }
+    let center_y = center.y as f32;
+    let label_bounds = rect(
+        bounds.left,
+        (center_y - 16.0).max(bounds.top),
+        bounds.right,
+        (center_y + 4.0).min(bounds.bottom),
+    );
+    let caption_bounds = rect(
+        bounds.left,
+        label_bounds.bottom,
+        bounds.right,
+        (label_bounds.bottom + 16.0).min(bounds.bottom),
+    );
+    draw_text_fit(
+        canvas,
+        spec.center_label,
+        label_bounds,
+        TYPE_SECTION,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        TextAlign::Center,
+        true,
+        brush_ref(&canvas.brushes.ink),
+    );
+    draw_text_fit(
+        canvas,
+        spec.caption,
+        caption_bounds,
+        TYPE_CAPTION,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        TextAlign::Center,
+        true,
+        brush_ref(&canvas.brushes.muted),
+    );
+}
+
+/// Draws a donut chart with its legend.
+pub fn draw_donut_chart(
+    canvas: &Canvas<'_>,
+    bounds: D2D_RECT_F,
+    slices: &[DonutSlice<'_>],
+    unit: MetricUnit,
+    reveal: f32,
+) {
+    if slices.is_empty() || width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        draw_empty_state(canvas, bounds, "No slices to show.");
+        return;
+    }
+    let values: Vec<f64> = slices.iter().map(|slice| slice.value).collect();
+    let fractions = slice_fractions(&values);
+    if fractions.iter().all(|&fraction| fraction <= 0.0) {
+        draw_empty_state(canvas, bounds, "No slices to show.");
+        return;
+    }
+    let layout = donut_layout(bounds);
+    if layout.outer_radius <= 0.0 {
+        return;
+    }
+    let segments = chart::donut_segments(
+        layout.center,
+        layout.outer_radius,
+        layout.inner_radius,
+        chart::TOP_ANGLE,
+        &fractions,
+        96,
+    );
+    let progress = chart::clamp_fraction(reveal as f64);
+    let cutoff = chart::TOP_ANGLE + std::f64::consts::TAU * progress;
+    if progress > 0.0 {
+        for segment in &segments {
+            let Some(slice) = slices.get(segment.index) else {
+                continue;
+            };
+            let brush = series_brush(canvas, slice.color);
+            if progress >= 1.0 {
+                fill_polygon(canvas, &segment.polygon, brush);
+            } else if segment.start_angle < cutoff {
+                let end = segment.end_angle.min(cutoff);
+                let polygon = chart::ring_arc_polygon(
+                    layout.center,
+                    layout.outer_radius,
+                    layout.inner_radius,
+                    segment.start_angle,
+                    end,
+                    96,
+                );
+                fill_polygon(canvas, &polygon, brush);
+            }
+        }
+    }
+    let rows = stacked_slots(layout.legend, slices.len());
+    for (row, slice) in rows.iter().zip(slices.iter()) {
+        if width(*row) <= 0.0 || height(*row) <= 0.0 {
+            continue;
+        }
+        let center_y = row.top + height(*row) * 0.5;
+        let dot_x = row.left + SPACE_1 + 3.0;
+        canvas.fill_circle(dot_x, center_y, 3.0, series_brush(canvas, slice.color));
+        let text_left = (dot_x + 3.0 + SPACE_2).min(row.right);
+        let text_bounds = rect(text_left, row.top, row.right, row.bottom);
+        let value = unit.format_value(slice.value);
+        let text = combined_legend_text(slice.label, Some(&value));
+        draw_text_fit(
+            canvas,
+            &text,
+            text_bounds,
+            TYPE_CAPTION,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Leading,
+            true,
+            brush_ref(&canvas.brushes.muted),
+        );
+    }
+}
+
+/// Draws a line sparkline scaled into `bounds`.
+pub fn draw_sparkline(
+    canvas: &Canvas<'_>,
+    bounds: D2D_RECT_F,
+    series: &Series,
+    color: SeriesColor,
+    reveal: f32,
+) {
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let plot = pad_d2d(bounds);
+    let max_points = (width(bounds) as usize).clamp(2, 512);
+    let points = chart::sparkline_points(&series.points, plot, max_points);
+    if points.is_empty() {
+        return;
+    }
+    let progress = clamp01(reveal);
+    if progress <= 0.0 {
+        return;
+    }
+    let cutoff_x = bounds.left as f64 + width(bounds) as f64 * progress as f64;
+    if points.len() >= 2 {
+        let baseline = plot.bottom();
+        let mut polygon = Vec::with_capacity(points.len() + 2);
+        polygon.push(chart::Point::new(points[0].x, baseline));
+        polygon.extend_from_slice(&points);
+        polygon.push(chart::Point::new(points[points.len() - 1].x, baseline));
+        let clipped = if progress >= 1.0 {
+            polygon
+        } else {
+            clip_polygon_x(&polygon, cutoff_x)
+        };
+        if clipped.len() >= 3 {
+            let fill = with_alpha(token_color(canvas.tokens, color), 0.15);
+            if let Ok(brush) = canvas.brush(fill) {
+                fill_polygon(canvas, &clipped, brush_ref(&brush));
+            }
+        }
+    }
+    let shown = if progress >= 1.0 {
+        points.clone()
+    } else {
+        clip_polyline_x(&points, cutoff_x)
+    };
+    let brush = series_brush(canvas, color);
+    for pair in shown.windows(2) {
+        canvas.line(
+            pair[0].x as f32,
+            pair[0].y as f32,
+            pair[1].x as f32,
+            pair[1].y as f32,
+            1.5,
+            brush,
+        );
+    }
+    if let Some(last) = points.last().filter(|_| progress >= 1.0) {
+        canvas.fill_circle(last.x as f32, last.y as f32, 2.0, brush);
+    }
+}
+
+/// Draws a centered empty state inside the chart body.
+pub fn draw_empty_state(canvas: &Canvas<'_>, bounds: D2D_RECT_F, message: &str) {
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let center_y = bounds.top + height(bounds) * 0.5;
+    let dash_bounds = rect(
+        bounds.left,
+        (center_y - 18.0).max(bounds.top),
+        bounds.right,
+        center_y.min(bounds.bottom),
+    );
+    draw_text_fit(
+        canvas,
+        UNAVAILABLE_TEXT,
+        dash_bounds,
+        TYPE_SECTION,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        TextAlign::Center,
+        true,
+        brush_ref(&canvas.brushes.muted),
+    );
+    let message_bounds = rect(
+        bounds.left,
+        center_y.max(bounds.top),
+        bounds.right,
+        (center_y + 18.0).min(bounds.bottom),
+    );
+    draw_text_fit(
+        canvas,
+        message,
+        message_bounds,
+        TYPE_SMALL,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        TextAlign::Center,
+        true,
+        brush_ref(&canvas.brushes.faint),
+    );
+}
+
+/// Draws the unavailable state with its reason text.
+pub fn draw_unavailable_state(canvas: &Canvas<'_>, bounds: D2D_RECT_F, reason: &str) {
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let line_height = TYPE_SMALL + 5.0;
+    let char_width = TYPE_SMALL * 0.62;
+    let max_chars = ((width(bounds) / char_width).floor() as usize).max(1);
+    let available_lines = ((height(bounds) / line_height).floor() as usize).max(1);
+    let reason_lines = wrap_lines(reason, max_chars, available_lines.saturating_sub(1).max(1));
+    let heading_height = 18.0_f32.min(height(bounds));
+    let total_height = heading_height + reason_lines.len() as f32 * line_height;
+    let top = bounds.top + ((height(bounds) - total_height) * 0.5).max(0.0);
+    let heading_bounds = rect(
+        bounds.left,
+        top,
+        bounds.right,
+        (top + heading_height).min(bounds.bottom),
+    );
+    draw_text_fit(
+        canvas,
+        "Unavailable",
+        heading_bounds,
+        TYPE_SECTION,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        TextAlign::Center,
+        true,
+        brush_ref(&canvas.brushes.ink),
+    );
+    for (index, line) in reason_lines.iter().enumerate() {
+        let y = top + heading_height + index as f32 * line_height;
+        if y >= bounds.bottom {
+            break;
+        }
+        let line_bounds = rect(
+            bounds.left,
+            y,
+            bounds.right,
+            (y + line_height).min(bounds.bottom),
+        );
+        draw_text_fit(
+            canvas,
+            line,
+            line_bounds,
+            TYPE_SMALL,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Center,
+            true,
+            brush_ref(&canvas.brushes.muted),
+        );
+    }
+}
+
+/// Tooltip heading and detail text for a hit.
+pub fn tooltip_lines(hit: &ChartHit) -> (String, String) {
+    (
+        format!("{}  {}", hit.series_label, hit.value_text),
+        hit.time_text.clone(),
+    )
+}
+
+/// Draws a crosshair at a sample pixel inside the plot.
+pub fn draw_crosshair(canvas: &Canvas<'_>, plot: D2D_RECT_F, x: f32, y: f32, alpha: f32) {
+    if width(plot) <= 0.0 || height(plot) <= 0.0 {
+        return;
+    }
+    let alpha = clamp01(alpha);
+    if alpha <= 0.0 {
+        return;
+    }
+    let cx = x.clamp(plot.left, plot.right);
+    let cy = y.clamp(plot.top, plot.bottom);
+    let line_color = with_alpha(canvas.tokens.muted, alpha * 0.85);
+    if let Ok(brush) = canvas.brush(line_color) {
+        canvas.line(cx, plot.top, cx, plot.bottom, 1.0, brush_ref(&brush));
+        canvas.line(plot.left, cy, plot.right, cy, 1.0, brush_ref(&brush));
+    }
+    if let Ok(fill) = canvas.brush(with_alpha(canvas.tokens.card, alpha)) {
+        canvas.fill_circle(cx, cy, 4.0, brush_ref(&fill));
+    }
+    if let Ok(ring) = canvas.brush(with_alpha(canvas.tokens.accent, alpha)) {
+        canvas.stroke_circle(cx, cy, 4.0, brush_ref(&ring), 2.0);
+    }
+}
+
+/// Draws a tooltip box near an anchor, clamped inside `bounds`.
+pub fn draw_tooltip(
+    canvas: &Canvas<'_>,
+    bounds: D2D_RECT_F,
+    anchor: chart::Point,
+    title: &str,
+    detail: &str,
+) {
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let size = tooltip_size(title, detail);
+    let placed = place_tooltip(bounds, anchor, size);
+    if width(placed) <= 0.0 || height(placed) <= 0.0 {
+        return;
+    }
+    canvas.fill_round(placed, RADIUS_CHIP, brush_ref(&canvas.brushes.tooltip_bg));
+    canvas.stroke_round(
+        placed,
+        RADIUS_CHIP,
+        brush_ref(&canvas.brushes.border_strong),
+        1.0,
+    );
+    let inner = inset(placed, SPACE_2, SPACE_1);
+    let title_bottom = (inner.top + 18.0).min(inner.bottom);
+    let title_bounds = rect(inner.left, inner.top, inner.right, title_bottom);
+    draw_text_fit(
+        canvas,
+        title,
+        title_bounds,
+        TYPE_SMALL,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        TextAlign::Leading,
+        true,
+        brush_ref(&canvas.brushes.tooltip_ink),
+    );
+    if !detail.is_empty() && inner.bottom > title_bottom + 2.0 {
+        let detail_bounds = rect(inner.left, title_bottom, inner.right, inner.bottom);
+        draw_text_fit(
+            canvas,
+            detail,
+            detail_bounds,
+            TYPE_CAPTION,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Leading,
+            true,
+            brush_ref(&canvas.brushes.tooltip_ink),
+        );
+    }
+}
+
+/// Draws one complete chart card: header, provenance badges, chosen
+/// presentation, axes, legend, empty/unavailable state and hover overlay.
+pub fn draw_chart(
+    canvas: &Canvas<'_>,
+    bounds: D2D_RECT_F,
+    input: &ChartInput<'_>,
+    motion: ChartMotion,
+    hover: Option<&ChartHit>,
+) {
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    canvas.card(bounds);
+    let show_legend = input.series.len() > 1
+        && matches!(
+            input.presentation,
+            ChartPresentation::Line
+                | ChartPresentation::Area
+                | ChartPresentation::Bars
+                | ChartPresentation::GroupedBars
+                | ChartPresentation::StackedBars
+        );
+    let show_axes = input.presentation.uses_axes();
+    let layout = chart_layout(bounds, show_legend, show_axes);
+    draw_header(canvas, &layout, input);
+    let state = chart_state(input);
+    let state_bounds = if show_axes {
+        rect(
+            layout.y_axis.left,
+            layout.plot.top,
+            layout.plot.right,
+            if height(layout.x_axis) > 0.0 {
+                layout.x_axis.bottom
+            } else {
+                layout.plot.bottom
+            },
+        )
+    } else {
+        layout.plot
+    };
+    match state {
+        chart::ChartState::Unavailable => {
+            draw_unavailable_state(canvas, state_bounds, unavailable_reason(input));
+            return;
+        }
+        chart::ChartState::Empty => {
+            draw_empty_state(canvas, state_bounds, "No samples for this range.");
+            return;
+        }
+        chart::ChartState::Ready => {}
+    }
+    match input.presentation {
+        ChartPresentation::Line | ChartPresentation::Area => {
+            draw_line_body(canvas, &layout, input, motion);
+        }
+        ChartPresentation::Bars
+        | ChartPresentation::GroupedBars
+        | ChartPresentation::StackedBars => {
+            draw_bar_body(canvas, &layout, input, motion);
+        }
+        ChartPresentation::Ring => {
+            let mut drawn = false;
+            for (index, series) in input.series.iter().enumerate() {
+                if !series_drawable(series) {
+                    continue;
+                }
+                let Some(value) = latest_value(series) else {
+                    continue;
+                };
+                let fraction = gauge_fraction(value, input.full_scale);
+                let label = input.unit.format_value(value);
+                let spec = RingSpec {
+                    fraction,
+                    color: input.series_color(index),
+                    center_label: &label,
+                    caption: input.series_label(index),
+                };
+                draw_ring_chart(canvas, layout.plot, &spec, motion.reveal);
+                drawn = true;
+                break;
+            }
+            if !drawn {
+                draw_empty_state(canvas, layout.plot, "No samples for this range.");
+            }
+        }
+        ChartPresentation::Donut => {
+            let mut slices = Vec::new();
+            for (index, series) in input.series.iter().enumerate() {
+                if !series_drawable(series) {
+                    continue;
+                }
+                let Some(value) = latest_value(series) else {
+                    continue;
+                };
+                slices.push(DonutSlice {
+                    label: input.series_label(index),
+                    value,
+                    color: input.series_color(index),
+                });
+            }
+            draw_donut_chart(canvas, layout.plot, &slices, input.unit, motion.reveal);
+        }
+        ChartPresentation::Sparkline => {
+            let mut drawn = false;
+            for (index, series) in input.series.iter().enumerate() {
+                if !series_drawable(series) {
+                    continue;
+                }
+                draw_sparkline(
+                    canvas,
+                    layout.plot,
+                    series,
+                    input.series_color(index),
+                    motion.reveal,
+                );
+                drawn = true;
+                break;
+            }
+            if !drawn {
+                draw_empty_state(canvas, layout.plot, "No samples for this range.");
+            }
+        }
+    }
+    if show_legend {
+        let values: Vec<Option<String>> = input
+            .series
+            .iter()
+            .map(|series| latest_value(series).map(|value| input.unit.format_value(value)))
+            .collect();
+        let entries: Vec<LegendEntry<'_>> = (0..input.series.len())
+            .map(|index| LegendEntry {
+                label: input.series_label(index),
+                color: input.series_color(index),
+                value: values.get(index).and_then(|value| value.as_deref()),
+            })
+            .collect();
+        draw_legend(canvas, layout.legend, &entries);
+    }
+    if let Some(hit) = hover.filter(|hit| show_axes && display_hit_overlay(input, *hit)) {
+        draw_crosshair(
+            canvas,
+            layout.plot,
+            hit.pixel.x as f32,
+            hit.pixel.y as f32,
+            1.0,
+        );
+        let (title, detail) = tooltip_lines(hit);
+        draw_tooltip(canvas, bounds, hit.pixel, &title, &detail);
+    }
+}
+
+fn display_hit_overlay(input: &ChartInput<'_>, hit: &ChartHit) -> bool {
+    matches!(
+        input.presentation,
+        ChartPresentation::Line
+            | ChartPresentation::Area
+            | ChartPresentation::Bars
+            | ChartPresentation::GroupedBars
+            | ChartPresentation::StackedBars
+    ) && hit.series_index < input.series.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use norlith_core::metrics::MetricId;
+    use norlith_core::motion::Easing;
+
+    fn series(provenance: Provenance, points: &[(i64, f64)]) -> Series {
+        Series::new(
+            MetricId("test.metric"),
+            MetricUnit::Percent,
+            provenance,
+            points
+                .iter()
+                .map(|&(at, value)| SeriesPoint { at, value })
+                .collect(),
+        )
+    }
+
+    fn input<'a>(series: &'a [Series], presentation: ChartPresentation) -> ChartInput<'a> {
+        ChartInput {
+            title: "Test",
+            unit: MetricUnit::Percent,
+            range: Range::Day,
+            series,
+            labels: &[],
+            colors: &[],
+            presentation,
+            baseline: 0.0,
+            full_scale: None,
+            unavailable_reason: None,
+        }
+    }
+
+    fn close(actual: f64, expected: f64) {
+        assert!(
+            (actual - expected).abs() < 1e-6,
+            "expected {expected}, got {actual}"
+        );
+    }
+
+    #[test]
+    fn chart_layouts_stay_inside_bounds_and_ordered() {
+        let bounds = rect(0.0, 0.0, 400.0, 260.0);
+        let layout = chart_layout(bounds, true, true);
+        assert!(layout.plot.left >= layout.y_axis.right);
+        assert!(layout.x_axis.bottom <= bounds.bottom);
+        assert!(layout.legend.bottom <= bounds.bottom);
+        assert!(width(layout.plot) > 0.0 && height(layout.plot) > 0.0);
+        for region in [
+            layout.header,
+            layout.plot,
+            layout.y_axis,
+            layout.x_axis,
+            layout.legend,
+        ] {
+            assert!(region.left >= bounds.left - 0.001);
+            assert!(region.top >= bounds.top - 0.001);
+            assert!(region.right <= bounds.right + 0.001);
+            assert!(region.bottom <= bounds.bottom + 0.001);
+            assert!(region.right >= region.left && region.bottom >= region.top);
+        }
+        let compact = chart_layout(bounds, false, false);
+        assert_eq!(height(compact.legend), 0.0);
+        assert!(compact.plot.left <= compact.plot.right);
+        let tiny = chart_layout(rect(0.0, 0.0, 30.0, 20.0), true, true);
+        for region in [
+            tiny.header,
+            tiny.plot,
+            tiny.y_axis,
+            tiny.x_axis,
+            tiny.legend,
+        ] {
+            assert!(region.right >= region.left && region.bottom >= region.top);
+        }
+    }
+
+    #[test]
+    fn line_domains_cover_points_and_keep_degenerate_series_drawable() {
+        let data = [
+            series(Provenance::Live, &[(0, 10.0), (10, 20.0), (20, 15.0)]),
+        ];
+        let domains = line_domains(&data);
+        close(domains.x.min, 0.0);
+        close(domains.x.max, 20.0);
+        assert!(domains.y.min <= 10.0 && domains.y.max >= 20.0);
+        let flat = [series(Provenance::Live, &[(0, 5.0), (5, 5.0)])];
+        let flat_domains = line_domains(&flat);
+        assert!(flat_domains.y.is_valid() && flat_domains.y.span() > 0.0);
+        let hidden = [series(Provenance::Unavailable, &[(0, 1.0)])];
+        assert!(line_domains(&hidden).y.is_empty());
+    }
+
+    #[test]
+    fn chart_state_marks_unavailable_empty_and_preview_ready() {
+        let preview = [series(Provenance::Preview, &[(0, 1.0)])];
+        assert_eq!(
+            chart_state(&input(&preview, ChartPresentation::Line)),
+            chart::ChartState::Ready
+        );
+        let hidden = [series(Provenance::Unavailable, &[(0, 1.0)])];
+        let hidden_input = input(&hidden, ChartPresentation::Line);
+        assert_eq!(chart_state(&hidden_input), chart::ChartState::Unavailable);
+        assert_eq!(unavailable_reason(&hidden_input), NO_VALUE_REASON);
+        let mut custom = hidden_input;
+        custom.unavailable_reason = Some("No GPU counters.");
+        assert_eq!(unavailable_reason(&custom), "No GPU counters.");
+        let blank = [series(Provenance::Preview, &[])];
+        assert_eq!(
+            chart_state(&input(&blank, ChartPresentation::Line)),
+            chart::ChartState::Empty
+        );
+        let none: [Series; 0] = [];
+        assert_eq!(
+            chart_state(&input(&none, ChartPresentation::Line)),
+            chart::ChartState::Empty
+        );
+    }
+
+    #[test]
+    fn preview_and_other_provenances_get_visible_badges() {
+        let preview = series(Provenance::Preview, &[(0, 1.0)]);
+        let live = series(Provenance::Live, &[(0, 2.0)]);
+        let entries = [preview, live];
+        assert_eq!(
+            header_provenances(&entries),
+            vec![Provenance::Preview, Provenance::Live]
+        );
+        assert_eq!(
+            provenance_badge(Provenance::Preview),
+            Some(("Preview", ChipTone::Warning))
+        );
+        assert_eq!(
+            provenance_badge(Provenance::Estimate),
+            Some(("Estimate", ChipTone::Accent))
+        );
+        assert_eq!(
+            provenance_badge(Provenance::History),
+            Some(("History", ChipTone::Neutral))
+        );
+        assert_ne!(
+            provenance_badge(Provenance::Preview).unwrap().0,
+            Provenance::Live.name()
+        );
+        assert_eq!(provenance_badge(Provenance::Unavailable), None);
+        let only_live = [series(Provenance::Live, &[(0, 1.0)])];
+        assert_eq!(header_provenances(&only_live), vec![Provenance::Live]);
+        let only_unavailable = [series(Provenance::Unavailable, &[])];
+        assert!(header_provenances(&only_unavailable).is_empty());
+    }
+
+    #[test]
+    fn hit_test_tracks_nearest_line_sample_and_formats_tooltip() {
+        let data = [
+            series(
+                Provenance::Live,
+                &[(3600, 10.0), (7200, 20.0), (10800, 15.0)],
+            ),
+        ];
+        let spec = input(&data, ChartPresentation::Line);
+        let bounds = rect(0.0, 0.0, 200.0, 120.0);
+        let domains = line_domains(&data);
+        let plot = pad_d2d(bounds);
+        let x = chart::scale_x(domains.x, plot, 7200.0) as f32;
+        let y = chart::scale_y(domains.y, plot, 20.0) as f32;
+        let hit = hit_test(&spec, bounds, x, y).expect("expected hit");
+        assert_eq!(hit.series_index, 0);
+        assert_eq!(hit.point_index, Some(1));
+        assert_eq!(hit.sample.at, 7200);
+        assert_eq!(hit.value_text, "20%");
+        assert_eq!(hit.time_text, "02:00");
+        assert!(hit_test(&spec, bounds, -5.0, 10.0).is_none());
+    }
+
+    #[test]
+    fn bar_geometry_and_hits_follow_aligned_categories() {
+        let data = [series(Provenance::History, &[(0, 2.0), (60, 4.0)])];
+        let spec = input(&data, ChartPresentation::Bars);
+        let bounds = rect(0.0, 0.0, 200.0, 120.0);
+        let geometry = bar_geometry(&spec, bounds);
+        assert_eq!(geometry.categories.len(), 2);
+        assert_eq!(geometry.categories[1].at, 60);
+        assert!(!geometry.segments.is_empty());
+        assert!(geometry.domain.contains(0.0));
+        assert!(geometry.domain.max >= 4.0);
+        let segment = geometry.segments[0];
+        let center = segment.rect.center();
+        let hit = hit_test(&spec, bounds, center.x as f32, center.y as f32)
+            .expect("expected bar hit");
+        assert_eq!(hit.series_index, 0);
+        assert_eq!(hit.sample.value, 2.0);
+        assert_eq!(hit.value_text, "2%");
+        assert_eq!(hit.time_text, "00:00");
+        assert!(bar_hit(&geometry.segments, chart::Point::new(-10.0, -10.0)).is_none());
+        let positive = [series(Provenance::Live, &[(0, 2.0), (60, 8.0)])];
+        let positive_domain = bar_domain(&positive);
+        assert_eq!(positive_domain.min, 0.0);
+        assert!(positive_domain.max >= 8.0);
+        let negative = [series(Provenance::Live, &[(0, -2.0), (60, -8.0)])];
+        let negative_domain = bar_domain(&negative);
+        assert_eq!(negative_domain.max, 0.0);
+        assert!(negative_domain.min <= -8.0);
+        let mixed = [series(Provenance::Live, &[(0, -3.0), (60, 6.0)])];
+        let mixed_domain = bar_domain(&mixed);
+        assert!(mixed_domain.contains(0.0));
+    }
+
+    #[test]
+    fn grow_bar_scales_from_baseline() {
+        let positive = chart::Rect::new(10.0, 20.0, 20.0, 30.0);
+        let zero = grow_bar(positive, 50.0, 0.0);
+        close(zero.height, 0.0);
+        close(zero.y, 50.0);
+        let half = grow_bar(positive, 50.0, 0.5);
+        close(half.y, 35.0);
+        close(half.height, 15.0);
+        let full = grow_bar(positive, 50.0, 1.0);
+        close(full.y, 20.0);
+        close(full.height, 30.0);
+        let negative = chart::Rect::new(10.0, 60.0, 20.0, 20.0);
+        let grown = grow_bar(negative, 50.0, 0.5);
+        close(grown.y, 55.0);
+        close(grown.height, 10.0);
+    }
+
+    #[test]
+    fn clip_helpers_keep_reveal_inside_plot() {
+        let line = [
+            chart::Point::new(0.0, 0.0),
+            chart::Point::new(10.0, 10.0),
+            chart::Point::new(20.0, 0.0),
+        ];
+        let clipped = clip_polyline_x(&line, 5.0);
+        assert_eq!(clipped.len(), 2);
+        close(clipped[1].x, 5.0);
+        close(clipped[1].y, 5.0);
+        assert!(clip_polyline_x(&line, -1.0).is_empty());
+        let square = [
+            chart::Point::new(0.0, 0.0),
+            chart::Point::new(10.0, 0.0),
+            chart::Point::new(10.0, 10.0),
+            chart::Point::new(0.0, 10.0),
+        ];
+        let polygon = clip_polygon_x(&square, 5.0);
+        assert_eq!(polygon.len(), 4);
+        assert!(polygon.iter().all(|point| point.x <= 5.0 + 1e-9));
+        assert!(clip_polygon_x(&square, -1.0).is_empty());
+        let points = [
+            SeriesPoint { at: 0, value: 0.0 },
+            SeriesPoint { at: 10, value: 10.0 },
+        ];
+        let domain = chart::Domain::new(0.0, 10.0);
+        let plot = chart::Rect::new(0.0, 0.0, 100.0, 50.0);
+        let scaled = scaled_points(&points, domain, domain, plot);
+        assert_eq!(scaled.len(), 2);
+        close(scaled[0].x, 0.0);
+        close(scaled[0].y, 50.0);
+        close(scaled[1].x, 100.0);
+        close(scaled[1].y, 0.0);
+    }
+
+    #[test]
+    fn format_and_truncation_helpers_stay_within_bounds() {
+        assert_eq!(format_tick(MetricUnit::Percent, 50.0), "50%");
+        assert_eq!(format_tick(MetricUnit::Bytes, 1000.0), "1.0 kB");
+        assert_eq!(format_tick(MetricUnit::Percent, f64::NAN), UNAVAILABLE_TEXT);
+        assert_eq!(format_time_label(0, Range::Live), "00:00:00");
+        assert_eq!(format_time_label(3661, Range::Day), "01:01");
+        assert_eq!(format_time_label(0, Range::Week), "01-01");
+        assert_eq!(format_time_label(86_400, Range::Week), "01-02");
+        assert_eq!(format_time_label(31_536_000, Range::Month), "1971-01");
+        assert_eq!(truncate_label("abcdef", 4), "abc…");
+        assert_eq!(truncate_label("abc", 3), "abc");
+        assert_eq!(truncate_label("abc", 0), "");
+        assert_eq!(truncate_label("abc", 1), "…");
+        assert_eq!(fit_text("abcdef", 1000.0, 12.0), "abcdef");
+        assert!(fit_text("abcdef", 20.0, 12.0).chars().count() <= 3);
+        assert_eq!(fit_text("abcdef", 0.0, 12.0), "");
+        let wrapped = wrap_lines("one two three four", 7, 2);
+        assert_eq!(wrapped.len(), 2);
+        assert_eq!(wrapped[0], "one two");
+        assert!(wrapped[1].ends_with('…'));
+        assert!(wrap_lines("", 10, 2).is_empty());
+        assert_eq!(wrap_lines("short", 10, 2), vec!["short".to_string()]);
+    }
+
+    #[test]
+    fn range_chips_and_presentations_are_addressable() {
+        assert_eq!(range_chip_labels(), ["Live", "1D", "1W", "1M", "All"]);
+        assert_eq!(range_chip_index(Range::Week), 2);
+        assert_eq!(range_chip_at(2), Some(Range::Week));
+        assert_eq!(range_chip_at(5), None);
+        let bounds = rect(0.0, 0.0, 250.0, 32.0);
+        assert_eq!(range_chip_hit(bounds, 160.0, 16.0), Some(Range::Month));
+        assert_eq!(range_chip_hit(bounds, -1.0, 16.0), None);
+        for presentation in ChartPresentation::ALL {
+            assert_eq!(
+                ChartPresentation::from_label(presentation.label()),
+                Some(presentation)
+            );
+            assert_eq!(ChartPresentation::ALL[presentation.index()], presentation);
+        }
+        assert!(ChartPresentation::Line.uses_axes());
+        assert!(!ChartPresentation::Donut.uses_axes());
+        assert_eq!(default_series_color(0), SeriesColor::Blue);
+        assert_eq!(default_series_color(4), SeriesColor::Blue);
+        assert_eq!(default_series_color(1), SeriesColor::Teal);
+        let selector = [
+            ChartPresentation::Line,
+            ChartPresentation::Area,
+            ChartPresentation::Bars,
+        ];
+        let selector_bounds = rect(0.0, 0.0, 150.0, 30.0);
+        assert_eq!(
+            presentation_selector_hit(&selector_bounds, &selector, 60.0, 15.0),
+            Some(ChartPresentation::Area)
+        );
+        assert_eq!(
+            presentation_selector_hit(&selector_bounds, &selector, 150.0, 15.0),
+            Some(ChartPresentation::Bars)
+        );
+        assert_eq!(
+            presentation_selector_hit(&selector_bounds, &selector, -1.0, 15.0),
+            None
+        );
+    }
+
+    #[test]
+    fn tooltip_placement_and_motion_helpers_settle_safely() {
+        let bounds = rect(0.0, 0.0, 300.0, 200.0);
+        let normal = place_tooltip(bounds, chart::Point::new(50.0, 50.0), (100.0, 40.0));
+        assert!(normal.left >= bounds.left && normal.right <= bounds.right);
+        assert!(normal.top >= bounds.top && normal.bottom <= bounds.bottom);
+        assert!(normal.left >= 50.0);
+        let edge = place_tooltip(bounds, chart::Point::new(295.0, 195.0), (100.0, 40.0));
+        assert!(edge.right <= bounds.right && edge.bottom <= bounds.bottom);
+        assert!(edge.left < 295.0);
+        let size = tooltip_size("CPU 42%", "");
+        assert!(size.0 >= 96.0 && size.0 <= 240.0);
+        assert!(tooltip_size("CPU 42%", "12:00").1 > size.1);
+        assert_eq!(ChartMotion::SETTLED.reveal, 1.0);
+        assert_eq!(ChartMotion::from_reveal(f32::NAN).reveal, 0.0);
+        assert_eq!(ChartMotion::from_reveal(2.0).reveal, 1.0);
+        let reduced = MotionState::new(true);
+        assert_eq!(
+            ChartMotion::from_state(&reduced, 100, ChartPresentation::Line),
+            ChartMotion::SETTLED
+        );
+        assert_eq!(
+            ChartMotion::from_state(&reduced, 100, ChartPresentation::Bars),
+            ChartMotion::SETTLED
+        );
+        let mut animated = MotionState::new(false);
+        animated.set(CHART, 0.0);
+        animated.retarget(CHART, 1.0, 0, 200, Easing::Linear);
+        let mid = ChartMotion::from_state(&animated, 100, ChartPresentation::Line).reveal;
+        assert!(mid > 0.0 && mid < 1.0);
+        animated.set(BAR, 0.0);
+        animated.retarget(BAR, 1.0, 0, 200, Easing::Linear);
+        let bar_mid = ChartMotion::from_state(&animated, 100, ChartPresentation::Bars).reveal;
+        assert!(bar_mid > 0.0 && bar_mid < 1.0);
+    }
+
+    #[test]
+    fn donut_hit_and_slice_fractions_are_normalized() {
+        let fractions = slice_fractions(&[1.0, 3.0]);
+        close(fractions[0], 0.25);
+        close(fractions[1], 0.75);
+        let dirty = slice_fractions(&[f64::NAN, -2.0, 4.0]);
+        assert_eq!(dirty[0], 0.0);
+        assert_eq!(dirty[1], 0.0);
+        close(dirty[2], 1.0);
+        assert!(slice_fractions(&[0.0, -1.0])
+            .iter()
+            .all(|&fraction| fraction == 0.0));
+        let halves = [0.5, 0.5];
+        let center = chart::Point::new(0.0, 0.0);
+        assert_eq!(
+            donut_hit(
+                &halves,
+                center,
+                10.0,
+                4.0,
+                chart::TOP_ANGLE,
+                chart::Point::new(7.0, 0.0)
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            donut_hit(
+                &halves,
+                center,
+                10.0,
+                4.0,
+                chart::TOP_ANGLE,
+                chart::Point::new(-7.0, 0.0)
+            ),
+            Some(1)
+        );
+        assert_eq!(
+            donut_hit(
+                &halves,
+                center,
+                10.0,
+                4.0,
+                chart::TOP_ANGLE,
+                chart::Point::new(2.0, 0.0)
+            ),
+            None
+        );
+        assert_eq!(
+            donut_hit(
+                &halves,
+                center,
+                10.0,
+                4.0,
+                chart::TOP_ANGLE,
+                chart::Point::new(12.0, 0.0)
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn donut_layout_ring_geometry_and_slots_stay_bounded() {
+        let wide = donut_layout(rect(0.0, 0.0, 400.0, 220.0));
+        assert!(wide.outer_radius > wide.inner_radius);
+        assert!(wide.ring.right <= 400.0 && wide.legend.left >= wide.ring.right);
+        assert!(width(wide.ring) > 0.0 && width(wide.legend) > 0.0);
+        let tall = donut_layout(rect(0.0, 0.0, 200.0, 320.0));
+        assert!(height(tall.ring) > 0.0 && tall.ring.bottom <= tall.legend.top);
+        let tiny = donut_layout(rect(0.0, 0.0, 30.0, 24.0));
+        assert!(width(tiny.ring) >= 0.0 && width(tiny.legend) >= 0.0);
+        assert!(tiny.outer_radius >= tiny.inner_radius);
+        let (center, outer, inner) = ring_geometry(rect(0.0, 0.0, 120.0, 120.0));
+        close(center.x, 60.0);
+        close(center.y, 60.0);
+        assert!(outer > inner && inner > 0.0);
+        let (_center, small_outer, small_inner) = ring_geometry(rect(0.0, 0.0, 4.0, 4.0));
+        assert_eq!(small_outer, 0.0);
+        assert_eq!(small_inner, 0.0);
+        let rows = stacked_slots(rect(0.0, 0.0, 100.0, 60.0), 3);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].top, 0.0);
+        assert_eq!(rows[2].bottom, 60.0);
+        let slots = legend_slots(rect(0.0, 0.0, 300.0, 20.0), 3);
+        assert_eq!(slots.len(), 3);
+        close(slots[0].left as f64, 0.0);
+        close(slots[2].right as f64, 300.0);
+        assert!(legend_slots(rect(0.0, 0.0, 10.0, 10.0), 0).is_empty());
+        assert!(stacked_slots(rect(0.0, 0.0, 10.0, 10.0), 0).is_empty());
+    }
+
+    #[test]
+    fn axis_labels_category_ticks_and_gauge_clamp() {
+        let axis = rect(0.0, 10.0, 60.0, 80.0);
+        let top = axis_y_label_rect(axis, 10.0, 14.0);
+        assert_eq!(top.top, 10.0);
+        assert!(top.bottom <= axis.bottom);
+        let bottom = axis_y_label_rect(axis, 80.0, 14.0);
+        assert_eq!(bottom.bottom, 80.0);
+        let x_axis = rect(10.0, 0.0, 110.0, 16.0);
+        let left = axis_x_label_rect(x_axis, 10.0, 40.0);
+        assert_eq!(left.left, 10.0);
+        assert!(left.right <= x_axis.right);
+        let right = axis_x_label_rect(x_axis, 110.0, 40.0);
+        assert_eq!(right.right, 110.0);
+        assert!(category_tick_indices(0, 5).is_empty());
+        assert_eq!(category_tick_indices(1, 5), vec![0]);
+        assert_eq!(category_tick_indices(3, 5), vec![0, 1, 2]);
+        let ticks = category_tick_indices(10, 5);
+        assert_eq!(ticks.len(), 5);
+        assert_eq!(ticks[0], 0);
+        assert_eq!(*ticks.last().unwrap(), 9);
+        assert_eq!(category_tick_indices(10, 1), vec![0]);
+        close(gauge_fraction(42.0, None), 0.42);
+        close(gauge_fraction(8.0, Some(16.0)), 0.5);
+        close(gauge_fraction(f64::NAN, None), 0.0);
+        close(gauge_fraction(-5.0, None), 0.0);
+        close(gauge_fraction(150.0, None), 1.0);
+        let latest = series(Provenance::Live, &[(0, 1.0), (10, 2.0)]);
+        assert_eq!(latest_value(&latest), Some(2.0));
+        let blank = series(Provenance::Live, &[]);
+        assert_eq!(latest_value(&blank), None);
+    }
+}

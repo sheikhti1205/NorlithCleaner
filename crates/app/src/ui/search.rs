@@ -1,0 +1,511 @@
+//! Pure search index and model for the dashboard palette.
+//!
+//! The index is assembled from real page routes, implemented Settings rows and
+//! actions that exist in `Shell`. State transitions are pure so tests can pin
+//! filtering, selection, empty results and open/close behavior without a window.
+
+use norlith_core::settings::AppTheme;
+
+use crate::state::Page;
+use crate::ui::focus::FocusId;
+use crate::ui::PAGE_REGISTRY;
+
+/// Focus ids used while the search overlay captures input.
+pub const SEARCH_INPUT_ID: FocusId = FocusId::new("search-input");
+pub const SEARCH_CLOSE_ID: FocusId = FocusId::new("search-close");
+
+/// Focus order while the palette is visible.
+pub fn focus_order() -> Vec<FocusId> {
+    vec![SEARCH_INPUT_ID, SEARCH_CLOSE_ID]
+}
+
+/// Settings rows that are implemented and can be reached by search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsRow {
+    Theme,
+    StartWithWindows,
+    CloseToTray,
+    Rail,
+    RailEdge,
+    RailSize,
+    ImportLegacy,
+    CopyDiagnostics,
+}
+
+impl SettingsRow {
+    pub const ALL: [SettingsRow; 8] = [
+        SettingsRow::Theme,
+        SettingsRow::StartWithWindows,
+        SettingsRow::CloseToTray,
+        SettingsRow::Rail,
+        SettingsRow::RailEdge,
+        SettingsRow::RailSize,
+        SettingsRow::ImportLegacy,
+        SettingsRow::CopyDiagnostics,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SettingsRow::Theme => "Theme",
+            SettingsRow::StartWithWindows => "Start with Windows",
+            SettingsRow::CloseToTray => "Close to tray",
+            SettingsRow::Rail => "Edge rail",
+            SettingsRow::RailEdge => "Rail side",
+            SettingsRow::RailSize => "Rail size",
+            SettingsRow::ImportLegacy => "Import legacy selection",
+            SettingsRow::CopyDiagnostics => "Copy diagnostics",
+        }
+    }
+
+    pub fn target_id(self) -> &'static str {
+        match self {
+            SettingsRow::Theme => "settings-theme",
+            SettingsRow::StartWithWindows => "settings-start-with-windows",
+            SettingsRow::CloseToTray => "settings-close-to-tray",
+            SettingsRow::Rail => "settings-rail",
+            SettingsRow::RailEdge => "settings-rail-edge",
+            SettingsRow::RailSize => "settings-rail-size",
+            SettingsRow::ImportLegacy => "settings-import-legacy",
+            SettingsRow::CopyDiagnostics => "settings-copy-diagnostics",
+        }
+    }
+
+    pub fn keywords(self) -> &'static str {
+        match self {
+            SettingsRow::Theme => "theme light dark amoled system appearance colours",
+            SettingsRow::StartWithWindows => "startup logon sign-in task automatic launch",
+            SettingsRow::CloseToTray => "tray notification area close window hide",
+            SettingsRow::Rail => "edge rail floating overlay enable show hide",
+            SettingsRow::RailEdge => "rail side left right edge placement",
+            SettingsRow::RailSize => "rail scale size slider width",
+            SettingsRow::ImportLegacy => "import previous old program migration selection",
+            SettingsRow::CopyDiagnostics => "copy diagnostics report clipboard support",
+        }
+    }
+}
+
+/// What activating a search result asks the host to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchAction {
+    Navigate(Page),
+    OpenSettingsRow(SettingsRow),
+    SetTheme(AppTheme),
+    ToggleSidebar,
+    ToggleAutoStart,
+    ToggleCloseToTray,
+    ToggleRail,
+    SetRailEdgeLeft,
+    SetRailEdgeRight,
+    RefreshMemory,
+    CopyDiagnostics,
+    ImportLegacy,
+    StartCleanup,
+}
+
+/// One immutable search result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchItem {
+    pub title: &'static str,
+    pub subtitle: &'static str,
+    pub group: &'static str,
+    pub keywords: &'static str,
+    pub action: SearchAction,
+}
+
+/// The complete searchable index for the current capability set.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SearchIndex {
+    items: Vec<SearchItem>,
+}
+
+impl SearchIndex {
+    /// Builds the index for the product or diagnostic capability set.
+    pub fn build(diagnostic: bool, can_import: bool) -> Self {
+        let mut items = Vec::new();
+        for entry in PAGE_REGISTRY.iter() {
+            items.push(SearchItem {
+                title: entry.label,
+                subtitle: "Page",
+                group: "Pages",
+                keywords: entry.page.subtitle(),
+                action: SearchAction::Navigate(entry.page),
+            });
+        }
+        for row in SettingsRow::ALL {
+            items.push(SearchItem {
+                title: row.label(),
+                subtitle: "Settings row",
+                group: "Settings",
+                keywords: row.keywords(),
+                action: SearchAction::OpenSettingsRow(row),
+            });
+        }
+        for (title, theme, keywords) in theme_entries() {
+            items.push(SearchItem {
+                title,
+                subtitle: "Switch theme",
+                group: "Actions",
+                keywords,
+                action: SearchAction::SetTheme(theme),
+            });
+        }
+        items.push(SearchItem {
+            title: "Collapse or expand sidebar",
+            subtitle: "Action",
+            group: "Actions",
+            keywords: "brand toggle sidebar navigation collapse expand",
+            action: SearchAction::ToggleSidebar,
+        });
+        items.push(SearchItem {
+            title: "Refresh memory readings",
+            subtitle: "Action",
+            group: "Actions",
+            keywords: "refresh reload update memory readings F5",
+            action: SearchAction::RefreshMemory,
+        });
+        items.push(SearchItem {
+            title: "Copy diagnostics",
+            subtitle: "Action",
+            group: "Actions",
+            keywords: "report clipboard support diagnostics",
+            action: SearchAction::CopyDiagnostics,
+        });
+
+        if !diagnostic {
+            items.push(SearchItem {
+                title: "Start cleanup",
+                subtitle: "Action - asks first",
+                group: "Actions",
+                keywords: "clean run optimize free memory confirm",
+                action: SearchAction::StartCleanup,
+            });
+            items.push(SearchItem {
+                title: "Toggle Start with Windows",
+                subtitle: "Action",
+                group: "Actions",
+                keywords: "startup logon sign-in task auto start",
+                action: SearchAction::ToggleAutoStart,
+            });
+            items.push(SearchItem {
+                title: "Toggle close to tray",
+                subtitle: "Action",
+                group: "Actions",
+                keywords: "close window tray notification area hide",
+                action: SearchAction::ToggleCloseToTray,
+            });
+            items.push(SearchItem {
+                title: "Toggle edge rail",
+                subtitle: "Action",
+                group: "Actions",
+                keywords: "edge rail floating overlay enable show hide",
+                action: SearchAction::ToggleRail,
+            });
+            items.push(SearchItem {
+                title: "Move edge rail to the left",
+                subtitle: "Action",
+                group: "Actions",
+                keywords: "rail side left edge placement",
+                action: SearchAction::SetRailEdgeLeft,
+            });
+            items.push(SearchItem {
+                title: "Move edge rail to the right",
+                subtitle: "Action",
+                group: "Actions",
+                keywords: "rail side right edge placement",
+                action: SearchAction::SetRailEdgeRight,
+            });
+            if can_import {
+                items.push(SearchItem {
+                    title: "Import legacy selection",
+                    subtitle: "Action",
+                    group: "Actions",
+                    keywords: "import previous old program migration selection",
+                    action: SearchAction::ImportLegacy,
+                });
+            }
+        }
+        Self { items }
+    }
+
+    pub fn items(&self) -> &[SearchItem] {
+        &self.items
+    }
+
+    /// Case-insensitive, token-filtered results ordered by match quality.
+    pub fn filter(&self, query: &str) -> Vec<SearchItem> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return self.items.clone();
+        }
+        let lower = trimmed.to_lowercase();
+        let tokens: Vec<&str> = lower.split_whitespace().collect();
+        let mut scored: Vec<(u8, usize, SearchItem)> = self
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                let title = item.title.to_lowercase();
+                let haystack = format!(
+                    "{} {} {} {}",
+                    item.title, item.subtitle, item.group, item.keywords
+                )
+                .to_lowercase();
+                if !tokens.iter().all(|token| haystack.contains(token)) {
+                    return None;
+                }
+                let score = if title.starts_with(&lower) {
+                    0
+                } else if title.contains(&lower) {
+                    1
+                } else if haystack.starts_with(&lower) {
+                    2
+                } else {
+                    3
+                };
+                Some((score, index, *item))
+            })
+            .collect();
+        scored.sort_by_key(|(score, index, _)| (*score, *index));
+        scored.into_iter().map(|(_, _, item)| item).collect()
+    }
+
+    /// Returns the selected item for a query, clamped to the result list.
+    pub fn selected_item(&self, query: &str, selection: usize) -> Option<SearchItem> {
+        let results = self.filter(query);
+        selected_index(selection, results.len()).and_then(|index| results.get(index).copied())
+    }
+}
+
+fn theme_entries() -> [(&'static str, AppTheme, &'static str); 4] {
+    [
+        (
+            "Use Light theme",
+            AppTheme::Light,
+            "switch theme light appearance colours",
+        ),
+        (
+            "Use Dark theme",
+            AppTheme::Dark,
+            "switch theme dark appearance colours",
+        ),
+        (
+            "Use AMOLED theme",
+            AppTheme::Amoled,
+            "switch theme amoled true black dark appearance",
+        ),
+        (
+            "Use System theme",
+            AppTheme::System,
+            "switch theme system follow Windows appearance",
+        ),
+    ]
+}
+
+/// Wraps a selection move across the filtered result list.
+pub fn move_selection(current: usize, delta: i32, count: usize) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    let count = count as i64;
+    let current = if current < count as usize {
+        current as i64
+    } else {
+        0
+    };
+    (current + delta as i64).rem_euclid(count) as usize
+}
+
+/// Returns the selection index only when it lies inside `count`.
+pub fn selected_index(selection: usize, count: usize) -> Option<usize> {
+    if count == 0 || selection >= count {
+        None
+    } else {
+        Some(selection)
+    }
+}
+
+/// Visible result window around the selected item for a fixed row capacity.
+pub fn visible_result_range(
+    total: usize,
+    selection: usize,
+    visible: usize,
+) -> (usize, usize) {
+    if total == 0 || visible == 0 {
+        return (0, 0);
+    }
+    let visible = visible.min(total);
+    if selection >= total {
+        return (0, visible);
+    }
+    let mut start = 0usize;
+    if selection >= visible {
+        start = selection + 1 - visible;
+    }
+    let max_start = total - visible;
+    if start > max_start {
+        start = max_start;
+    }
+    (start, visible)
+}
+
+/// Session state of the search overlay, mirrored into `Shell` UI state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SearchModel {
+    pub open: bool,
+    pub query: String,
+    pub selection: usize,
+}
+
+impl SearchModel {
+    pub fn open(&mut self) {
+        self.open = true;
+        self.query.clear();
+        self.selection = 0;
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.query.clear();
+        self.selection = 0;
+    }
+
+    pub fn set_query(&mut self, query: impl Into<String>) {
+        self.query = query.into();
+        self.selection = 0;
+    }
+
+    pub fn set_selection(&mut self, selection: usize, count: usize) {
+        self.selection = if count == 0 {
+            0
+        } else {
+            selection.min(count - 1)
+        };
+    }
+
+    pub fn move_selection(&mut self, delta: i32, count: usize) {
+        self.selection = move_selection(self.selection, delta, count);
+    }
+
+    pub fn selected_index(&self, count: usize) -> Option<usize> {
+        selected_index(self.selection, count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_lists_every_page_and_implemented_settings_row() {
+        let index = SearchIndex::build(false, true);
+        let pages = index
+            .items()
+            .iter()
+            .filter(|item| matches!(item.action, SearchAction::Navigate(_)))
+            .count();
+        assert_eq!(pages, PAGE_REGISTRY.len());
+        for row in SettingsRow::ALL {
+            assert!(index.items().iter().any(|item| {
+                item.action == SearchAction::OpenSettingsRow(row)
+            }));
+        }
+        for theme in [
+            AppTheme::Light,
+            AppTheme::Dark,
+            AppTheme::Amoled,
+            AppTheme::System,
+        ] {
+            assert!(index
+                .items()
+                .iter()
+                .any(|item| item.action == SearchAction::SetTheme(theme)));
+        }
+    }
+
+    #[test]
+    fn diagnostic_index_omits_capability_absent_actions() {
+        let index = SearchIndex::build(true, false);
+        for item in index.items() {
+            assert_ne!(item.action, SearchAction::StartCleanup);
+            assert_ne!(item.action, SearchAction::ImportLegacy);
+            assert_ne!(item.action, SearchAction::ToggleAutoStart);
+            assert_ne!(item.action, SearchAction::ToggleCloseToTray);
+            assert_ne!(item.action, SearchAction::ToggleRail);
+        }
+        let product = SearchIndex::build(false, true);
+        assert!(product
+            .items()
+            .iter()
+            .any(|item| item.action == SearchAction::StartCleanup));
+        assert!(product
+            .items()
+            .iter()
+            .any(|item| item.action == SearchAction::ImportLegacy));
+    }
+
+    #[test]
+    fn filter_is_case_insensitive_and_requires_every_token() {
+        let index = SearchIndex::build(false, true);
+        let results = index.filter("RAIL SIZE");
+        assert!(!results.is_empty());
+        assert!(results
+            .iter()
+            .any(|item| item.action == SearchAction::OpenSettingsRow(SettingsRow::RailSize)));
+        assert!(index.filter("zzz-no-match").is_empty());
+        assert_eq!(index.filter("   ").len(), index.items().len());
+        let theme = index.filter("amoled theme");
+        assert_eq!(
+            theme.first().map(|item| item.action),
+            Some(SearchAction::SetTheme(AppTheme::Amoled))
+        );
+    }
+
+    #[test]
+    fn selection_wraps_and_empty_results_have_no_selection() {
+        assert_eq!(move_selection(0, -1, 3), 2);
+        assert_eq!(move_selection(2, 1, 3), 0);
+        assert_eq!(move_selection(5, 1, 3), 1);
+        assert_eq!(move_selection(0, 1, 0), 0);
+        assert_eq!(selected_index(0, 0), None);
+        assert_eq!(selected_index(3, 3), None);
+        assert_eq!(selected_index(2, 3), Some(2));
+    }
+
+    #[test]
+    fn model_resets_query_and_selection_on_open_and_close() {
+        let mut model = SearchModel::default();
+        assert!(!model.open);
+        model.open();
+        assert!(model.open);
+        model.set_query("memory");
+        model.move_selection(2, 4);
+        assert_eq!(model.selection, 2);
+        model.set_selection(99, 4);
+        assert_eq!(model.selection, 3);
+        model.close();
+        assert!(!model.open);
+        assert!(model.query.is_empty());
+        assert_eq!(model.selection, 0);
+    }
+
+    #[test]
+    fn visible_window_keeps_selection_inside_the_rows() {
+        assert_eq!(visible_result_range(0, 0, 5), (0, 0));
+        assert_eq!(visible_result_range(10, 0, 4), (0, 4));
+        assert_eq!(visible_result_range(10, 5, 4), (2, 4));
+        assert_eq!(visible_result_range(10, 9, 4), (6, 4));
+        assert_eq!(visible_result_range(3, 2, 4), (0, 3));
+        assert_eq!(visible_result_range(10, 20, 4), (0, 4));
+    }
+
+    #[test]
+    fn selected_item_returns_the_matching_action() {
+        let index = SearchIndex::build(false, true);
+        let item = index.selected_item("start cleanup", 0).unwrap();
+        assert_eq!(item.action, SearchAction::StartCleanup);
+        assert_eq!(index.selected_item("", 0).map(|item| item.action), {
+            Some(SearchAction::Navigate(Page::Overview))
+        });
+        assert!(index.selected_item("nothing-matches-this", 0).is_none());
+    }
+}
