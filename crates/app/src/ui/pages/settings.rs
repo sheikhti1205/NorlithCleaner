@@ -1,7 +1,11 @@
 //! Settings page: theme, startup, rail, health alerts, protected processes,
 //! maintenance actions and an honest About section.
 
-use norlith_core::settings::{AppTheme, RailEdge};
+use norlith_core::rail::{
+    EDGE_GAP_DIP, FIRST_RING_DIP, RING_COUNT, RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP,
+    SLAB_CORNER_DIP, SLAB_HEIGHT_DIP, SLAB_WIDTH_DIP,
+};
+use norlith_core::settings::{AppTheme, RailEdge, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use crate::state::{
@@ -13,7 +17,7 @@ use crate::ui::focus::FocusId;
 use crate::ui::tokens::{
     RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL,
 };
-use crate::ui::widgets::{brush_ref, rect, segment_rect, width, ButtonKind, Canvas};
+use crate::ui::widgets::{brush_ref, height, rect, segment_rect, width, ButtonKind, Canvas};
 
 use super::{
     add_hit, alert_detail, alert_summary, button_visual, clip_rect, command_hit,
@@ -72,6 +76,78 @@ const TOGGLE_ROW_HEIGHT: f32 = 56.0;
 const SEGMENT_ROW_HEIGHT: f32 = 64.0;
 const ADJUST_ROW_HEIGHT: f32 = 48.0;
 const BUTTON_HEIGHT: f32 = 36.0;
+const RAIL_PREVIEW_HEIGHT: f32 = 140.0;
+
+/// Content-space shape preview of the edge rail at one size and side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RailPreviewGeometry {
+    slab: D2D_RECT_F,
+    corner_radius: f32,
+    ring_centres: [(f32, f32); RING_COUNT],
+    ring_radius: f32,
+    ring_stroke: f32,
+}
+
+fn rail_preview_geometry(
+    frame: D2D_RECT_F,
+    rail_size_dip: u32,
+    edge: RailEdge,
+) -> RailPreviewGeometry {
+    let rail_scale = rail_size_dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP) as f32
+        / SLAB_WIDTH_DIP;
+    let frame_height = height(frame).max(0.0);
+    let fit = if frame_height > 0.0 {
+        frame_height / (SLAB_HEIGHT_DIP + EDGE_GAP_DIP * 2.0)
+    } else {
+        0.0
+    };
+    let scale = fit * rail_scale;
+    let slab_width = SLAB_WIDTH_DIP * scale;
+    let slab_height = SLAB_HEIGHT_DIP * scale;
+    let edge_gap = EDGE_GAP_DIP * scale;
+    let slab_left = match edge {
+        RailEdge::Left => frame.left + edge_gap,
+        RailEdge::Right => frame.right - edge_gap - slab_width,
+    };
+    let slab_top = frame.top + (frame_height - slab_height) / 2.0;
+    let slab = rect(
+        slab_left,
+        slab_top,
+        slab_left + slab_width,
+        slab_top + slab_height,
+    );
+    let ring_x = slab_left + slab_width / 2.0;
+    let mut ring_centres = [(0.0, 0.0); RING_COUNT];
+    for (index, centre) in ring_centres.iter_mut().enumerate() {
+        *centre = (
+            ring_x,
+            slab_top + (FIRST_RING_DIP + RING_PITCH_DIP * index as f32) * scale,
+        );
+    }
+    RailPreviewGeometry {
+        slab,
+        corner_radius: SLAB_CORNER_DIP * scale,
+        ring_centres,
+        ring_radius: RING_RADIUS_DIP * scale,
+        ring_stroke: RING_STROKE_DIP * scale,
+    }
+}
+
+fn rail_preview_heading_text(edge: RailEdge, rail_size_dip: u32) -> String {
+    let edge_label = match edge {
+        RailEdge::Left => "left",
+        RailEdge::Right => "right",
+    };
+    format!("Rail preview — {edge_label} edge, {rail_size_dip} DIP")
+}
+
+fn rail_preview_note_text(rail_enabled: bool) -> String {
+    if rail_enabled {
+        "Preview only. Changes apply when saved to the live rail.".to_string()
+    } else {
+        "Edge rail is currently off. Preview only; changes apply when saved.".to_string()
+    }
+}
 
 /// One label, detail line and switch row.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -119,7 +195,9 @@ pub struct SettingsLayout {
     pub rail_enabled_row: ToggleRowLayout,
     pub rail_edge_row: SegmentRowLayout,
     pub rail_size_row: AdjustRowLayout,
-    pub rail_stub: D2D_RECT_F,
+    pub rail_preview_heading: D2D_RECT_F,
+    pub rail_preview: D2D_RECT_F,
+    pub rail_preview_note: D2D_RECT_F,
     pub alerts_card: D2D_RECT_F,
     pub alerts_title: D2D_RECT_F,
     pub alerts_subtitle: D2D_RECT_F,
@@ -257,8 +335,13 @@ pub fn layout_for(width: f32) -> SettingsLayout {
     row_y += SEGMENT_ROW_HEIGHT;
     let rail_size_row = adjust_row(row_y, inner_left, inner_right);
     row_y += ADJUST_ROW_HEIGHT;
-    let rail_stub = rect(inner_left, row_y + SPACE_1, inner_right, row_y + 21.0);
-    row_y = rail_stub.bottom;
+    let rail_preview_heading =
+        rect(inner_left, row_y + SPACE_2, inner_right, row_y + SPACE_2 + 18.0);
+    row_y = rail_preview_heading.bottom + SPACE_1;
+    let rail_preview = rect(inner_left, row_y, inner_right, row_y + RAIL_PREVIEW_HEIGHT);
+    row_y = rail_preview.bottom + SPACE_1;
+    let rail_preview_note = rect(inner_left, row_y, inner_right, row_y + 16.0);
+    row_y = rail_preview_note.bottom;
     let rail_card = rect(0.0, y, width, row_y + SPACE_3);
     y = rail_card.bottom + SECTION_GAP;
 
@@ -373,7 +456,9 @@ pub fn layout_for(width: f32) -> SettingsLayout {
         rail_enabled_row,
         rail_edge_row,
         rail_size_row,
-        rail_stub,
+        rail_preview_heading,
+        rail_preview,
+        rail_preview_note,
         alerts_card,
         alerts_title,
         alerts_subtitle,
@@ -766,6 +851,72 @@ fn draw_adjust_row(
     );
 }
 
+fn draw_rail_preview(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    layout: &SettingsLayout,
+    rail_enabled: bool,
+    edge: RailEdge,
+    rail_size_dip: u32,
+) {
+    let heading_bounds = screen_rect(
+        context.viewport,
+        layout.rail_preview_heading,
+        context.scroll_offset,
+    );
+    let heading = rail_preview_heading_text(edge, rail_size_dip);
+    canvas.text_small(
+        &charts::fit_text(&heading, width(heading_bounds), TYPE_SMALL),
+        heading_bounds,
+        brush_ref(&canvas.brushes.ink),
+    );
+
+    let frame = screen_rect(context.viewport, layout.rail_preview, context.scroll_offset);
+    if width(frame) > 0.0 && height(frame) > 0.0 {
+        canvas.fill_round(frame, RADIUS_SMALL, brush_ref(&canvas.brushes.card_alt));
+        canvas.stroke_round(frame, RADIUS_SMALL, brush_ref(&canvas.brushes.border), 1.0);
+        let geometry = rail_preview_geometry(frame, rail_size_dip, edge);
+        if width(geometry.slab) > 0.0 && height(geometry.slab) > 0.0 {
+            canvas.fill_round(
+                geometry.slab,
+                geometry.corner_radius,
+                brush_ref(&canvas.brushes.accent_soft),
+            );
+            canvas.stroke_round(
+                geometry.slab,
+                geometry.corner_radius,
+                brush_ref(&canvas.brushes.border_strong),
+                1.0,
+            );
+            for (cx, cy) in geometry.ring_centres {
+                canvas.stroke_circle(
+                    cx,
+                    cy,
+                    geometry.ring_radius,
+                    brush_ref(&canvas.brushes.accent),
+                    geometry.ring_stroke,
+                );
+            }
+        }
+    }
+
+    let note_bounds = screen_rect(
+        context.viewport,
+        layout.rail_preview_note,
+        context.scroll_offset,
+    );
+    let note = rail_preview_note_text(rail_enabled);
+    canvas.text_caption(
+        &charts::fit_text(&note, width(note_bounds), TYPE_CAPTION),
+        note_bounds,
+        brush_ref(if rail_enabled {
+            &canvas.brushes.muted
+        } else {
+            &canvas.brushes.amber
+        }),
+    );
+}
+
 fn draw_alert_card(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &SettingsLayout) {
     let card = screen_rect(context.viewport, layout.alert_card, context.scroll_offset);
     canvas.card(card);
@@ -942,15 +1093,13 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         RAIL_SIZE_FOCUS,
         RAIL_SIZE_FOCUS,
     );
-    let stub_bounds = screen_rect(context.viewport, measured.rail_stub, context.scroll_offset);
-    canvas.text_caption(
-        &charts::fit_text(
-            "Rail preview: Not built yet. Changes apply to the live rail.",
-            width(stub_bounds),
-            TYPE_CAPTION,
-        ),
-        stub_bounds,
-        brush_ref(&canvas.brushes.amber),
+    draw_rail_preview(
+        canvas,
+        context,
+        &measured,
+        settings.rail_enabled,
+        settings.rail_edge,
+        settings.rail_size_dip,
     );
 
     let card = screen_rect(
@@ -1279,7 +1428,8 @@ mod tests {
             assert!(row.toggle.right <= row.row.right + 1e-3);
         }
         assert!(layout.alert_ack.right <= 720.0 + 1e-3);
-        assert!(layout.rail_stub.bottom <= layout.rail_card.bottom);
+        assert!(layout.rail_preview.bottom <= layout.rail_card.bottom);
+        assert!(layout.rail_preview_note.bottom <= layout.rail_card.bottom);
     }
 
     #[test]
@@ -1293,6 +1443,82 @@ mod tests {
             assert!(row.plus.right <= 300.0 + 1e-3);
         }
         assert!(layout.import_note.bottom <= layout.data_card.bottom);
+        for bounds in [
+            layout.rail_preview_heading,
+            layout.rail_preview,
+            layout.rail_preview_note,
+        ] {
+            assert!(bounds.left >= 0.0);
+            assert!(bounds.right <= 300.0 + 1e-3);
+            assert!(bounds.bottom <= layout.rail_card.bottom);
+        }
+    }
+
+    #[test]
+    fn rail_preview_fits_card_width_and_stays_compact() {
+        for page_width in [760.0_f32, 480.0, 300.0, 200.0] {
+            let layout = layout_for(page_width);
+            let preview = layout.rail_preview;
+            assert!(preview.left >= 0.0);
+            assert!(preview.right <= page_width + 1e-3);
+            assert!(height(preview) >= 120.0);
+            assert!(height(preview) <= 160.0);
+            assert!(layout.rail_preview_heading.bottom <= preview.top);
+            assert!(preview.bottom <= layout.rail_preview_note.top);
+            assert!(layout.rail_preview_note.bottom <= layout.rail_card.bottom);
+            assert!(layout.rail_card.bottom <= layout.alerts_card.top);
+            assert!(layout.data_card.bottom <= layout.about_card.top);
+            assert!(layout.content_height > layout.about_card.bottom);
+        }
+    }
+
+    #[test]
+    fn rail_preview_geometry_uses_real_proportions_and_saved_edge() {
+        let frame = rect(16.0, 100.0, 776.0, 240.0);
+        let expected_scale = height(frame)
+            / (SLAB_HEIGHT_DIP + EDGE_GAP_DIP * 2.0)
+            * 51.0
+            / SLAB_WIDTH_DIP;
+        let left = rail_preview_geometry(frame, 51, RailEdge::Left);
+        let right = rail_preview_geometry(frame, 51, RailEdge::Right);
+        assert!((width(left.slab) - SLAB_WIDTH_DIP * expected_scale).abs() < 1e-3);
+        assert!((height(left.slab) - SLAB_HEIGHT_DIP * expected_scale).abs() < 1e-3);
+        assert!((left.corner_radius - SLAB_CORNER_DIP * expected_scale).abs() < 1e-3);
+        assert!(
+            (left.slab.left - (frame.left + EDGE_GAP_DIP * expected_scale)).abs() < 1e-3
+        );
+        assert!(
+            (frame.right - right.slab.right - EDGE_GAP_DIP * expected_scale).abs() < 1e-3
+        );
+        assert!((left.slab.top - right.slab.top).abs() < 1e-3);
+        assert!(left.slab.top >= frame.top);
+        assert!(left.slab.bottom <= frame.bottom);
+        for (cx, cy) in left.ring_centres {
+            assert!(cx > left.slab.left && cx < left.slab.right);
+            assert!(cy > left.slab.top && cy < left.slab.bottom);
+        }
+        let small = rail_preview_geometry(frame, 34, RailEdge::Left);
+        assert!(width(small.slab) < width(left.slab));
+    }
+
+    #[test]
+    fn rail_preview_texts_are_labelled_preview() {
+        let left = rail_preview_heading_text(RailEdge::Left, 51);
+        assert!(left.contains("Preview"));
+        assert!(left.contains("left edge"));
+        assert!(left.contains("51 DIP"));
+        let right = rail_preview_heading_text(RailEdge::Right, 68);
+        assert!(right.contains("Preview"));
+        assert!(right.contains("right edge"));
+        assert!(right.contains("68 DIP"));
+        let enabled = rail_preview_note_text(true);
+        assert!(enabled.contains("Preview"));
+        let disabled = rail_preview_note_text(false);
+        assert!(disabled.contains("Preview"));
+        assert!(disabled.to_ascii_lowercase().contains("off"));
+        for text in [left, right, enabled, disabled] {
+            assert!(!text.contains("Live"));
+        }
     }
 
     #[test]
