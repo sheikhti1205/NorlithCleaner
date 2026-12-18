@@ -18,7 +18,7 @@ const UNKNOWN_LIFETIME: u32 = u32::MAX;
 
 /// Raw battery and AC state from Windows. A field is `None` when Windows did
 /// not report a usable value.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct PowerSnapshot {
     /// Whether AC power is connected.
     pub ac_online: Option<bool>,
@@ -45,7 +45,9 @@ pub fn read_power() -> PowerSnapshot {
     let mut status = SYSTEM_POWER_STATUS::default();
     if let Err(error) = unsafe { GetSystemPowerStatus(&mut status) } {
         return PowerSnapshot {
-            error: Some(format!("The Windows power status could not be read: {error}")),
+            error: Some(format!(
+                "The Windows power status could not be read: {error}"
+            )),
             ..PowerSnapshot::default()
         };
     }

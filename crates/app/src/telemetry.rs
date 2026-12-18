@@ -315,14 +315,12 @@ impl EntryFactory {
         unavailable_reason: impl Into<String>,
     ) -> MetricEntry {
         let value = match minutes {
-            Some(minutes) => {
-                MetricValue::new(
-                    id,
-                    minutes as f64,
-                    MetricUnit::Minutes,
-                    Provenance::Estimate,
-                )
-            }
+            Some(minutes) => MetricValue::new(
+                id,
+                minutes as f64,
+                MetricUnit::Minutes,
+                Provenance::Estimate,
+            ),
             None => MetricValue::unavailable(id, MetricUnit::Minutes, unavailable_reason),
         };
         MetricEntry {
@@ -979,13 +977,11 @@ fn build_memory(
         ),
     };
     let utilization = match (total_bytes, used_bytes) {
-        (Some(total), Some(used)) if total > 0 => {
-            factory.live(
-                ids::MEMORY_UTILIZATION,
-                ratio_percent(used, total),
-                MetricUnit::Percent,
-            )
-        }
+        (Some(total), Some(used)) if total > 0 => factory.live(
+            ids::MEMORY_UTILIZATION,
+            ratio_percent(used, total),
+            MetricUnit::Percent,
+        ),
         _ => factory.unavailable(
             ids::MEMORY_UTILIZATION,
             MetricUnit::Percent,
@@ -1128,9 +1124,7 @@ fn build_gpu(
     processes: &[ProcessReading],
 ) -> GpuSection {
     let adapter = match &snapshot.gpu.adapter_name {
-        Some(name) if !name.trim().is_empty() => {
-            factory.text(ids::GPU_ADAPTER, name.clone())
-        }
+        Some(name) if !name.trim().is_empty() => factory.text(ids::GPU_ADAPTER, name.clone()),
         _ => factory.unavailable(
             ids::GPU_ADAPTER,
             MetricUnit::Text,
@@ -1264,11 +1258,9 @@ fn build_storage(snapshot: &MachineSnapshot, factory: &EntryFactory) -> StorageS
         ),
     };
     let read = match snapshot.storage.read_bytes_per_second {
-        Some(rate) if rate.is_finite() => factory.live(
-            ids::DISK_READ,
-            rate.max(0.0),
-            MetricUnit::BytesPerSecond,
-        ),
+        Some(rate) if rate.is_finite() => {
+            factory.live(ids::DISK_READ, rate.max(0.0), MetricUnit::BytesPerSecond)
+        }
         _ => factory.unavailable(
             ids::DISK_READ,
             MetricUnit::BytesPerSecond,
@@ -1278,11 +1270,9 @@ fn build_storage(snapshot: &MachineSnapshot, factory: &EntryFactory) -> StorageS
         ),
     };
     let write = match snapshot.storage.write_bytes_per_second {
-        Some(rate) if rate.is_finite() => factory.live(
-            ids::DISK_WRITE,
-            rate.max(0.0),
-            MetricUnit::BytesPerSecond,
-        ),
+        Some(rate) if rate.is_finite() => {
+            factory.live(ids::DISK_WRITE, rate.max(0.0), MetricUnit::BytesPerSecond)
+        }
         _ => factory.unavailable(
             ids::DISK_WRITE,
             MetricUnit::BytesPerSecond,
@@ -1342,9 +1332,7 @@ fn summary_drive(drives: &[DriveSample]) -> Option<&DriveSample> {
     drives
         .iter()
         .find(|drive| drive.letter.eq_ignore_ascii_case("C:"))
-        .or_else(|| {
-            drives.iter().find(|drive| drive.kind == DriveKind::Fixed)
-        })
+        .or_else(|| drives.iter().find(|drive| drive.kind == DriveKind::Fixed))
         .or_else(|| drives.first())
 }
 
@@ -1354,12 +1342,12 @@ fn build_drive_reading(sample: &DriveSample, factory: &EntryFactory) -> DriveRea
         .clone()
         .unwrap_or_else(|| format!("Capacity could not be read for {}.", sample.letter));
     let total_bytes = sample.total_bytes;
-    let used_bytes = sample.used_bytes.or_else(|| {
-        match (sample.total_bytes, sample.free_bytes) {
+    let used_bytes = sample
+        .used_bytes
+        .or_else(|| match (sample.total_bytes, sample.free_bytes) {
             (Some(total), Some(free)) => Some(total.saturating_sub(free)),
             _ => None,
-        }
-    });
+        });
 
     let total = match total_bytes {
         Some(bytes) => factory.live(ids::DISK_DRIVE_TOTAL, bytes as f64, MetricUnit::Bytes),
@@ -1411,12 +1399,12 @@ fn build_storage_summary(
         .clone()
         .unwrap_or_else(|| format!("Capacity could not be read for {}.", sample.letter));
     let total_bytes = sample.total_bytes;
-    let used_bytes = sample.used_bytes.or_else(|| {
-        match (sample.total_bytes, sample.free_bytes) {
+    let used_bytes = sample
+        .used_bytes
+        .or_else(|| match (sample.total_bytes, sample.free_bytes) {
             (Some(total), Some(free)) => Some(total.saturating_sub(free)),
             _ => None,
-        }
-    });
+        });
 
     let total = match total_bytes {
         Some(bytes) => factory.live(ids::DISK_TOTAL, bytes as f64, MetricUnit::Bytes),
@@ -1450,9 +1438,7 @@ fn build_battery(
     let error = power.error.as_ref();
 
     let ac = match (error, power.ac_online) {
-        (Some(error), _) => {
-            factory.unavailable(ids::BATTERY_AC, MetricUnit::Text, error.clone())
-        }
+        (Some(error), _) => factory.unavailable(ids::BATTERY_AC, MetricUnit::Text, error.clone()),
         (None, Some(true)) => factory.text(ids::BATTERY_AC, "Plugged in"),
         (None, Some(false)) => factory.text(ids::BATTERY_AC, "On battery"),
         (None, None) => factory.unavailable(
@@ -1500,13 +1486,11 @@ fn build_battery(
             (Some(error), _) => {
                 factory.unavailable(ids::BATTERY_PERCENT, MetricUnit::Percent, error.clone())
             }
-            (None, Some(value)) => {
-                factory.live(
-                    ids::BATTERY_PERCENT,
-                    value.clamp(0.0, 100.0),
-                    MetricUnit::Percent,
-                )
-            }
+            (None, Some(value)) => factory.live(
+                ids::BATTERY_PERCENT,
+                value.clamp(0.0, 100.0),
+                MetricUnit::Percent,
+            ),
             (None, None) => factory.unavailable(
                 ids::BATTERY_PERCENT,
                 MetricUnit::Percent,

@@ -896,7 +896,10 @@ fn gpu_samples_from_values(
 }
 
 fn utf16_lossy_nul(units: &[u16]) -> String {
-    let end = units.iter().position(|&unit| unit == 0).unwrap_or(units.len());
+    let end = units
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(units.len());
     String::from_utf16_lossy(&units[..end]).trim().to_string()
 }
 
@@ -1278,7 +1281,10 @@ mod tests {
         assert_eq!(samples.len(), 3);
         assert!(samples.iter().all(|sample| sample.name == "app"));
 
-        let first = samples.iter().find(|sample| sample.pid == Some(10)).unwrap();
+        let first = samples
+            .iter()
+            .find(|sample| sample.pid == Some(10))
+            .unwrap();
         assert!((first.cpu_share.unwrap() - 0.5).abs() < 1e-6);
         assert_eq!(first.working_set_bytes, Some(4096));
 
@@ -1299,7 +1305,10 @@ mod tests {
         let name = "pid_1388_luid_0x00000000_0x00011372_phys_0_eng_8_engtype_Compute_1";
         assert_eq!(
             gpu_instance_parts(name),
-            Some((1388, "luid_0x00000000_0x00011372_phys_0_eng_8_engtype_Compute_1"))
+            Some((
+                1388,
+                "luid_0x00000000_0x00011372_phys_0_eng_8_engtype_Compute_1"
+            ))
         );
         assert_eq!(
             engine_label("luid_0x00000000_0x00011372_phys_0_eng_8_engtype_Compute_1"),
