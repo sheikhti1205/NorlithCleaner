@@ -385,7 +385,12 @@ impl ScheduleRuntime {
                 .iter()
                 .find(|schedule| schedule.id == spec.schedule_id)
                 .ok_or_else(|| ScheduleError::UnknownSchedule(spec.schedule_id.clone()))?;
-            names.push(register_schedule_task_with(executable_path, user_id, schedule, &mut run)?);
+            names.push(register_schedule_task_with(
+                executable_path,
+                user_id,
+                schedule,
+                &mut run,
+            )?);
         }
         Ok(names)
     }
@@ -580,7 +585,9 @@ pub fn set_schedule_enabled(
         .find(|schedule| schedule.id == schedule_id)
         .ok_or_else(|| ScheduleError::UnknownSchedule(schedule_id.to_string()))?;
     if enabled {
-        schedule.validate().map_err(ScheduleError::InvalidSchedule)?;
+        schedule
+            .validate()
+            .map_err(ScheduleError::InvalidSchedule)?;
     }
     schedule.enabled = enabled;
     Ok(next)
@@ -720,7 +727,10 @@ mod tests {
             .evaluate(20_000, before_cooldown, None, false)
             .is_empty());
         let after_cooldown = start + 10_000 + 10 * 60_000;
-        assert_eq!(runtime.evaluate(30_000, after_cooldown, None, false).len(), 1);
+        assert_eq!(
+            runtime.evaluate(30_000, after_cooldown, None, false).len(),
+            1
+        );
 
         let missing = ScheduledRunOutcome::from_summary("missing", 1, sample_summary());
         assert_eq!(
@@ -788,11 +798,18 @@ mod tests {
         let due = &due_schedules[0];
         assert_eq!(
             due.plan.operations,
-            vec![MemoryOperation::LowPriorityStandbyList, MemoryOperation::SystemFileCache]
+            vec![
+                MemoryOperation::LowPriorityStandbyList,
+                MemoryOperation::SystemFileCache
+            ]
         );
         assert_eq!(
             due.protected_process_names,
-            vec!["chrome.exe".to_string(), "game.exe".to_string(), "explorer.exe".to_string()]
+            vec![
+                "chrome.exe".to_string(),
+                "game.exe".to_string(),
+                "explorer.exe".to_string()
+            ]
         );
         assert!(norlith_platform::memory::is_protected_process_name(
             "CHROME.EXE",
@@ -867,8 +884,14 @@ mod tests {
 
         let reloaded = SettingsSession::new(Box::new(Arc::clone(&store)));
         reloaded.load();
-        assert_eq!(reloaded.current().schedules[0].last_run_ms, Some(1_700_000_000_000));
-        assert_eq!(reloaded.current().schedules[0], session.current().schedules[0]);
+        assert_eq!(
+            reloaded.current().schedules[0].last_run_ms,
+            Some(1_700_000_000_000)
+        );
+        assert_eq!(
+            reloaded.current().schedules[0],
+            session.current().schedules[0]
+        );
     }
 
     #[test]
@@ -886,28 +909,36 @@ mod tests {
         empty_id.id = " ".to_string();
         assert_eq!(
             validate_new_schedule(&[], &empty_id),
-            Err(ScheduleError::InvalidSchedule(ScheduleValidationError::EmptyId))
+            Err(ScheduleError::InvalidSchedule(
+                ScheduleValidationError::EmptyId
+            ))
         );
 
         let mut empty_name = valid.clone();
         empty_name.name = String::new();
         assert_eq!(
             validate_new_schedule(&[], &empty_name),
-            Err(ScheduleError::InvalidSchedule(ScheduleValidationError::EmptyName))
+            Err(ScheduleError::InvalidSchedule(
+                ScheduleValidationError::EmptyName
+            ))
         );
 
         let mut empty_ops = valid.clone();
         empty_ops.operations.clear();
         assert_eq!(
             validate_new_schedule(&[], &empty_ops),
-            Err(ScheduleError::InvalidSchedule(ScheduleValidationError::EmptyOperations))
+            Err(ScheduleError::InvalidSchedule(
+                ScheduleValidationError::EmptyOperations
+            ))
         );
 
         let mut zero_interval = valid.clone();
         zero_interval.trigger = ScheduleTrigger::Interval { minutes: 0 };
         assert_eq!(
             validate_new_schedule(&[], &zero_interval),
-            Err(ScheduleError::InvalidSchedule(ScheduleValidationError::ZeroInterval))
+            Err(ScheduleError::InvalidSchedule(
+                ScheduleValidationError::ZeroInterval
+            ))
         );
 
         let mut bad_threshold = valid.clone();
@@ -916,7 +947,9 @@ mod tests {
         };
         assert_eq!(
             validate_new_schedule(&[], &bad_threshold),
-            Err(ScheduleError::InvalidSchedule(ScheduleValidationError::InvalidThreshold))
+            Err(ScheduleError::InvalidSchedule(
+                ScheduleValidationError::InvalidThreshold
+            ))
         );
 
         assert_eq!(
@@ -943,8 +976,14 @@ mod tests {
 
     #[test]
     fn scheduler_availability_matches_feature() {
-        assert_eq!(scheduler_availability().is_available(), cfg!(feature = "product"));
-        assert_eq!(scheduler_availability().reason().is_none(), cfg!(feature = "product"));
+        assert_eq!(
+            scheduler_availability().is_available(),
+            cfg!(feature = "product")
+        );
+        assert_eq!(
+            scheduler_availability().reason().is_none(),
+            cfg!(feature = "product")
+        );
     }
 
     #[cfg(not(feature = "product"))]
@@ -1011,7 +1050,10 @@ mod tests {
         let plan = runtime.registration_plan(executable, user).unwrap();
         assert_eq!(plan.register.len(), 2);
         assert_eq!(plan.register[0].schedule_id, "schedule-1");
-        assert_eq!(plan.register[0].task_name, "Norlith Cleaner Schedule (jdoe) [schedule-1]");
+        assert_eq!(
+            plan.register[0].task_name,
+            "Norlith Cleaner Schedule (jdoe) [schedule-1]"
+        );
         assert_eq!(plan.register[0].arguments, "--run-schedule \"schedule-1\"");
         assert!(plan.register[0].definition_xml.contains("<LogonTrigger>"));
         assert_eq!(plan.register[1].schedule_id, "interval");
@@ -1019,7 +1061,10 @@ mod tests {
         assert!(interval_xml.contains("<Interval>PT15M</Interval>"));
         assert_eq!(plan.remove.len(), 1);
         assert_eq!(plan.remove[0].schedule_id, "disabled");
-        assert_eq!(plan.remove[0].task_name, "Norlith Cleaner Schedule (jdoe) [disabled]");
+        assert_eq!(
+            plan.remove[0].task_name,
+            "Norlith Cleaner Schedule (jdoe) [disabled]"
+        );
 
         assert!(matches!(
             task_definition_for(executable, user, &low_memory),
@@ -1066,7 +1111,10 @@ mod tests {
                 stderr: "Access is denied.".to_string(),
             })
         });
-        assert!(matches!(failed, Err(ScheduleError::TaskDefinitionRejected(_))));
+        assert!(matches!(
+            failed,
+            Err(ScheduleError::TaskDefinitionRejected(_))
+        ));
 
         let runner_failed = register_schedule_task_with(
             executable,

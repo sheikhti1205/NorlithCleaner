@@ -16,18 +16,17 @@
 
 use std::mem::size_of;
 
+use norlith_core::alerts::{AlertConfig, AlertInput, AlertState};
 pub use norlith_core::alerts::{
     AlertEvent, AlertKind, AlertSeverity, AlertTransition, QuietWindow,
 };
-use norlith_core::alerts::{AlertConfig, AlertInput, AlertState};
 use norlith_core::metrics::{MetricUnit, Provenance};
 use norlith_core::settings::HealthAlertSettings;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_INFO, NIIF_ERROR, NIIF_INFO, NIIF_WARNING, NIM_MODIFY,
-    NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_INFO, NIIF_ERROR, NIIF_INFO, NIIF_WARNING, NIM_MODIFY, NOTIFYICONDATAW,
 };
 
 use crate::sampler::telemetry::{DriveKind, DriveReading, MetricEntry, TelemetryBundle};
@@ -491,11 +490,7 @@ impl AlertBridge {
     }
 
     /// Quiet-mode gate for the rail, sharing the evaluator's predicate.
-    pub fn quiet_for_rail(
-        &self,
-        settings: &HealthAlertSettings,
-        local_minute_of_day: u16,
-    ) -> bool {
+    pub fn quiet_for_rail(&self, settings: &HealthAlertSettings, local_minute_of_day: u16) -> bool {
         quiet_for_rail(settings, local_minute_of_day)
     }
 }
@@ -556,11 +551,7 @@ fn copy_utf16(target: &mut [u16], text: &str) {
     if target.is_empty() {
         return;
     }
-    for (index, unit) in text
-        .encode_utf16()
-        .take(target.len() - 1)
-        .enumerate()
-    {
+    for (index, unit) in text.encode_utf16().take(target.len() - 1).enumerate() {
         target[index] = unit;
     }
 }
@@ -728,10 +719,7 @@ mod tests {
         assert_eq!(disk.threshold, 10.0);
         assert_eq!(output.status.active[2].name, "Battery low");
         assert_eq!(output.status.active[3].name, "Battery health");
-        assert_eq!(
-            output.status.active[3].severity,
-            AlertSeverity::Warning
-        );
+        assert_eq!(output.status.active[3].severity, AlertSeverity::Warning);
 
         assert_eq!(output.events.len(), 4);
         assert!(output
@@ -750,7 +738,12 @@ mod tests {
 
     #[test]
     fn only_fresh_live_finite_percent_entries_are_used() {
-        let live = entry(MetricId("memory.utilization"), 91.0, Provenance::Live, false);
+        let live = entry(
+            MetricId("memory.utilization"),
+            91.0,
+            Provenance::Live,
+            false,
+        );
         assert_eq!(live_percent(&live), Some(91.0));
 
         let stale = entry(MetricId("memory.utilization"), 91.0, Provenance::Live, true);
@@ -764,7 +757,12 @@ mod tests {
             let skipped = entry(MetricId("memory.utilization"), 99.0, provenance, false);
             assert_eq!(live_percent(&skipped), None, "{provenance}");
         }
-        let nan = entry(MetricId("memory.utilization"), f64::NAN, Provenance::Live, false);
+        let nan = entry(
+            MetricId("memory.utilization"),
+            f64::NAN,
+            Provenance::Live,
+            false,
+        );
         assert_eq!(live_percent(&nan), None);
         let infinite = entry(
             MetricId("memory.utilization"),
@@ -786,12 +784,20 @@ mod tests {
     #[test]
     fn preview_and_unavailable_bundles_never_raise_alerts() {
         let mut bundle = live_bundle();
-        bundle.memory.utilization =
-            entry(MetricId("memory.utilization"), 99.0, Provenance::Preview, false);
+        bundle.memory.utilization = entry(
+            MetricId("memory.utilization"),
+            99.0,
+            Provenance::Preview,
+            false,
+        );
         bundle.battery.percent =
             entry(MetricId("battery.percent"), 1.0, Provenance::Preview, false);
-        bundle.battery.health =
-            entry(MetricId("battery.health"), 10.0, Provenance::Unavailable, false);
+        bundle.battery.health = entry(
+            MetricId("battery.health"),
+            10.0,
+            Provenance::Unavailable,
+            false,
+        );
         for drive in &mut bundle.storage.drives {
             drive.total = entry_unit(
                 MetricId("disk.drive.total"),
@@ -871,9 +877,10 @@ mod tests {
         let output = bridge.evaluate_bundle(&settings(), &stale, 30_000, 12 * 60);
         assert!(output.status.active.is_empty());
         assert_eq!(output.events.len(), 4);
-        assert!(output.events.iter().all(|event| {
-            event.transition == AlertTransition::Resolved && !event.notify
-        }));
+        assert!(output
+            .events
+            .iter()
+            .all(|event| { event.transition == AlertTransition::Resolved && !event.notify }));
         assert_eq!(output.notifications.len(), 4);
         assert!(output
             .notifications
@@ -900,13 +907,7 @@ mod tests {
                 error: None,
             },
         ];
-        let first = snapshot(
-            100,
-            None,
-            None,
-            drives,
-            PowerSnapshot::default(),
-        );
+        let first = snapshot(100, None, None, drives, PowerSnapshot::default());
         let bundle = TelemetryCollector::new().update(first, 100);
         assert_eq!(extract_alert_input(&bundle).disk_free_percent, Some(5.0));
 
@@ -920,10 +921,7 @@ mod tests {
             ),
             100,
         );
-        assert_eq!(
-            extract_alert_input(&only_removable).disk_free_percent,
-            None
-        );
+        assert_eq!(extract_alert_input(&only_removable).disk_free_percent, None);
 
         let no_usable_capacity = TelemetryCollector::new().update(
             snapshot(
@@ -1031,12 +1029,7 @@ mod tests {
         assert!(!quieted.status.quiet.manual);
 
         // Resolving a quiet alert still asks to clear any earlier balloon.
-        let cleared = quiet_bridge.evaluate(
-            &windowed,
-            &AlertInput::default(),
-            1_000,
-            23 * 60,
-        );
+        let cleared = quiet_bridge.evaluate(&windowed, &AlertInput::default(), 1_000, 23 * 60);
         assert!(cleared.status.active.is_empty());
         assert_eq!(cleared.notifications.len(), 1);
         assert_eq!(
@@ -1137,13 +1130,15 @@ mod tests {
         let steady = bridge.evaluate(&cfg, &high, 500, 12 * 60);
         assert!(steady.events.is_empty());
         assert!(steady.notifications.is_empty());
-        assert!(steady
-            .status
-            .active
-            .iter()
-            .find(|alert| alert.kind == AlertKind::MemoryPressure)
-            .expect("memory alert")
-            .acknowledged);
+        assert!(
+            steady
+                .status
+                .active
+                .iter()
+                .find(|alert| alert.kind == AlertKind::MemoryPressure)
+                .expect("memory alert")
+                .acknowledged
+        );
 
         let cleared = bridge.reset();
         assert_eq!(cleared.len(), 2);
