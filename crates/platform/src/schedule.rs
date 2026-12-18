@@ -29,7 +29,9 @@ const TASK_XML_NAMESPACE: &str = "http://schemas.microsoft.com/windows/2004/02/m
 /// and characters that would read as a path or argument become a dash. The result
 /// can never equal the sign-in startup task name.
 pub fn cleanup_task_name_for(user_id: &str, schedule_id: &str) -> String {
-    let account = user_id.rsplit_once('\\').map_or(user_id, |(_, account)| account);
+    let account = user_id
+        .rsplit_once('\\')
+        .map_or(user_id, |(_, account)| account);
     let account = sanitize_task_component(account.trim());
     let account = if account.is_empty() {
         "account".to_string()
@@ -396,7 +398,9 @@ fn validate_cleanup_task_name(task_name: &str, user_id: &str) -> Result<String, 
 
     let prefix = CLEANUP_TASK_PREFIX.to_ascii_lowercase();
     if !lowercase.starts_with(&prefix) {
-        return Err(format!("Cleanup task names must start with \"{CLEANUP_TASK_PREFIX}\"."));
+        return Err(format!(
+            "Cleanup task names must start with \"{CLEANUP_TASK_PREFIX}\"."
+        ));
     }
 
     Ok(trimmed.to_string())
@@ -485,11 +489,7 @@ mod tests {
         assert!(validate_cleanup_task_name("Norlith Cleaner (jdoe)", "PC\\jdoe").is_err());
         assert!(validate_cleanup_task_name("Other Task", "PC\\jdoe").is_err());
         assert!(validate_cleanup_task_name("Norlith Cleaner Schedule A\\B", "PC\\jdoe").is_err());
-        assert!(validate_cleanup_task_name(
-            "Norlith Cleaner Schedule Probe 1",
-            "PC\\jdoe"
-        )
-        .is_ok());
+        assert!(validate_cleanup_task_name("Norlith Cleaner Schedule Probe 1", "PC\\jdoe").is_ok());
         assert!(CleanupTaskRemoval::new("Norlith Cleaner (jdoe)", "PC\\jdoe").is_err());
     }
 
@@ -515,12 +515,9 @@ mod tests {
         assert!(xml.contains("--run-schedule \"night/ly\""));
 
         let sign_in = enabled_schedule(ScheduleTrigger::SignIn);
-        let xml = write_cleanup_task_definition(
-            "C:\\Apps\\NorlithCleaner.exe",
-            "PC\\jdoe",
-            &sign_in,
-        )
-        .unwrap();
+        let xml =
+            write_cleanup_task_definition("C:\\Apps\\NorlithCleaner.exe", "PC\\jdoe", &sign_in)
+                .unwrap();
         assert!(xml.contains("<LogonTrigger>"));
         assert!(!xml.contains("<Repetition>"));
         assert!(xml.contains("--run-schedule \"nightly\""));
@@ -566,7 +563,10 @@ mod tests {
 
     #[test]
     fn launch_arguments_quote_ids_and_backslashes() {
-        assert_eq!(schedule_launch_arguments("nightly"), "--run-schedule \"nightly\"");
+        assert_eq!(
+            schedule_launch_arguments("nightly"),
+            "--run-schedule \"nightly\""
+        );
         assert_eq!(
             schedule_launch_arguments("with space"),
             "--run-schedule \"with space\""
@@ -651,8 +651,8 @@ mod tests {
             ]
         );
 
-        let removal = CleanupTaskRemoval::new("Norlith Cleaner Schedule Fixture", "PC\\jdoe")
-            .unwrap();
+        let removal =
+            CleanupTaskRemoval::new("Norlith Cleaner Schedule Fixture", "PC\\jdoe").unwrap();
         let failed = removal.unregister_with(|_| {
             Ok(TaskSchedulerOutput {
                 exit_code: 1,

@@ -136,7 +136,11 @@ pub fn default_file_name(suggested_name: &str, format: ExportFormat) -> String {
         trimmed
     };
     let base = base.trim();
-    let base = if base.is_empty() { "norlith-report" } else { base };
+    let base = if base.is_empty() {
+        "norlith-report"
+    } else {
+        base
+    };
 
     format!("{base}.{}", format.extension())
 }
@@ -244,10 +248,9 @@ pub fn choose_export_path(
         .map_err(|error| dialog_error("The Save dialog filters could not be set.", error))?;
     unsafe { dialog.SetFileTypeIndex(1) }
         .map_err(|error| dialog_error("The Save dialog filter could not be selected.", error))?;
-    unsafe { dialog.SetDefaultExtension(PCWSTR::from_raw(default_extension.as_ptr())) }
-        .map_err(|error| {
-            dialog_error("The Save dialog default extension could not be set.", error)
-        })?;
+    unsafe { dialog.SetDefaultExtension(PCWSTR::from_raw(default_extension.as_ptr())) }.map_err(
+        |error| dialog_error("The Save dialog default extension could not be set.", error),
+    )?;
     unsafe { dialog.SetFileName(PCWSTR::from_raw(default_name.as_ptr())) }
         .map_err(|error| dialog_error("The Save dialog file name could not be set.", error))?;
 
@@ -300,9 +303,7 @@ impl ComGuard {
             unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
         let code = result.0;
         if code >= 0 {
-            Ok(Self {
-                uninitialize: true,
-            })
+            Ok(Self { uninitialize: true })
         } else if code == RPC_E_CHANGED_MODE {
             // COM is already up on this thread in another model; do not uninitialize it.
             Ok(Self {
@@ -393,7 +394,10 @@ mod tests {
     #[test]
     fn default_file_names_keep_only_a_safe_leaf_with_the_requested_extension() {
         assert_eq!(default_file_name("report", ExportFormat::Csv), "report.csv");
-        assert_eq!(default_file_name("report", ExportFormat::Json), "report.json");
+        assert_eq!(
+            default_file_name("report", ExportFormat::Json),
+            "report.json"
+        );
         assert_eq!(
             default_file_name("report.json", ExportFormat::Json),
             "report.json"
@@ -471,8 +475,15 @@ mod tests {
         let directory = temp_dir("unicode");
         let path = directory.join("rapport.json");
 
-        write_report(&path, ExportFormat::Json, "{\"range\":\"Dernières — 最近\"}").unwrap();
-        assert!(fs::read_to_string(&path).unwrap().contains("Dernières — 最近"));
+        write_report(
+            &path,
+            ExportFormat::Json,
+            "{\"range\":\"Dernières — 最近\"}",
+        )
+        .unwrap();
+        assert!(fs::read_to_string(&path)
+            .unwrap()
+            .contains("Dernières — 最近"));
 
         let wrong_extension = directory.join("rapport.csv");
         assert!(matches!(

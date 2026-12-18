@@ -350,7 +350,11 @@ fn empty_unprotected_working_sets(
 #[cfg(feature = "product")]
 fn trim_process_working_set(process_id: u32) -> Result<(), u32> {
     let handle = match unsafe {
-        OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_INFORMATION, false, process_id)
+        OpenProcess(
+            PROCESS_SET_QUOTA | PROCESS_QUERY_INFORMATION,
+            false,
+            process_id,
+        )
     } {
         Ok(handle) => handle,
         Err(_) => return Err(unsafe { GetLastError().0 }),
@@ -366,7 +370,10 @@ fn trim_process_working_set(process_id: u32) -> Result<(), u32> {
 
 #[cfg(feature = "product")]
 fn utf16_buffer_to_string(buffer: &[u16]) -> String {
-    let length = buffer.iter().position(|unit| *unit == 0).unwrap_or(buffer.len());
+    let length = buffer
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(buffer.len());
     String::from_utf16_lossy(&buffer[..length])
 }
 
@@ -793,10 +800,7 @@ mod tests {
         assert!(!is_protected_process_name("notepad.exe", &protected));
         assert!(!is_protected_process_name("", &protected));
         assert!(!is_protected_process_name("   ", &protected));
-        assert!(!is_protected_process_name(
-            "notepad.exe",
-            &[] as &[String]
-        ));
+        assert!(!is_protected_process_name("notepad.exe", &[] as &[String]));
 
         let blank_entries = vec!["".to_string(), "   ".to_string()];
         assert!(!is_protected_process_name("notepad.exe", &blank_entries));
@@ -807,7 +811,9 @@ mod tests {
         let executor = WindowsMemoryOperationExecutor::with_protected_process_names(["chrome.exe"]);
         assert_eq!(executor.protected_process_names().len(), 1);
         assert_eq!(executor.protected_process_names()[0], "chrome.exe");
-        assert!(WindowsMemoryOperationExecutor::new().protected_process_names().is_empty());
+        assert!(WindowsMemoryOperationExecutor::new()
+            .protected_process_names()
+            .is_empty());
     }
 
     #[test]
