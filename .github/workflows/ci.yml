@@ -287,6 +287,14 @@ jobs:
             throw 'The diagnostic self-check did not produce three distinct page images.'
           }
 
+      - name: Build the probe for the live diagnostic check
+        run: cargo build -p norlith-probe
+
+      - name: Check the live diagnostic window
+        shell: pwsh
+        timeout-minutes: 2
+        run: .\target\debug\norlith-probe.exe diagnostic-ui target\release\NorlithCleanerDiagnostic.exe
+
   # A standard user is not an administrator, so the shell treats its window and
   # notification-area icon differently from the runner's. This job proves the probe's
   # desktop witness as a genuinely fresh standard account, and it checks the child's

@@ -91,7 +91,7 @@ fn main() -> std::process::ExitCode {
 
     let Some(command) = arguments.first() else {
         eprintln!(
-            "usage: norlith-probe <auto-start|operations|soak|ui|page-write|diagnostic-desktop-witness> [seconds or paths]"
+            "usage: norlith-probe <auto-start|operations|soak|ui|page-write|diagnostic-desktop-witness|diagnostic-ui> [seconds or paths]"
         );
         return std::process::ExitCode::from(2);
     };
@@ -116,6 +116,14 @@ fn main() -> std::process::ExitCode {
                 2
             } else {
                 check_page_write(&arguments[1], &arguments[2])
+            }
+        }
+        "diagnostic-ui" => {
+            if arguments.len() < 2 {
+                eprintln!("usage: norlith-probe diagnostic-ui <executable>");
+                2
+            } else {
+                check_diagnostic_ui(&arguments[1])
             }
         }
         "diagnostic-desktop-witness" => {
@@ -770,6 +778,18 @@ fn kill_tree(process: &mut std::process::Child) {
         .status();
 }
 
+/// Stops an owned probe child and its tree when a live check fails.
+fn terminate_child(process: &mut std::process::Child) {
+    if matches!(process.try_wait(), Ok(Some(_))) {
+        return;
+    }
+    kill_tree(process);
+    if wait_for_exit(process, Duration::from_secs(5)).is_none() {
+        let _ = process.kill();
+        let _ = process.wait();
+    }
+}
+
 fn check_ui(executable: &str, folder: &str) -> u8 {
     if !std::path::Path::new(executable).exists() {
         eprintln!("ui: no executable at {executable}");
@@ -890,6 +910,146 @@ fn check_window(executable: &str) -> u32 {
     })();
 
     kill_tree(&mut process);
+    result
+}
+
+fn check_diagnostic_ui(executable: &str) -> u8 {
+    if !std::path::Path::new(executable).exists() {
+        eprintln!("diagnostic-ui: no executable at {executable}");
+        return 2;
+    }
+
+    println!("diagnostic-ui: starting {executable}");
+    let directory = std::path::Path::new(executable)
+        .parent()
+        .map(|path| path.to_path_buf());
+    let mut process = match spawn_program(executable, &[], directory.as_deref()) {
+        Ok(process) => process,
+        Err(error) => {
+            eprintln!(
+                "diagnostic-ui: the program could not be started: {error}. This check needs a desktop and an elevated account."
+            );
+            return 1;
+        }
+    };
+    let pid = process.id();
+
+    let result = (|| -> u8 {
+        let title = wide("Norlith Cleaner Diagnostic");
+        let main_class = wide("NorlithCleanerDiagnosticMainWindow");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut window = 0isize;
+
+        loop {
+            if let Ok(Some(status)) = process.try_wait() {
+                eprintln!(
+                    "diagnostic-ui: the program exited before showing a diagnostic window, with code {}",
+                    status.code().unwrap_or(-1)
+                );
+                return 1;
+            }
+            let candidate = unsafe { FindWindowW(main_class.as_ptr(), title.as_ptr()) };
+            if candidate != 0 && unsafe { IsWindowVisible(candidate) } != 0 {
+                let mut owner = 0u32;
+                unsafe { GetWindowThreadProcessId(candidate, &mut owner) };
+                if owner == pid {
+                    window = candidate;
+                    break;
+                }
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+
+        if window == 0 {
+            eprintln!("diagnostic-ui: no visible diagnostic window appeared within 10 s");
+            return 1;
+        }
+
+        let mut owner = 0u32;
+        unsafe { GetWindowThreadProcessId(window, &mut owner) };
+        if owner != pid {
+            eprintln!(
+                "diagnostic-ui: the diagnostic window is owned by pid {owner}, not the launched pid {pid}"
+            );
+            return 1;
+        }
+
+        let mut answer = 0usize;
+        let answered =
+            unsafe { SendMessageTimeoutW(window, 0, 0, 0, 0x0001 | 0x0002, 5000, &mut answer) };
+        if answered == 0 {
+            eprintln!("diagnostic-ui: the diagnostic window is visible but does not answer");
+            return 1;
+        }
+        println!("diagnostic-ui: the diagnostic window appeared, is visible and answers");
+
+        let rail_class = wide("NorlithCleanerDiagnosticRailWindow");
+        let rail_deadline = Instant::now() + Duration::from_secs(10);
+        let mut rail = 0isize;
+        loop {
+            if let Ok(Some(status)) = process.try_wait() {
+                eprintln!(
+                    "diagnostic-ui: the program exited before showing the hidden diagnostic rail window, with code {}",
+                    status.code().unwrap_or(-1)
+                );
+                return 1;
+            }
+            let candidate = unsafe { FindWindowW(rail_class.as_ptr(), std::ptr::null()) };
+            if candidate != 0 {
+                let mut owner = 0u32;
+                unsafe { GetWindowThreadProcessId(candidate, &mut owner) };
+                if owner != pid {
+                    eprintln!(
+                        "diagnostic-ui: the diagnostic rail window is owned by pid {owner}, not the launched pid {pid}"
+                    );
+                    return 1;
+                }
+                rail = candidate;
+                break;
+            }
+            if Instant::now() >= rail_deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if rail == 0 {
+            eprintln!(
+                "diagnostic-ui: the hidden diagnostic rail window did not appear within 10 s"
+            );
+            return 1;
+        }
+        if unsafe { IsWindowVisible(rail) } != 0 {
+            eprintln!(
+                "diagnostic-ui: the diagnostic rail started visible before the edge was touched"
+            );
+            return 1;
+        }
+        println!("diagnostic-ui: the rail window exists and starts hidden");
+
+        if unsafe { PostMessageW(window, 0x0010, 0, 0) } == 0 {
+            eprintln!("diagnostic-ui: the close request could not be posted");
+            return 1;
+        }
+
+        let Some(status) = wait_for_exit(&mut process, Duration::from_secs(10)) else {
+            eprintln!("diagnostic-ui: the program did not exit within 10 s after being closed");
+            return 1;
+        };
+        let code = status.code().unwrap_or(-1);
+        if code != 0 {
+            eprintln!("diagnostic-ui: the program exited with code {code} after being closed");
+            return 1;
+        }
+        println!("live diagnostic window check passed: pid {pid}");
+        0
+    })();
+
+    if result != 0 {
+        terminate_child(&mut process);
+    }
     result
 }
 
