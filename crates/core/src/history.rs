@@ -31,8 +31,7 @@ pub const HOURLY_RETENTION_SECONDS: i64 = 42 * 24 * HOUR_BUCKET_SECONDS;
 
 pub const MAX_MINUTE_BUCKETS: usize =
     (MINUTE_RETENTION_SECONDS / MINUTE_BUCKET_SECONDS) as usize + 1;
-pub const MAX_HOURLY_BUCKETS: usize =
-    (HOURLY_RETENTION_SECONDS / HOUR_BUCKET_SECONDS) as usize + 1;
+pub const MAX_HOURLY_BUCKETS: usize = (HOURLY_RETENTION_SECONDS / HOUR_BUCKET_SECONDS) as usize + 1;
 
 const DAY_RANGE_SECONDS: i64 = 24 * HOUR_BUCKET_SECONDS;
 const WEEK_RANGE_SECONDS: i64 = 7 * DAY_RANGE_SECONDS;
@@ -55,7 +54,10 @@ impl fmt::Display for HistoryError {
             }
             HistoryError::InvalidDocument(message) => formatter.write_str(message),
             HistoryError::UnsupportedVersion(version) => {
-                write!(formatter, "The history schema version {version} is not supported.")
+                write!(
+                    formatter,
+                    "The history schema version {version} is not supported."
+                )
             }
             HistoryError::Serialize(message) => {
                 write!(formatter, "The history could not be written: {message}")
@@ -79,12 +81,7 @@ pub struct HistorySample {
 impl HistorySample {
     /// A sample measured live now. The provenance starts as Live and is checked
     /// again by `History::record`, which refuses anything else.
-    pub fn live(
-        at: i64,
-        metric: impl Into<String>,
-        unit: impl Into<String>,
-        value: f64,
-    ) -> Self {
+    pub fn live(at: i64, metric: impl Into<String>, unit: impl Into<String>, value: f64) -> Self {
         Self {
             at,
             metric: metric.into(),
@@ -356,7 +353,11 @@ impl MetricHistory {
             bucket_start(at, MINUTE_BUCKET_SECONDS),
             value,
         );
-        push_bucket(&mut self.hours, bucket_start(at, HOUR_BUCKET_SECONDS), value);
+        push_bucket(
+            &mut self.hours,
+            bucket_start(at, HOUR_BUCKET_SECONDS),
+            value,
+        );
         push_bucket(&mut self.days, bucket_start(at, DAY_BUCKET_SECONDS), value);
 
         self.prune(latest);
@@ -770,10 +771,7 @@ impl History {
         }
 
         let mut document = Map::new();
-        document.insert(
-            "version".to_string(),
-            json!(HISTORY_SCHEMA_VERSION),
-        );
+        document.insert("version".to_string(), json!(HISTORY_SCHEMA_VERSION));
         if let Some(started) = snapshot.started_at {
             document.insert("startedAt".to_string(), json!(started));
         }
@@ -796,9 +794,7 @@ impl History {
             return Ok(Self::new());
         }
         let object = document.as_object().ok_or_else(|| {
-            HistoryError::InvalidDocument(
-                "The history document was not a JSON object.".to_string(),
-            )
+            HistoryError::InvalidDocument("The history document was not a JSON object.".to_string())
         })?;
 
         if let Some(version_value) = object.get("version") {
@@ -873,12 +869,7 @@ fn parse_metric_snapshot(value: &Value) -> Option<MetricSnapshot> {
         object
             .get(key)
             .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(RollupBucket::from_value)
-                    .collect()
-            })
+            .map(|items| items.iter().filter_map(RollupBucket::from_value).collect())
             .unwrap_or_default()
     };
     let minutes = parse_buckets("minutes");
@@ -929,7 +920,10 @@ mod tests {
         assert_eq!(live.unit, "percent");
         assert_eq!(live.len(), 3);
         assert_eq!(
-            live.points.iter().map(|point| point.value).collect::<Vec<_>>(),
+            live.points
+                .iter()
+                .map(|point| point.value)
+                .collect::<Vec<_>>(),
             vec![10.0, 20.0, 30.0]
         );
         assert!(live.points.iter().all(|point| point.aggregate.count == 1));
@@ -985,12 +979,7 @@ mod tests {
 
         assert!(!history.record(HistorySample::live(1, "  ", "percent", 1.0)));
         assert!(!history.record(HistorySample::live(1, "m", "percent", f64::NAN)));
-        assert!(!history.record(HistorySample::live(
-            1,
-            "m",
-            "percent",
-            f64::INFINITY,
-        )));
+        assert!(!history.record(HistorySample::live(1, "m", "percent", f64::INFINITY,)));
         assert!(history.is_empty());
         assert!(history.record(HistorySample::live(5, "m", "count", 2.0)));
         assert_eq!(history.tracking_started_at(), Some(5));
@@ -1063,7 +1052,10 @@ mod tests {
         let day = history.series("m", Range::Day).unwrap();
         assert_eq!(day.len(), 3);
         assert_eq!(
-            day.points.iter().map(|point| point.value).collect::<Vec<_>>(),
+            day.points
+                .iter()
+                .map(|point| point.value)
+                .collect::<Vec<_>>(),
             vec![10.0, 20.0, 30.0]
         );
 
@@ -1101,7 +1093,10 @@ mod tests {
         long.record(sample(50 * day_step, 3.0));
         let lifetime_points = long.series("m", Range::Lifetime).unwrap().points;
         assert_eq!(
-            lifetime_points.iter().map(|point| point.at).collect::<Vec<_>>(),
+            lifetime_points
+                .iter()
+                .map(|point| point.at)
+                .collect::<Vec<_>>(),
             vec![0, 10 * day_step, 50 * day_step]
         );
         assert_eq!(long.series("m", Range::Month).unwrap().len(), 1);
@@ -1161,10 +1156,7 @@ mod tests {
             loaded.series("cpu.total", Range::Week),
             history.series("cpu.total", Range::Week)
         );
-        assert_eq!(
-            loaded.lifetime("cpu.total"),
-            history.lifetime("cpu.total")
-        );
+        assert_eq!(loaded.lifetime("cpu.total"), history.lifetime("cpu.total"));
     }
 
     #[test]

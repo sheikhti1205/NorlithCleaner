@@ -265,10 +265,7 @@ mod tests {
         );
 
         let tiny_raw = raw_only_sample(0.0, 50.0, Some(0.4));
-        assert_eq!(
-            BatteryEstimator::new().observe(tiny_raw).minutes,
-            Some(0)
-        );
+        assert_eq!(BatteryEstimator::new().observe(tiny_raw).minutes, Some(0));
 
         let negative_raw = raw_only_sample(0.0, 50.0, Some(-12.4));
         assert_eq!(

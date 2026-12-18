@@ -40,6 +40,7 @@ mod sampler;
 mod state;
 mod theme;
 mod tray;
+mod ui;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

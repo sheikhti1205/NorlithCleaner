@@ -423,10 +423,7 @@ mod tests {
             .iter()
             .find(|row| row.operation == MemoryOperation::WorkingSets)
             .unwrap();
-        assert_eq!(
-            working.estimated_reclaim_bytes,
-            Some(512 * 1024 * 1024)
-        );
+        assert_eq!(working.estimated_reclaim_bytes, Some(512 * 1024 * 1024));
         assert_eq!(working.estimate_provenance, Provenance::Estimate);
         assert_eq!(working.estimate_reason, None);
         assert_eq!(working.label, "Working sets");
@@ -446,10 +443,7 @@ mod tests {
             .unwrap();
         assert_eq!(standby.estimated_reclaim_bytes, None);
         assert_eq!(standby.estimate_provenance, Provenance::Unavailable);
-        assert_eq!(
-            standby.estimate_reason,
-            Some(UNAVAILABLE_RECLAIM_REASON)
-        );
+        assert_eq!(standby.estimate_reason, Some(UNAVAILABLE_RECLAIM_REASON));
     }
 
     #[test]

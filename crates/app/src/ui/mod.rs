@@ -1,0 +1,1070 @@
+//! Shared dashboard shell: page registry, measured layout, scroll containers
+//! and the drawing for the sidebar, topbar, search frame and placeholder pages.
+//!
+//! One layout model feeds painting and hit testing. Page modules and the host
+//! wiring compose these helpers instead of recalculating shell geometry.
+
+pub mod focus;
+pub mod motion;
+pub mod tokens;
+pub mod widgets;
+
+use windows::core::Result;
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+};
+
+use crate::state::Page;
+use crate::ui::focus::FocusId;
+use crate::ui::tokens::{
+    RADIUS_CHIP, RADIUS_CONTROL, RADIUS_DIALOG, SIDEBAR_COLLAPSED, SIDEBAR_EXPANDED, SPACE_1,
+    SPACE_2, SPACE_3, SPACE_4, SPACE_5, SPACE_6, TOPBAR_HEIGHT, TYPE_BODY, TYPE_CAPTION,
+    TYPE_HEADING, TYPE_SECTION, TYPE_SMALL,
+};
+use crate::ui::widgets::{
+    brush_ref, contains, height, inset, rect, width, Canvas, ScrollbarGeometry, TextAlign,
+};
+
+/// Number of routes in the registry, equal to the `Page` variant count.
+pub const PAGE_COUNT: usize = 9;
+
+/// Sidebar grouping from the dashboard plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageGroup {
+    Monitor,
+    Maintain,
+    App,
+}
+
+impl PageGroup {
+    pub const ALL: [PageGroup; 3] = [PageGroup::Monitor, PageGroup::Maintain, PageGroup::App];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PageGroup::Monitor => "Monitor",
+            PageGroup::Maintain => "Maintain",
+            PageGroup::App => "App",
+        }
+    }
+}
+
+/// One sidebar entry: its page, group, visible label, collapsed code and focus id.
+#[derive(Clone, Copy, Debug)]
+pub struct PageEntry {
+    pub page: Page,
+    pub group: PageGroup,
+    pub label: &'static str,
+    pub short: &'static str,
+    pub focus: FocusId,
+}
+
+/// The nine routes in discriminant and sidebar order.
+pub const PAGE_REGISTRY: [PageEntry; PAGE_COUNT] = [
+    PageEntry {
+        page: Page::Overview,
+        group: PageGroup::Monitor,
+        label: "Overview",
+        short: "Ov",
+        focus: FocusId::new("nav-overview"),
+    },
+    PageEntry {
+        page: Page::Cpu,
+        group: PageGroup::Monitor,
+        label: "CPU",
+        short: "CPU",
+        focus: FocusId::new("nav-cpu"),
+    },
+    PageEntry {
+        page: Page::Memory,
+        group: PageGroup::Monitor,
+        label: "Memory",
+        short: "Mem",
+        focus: FocusId::new("nav-memory"),
+    },
+    PageEntry {
+        page: Page::Gpu,
+        group: PageGroup::Monitor,
+        label: "GPU & devices",
+        short: "GPU",
+        focus: FocusId::new("nav-gpu"),
+    },
+    PageEntry {
+        page: Page::Storage,
+        group: PageGroup::Monitor,
+        label: "Storage",
+        short: "Sto",
+        focus: FocusId::new("nav-storage"),
+    },
+    PageEntry {
+        page: Page::Battery,
+        group: PageGroup::Monitor,
+        label: "Battery",
+        short: "Bat",
+        focus: FocusId::new("nav-battery"),
+    },
+    PageEntry {
+        page: Page::Cleanup,
+        group: PageGroup::Maintain,
+        label: "Cleanup",
+        short: "Cln",
+        focus: FocusId::new("nav-cleanup"),
+    },
+    PageEntry {
+        page: Page::Activity,
+        group: PageGroup::Maintain,
+        label: "Activity",
+        short: "Act",
+        focus: FocusId::new("nav-activity"),
+    },
+    PageEntry {
+        page: Page::Settings,
+        group: PageGroup::App,
+        label: "Settings",
+        short: "Set",
+        focus: FocusId::new("nav-settings"),
+    },
+];
+
+/// Looks up one page's registry entry.
+pub fn page_entry(page: Page) -> &'static PageEntry {
+    &PAGE_REGISTRY[page.index()]
+}
+
+/// Which paint dispatch a route currently uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageRoute {
+    /// Drawn by the existing paint seam until the page module replaces it.
+    Legacy,
+    /// Drawn as an honest shared placeholder card.
+    Placeholder,
+}
+
+/// Paint fallback for routes whose dedicated module is not built yet.
+pub fn page_route(page: Page) -> PageRoute {
+    match page {
+        Page::Overview | Page::Cleanup | Page::Settings => PageRoute::Legacy,
+        Page::Cpu
+        | Page::Memory
+        | Page::Gpu
+        | Page::Storage
+        | Page::Battery
+        | Page::Activity => PageRoute::Placeholder,
+    }
+}
+
+/// Focus order of the persistent shell chrome.
+pub fn shell_focus_order() -> Vec<FocusId> {
+    let mut order = Vec::with_capacity(PAGE_COUNT + 2);
+    order.push(FocusId::new("sidebar-brand"));
+    for entry in PAGE_REGISTRY.iter() {
+        order.push(entry.focus);
+    }
+    order.push(FocusId::new("topbar-search"));
+    order
+}
+
+/// Measured shell geometry for a client size and sidebar state.
+#[derive(Clone, Copy, Debug)]
+pub struct ShellLayout {
+    pub width: f32,
+    pub height: f32,
+    pub sidebar_collapsed: bool,
+    pub sidebar: D2D_RECT_F,
+    pub topbar: D2D_RECT_F,
+    pub content: D2D_RECT_F,
+    pub brand_button: D2D_RECT_F,
+    pub search_button: D2D_RECT_F,
+    pub search_palette: D2D_RECT_F,
+    pub scrollbar_track: D2D_RECT_F,
+}
+
+/// Computes the shell layout once from the real client bounds.
+pub fn shell_layout(width: f32, height: f32, sidebar_collapsed: bool) -> ShellLayout {
+    let width = if width.is_finite() { width.max(0.0) } else { 0.0 };
+    let height = if height.is_finite() {
+        height.max(0.0)
+    } else {
+        0.0
+    };
+    let sidebar_width = if sidebar_collapsed {
+        SIDEBAR_COLLAPSED
+    } else {
+        SIDEBAR_EXPANDED
+    }
+    .min(width);
+    let sidebar = rect(0.0, 0.0, sidebar_width, height);
+    let topbar_height = TOPBAR_HEIGHT.min(height);
+    let topbar = rect(sidebar_width, 0.0, width, topbar_height);
+    let content = rect(sidebar_width, topbar_height, width, height);
+
+    let brand_width = if sidebar_collapsed {
+        36.0_f32.min(sidebar_width)
+    } else {
+        (sidebar_width - SPACE_6).max(36.0_f32.min(sidebar_width))
+    };
+    let brand_left = ((sidebar_width - brand_width) / 2.0).max(0.0);
+    let brand_top = 10.0_f32.min(height);
+    let brand_bottom = 46.0_f32.min(height).max(brand_top);
+    let brand_button = rect(brand_left, brand_top, brand_left + brand_width, brand_bottom);
+
+    let search_size = 36.0_f32.min((width - sidebar_width).max(0.0)).min(topbar_height);
+    let search_top = ((topbar_height - search_size) / 2.0).max(0.0);
+    let search_right = (width - SPACE_3).max(sidebar_width + search_size);
+    let search_left = (search_right - search_size).max(sidebar_width);
+    let search_button = rect(search_left, search_top, search_right, search_top + search_size);
+
+    let palette_width = 520.0_f32.min((width - SPACE_6 * 2.0).max(0.0));
+    let palette_height = 360.0_f32.min((height - topbar_height - SPACE_6 * 2.0).max(0.0));
+    let palette_left = ((width - palette_width) / 2.0).max(0.0);
+    let palette_top = (topbar_height + SPACE_4).min((height - palette_height).max(0.0));
+    let search_palette = rect(
+        palette_left,
+        palette_top,
+        palette_left + palette_width,
+        palette_top + palette_height,
+    );
+
+    let viewport = inset(content, crate::ui::tokens::PAGE_PADDING, SPACE_5);
+    let scrollbar_track = rect(
+        (viewport.right - 8.0).max(viewport.left),
+        viewport.top,
+        viewport.right,
+        viewport.bottom,
+    );
+
+    ShellLayout {
+        width,
+        height,
+        sidebar_collapsed,
+        sidebar,
+        topbar,
+        content,
+        brand_button,
+        search_button,
+        search_palette,
+        scrollbar_track,
+    }
+}
+
+/// The padded viewport inside the content region that pages scroll in.
+pub fn content_viewport(layout: &ShellLayout) -> D2D_RECT_F {
+    inset(layout.content, crate::ui::tokens::PAGE_PADDING, SPACE_5)
+}
+
+/// Fixed geometry of the sidebar items and group headers.
+#[derive(Clone, Copy, Debug)]
+pub struct SidebarGeometry {
+    pub brand: D2D_RECT_F,
+    pub headers: [D2D_RECT_F; 3],
+    pub items: [D2D_RECT_F; PAGE_COUNT],
+}
+
+const SIDEBAR_ITEM_HEIGHT: f32 = 36.0;
+const SIDEBAR_HEADER_HEIGHT: f32 = 18.0;
+
+/// Computes sidebar row rectangles from the same shell layout painting uses.
+pub fn sidebar_geometry(layout: &ShellLayout) -> SidebarGeometry {
+    let empty = rect(0.0, 0.0, 0.0, 0.0);
+    let mut headers = [empty; 3];
+    let mut items = [empty; PAGE_COUNT];
+    let brand = layout.brand_button;
+    if layout.sidebar_collapsed {
+        let left = brand
+            .left
+            .min((layout.sidebar.right - brand.left - SPACE_2).max(0.0));
+        let right = (layout.sidebar.right - left).max(left);
+        let mut y = brand.bottom + SPACE_3;
+        for entry in PAGE_REGISTRY.iter() {
+            let item = rect(left, y, right, y + SIDEBAR_ITEM_HEIGHT);
+            items[entry.page.index()] = item;
+            y = item.bottom + SPACE_1;
+        }
+    } else {
+        let left = (brand.left + SPACE_2).max(SPACE_3);
+        let right = (layout.sidebar.right - SPACE_3).max(left);
+        let header_left = left + SPACE_1;
+        let header_right = right;
+        let mut y = brand.bottom + SPACE_3 + SPACE_1;
+        let mut current_group: Option<PageGroup> = None;
+        let mut header_index = 0usize;
+        for entry in PAGE_REGISTRY.iter() {
+            if current_group != Some(entry.group) {
+                if current_group.is_some() {
+                    y += SPACE_2;
+                }
+                headers[header_index] =
+                    rect(header_left, y, header_right, y + SIDEBAR_HEADER_HEIGHT);
+                header_index += 1;
+                y += SIDEBAR_HEADER_HEIGHT + SPACE_1;
+                current_group = Some(entry.group);
+            }
+            let item = rect(left, y, right, y + SIDEBAR_ITEM_HEIGHT);
+            items[entry.page.index()] = item;
+            y = item.bottom + SPACE_1;
+        }
+    }
+    SidebarGeometry {
+        brand,
+        headers,
+        items,
+    }
+}
+
+/// Returns the sidebar page under a point, if any.
+pub fn sidebar_hit(layout: &ShellLayout, x: f32, y: f32) -> Option<Page> {
+    let geometry = sidebar_geometry(layout);
+    PAGE_REGISTRY
+        .iter()
+        .find(|entry| contains(geometry.items[entry.page.index()], x, y))
+        .map(|entry| entry.page)
+}
+
+pub fn brand_hit(layout: &ShellLayout, x: f32, y: f32) -> bool {
+    contains(layout.brand_button, x, y)
+}
+
+pub fn search_button_hit(layout: &ShellLayout, x: f32, y: f32) -> bool {
+    contains(layout.search_button, x, y)
+}
+
+pub fn search_palette_hit(layout: &ShellLayout, x: f32, y: f32) -> bool {
+    contains(layout.search_palette, x, y)
+}
+
+/// Height of the search input row inside the palette.
+pub const SEARCH_FIELD_HEIGHT: f32 = 36.0;
+/// Height of one search result row.
+pub const SEARCH_RESULT_HEIGHT: f32 = 36.0;
+
+pub fn search_field_bounds(layout: &ShellLayout) -> D2D_RECT_F {
+    let palette = layout.search_palette;
+    let left = palette.left + SPACE_4;
+    let right = (palette.right - SPACE_4).max(left);
+    let top = palette.top + SPACE_4;
+    let bottom = (top + SEARCH_FIELD_HEIGHT).min(palette.bottom);
+    rect(left, top, right, bottom)
+}
+
+/// Row bounds for a search result, or `None` when it is below the palette.
+pub fn search_result_bounds(layout: &ShellLayout, index: usize) -> Option<D2D_RECT_F> {
+    let palette = layout.search_palette;
+    let field = search_field_bounds(layout);
+    let top = field.bottom + SPACE_2 + index as f32 * (SEARCH_RESULT_HEIGHT + SPACE_1);
+    let bottom = top + SEARCH_RESULT_HEIGHT;
+    if top >= bottom || bottom > palette.bottom - SPACE_3 {
+        return None;
+    }
+    Some(rect(
+        palette.left + SPACE_3,
+        top,
+        (palette.right - SPACE_3).max(palette.left + SPACE_3),
+        bottom,
+    ))
+}
+
+/// Scroll position and content metrics for one page's scroll container.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScrollContainer {
+    pub offset: f32,
+    pub content_height: f32,
+    pub viewport_height: f32,
+}
+
+/// Wheel step per notch in DIPs.
+pub const WHEEL_STEP: f32 = 48.0;
+
+impl ScrollContainer {
+    pub fn new(viewport_height: f32) -> Self {
+        Self {
+            offset: 0.0,
+            content_height: 0.0,
+            viewport_height: if viewport_height.is_finite() {
+                viewport_height.max(0.0)
+            } else {
+                0.0
+            },
+        }
+    }
+
+    pub fn max_offset(&self) -> f32 {
+        (self.content_height - self.viewport_height).max(0.0)
+    }
+
+    pub fn set_viewport_height(&mut self, viewport_height: f32) {
+        self.viewport_height = if viewport_height.is_finite() {
+            viewport_height.max(0.0)
+        } else {
+            0.0
+        };
+        self.clamp();
+    }
+
+    pub fn set_content_height(&mut self, content_height: f32) {
+        self.content_height = if content_height.is_finite() {
+            content_height.max(0.0)
+        } else {
+            0.0
+        };
+        self.clamp();
+    }
+
+    pub fn set_offset(&mut self, offset: f32) {
+        self.offset = if offset.is_finite() { offset } else { 0.0 };
+        self.clamp();
+    }
+
+    pub fn scroll_by(&mut self, delta: f32) {
+        if delta.is_finite() {
+            self.offset += delta;
+        }
+        self.clamp();
+    }
+
+    /// Positive wheel notches scroll down.
+    pub fn scroll_wheel(&mut self, notches: f32) {
+        if notches.is_finite() {
+            self.scroll_by(notches * WHEEL_STEP);
+        }
+    }
+
+    pub fn clamp(&mut self) {
+        self.offset = widgets::clamp_scroll_offset(
+            self.offset,
+            self.content_height,
+            self.viewport_height,
+        );
+    }
+
+    /// Scrolls the smallest amount that brings an item fully into view.
+    pub fn ensure_visible(&mut self, item_top: f32, item_height: f32) -> f32 {
+        if !item_top.is_finite() || !item_height.is_finite() {
+            return self.offset;
+        }
+        let max = self.max_offset();
+        let bottom = item_top + item_height.max(0.0);
+        if item_top < self.offset {
+            self.offset = item_top;
+        } else if bottom > self.offset + self.viewport_height {
+            self.offset = bottom - self.viewport_height;
+        }
+        self.offset = self.offset.clamp(0.0, max);
+        self.offset
+    }
+
+    pub fn scrollbar(&self, track: D2D_RECT_F) -> Option<ScrollbarGeometry> {
+        widgets::scrollbar_geometry(track, self.content_height, self.viewport_height, self.offset)
+    }
+
+    pub fn scrollbar_drag_offset(&self, track: D2D_RECT_F, y: f32) -> f32 {
+        widgets::scrollbar_offset_at(track, self.content_height, self.viewport_height, y)
+    }
+}
+
+/// Visual state the shell needs while painting one frame.
+pub struct ShellFrame<'a> {
+    pub page: Page,
+    pub search_open: bool,
+    pub search_query: &'a str,
+    pub hovered_page: Option<Page>,
+    pub focused_page: Option<Page>,
+    pub brand_hovered: bool,
+    pub brand_focused: bool,
+    pub search_hovered: bool,
+    pub search_focused: bool,
+    pub scrollbar_hovered: bool,
+    pub scroll: ScrollContainer,
+}
+
+impl<'a> ShellFrame<'a> {
+    pub fn for_page(page: Page, scroll: ScrollContainer) -> Self {
+        Self {
+            page,
+            search_open: false,
+            search_query: "",
+            hovered_page: None,
+            focused_page: None,
+            brand_hovered: false,
+            brand_focused: false,
+            search_hovered: false,
+            search_focused: false,
+            scrollbar_hovered: false,
+            scroll,
+        }
+    }
+}
+
+/// Paints the background, sidebar and topbar. Page content and overlays are
+/// painted by their own functions on top of this frame.
+pub fn paint_shell(
+    canvas: &Canvas,
+    layout: &ShellLayout,
+    frame: &ShellFrame,
+) -> Result<()> {
+    let window = rect(0.0, 0.0, layout.width, layout.height);
+    canvas.fill_rect(window, brush_ref(&canvas.brushes.bg));
+    paint_sidebar(canvas, layout, frame)?;
+    paint_topbar(canvas, layout, frame)
+}
+
+fn paint_sidebar(
+    canvas: &Canvas,
+    layout: &ShellLayout,
+    frame: &ShellFrame,
+) -> Result<()> {
+    if width(layout.sidebar) > 0.0 && height(layout.sidebar) > 0.0 {
+        canvas.fill_rect(layout.sidebar, brush_ref(&canvas.brushes.sidebar));
+        if layout.sidebar.right < layout.width {
+            let divider = rect(
+                layout.sidebar.right - 1.0,
+                layout.sidebar.top,
+                layout.sidebar.right,
+                layout.sidebar.bottom,
+            );
+            canvas.fill_rect(divider, brush_ref(&canvas.brushes.border));
+        }
+    }
+
+    let geometry = sidebar_geometry(layout);
+    paint_brand(canvas, layout, frame)?;
+
+    if !layout.sidebar_collapsed {
+        for (index, group) in PageGroup::ALL.iter().enumerate() {
+            let header = geometry.headers[index];
+            if width(header) > 0.0 && height(header) > 0.0 {
+                canvas.text_micro(group.label(), header, brush_ref(&canvas.brushes.muted));
+            }
+        }
+    }
+
+    for entry in PAGE_REGISTRY.iter() {
+        let bounds = geometry.items[entry.page.index()];
+        if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+            continue;
+        }
+        let selected = entry.page == frame.page;
+        let hovered = frame.hovered_page == Some(entry.page);
+        let focused = frame.focused_page == Some(entry.page);
+        if selected {
+            canvas.fill_round(
+                bounds,
+                RADIUS_CONTROL,
+                brush_ref(&canvas.brushes.sidebar_active),
+            );
+            let bar = rect(
+                bounds.left,
+                bounds.top + SPACE_2,
+                bounds.left + 3.0,
+                bounds.bottom - SPACE_2,
+            );
+            canvas.fill_round(bar, 1.5, brush_ref(&canvas.brushes.accent));
+        } else if hovered {
+            canvas.fill_round(bounds, RADIUS_CONTROL, brush_ref(&canvas.brushes.card_hover));
+        }
+        if focused {
+            canvas.focus_ring(bounds, RADIUS_CONTROL);
+        }
+        let label_brush = if selected {
+            brush_ref(&canvas.brushes.ink)
+        } else {
+            brush_ref(&canvas.brushes.muted)
+        };
+        if layout.sidebar_collapsed {
+            canvas.text_centered(
+                entry.short,
+                bounds,
+                TYPE_CAPTION,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                label_brush,
+            );
+        } else {
+            let label_bounds = inset(bounds, SPACE_3, 0.0);
+            canvas.text(
+                entry.label,
+                label_bounds,
+                TYPE_BODY,
+                if selected {
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD
+                } else {
+                    DWRITE_FONT_WEIGHT_NORMAL
+                },
+                TextAlign::Leading,
+                true,
+                label_brush,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn paint_brand(
+    canvas: &Canvas,
+    layout: &ShellLayout,
+    frame: &ShellFrame,
+) -> Result<()> {
+    let bounds = layout.brand_button;
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return Ok(());
+    }
+    if frame.brand_hovered || frame.brand_focused {
+        canvas.fill_round(bounds, RADIUS_CONTROL, brush_ref(&canvas.brushes.card_hover));
+    }
+    if frame.brand_focused {
+        canvas.focus_ring(bounds, RADIUS_CONTROL);
+    }
+    let mark_size = 28.0_f32.min(width(bounds)).min(height(bounds));
+    let mark_left = if layout.sidebar_collapsed {
+        bounds.left + (width(bounds) - mark_size) / 2.0
+    } else {
+        bounds.left + SPACE_2
+    };
+    let mark = rect(
+        mark_left,
+        bounds.top + (height(bounds) - mark_size) / 2.0,
+        mark_left + mark_size,
+        bounds.top + (height(bounds) + mark_size) / 2.0,
+    );
+    canvas.fill_round(mark, RADIUS_CHIP, brush_ref(&canvas.brushes.accent));
+    canvas.text_centered(
+        "N",
+        mark,
+        TYPE_SECTION,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        brush_ref(&canvas.brushes.on_accent),
+    );
+    if !layout.sidebar_collapsed {
+        let text_left = mark.right + SPACE_2;
+        if text_left < bounds.right - SPACE_1 {
+            let middle = bounds.top + height(bounds) / 2.0;
+            let line_bounds = |top: f32, bottom: f32| {
+                rect(text_left, top, bounds.right - SPACE_1, bottom)
+            };
+            canvas.text(
+                "Norlith",
+                line_bounds(bounds.top, middle),
+                TYPE_BODY,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                TextAlign::Leading,
+                true,
+                brush_ref(&canvas.brushes.ink),
+            )?;
+            canvas.text(
+                "Cleaner",
+                line_bounds(middle, bounds.bottom),
+                TYPE_SMALL,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                TextAlign::Leading,
+                true,
+                brush_ref(&canvas.brushes.muted),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn paint_topbar(
+    canvas: &Canvas,
+    layout: &ShellLayout,
+    frame: &ShellFrame,
+) -> Result<()> {
+    if width(layout.topbar) <= 0.0 || height(layout.topbar) <= 0.0 {
+        return Ok(());
+    }
+    canvas.fill_rect(layout.topbar, brush_ref(&canvas.brushes.bg));
+    let underline = rect(
+        layout.topbar.left,
+        (layout.topbar.bottom - 1.0).max(layout.topbar.top),
+        layout.topbar.right,
+        layout.topbar.bottom,
+    );
+    canvas.fill_rect(underline, brush_ref(&canvas.brushes.border));
+
+    let title_right = (layout.search_button.left - SPACE_3).max(layout.topbar.left);
+    let title_bounds = rect(
+        layout.topbar.left + SPACE_5,
+        layout.topbar.top,
+        title_right,
+        layout.topbar.bottom,
+    );
+    canvas.text(
+        frame.page.title(),
+        title_bounds,
+        TYPE_HEADING,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        TextAlign::Leading,
+        true,
+        brush_ref(&canvas.brushes.ink),
+    )?;
+
+    let search = layout.search_button;
+    if width(search) > 0.0 && height(search) > 0.0 {
+        if frame.search_hovered || frame.search_open {
+            canvas.fill_round(
+                search,
+                RADIUS_CONTROL,
+                brush_ref(&canvas.brushes.card_hover),
+            );
+        }
+        if frame.search_focused {
+            canvas.focus_ring(search, RADIUS_CONTROL);
+        }
+        let size = width(search).min(height(search));
+        let cx = search.left + width(search) * 0.44;
+        let cy = search.top + height(search) * 0.44;
+        let radius = size * 0.18;
+        let icon = brush_ref(&canvas.brushes.ink);
+        canvas.stroke_circle(cx, cy, radius, icon, 1.8);
+        let handle_start = radius * 0.72;
+        let handle_end = handle_start + size * 0.14;
+        canvas.line(
+            cx + handle_start,
+            cy + handle_start,
+            cx + handle_end,
+            cy + handle_end,
+            1.8,
+            icon,
+        );
+        let hint_left = search.left - SPACE_3 - 46.0;
+        if hint_left > layout.topbar.left + 120.0 {
+            canvas.text_micro(
+                "Ctrl+K",
+                rect(hint_left, search.top, search.left - SPACE_2, search.bottom),
+                brush_ref(&canvas.brushes.muted),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Paints the scrollbar thumb for the active page when its content overflows.
+pub fn paint_scrollbar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) {
+    let _ = canvas.scrollbar(
+        layout.scrollbar_track,
+        frame.scroll.content_height,
+        frame.scroll.viewport_height,
+        frame.scroll.offset,
+        frame.scrollbar_hovered,
+    );
+}
+
+/// Paints the search overlay above page content once its frame is visible.
+pub fn paint_search_overlay(
+    canvas: &Canvas,
+    layout: &ShellLayout,
+    frame: &ShellFrame,
+) -> Result<()> {
+    if !frame.search_open {
+        return Ok(());
+    }
+    let veiled = rect(0.0, 0.0, layout.width, layout.height);
+    canvas.fill_rect(veiled, brush_ref(&canvas.brushes.veil));
+    let palette = layout.search_palette;
+    if width(palette) <= 0.0 || height(palette) <= 0.0 {
+        return Ok(());
+    }
+    canvas.fill_round(palette, RADIUS_DIALOG, brush_ref(&canvas.brushes.card));
+    canvas.stroke_round(palette, RADIUS_DIALOG, brush_ref(&canvas.brushes.border), 1.0);
+
+    let field = search_field_bounds(layout);
+    canvas.fill_round(field, RADIUS_CONTROL, brush_ref(&canvas.brushes.card_alt));
+    canvas.stroke_round(
+        field,
+        RADIUS_CONTROL,
+        brush_ref(&canvas.brushes.border_strong),
+        1.0,
+    );
+    let empty = frame.search_query.is_empty();
+    let label = if empty {
+        "Search pages and actions"
+    } else {
+        frame.search_query
+    };
+    let label_brush = if empty {
+        brush_ref(&canvas.brushes.muted)
+    } else {
+        brush_ref(&canvas.brushes.ink)
+    };
+    canvas.text(
+        label,
+        inset(field, SPACE_3, 0.0),
+        TYPE_BODY,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        TextAlign::Leading,
+        true,
+        label_brush,
+    )?;
+
+    let hint_top = field.bottom + SPACE_3;
+    let hint_bottom = (hint_top + 44.0).min(palette.bottom - SPACE_3);
+    if hint_bottom > hint_top {
+        canvas.text_small(
+            "Type to filter pages and settings. Up and Down move, Enter opens, Esc closes.",
+            rect(
+                field.left,
+                hint_top,
+                field.right,
+                hint_bottom,
+            ),
+            brush_ref(&canvas.brushes.muted),
+        );
+    }
+    Ok(())
+}
+
+/// Shared fallback body for pages whose dedicated module has not landed yet.
+pub fn paint_placeholder_page(canvas: &Canvas, layout: &ShellLayout, page: Page) {
+    let viewport = content_viewport(layout);
+    if width(viewport) <= 0.0 || height(viewport) <= 0.0 {
+        return;
+    }
+    let heading = rect(
+        viewport.left,
+        viewport.top,
+        (viewport.right - SPACE_4).max(viewport.left),
+        viewport.top + 36.0,
+    );
+    canvas.text_display(page.title(), heading, brush_ref(&canvas.brushes.ink));
+    let subtitle = rect(
+        viewport.left,
+        heading.bottom + SPACE_1,
+        (viewport.right - SPACE_4).max(viewport.left),
+        (heading.bottom + SPACE_1 + 36.0).min(viewport.bottom),
+    );
+    if height(subtitle) > 0.0 {
+        canvas.text_small(
+            page.subtitle(),
+            subtitle,
+            brush_ref(&canvas.brushes.muted),
+        );
+    }
+    let card_top = subtitle.bottom + SPACE_4;
+    let card_bottom = (card_top + 132.0).min(viewport.bottom);
+    if card_bottom <= card_top + 24.0 {
+        return;
+    }
+    let card = rect(
+        viewport.left,
+        card_top,
+        (viewport.right - SPACE_4).max(viewport.left),
+        card_bottom,
+    );
+    canvas.card(card);
+    let inner = inset(card, SPACE_5, SPACE_5);
+    if height(inner) > 44.0 && width(inner) > 0.0 {
+        canvas.section_header(
+            rect(inner.left, inner.top, inner.right, inner.top + 24.0),
+            "Not built yet",
+            None,
+        );
+        canvas.text_small(
+            "This page's live view is not built yet. Its route and shared shell are in place.",
+            rect(
+                inner.left,
+                inner.top + 32.0,
+                inner.right,
+                inner.top + 82.0,
+            ),
+            brush_ref(&canvas.brushes.muted),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_covers_every_page_in_discriminant_order() {
+        assert_eq!(PAGE_REGISTRY.len(), PAGE_COUNT);
+        for (index, entry) in PAGE_REGISTRY.iter().enumerate() {
+            assert_eq!(entry.page.index(), index);
+            assert_eq!(entry.page, Page::ALL[index]);
+            assert_eq!(entry.page.title(), entry.label);
+            assert_eq!(page_entry(entry.page).label, entry.label);
+        }
+        let monitor = PAGE_REGISTRY
+            .iter()
+            .filter(|entry| entry.group == PageGroup::Monitor)
+            .count();
+        let maintain = PAGE_REGISTRY
+            .iter()
+            .filter(|entry| entry.group == PageGroup::Maintain)
+            .count();
+        let app = PAGE_REGISTRY
+            .iter()
+            .filter(|entry| entry.group == PageGroup::App)
+            .count();
+        assert_eq!((monitor, maintain, app), (6, 2, 1));
+    }
+
+    #[test]
+    fn routes_keep_the_three_legacy_pages_and_placeholder_for_the_rest() {
+        for page in Page::ALL {
+            match page {
+                Page::Overview | Page::Cleanup | Page::Settings => {
+                    assert_eq!(page_route(page), PageRoute::Legacy)
+                }
+                _ => assert_eq!(page_route(page), PageRoute::Placeholder),
+            }
+        }
+    }
+
+    #[test]
+    fn shell_layout_moves_between_expanded_and_collapsed_sidebar() {
+        let expanded = shell_layout(760.0, 620.0, false);
+        let collapsed = shell_layout(760.0, 620.0, true);
+        assert_eq!(width(expanded.sidebar), SIDEBAR_EXPANDED);
+        assert_eq!(width(collapsed.sidebar), SIDEBAR_COLLAPSED);
+        assert_eq!(height(expanded.topbar), TOPBAR_HEIGHT);
+        assert_eq!(expanded.content.left, expanded.sidebar.right);
+        assert_eq!(expanded.content.top, expanded.topbar.bottom);
+        assert!(contains(expanded.sidebar, 0.0, 0.0));
+        assert!(contains(expanded.search_button, 730.0, 28.0));
+        assert!(contains(expanded.search_palette, expanded.width / 2.0, 80.0));
+        assert!(contains(expanded.brand_button, expanded.brand_button.left + 1.0, 20.0));
+    }
+
+    #[test]
+    fn shell_layout_fits_small_and_invalid_sizes_without_overflow() {
+        let tiny = shell_layout(40.0, 30.0, false);
+        assert!(width(tiny.sidebar) <= 40.0);
+        assert!(tiny.search_palette.right <= tiny.width + 0.001);
+        assert!(tiny.search_palette.bottom <= tiny.height + 0.001);
+        assert!(tiny.brand_button.right <= tiny.width + 0.001);
+        let none = shell_layout(f32::NAN, f32::NAN, true);
+        assert_eq!(none.width, 0.0);
+        assert_eq!(none.height, 0.0);
+    }
+
+    #[test]
+    fn sidebar_rows_stay_inside_the_sidebar_and_do_not_overlap() {
+        for collapsed in [false, true] {
+            let layout = shell_layout(760.0, 620.0, collapsed);
+            let geometry = sidebar_geometry(&layout);
+            let mut previous_bottom = geometry.brand.bottom;
+            for entry in PAGE_REGISTRY.iter() {
+                let item = geometry.items[entry.page.index()];
+                assert!(item.left >= layout.sidebar.left);
+                assert!(item.right <= layout.sidebar.right);
+                assert!(item.top >= previous_bottom);
+                previous_bottom = item.bottom;
+            }
+            assert!(previous_bottom <= layout.height);
+            let first = geometry.items[0];
+            assert_eq!(
+                sidebar_hit(&layout, first.left + 4.0, first.top + 4.0),
+                Some(Page::Overview)
+            );
+            let brand = layout.brand_button;
+            assert!(brand_hit(&layout, brand.left + 1.0, brand.top + 1.0));
+            assert!(!brand_hit(&layout, layout.width, layout.height));
+        }
+    }
+
+    #[test]
+    fn scroll_container_clamps_wheel_and_ensures_rows_are_visible() {
+        let mut scroll = ScrollContainer::new(300.0);
+        scroll.set_content_height(1000.0);
+        assert_eq!(scroll.max_offset(), 700.0);
+        scroll.scroll_wheel(2.0);
+        assert_eq!(scroll.offset, 96.0);
+        scroll.scroll_by(10_000.0);
+        assert_eq!(scroll.offset, 700.0);
+        scroll.set_offset(-50.0);
+        assert_eq!(scroll.offset, 0.0);
+        assert_eq!(scroll.ensure_visible(400.0, 40.0), 140.0);
+        assert_eq!(scroll.ensure_visible(20.0, 40.0), 20.0);
+        scroll.set_content_height(100.0);
+        assert_eq!(scroll.offset, 0.0);
+        assert!(scroll.scrollbar(rect(0.0, 0.0, 8.0, 300.0)).is_none());
+        scroll.set_content_height(1000.0);
+        scroll.set_offset(700.0);
+        let track = rect(0.0, 0.0, 8.0, 300.0);
+        assert!(scroll.scrollbar(track).is_some());
+        assert_eq!(scroll.scrollbar_drag_offset(track, 300.0), 700.0);
+    }
+
+    #[test]
+    fn search_geometry_stays_inside_the_palette() {
+        let layout = shell_layout(760.0, 620.0, false);
+        let field = search_field_bounds(&layout);
+        assert!(field.left >= layout.search_palette.left);
+        assert!(field.right <= layout.search_palette.right);
+        assert!(field.top >= layout.search_palette.top);
+        assert!(field.bottom <= layout.search_palette.bottom);
+        let first = search_result_bounds(&layout, 0).unwrap();
+        assert!(first.top >= field.bottom);
+        assert!(first.right <= layout.search_palette.right);
+        let mut index = 0;
+        while let Some(row) = search_result_bounds(&layout, index) {
+            assert!(row.top >= field.bottom);
+            assert!(row.bottom <= layout.search_palette.bottom);
+            index += 1;
+            assert!(index < 32);
+        }
+        assert!(index > 0);
+        assert!(search_palette_hit(&layout, field.left + 2.0, field.top + 2.0));
+    }
+
+    #[test]
+    fn palette_for_matches_the_shared_dashboard_tokens() {
+        use crate::theme::palette_for;
+        use crate::ui::tokens::for_theme;
+        use norlith_core::settings::AppTheme;
+        use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+
+        fn same_color(a: D2D1_COLOR_F, b: D2D1_COLOR_F) -> bool {
+            (a.r - b.r).abs() < 1e-6
+                && (a.g - b.g).abs() < 1e-6
+                && (a.b - b.b).abs() < 1e-6
+                && (a.a - b.a).abs() < 1e-6
+        }
+
+        for theme in [
+            AppTheme::System,
+            AppTheme::Light,
+            AppTheme::Dark,
+            AppTheme::Amoled,
+        ] {
+            for system_light in [true, false] {
+                let palette = palette_for(theme, system_light);
+                let tokens = for_theme(theme, system_light);
+                let pairs = [
+                    (palette.bg, tokens.bg),
+                    (palette.sidebar, tokens.sidebar),
+                    (palette.panel, tokens.card),
+                    (palette.panel_alt, tokens.card_alt),
+                    (palette.ink, tokens.ink),
+                    (palette.secondary, tokens.muted),
+                    (palette.accent, tokens.accent),
+                    (palette.on_accent, tokens.on_accent),
+                    (palette.border, tokens.border),
+                    (palette.hover, tokens.card_hover),
+                    (palette.track, tokens.track),
+                ];
+                for (actual, expected) in pairs {
+                    assert!(
+                        same_color(actual, expected),
+                        "{theme:?} system_light={system_light} palette drifted from tokens"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shell_focus_order_starts_with_brand_lists_every_page_and_ends_with_search() {
+        let order = shell_focus_order();
+        assert_eq!(order.len(), PAGE_COUNT + 2);
+        assert_eq!(order.first(), Some(&FocusId::new("sidebar-brand")));
+        assert_eq!(order.last(), Some(&FocusId::new("topbar-search")));
+        for entry in PAGE_REGISTRY.iter() {
+            assert!(order.contains(&entry.focus));
+        }
+        let mut unique = order.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), order.len());
+        assert!(search_button_hit(&shell_layout(760.0, 620.0, false), 730.0, 28.0));
+    }
+}

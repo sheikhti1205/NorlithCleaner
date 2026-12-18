@@ -1,0 +1,988 @@
+//! Shared dashboard components drawn over Direct2D and DirectWrite.
+//!
+//! Every page composes these primitives instead of drawing its own cards,
+//! controls or text. Geometry and hit helpers are pure so they are unit tested
+//! without a Windows render target.
+
+use windows::core::{w, Result};
+use windows::Foundation::Numerics::Vector2;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::Graphics::Direct2D::{
+    ID2D1Brush, ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
+};
+
+use crate::ui::tokens::{
+    Tokens, RADIUS_CARD, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_SMALL, SPACE_2, SPACE_3, TYPE_BODY,
+    TYPE_CAPTION, TYPE_DISPLAY, TYPE_HEADING, TYPE_MICRO, TYPE_SECTION, TYPE_SMALL,
+};
+
+/// Corner radius of the pill inside a segmented control, inset from its slot.
+pub const SEGMENT_INSET: f32 = 2.0;
+/// Smallest scrollbar thumb height in DIPs.
+pub const SCROLLBAR_MIN_THUMB: f32 = 24.0;
+
+/// Where text sits inside its bounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextAlign {
+    Leading,
+    Center,
+    Trailing,
+}
+
+/// Fill and text intent for a button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonKind {
+    Primary,
+    Secondary,
+    Ghost,
+    Danger,
+}
+
+/// Interaction state of a button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonVisual {
+    Rest,
+    Hover,
+    Pressed,
+    Focused,
+    Disabled,
+}
+
+/// Semantic colour of a compact status chip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChipTone {
+    Neutral,
+    Accent,
+    Success,
+    Warning,
+    Danger,
+}
+
+/// Scrollbar thumb geometry for one position of a scroll container.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollbarGeometry {
+    pub track: D2D_RECT_F,
+    pub thumb: D2D_RECT_F,
+    pub max_offset: f32,
+    pub offset: f32,
+}
+
+pub fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
+pub fn width(bounds: D2D_RECT_F) -> f32 {
+    (bounds.right - bounds.left).max(0.0)
+}
+
+pub fn height(bounds: D2D_RECT_F) -> f32 {
+    (bounds.bottom - bounds.top).max(0.0)
+}
+
+pub fn contains(bounds: D2D_RECT_F, x: f32, y: f32) -> bool {
+    x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom
+}
+
+pub fn inset(bounds: D2D_RECT_F, dx: f32, dy: f32) -> D2D_RECT_F {
+    let left = bounds.left + dx;
+    let top = bounds.top + dy;
+    let right = (bounds.right - dx).max(left);
+    let bottom = (bounds.bottom - dy).max(top);
+    rect(left, top, right, bottom)
+}
+
+pub fn expand(bounds: D2D_RECT_F, amount: f32) -> D2D_RECT_F {
+    inset(bounds, -amount, -amount)
+}
+
+pub fn clamp01(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+pub fn rounded(bounds: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
+    D2D1_ROUNDED_RECT {
+        rect: bounds,
+        radiusX: radius,
+        radiusY: radius,
+    }
+}
+
+fn circle(cx: f32, cy: f32, radius: f32) -> D2D1_ELLIPSE {
+    D2D1_ELLIPSE {
+        point: Vector2 { x: cx, y: cy },
+        radiusX: radius.max(0.0),
+        radiusY: radius.max(0.0),
+    }
+}
+
+pub fn solid(target: &ID2D1RenderTarget, color: D2D1_COLOR_F) -> Result<ID2D1SolidColorBrush> {
+    unsafe { target.CreateSolidColorBrush(&color, None) }
+}
+
+pub fn brush_ref(brush: &ID2D1SolidColorBrush) -> &ID2D1Brush {
+    let target: &ID2D1Brush = brush;
+    target
+}
+
+macro_rules! define_brushes {
+    ($($field:ident),+ $(,)?) => {
+        /// Brushes created once for every token colour of one paint.
+        pub struct Brushes {
+            $(pub $field: ID2D1SolidColorBrush,)+
+        }
+
+        impl Brushes {
+            pub fn new(target: &ID2D1RenderTarget, tokens: &Tokens) -> Result<Self> {
+                Ok(Self {
+                    $($field: solid(target, tokens.$field)?,)+
+                })
+            }
+        }
+    };
+}
+
+define_brushes!(
+    bg,
+    sidebar,
+    sidebar_active,
+    card,
+    card_alt,
+    card_hover,
+    border,
+    border_strong,
+    ink,
+    muted,
+    faint,
+    accent,
+    accent_soft,
+    on_accent,
+    track,
+    chart_blue,
+    chart_teal,
+    chart_mauve,
+    chart_slate,
+    mint,
+    amber,
+    amber_soft,
+    rose,
+    success_soft,
+    danger_soft,
+    veil,
+    tooltip_bg,
+    tooltip_ink,
+    toast_bg,
+    toast_ink,
+    focus_ring,
+    scrollbar,
+);
+
+/// One paint target with its text factory, active tokens and token brushes.
+pub struct Canvas<'a> {
+    pub target: &'a ID2D1RenderTarget,
+    pub write: &'a IDWriteFactory,
+    pub tokens: &'a Tokens,
+    pub brushes: Brushes,
+}
+
+impl<'a> Canvas<'a> {
+    pub fn new(
+        target: &'a ID2D1RenderTarget,
+        write: &'a IDWriteFactory,
+        tokens: &'a Tokens,
+    ) -> Result<Self> {
+        let brushes = Brushes::new(target, tokens)?;
+        Ok(Self {
+            target,
+            write,
+            tokens,
+            brushes,
+        })
+    }
+
+    pub fn brush(&self, color: D2D1_COLOR_F) -> Result<ID2D1SolidColorBrush> {
+        solid(self.target, color)
+    }
+
+    pub fn fill_rect(&self, bounds: D2D_RECT_F, brush: &ID2D1Brush) {
+        let _ = unsafe { self.target.FillRectangle(&bounds, brush) };
+    }
+
+    pub fn fill_round(&self, bounds: D2D_RECT_F, radius: f32, brush: &ID2D1Brush) {
+        let shape = rounded(bounds, radius);
+        let _ = unsafe { self.target.FillRoundedRectangle(&shape, brush) };
+    }
+
+    pub fn stroke_round(
+        &self,
+        bounds: D2D_RECT_F,
+        radius: f32,
+        brush: &ID2D1Brush,
+        stroke_width: f32,
+    ) {
+        let shape = rounded(bounds, radius);
+        let _ = unsafe {
+            self.target.DrawRoundedRectangle(&shape, brush, stroke_width, None::<&ID2D1StrokeStyle>)
+        };
+    }
+
+    pub fn fill_circle(&self, cx: f32, cy: f32, radius: f32, brush: &ID2D1Brush) {
+        let shape = circle(cx, cy, radius);
+        let _ = unsafe { self.target.FillEllipse(&shape, brush) };
+    }
+
+    pub fn stroke_circle(
+        &self,
+        cx: f32,
+        cy: f32,
+        radius: f32,
+        brush: &ID2D1Brush,
+        stroke_width: f32,
+    ) {
+        let shape = circle(cx, cy, radius);
+        let _ = unsafe {
+            self.target.DrawEllipse(&shape, brush, stroke_width, None::<&ID2D1StrokeStyle>)
+        };
+    }
+
+    pub fn line(&self, x1: f32, y1: f32, x2: f32, y2: f32, width: f32, brush: &ID2D1Brush) {
+        let _ = unsafe {
+            self.target.DrawLine(
+                Vector2 { x: x1, y: y1 },
+                Vector2 { x: x2, y: y2 },
+                brush,
+                width,
+                None::<&ID2D1StrokeStyle>,
+            )
+        };
+    }
+
+    /// Low-level text draw. Empty values and empty bounds draw nothing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text(
+        &self,
+        value: &str,
+        bounds: D2D_RECT_F,
+        size: f32,
+        weight: DWRITE_FONT_WEIGHT,
+        align: TextAlign,
+        vertical_center: bool,
+        brush: &ID2D1Brush,
+    ) -> Result<()> {
+        if value.is_empty() || width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+            return Ok(());
+        }
+        let format = text_format(self.write, size, weight, align, vertical_center)?;
+        let units: Vec<u16> = value.encode_utf16().collect();
+        unsafe {
+            self.target.DrawText(
+                &units,
+                &format,
+                &bounds,
+                brush,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+        Ok(())
+    }
+
+    pub fn text_centered(
+        &self,
+        value: &str,
+        bounds: D2D_RECT_F,
+        size: f32,
+        weight: DWRITE_FONT_WEIGHT,
+        brush: &ID2D1Brush,
+    ) {
+        let _ = self.text(
+            value,
+            bounds,
+            size,
+            weight,
+            TextAlign::Center,
+            true,
+            brush,
+        );
+    }
+
+    pub fn text_display(&self, value: &str, bounds: D2D_RECT_F, brush: &ID2D1Brush) {
+        let _ = self.text(
+            value,
+            bounds,
+            TYPE_DISPLAY,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            TextAlign::Leading,
+            false,
+            brush,
+        );
+    }
+
+    pub fn text_heading(&self, value: &str, bounds: D2D_RECT_F, brush: &ID2D1Brush) {
+        let _ = self.text(
+            value,
+            bounds,
+            TYPE_HEADING,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            TextAlign::Leading,
+            false,
+            brush,
+        );
+    }
+
+    pub fn text_section(&self, value: &str, bounds: D2D_RECT_F, brush: &ID2D1Brush) {
+        let _ = self.text(
+            value,
+            bounds,
+            TYPE_SECTION,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            TextAlign::Leading,
+            false,
+            brush,
+        );
+    }
+
+    pub fn text_body(&self, value: &str, bounds: D2D_RECT_F, brush: &ID2D1Brush) {
+        let _ = self.text(
+            value,
+            bounds,
+            TYPE_BODY,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Leading,
+            false,
+            brush,
+        );
+    }
+
+    pub fn text_small(&self, value: &str, bounds: D2D_RECT_F, brush: &ID2D1Brush) {
+        let _ = self.text(
+            value,
+            bounds,
+            TYPE_SMALL,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Leading,
+            false,
+            brush,
+        );
+    }
+
+    pub fn text_caption(&self, value: &str, bounds: D2D_RECT_F, brush: &ID2D1Brush) {
+        let _ = self.text(
+            value,
+            bounds,
+            TYPE_CAPTION,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Leading,
+            false,
+            brush,
+        );
+    }
+
+    pub fn text_micro(&self, value: &str, bounds: D2D_RECT_F, brush: &ID2D1Brush) {
+        let _ = self.text(
+            value,
+            bounds,
+            TYPE_MICRO,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Leading,
+            false,
+            brush,
+        );
+    }
+
+    /// Shared card: token surface, one-DIP border and the shared corner radius.
+    pub fn card(&self, bounds: D2D_RECT_F) {
+        self.card_state(bounds, false);
+    }
+
+    pub fn card_state(&self, bounds: D2D_RECT_F, hovered: bool) {
+        let fill = if hovered {
+            brush_ref(&self.brushes.card_hover)
+        } else {
+            brush_ref(&self.brushes.card)
+        };
+        self.fill_round(bounds, RADIUS_CARD, fill);
+        self.stroke_round(bounds, RADIUS_CARD, &self.brushes.border, 1.0);
+    }
+
+    pub fn section_header(&self, bounds: D2D_RECT_F, title: &str, subtitle: Option<&str>) {
+        let title_bounds = rect(bounds.left, bounds.top, bounds.right, bounds.top + 22.0);
+        self.text_section(title, title_bounds, &self.brushes.ink);
+        if let Some(subtitle) = subtitle {
+            let sub_bounds = rect(bounds.left, bounds.top + 22.0, bounds.right, bounds.bottom);
+            self.text_small(subtitle, sub_bounds, &self.brushes.muted);
+        }
+    }
+
+    pub fn chip(&self, bounds: D2D_RECT_F, label: &str, tone: ChipTone) {
+        let (fill, label_brush, border) = match tone {
+            ChipTone::Neutral => (
+                brush_ref(&self.brushes.card_alt),
+                brush_ref(&self.brushes.muted),
+                Some(brush_ref(&self.brushes.border)),
+            ),
+            ChipTone::Accent => (
+                brush_ref(&self.brushes.accent_soft),
+                brush_ref(&self.brushes.accent),
+                None,
+            ),
+            ChipTone::Success => (
+                brush_ref(&self.brushes.success_soft),
+                brush_ref(&self.brushes.mint),
+                None,
+            ),
+            ChipTone::Warning => (
+                brush_ref(&self.brushes.amber_soft),
+                brush_ref(&self.brushes.amber),
+                None,
+            ),
+            ChipTone::Danger => (
+                brush_ref(&self.brushes.danger_soft),
+                brush_ref(&self.brushes.rose),
+                None,
+            ),
+        };
+        self.fill_round(bounds, RADIUS_CHIP, fill);
+        if let Some(border) = border {
+            self.stroke_round(bounds, RADIUS_CHIP, border, 1.0);
+        }
+        let label_bounds = inset(bounds, SPACE_2, 0.0);
+        self.text_centered(
+            label,
+            label_bounds,
+            TYPE_CAPTION,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            label_brush,
+        );
+    }
+
+    pub fn button(
+        &self,
+        bounds: D2D_RECT_F,
+        label: &str,
+        kind: ButtonKind,
+        visual: ButtonVisual,
+    ) {
+        let (fill, label_brush, stroke) = if visual == ButtonVisual::Disabled {
+            (
+                Some(brush_ref(&self.brushes.track)),
+                brush_ref(&self.brushes.faint),
+                Some(brush_ref(&self.brushes.border)),
+            )
+        } else {
+            match (kind, visual) {
+                (ButtonKind::Primary, ButtonVisual::Pressed) => (
+                    Some(brush_ref(&self.brushes.accent_soft)),
+                    brush_ref(&self.brushes.accent),
+                    Some(brush_ref(&self.brushes.accent)),
+                ),
+                (ButtonKind::Primary, _) => (
+                    Some(brush_ref(&self.brushes.accent)),
+                    brush_ref(&self.brushes.on_accent),
+                    Some(brush_ref(&self.brushes.accent)),
+                ),
+                (ButtonKind::Secondary, ButtonVisual::Hover | ButtonVisual::Focused) => (
+                    Some(brush_ref(&self.brushes.card_hover)),
+                    brush_ref(&self.brushes.ink),
+                    Some(brush_ref(&self.brushes.border_strong)),
+                ),
+                (ButtonKind::Secondary, ButtonVisual::Pressed) => (
+                    Some(brush_ref(&self.brushes.card)),
+                    brush_ref(&self.brushes.ink),
+                    Some(brush_ref(&self.brushes.border_strong)),
+                ),
+                (ButtonKind::Secondary, _) => (
+                    Some(brush_ref(&self.brushes.card_alt)),
+                    brush_ref(&self.brushes.ink),
+                    Some(brush_ref(&self.brushes.border)),
+                ),
+                (ButtonKind::Ghost, ButtonVisual::Hover | ButtonVisual::Focused) => (
+                    Some(brush_ref(&self.brushes.card_hover)),
+                    brush_ref(&self.brushes.ink),
+                    None,
+                ),
+                (ButtonKind::Ghost, ButtonVisual::Pressed) => (
+                    Some(brush_ref(&self.brushes.card_alt)),
+                    brush_ref(&self.brushes.ink),
+                    Some(brush_ref(&self.brushes.border)),
+                ),
+                (ButtonKind::Ghost, _) => (None, brush_ref(&self.brushes.ink), None),
+                (ButtonKind::Danger, ButtonVisual::Hover) => {
+                    (Some(brush_ref(&self.brushes.rose)), brush_ref(&self.brushes.on_accent), None)
+                }
+                (ButtonKind::Danger, _) => (
+                    Some(brush_ref(&self.brushes.danger_soft)),
+                    brush_ref(&self.brushes.rose),
+                    Some(brush_ref(&self.brushes.rose)),
+                ),
+            }
+        };
+        if let Some(fill) = fill {
+            self.fill_round(bounds, RADIUS_CONTROL, fill);
+        }
+        if let Some(stroke) = stroke {
+            self.stroke_round(bounds, RADIUS_CONTROL, stroke, 1.0);
+        }
+        let label_bounds = inset(bounds, SPACE_3, 0.0);
+        self.text_centered(
+            label,
+            label_bounds,
+            TYPE_BODY,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            label_brush,
+        );
+        if visual == ButtonVisual::Focused {
+            self.focus_ring(bounds, RADIUS_CONTROL);
+        }
+    }
+
+    /// A segmented control with an optional animated pill position, in slots.
+    pub fn segmented(
+        &self,
+        bounds: D2D_RECT_F,
+        labels: &[&str],
+        selected: usize,
+        pill_position: Option<f32>,
+        hovered: Option<usize>,
+    ) {
+        if labels.is_empty() {
+            return;
+        }
+        self.fill_round(bounds, RADIUS_CONTROL, &self.brushes.track);
+        let position = pill_position.unwrap_or(selected as f32);
+        if let Some(pill) = segment_pill_at(bounds, labels.len(), position) {
+            self.fill_round(pill, RADIUS_SMALL, &self.brushes.card);
+            self.stroke_round(pill, RADIUS_SMALL, &self.brushes.border, 1.0);
+        }
+        for (index, label) in labels.iter().enumerate() {
+            let Some(slot) = segment_rect(bounds, index, labels.len()) else {
+                continue;
+            };
+            let label_brush = if index == selected || hovered == Some(index) {
+                brush_ref(&self.brushes.ink)
+            } else {
+                brush_ref(&self.brushes.muted)
+            };
+            let label_bounds = inset(slot, SPACE_2, 0.0);
+            self.text_centered(
+                label,
+                label_bounds,
+                TYPE_SMALL,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                label_brush,
+            );
+        }
+    }
+
+    /// A switch whose thumb is placed by an animation-sampled position 0..=1.
+    pub fn toggle(&self, bounds: D2D_RECT_F, on: bool, thumb_t: f32, focused: bool) {
+        let radius = height(bounds) / 2.0;
+        let fill = if on {
+            brush_ref(&self.brushes.accent)
+        } else {
+            brush_ref(&self.brushes.track)
+        };
+        self.fill_round(bounds, radius, fill);
+        if !on {
+            self.stroke_round(bounds, radius, &self.brushes.border_strong, 1.0);
+        }
+        let thumb = toggle_thumb_rect(bounds, thumb_t);
+        let thumb_fill = if on {
+            brush_ref(&self.brushes.on_accent)
+        } else {
+            brush_ref(&self.brushes.muted)
+        };
+        let thumb_radius = height(thumb) / 2.0;
+        self.fill_round(thumb, thumb_radius, thumb_fill);
+        if focused {
+            self.focus_ring(bounds, radius);
+        }
+    }
+
+    /// A horizontal slider whose bounds are the interaction rect.
+    pub fn slider(&self, bounds: D2D_RECT_F, fraction: f32, focused: bool) {
+        let fraction = clamp01(fraction);
+        let track_height = 6.0_f32.min(height(bounds)).max(2.0);
+        let center_y = bounds.top + height(bounds) / 2.0;
+        let track = rect(
+            bounds.left,
+            center_y - track_height / 2.0,
+            bounds.right,
+            center_y + track_height / 2.0,
+        );
+        self.fill_round(track, track_height / 2.0, &self.brushes.track);
+        let fill_right = bounds.left + width(bounds) * fraction;
+        if fill_right > bounds.left {
+            let fill = rect(bounds.left, track.top, fill_right, track.bottom);
+            self.fill_round(fill, track_height / 2.0, &self.brushes.accent);
+        }
+        let knob_radius = if bounds.top < center_y {
+            (height(bounds) / 2.0).min(8.0).max(6.0)
+        } else {
+            6.0
+        };
+        let cx = slider_knob_x(bounds, fraction);
+        let knob = rect(
+            cx - knob_radius,
+            center_y - knob_radius,
+            cx + knob_radius,
+            center_y + knob_radius,
+        );
+        self.fill_round(knob, knob_radius, &self.brushes.card);
+        self.stroke_round(knob, knob_radius, &self.brushes.accent, 2.0);
+        if focused {
+            self.focus_ring(knob, knob_radius + 2.0);
+        }
+    }
+
+    /// Draws the scrollbar thumb when the content is taller than the viewport.
+    pub fn scrollbar(
+        &self,
+        track: D2D_RECT_F,
+        content_height: f32,
+        viewport_height: f32,
+        offset: f32,
+        hovered: bool,
+    ) -> Option<ScrollbarGeometry> {
+        let geometry = scrollbar_geometry(track, content_height, viewport_height, offset)?;
+        let thumb_fill = if hovered {
+            brush_ref(&self.brushes.muted)
+        } else {
+            brush_ref(&self.brushes.scrollbar)
+        };
+        self.fill_round(geometry.thumb, width(geometry.track) / 2.0, thumb_fill);
+        Some(geometry)
+    }
+
+    pub fn focus_ring(&self, bounds: D2D_RECT_F, radius: f32) {
+        let ring = expand(bounds, 2.0);
+        self.stroke_round(ring, radius + 2.0, &self.brushes.focus_ring, 2.0);
+    }
+}
+
+fn text_format(
+    write: &IDWriteFactory,
+    size: f32,
+    weight: DWRITE_FONT_WEIGHT,
+    align: TextAlign,
+    vertical_center: bool,
+) -> Result<IDWriteTextFormat> {
+    let alignment: DWRITE_TEXT_ALIGNMENT = match align {
+        TextAlign::Leading => DWRITE_TEXT_ALIGNMENT_LEADING,
+        TextAlign::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+        TextAlign::Trailing => DWRITE_TEXT_ALIGNMENT_TRAILING,
+    };
+    let paragraph = if vertical_center {
+        DWRITE_PARAGRAPH_ALIGNMENT_CENTER
+    } else {
+        DWRITE_PARAGRAPH_ALIGNMENT_NEAR
+    };
+    unsafe {
+        let format = write.CreateTextFormat(
+            w!("Segoe UI"),
+            None,
+            weight,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            size,
+            w!("en-us"),
+        )?;
+        format.SetTextAlignment(alignment)?;
+        format.SetParagraphAlignment(paragraph)?;
+        Ok(format)
+    }
+}
+
+/// The slot for one segment of a segmented control.
+pub fn segment_rect(bounds: D2D_RECT_F, index: usize, count: usize) -> Option<D2D_RECT_F> {
+    if count == 0 || index >= count {
+        return None;
+    }
+    let slot = width(bounds) / count as f32;
+    let left = bounds.left + slot * index as f32;
+    let right = if index + 1 == count {
+        bounds.right
+    } else {
+        left + slot
+    };
+    Some(rect(left, bounds.top, right, bounds.bottom))
+}
+
+/// The animated pill of a segmented control, positioned in fractional slots.
+pub fn segment_pill_at(bounds: D2D_RECT_F, count: usize, position: f32) -> Option<D2D_RECT_F> {
+    if count == 0 || !position.is_finite() {
+        return None;
+    }
+    let slot = width(bounds) / count as f32;
+    let max_position = (count - 1) as f32;
+    let position = position.clamp(0.0, max_position);
+    let left = bounds.left + slot * position + SEGMENT_INSET;
+    let right = left + (slot - SEGMENT_INSET * 2.0).max(0.0);
+    let top = bounds.top + SEGMENT_INSET;
+    let bottom = (bounds.bottom - SEGMENT_INSET).max(top);
+    Some(rect(left, top, right, bottom))
+}
+
+/// Which segment a pointer falls on.
+pub fn segment_hit(bounds: D2D_RECT_F, count: usize, x: f32, y: f32) -> Option<usize> {
+    if count == 0 || !contains(bounds, x, y) {
+        return None;
+    }
+    let slot = width(bounds) / count as f32;
+    if slot <= 0.0 {
+        return None;
+    }
+    let index = ((x - bounds.left) / slot).floor().max(0.0) as usize;
+    Some(index.min(count - 1))
+}
+
+pub fn slider_fraction(bounds: D2D_RECT_F, x: f32) -> f32 {
+    let width = width(bounds);
+    if width <= 0.0 || !x.is_finite() {
+        return 0.0;
+    }
+    ((x - bounds.left) / width).clamp(0.0, 1.0)
+}
+
+pub fn slider_knob_x(bounds: D2D_RECT_F, fraction: f32) -> f32 {
+    bounds.left + width(bounds) * clamp01(fraction)
+}
+
+pub fn slider_value(bounds: D2D_RECT_F, x: f32, min: f32, max: f32) -> f32 {
+    let min = if min.is_finite() { min } else { 0.0 };
+    let max = if max.is_finite() { max } else { min };
+    if max <= min {
+        return min;
+    }
+    min + (max - min) * slider_fraction(bounds, x)
+}
+
+/// The switch thumb rectangle for an animation-sampled position 0..=1.
+pub fn toggle_thumb_rect(bounds: D2D_RECT_F, thumb_t: f32) -> D2D_RECT_F {
+    let height = height(bounds);
+    let pad = 3.0_f32.min(height * 0.15);
+    let diameter = (height - pad * 2.0).max(0.0);
+    let travel = (width(bounds) - diameter - pad * 2.0).max(0.0);
+    let t = clamp01(thumb_t);
+    let left = bounds.left + pad + travel * t;
+    rect(
+        left,
+        bounds.top + pad,
+        left + diameter,
+        bounds.bottom - pad,
+    )
+}
+
+/// Clamps a scroll offset into the scrollable range of its content.
+pub fn clamp_scroll_offset(offset: f32, content_height: f32, viewport_height: f32) -> f32 {
+    if !offset.is_finite() || !content_height.is_finite() || !viewport_height.is_finite() {
+        return 0.0;
+    }
+    let max = (content_height - viewport_height).max(0.0);
+    offset.clamp(0.0, max)
+}
+
+/// Scrollbar thumb geometry, or `None` when everything fits vertically.
+pub fn scrollbar_geometry(
+    track: D2D_RECT_F,
+    content_height: f32,
+    viewport_height: f32,
+    offset: f32,
+) -> Option<ScrollbarGeometry> {
+    let track_height = height(track);
+    if track_height <= 0.0
+        || width(track) <= 0.0
+        || !content_height.is_finite()
+        || !viewport_height.is_finite()
+        || viewport_height <= 0.0
+        || content_height <= viewport_height
+    {
+        return None;
+    }
+    let max_offset = (content_height - viewport_height).max(0.0);
+    let offset = clamp_scroll_offset(offset, content_height, viewport_height);
+    let visible = (viewport_height / content_height).clamp(0.0, 1.0);
+    let minimum = SCROLLBAR_MIN_THUMB.min(track_height);
+    let thumb_height = (track_height * visible).clamp(minimum, track_height);
+    let travel = (track_height - thumb_height).max(0.0);
+    let progress = if max_offset > 0.0 {
+        offset / max_offset
+    } else {
+        0.0
+    };
+    let thumb_top = track.top + travel * progress;
+    let thumb = rect(track.left, thumb_top, track.right, thumb_top + thumb_height);
+    Some(ScrollbarGeometry {
+        track,
+        thumb,
+        max_offset,
+        offset,
+    })
+}
+
+/// Maps a pointer y on the scrollbar track to a scroll offset, keeping the
+/// pointer at the centre of the thumb.
+pub fn scrollbar_offset_at(
+    track: D2D_RECT_F,
+    content_height: f32,
+    viewport_height: f32,
+    y: f32,
+) -> f32 {
+    let Some(base) = scrollbar_geometry(track, content_height, viewport_height, 0.0) else {
+        return 0.0;
+    };
+    if !y.is_finite() {
+        return 0.0;
+    }
+    let thumb_center = base.thumb.top + height(base.thumb) / 2.0;
+    let travel = (height(track) - height(base.thumb)).max(0.0);
+    if travel <= 0.0 {
+        return 0.0;
+    }
+    let progress = ((y - thumb_center) / travel).clamp(0.0, 1.0);
+    base.max_offset * progress
+}
+
+/// Whether a point lands on the current scrollbar thumb.
+pub fn scrollbar_thumb_hit(geometry: &ScrollbarGeometry, x: f32, y: f32) -> bool {
+    contains(geometry.thumb, x, y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(actual: f32, expected: f32) {
+        assert!(
+            (actual - expected).abs() < 0.001,
+            "expected {expected}, got {actual}"
+        );
+    }
+
+    #[test]
+    fn geometry_helpers_clamp_and_invert() {
+        let bounds = rect(10.0, 20.0, 110.0, 60.0);
+        let shrunk = inset(bounds, 4.0, 6.0);
+        assert_eq!(shrunk.left, 14.0);
+        assert_eq!(shrunk.top, 26.0);
+        assert_eq!(shrunk.right, 106.0);
+        assert_eq!(shrunk.bottom, 54.0);
+        assert_eq!(expand(shrunk, 4.0).left, 10.0);
+        assert!(contains(bounds, 10.0, 20.0));
+        assert!(contains(bounds, 110.0, 60.0));
+        assert!(!contains(bounds, 10.0, 60.5));
+        close(width(bounds), 100.0);
+        close(height(bounds), 40.0);
+        assert_eq!(clamp01(-1.0), 0.0);
+        assert_eq!(clamp01(2.0), 1.0);
+        assert_eq!(clamp01(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn segments_partition_the_bounds_and_hit_their_slot() {
+        let bounds = rect(0.0, 10.0, 300.0, 40.0);
+        let first = segment_rect(bounds, 0, 3).unwrap();
+        let second = segment_rect(bounds, 1, 3).unwrap();
+        let third = segment_rect(bounds, 2, 3).unwrap();
+        close(first.left, 0.0);
+        close(first.right, 100.0);
+        close(second.left, 100.0);
+        close(third.right, 300.0);
+        assert!(segment_rect(bounds, 3, 3).is_none());
+        assert_eq!(segment_hit(bounds, 3, 50.0, 20.0), Some(0));
+        assert_eq!(segment_hit(bounds, 3, 100.0, 20.0), Some(1));
+        assert_eq!(segment_hit(bounds, 3, 299.0, 20.0), Some(2));
+        assert_eq!(segment_hit(bounds, 3, 300.0, 20.0), Some(2));
+        assert_eq!(segment_hit(bounds, 3, -1.0, 20.0), None);
+        assert_eq!(segment_hit(bounds, 0, 10.0, 20.0), None);
+    }
+
+    #[test]
+    fn animated_segment_pill_stays_inside_its_slot() {
+        let bounds = rect(0.0, 0.0, 200.0, 32.0);
+        let green = segment_pill_at(bounds, 2, 0.0).unwrap();
+        let half = segment_pill_at(bounds, 2, 0.5).unwrap();
+        let red = segment_pill_at(bounds, 2, 1.0).unwrap();
+        close(green.left, SEGMENT_INSET);
+        close(half.left, 50.0 + SEGMENT_INSET);
+        assert!(half.left > green.left && half.left < red.left);
+        close(red.right, 200.0 - SEGMENT_INSET);
+        assert!(segment_pill_at(bounds, 0, 0.0).is_none());
+        assert!(segment_pill_at(bounds, 2, f32::NAN).is_none());
+    }
+
+    #[test]
+    fn slider_math_clamps_and_maps_to_the_range() {
+        let bounds = rect(40.0, 0.0, 240.0, 24.0);
+        close(slider_fraction(bounds, 40.0), 0.0);
+        close(slider_fraction(bounds, 140.0), 0.5);
+        close(slider_fraction(bounds, 340.0), 1.0);
+        close(slider_knob_x(bounds, 0.25), 90.0);
+        close(slider_value(bounds, 140.0, 34.0, 68.0), 51.0);
+        close(slider_value(bounds, 400.0, 34.0, 68.0), 68.0);
+        close(slider_value(bounds, 40.0, 10.0, 10.0), 10.0);
+    }
+
+    #[test]
+    fn toggle_thumb_travels_inside_the_track() {
+        let bounds = rect(0.0, 0.0, 40.0, 22.0);
+        let off = toggle_thumb_rect(bounds, 0.0);
+        let on = toggle_thumb_rect(bounds, 1.0);
+        assert!(off.left >= bounds.left);
+        assert!(on.right <= bounds.right);
+        close(off.top, bounds.top + 3.0);
+        close(on.bottom, bounds.bottom - 3.0);
+        let middle = toggle_thumb_rect(bounds, 0.5);
+        assert!(middle.left > off.left && middle.right < on.right);
+        let clamped_off = toggle_thumb_rect(bounds, -4.0);
+        assert_eq!(clamped_off.left, off.left);
+        assert_eq!(clamped_off.right, off.right);
+        let clamped_on = toggle_thumb_rect(bounds, 4.0);
+        assert_eq!(clamped_on.left, on.left);
+        assert_eq!(clamped_on.right, on.right);
+    }
+
+    #[test]
+    fn scrollbar_geometry_follows_content_and_hides_when_it_fits() {
+        let track = rect(0.0, 0.0, 8.0, 200.0);
+        assert!(scrollbar_geometry(track, 400.0, 400.0, 0.0).is_none());
+        let top = scrollbar_geometry(track, 1000.0, 400.0, 0.0).unwrap();
+        close(top.max_offset, 600.0);
+        close(height(top.thumb), 80.0);
+        close(top.thumb.top, 0.0);
+        let bottom = scrollbar_geometry(track, 1000.0, 400.0, 600.0).unwrap();
+        close(bottom.thumb.top, 120.0);
+        let clamped = scrollbar_geometry(track, 1000.0, 400.0, 5000.0).unwrap();
+        close(clamped.offset, 600.0);
+        assert!(scrollbar_thumb_hit(&bottom, 4.0, 160.0));
+        assert!(!scrollbar_thumb_hit(&bottom, 4.0, 20.0));
+        close(clamp_scroll_offset(-10.0, 1000.0, 400.0), 0.0);
+        close(clamp_scroll_offset(f32::NAN, 1000.0, 400.0), 0.0);
+    }
+
+    #[test]
+    fn scrollbar_pointer_mapping_reaches_the_last_offset() {
+        let track = rect(0.0, 0.0, 8.0, 200.0);
+        close(scrollbar_offset_at(track, 1000.0, 400.0, 40.0), 0.0);
+        close(scrollbar_offset_at(track, 1000.0, 400.0, 160.0), 600.0);
+        close(scrollbar_offset_at(track, 1000.0, 400.0, 100.0), 300.0);
+        close(scrollbar_offset_at(track, 1000.0, 400.0, -100.0), 0.0);
+        assert_eq!(scrollbar_offset_at(track, 400.0, 400.0, 100.0), 0.0);
+    }
+}

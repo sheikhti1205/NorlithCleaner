@@ -55,23 +55,62 @@ pub const WM_APP_CLEAN_DONE: u32 = WM_APP + 1;
 #[repr(u8)]
 pub enum Page {
     Overview = 0,
-    Cleanup = 1,
-    Settings = 2,
+    Cpu = 1,
+    Memory = 2,
+    Gpu = 3,
+    Storage = 4,
+    Battery = 5,
+    Cleanup = 6,
+    Activity = 7,
+    Settings = 8,
 }
 
 impl Page {
+    /// Every route in discriminant and sidebar order.
+    pub const ALL: [Page; Page::COUNT] = [
+        Page::Overview,
+        Page::Cpu,
+        Page::Memory,
+        Page::Gpu,
+        Page::Storage,
+        Page::Battery,
+        Page::Cleanup,
+        Page::Activity,
+        Page::Settings,
+    ];
+
+    /// Number of routes in the registry.
+    pub const COUNT: usize = 9;
+
     pub fn from_u8(value: u8) -> Page {
         match value {
-            1 => Page::Cleanup,
-            2 => Page::Settings,
+            0 => Page::Overview,
+            1 => Page::Cpu,
+            2 => Page::Memory,
+            3 => Page::Gpu,
+            4 => Page::Storage,
+            5 => Page::Battery,
+            6 => Page::Cleanup,
+            7 => Page::Activity,
+            8 => Page::Settings,
             _ => Page::Overview,
         }
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
     }
 
     pub fn title(self) -> &'static str {
         match self {
             Page::Overview => "Overview",
+            Page::Cpu => "CPU",
+            Page::Memory => "Memory",
+            Page::Gpu => "GPU & devices",
+            Page::Storage => "Storage",
+            Page::Battery => "Battery",
             Page::Cleanup => "Cleanup",
+            Page::Activity => "Activity",
             Page::Settings => "Settings",
         }
     }
@@ -79,10 +118,47 @@ impl Page {
     pub fn subtitle(self) -> &'static str {
         match self {
             Page::Overview => "In use, out of the memory installed on this PC.",
+            Page::Cpu => "Processor activity, per core and in total.",
+            Page::Memory => "Physical and committed memory, with the load ramp.",
+            Page::Gpu => "Graphics adapters and their memory use.",
+            Page::Storage => "Drive capacity and live read and write activity.",
+            Page::Battery => "Power state, charge and estimated time remaining.",
             Page::Cleanup => {
                 "Choose what the Clean button does. Every operation says what it costs the programs that are already running."
             }
+            Page::Activity => "Cleanup history kept on this PC.",
             Page::Settings => "These settings belong to this PC and this account.",
+        }
+    }
+}
+
+/// Session-only dashboard state: sidebar, scroll offsets, search and the
+/// focus, motion, theme and preview flags the wiring keeps in sync.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiSessionState {
+    pub sidebar_collapsed: bool,
+    pub scroll_offsets: [f32; Page::COUNT],
+    pub search_open: bool,
+    pub search_query: String,
+    pub search_selection: usize,
+    pub focused_control: Option<String>,
+    pub motion_reduced: bool,
+    pub theme: AppTheme,
+    pub preview_data: bool,
+}
+
+impl Default for UiSessionState {
+    fn default() -> Self {
+        Self {
+            sidebar_collapsed: false,
+            scroll_offsets: [0.0; Page::COUNT],
+            search_open: false,
+            search_query: String::new(),
+            search_selection: 0,
+            focused_control: None,
+            motion_reduced: false,
+            theme: AppTheme::System,
+            preview_data: false,
         }
     }
 }
@@ -141,6 +217,7 @@ pub struct Shell {
     slider_preview: Mutex<Option<u32>>,
     tray_present: AtomicBool,
     rail_visible: AtomicBool,
+    ui: Mutex<UiSessionState>,
 }
 
 /// The process and profile capabilities a shell is built on.
@@ -207,6 +284,10 @@ impl Shell {
         let settings = SettingsSession::new(store);
         settings.load();
         let load_warning = settings.load_warning();
+        let ui = UiSessionState {
+            theme: settings.current().theme,
+            ..UiSessionState::default()
+        };
 
         let snapshot_port: Arc<dyn MemorySnapshotProvider> = Arc::clone(&snapshots);
         let coordinator = Arc::new(CleanupCoordinator::new(snapshot_port, executor));
@@ -233,6 +314,7 @@ impl Shell {
             slider_preview: Mutex::new(None),
             tray_present: AtomicBool::new(false),
             rail_visible: AtomicBool::new(false),
+            ui: Mutex::new(ui),
         });
 
         shell.refresh_memory();
@@ -286,8 +368,116 @@ impl Shell {
         self.page.store(page as u8, Ordering::SeqCst);
         match page {
             Page::Settings => self.capture_sign_in(),
-            Page::Overview | Page::Cleanup => self.refresh_memory(),
+            _ => self.refresh_memory(),
         }
+    }
+
+    /// Snapshot of the session-only dashboard state.
+    pub fn ui_state(&self) -> UiSessionState {
+        self.ui.lock().unwrap().clone()
+    }
+
+    pub fn sidebar_collapsed(&self) -> bool {
+        self.ui.lock().unwrap().sidebar_collapsed
+    }
+
+    pub fn set_sidebar_collapsed(&self, collapsed: bool) {
+        self.ui.lock().unwrap().sidebar_collapsed = collapsed;
+    }
+
+    /// Toggles the sidebar and returns its new collapsed state.
+    pub fn toggle_sidebar(&self) -> bool {
+        let mut ui = self.ui.lock().unwrap();
+        ui.sidebar_collapsed = !ui.sidebar_collapsed;
+        ui.sidebar_collapsed
+    }
+
+    pub fn scroll_offset(&self, page: Page) -> f32 {
+        self.ui.lock().unwrap().scroll_offsets[page.index()]
+    }
+
+    pub fn set_scroll_offset(&self, page: Page, offset: f32) {
+        let offset = if offset.is_finite() {
+            offset.max(0.0)
+        } else {
+            0.0
+        };
+        self.ui.lock().unwrap().scroll_offsets[page.index()] = offset;
+    }
+
+    pub fn search_open(&self) -> bool {
+        self.ui.lock().unwrap().search_open
+    }
+
+    /// Opens the search palette with the previous query cleared.
+    pub fn open_search(&self) {
+        let mut ui = self.ui.lock().unwrap();
+        ui.search_open = true;
+        ui.search_query.clear();
+        ui.search_selection = 0;
+    }
+
+    pub fn close_search(&self) {
+        let mut ui = self.ui.lock().unwrap();
+        ui.search_open = false;
+        ui.search_query.clear();
+        ui.search_selection = 0;
+    }
+
+    pub fn set_search_open(&self, open: bool) {
+        if open {
+            self.open_search();
+        } else {
+            self.close_search();
+        }
+    }
+
+    pub fn search_query(&self) -> String {
+        self.ui.lock().unwrap().search_query.clone()
+    }
+
+    pub fn set_search_query(&self, query: impl Into<String>) {
+        let mut ui = self.ui.lock().unwrap();
+        ui.search_query = query.into();
+        ui.search_selection = 0;
+    }
+
+    pub fn search_selection(&self) -> usize {
+        self.ui.lock().unwrap().search_selection
+    }
+
+    pub fn set_search_selection(&self, selection: usize) {
+        self.ui.lock().unwrap().search_selection = selection;
+    }
+
+    pub fn focused_control(&self) -> Option<String> {
+        self.ui.lock().unwrap().focused_control.clone()
+    }
+
+    pub fn set_focused_control(&self, id: Option<String>) {
+        self.ui.lock().unwrap().focused_control = id;
+    }
+
+    pub fn motion_reduced(&self) -> bool {
+        self.ui.lock().unwrap().motion_reduced
+    }
+
+    pub fn set_motion_reduced(&self, reduced: bool) {
+        self.ui.lock().unwrap().motion_reduced = reduced;
+    }
+
+    /// The theme currently recorded in the UI session state.
+    pub fn current_theme(&self) -> AppTheme {
+        self.ui.lock().unwrap().theme
+    }
+
+    /// Whether any visible metric comes from the preview fixture.
+    pub fn preview_data(&self) -> bool {
+        self.ui.lock().unwrap().preview_data
+    }
+
+    pub fn set_preview_data(&self, active: bool) {
+        self.ui.lock().unwrap().preview_data = active;
     }
 
     pub fn is_running(&self) -> bool {
@@ -492,7 +682,10 @@ impl Shell {
             theme,
             ..settings.clone()
         }) {
-            Ok(()) => self.set_status(format!("Theme: {}.", theme.name())),
+            Ok(()) => {
+                self.ui.lock().unwrap().theme = theme;
+                self.set_status(format!("Theme: {}.", theme.name()));
+            }
             Err(error) => self.set_status(format!("The change could not be saved: {error}")),
         }
     }
@@ -745,4 +938,39 @@ pub fn summarize_report(report: &CleanupReport) -> String {
         "Cleaned: {succeeded} of {total} operations succeeded; available memory changed by {signed} in {:.0} ms.",
         report.duration().as_secs_f64() * 1000.0
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_round_trip_stable_discriminants_and_names() {
+        let mut titles = Vec::new();
+        for page in Page::ALL {
+            assert_eq!(Page::from_u8(page as u8), page);
+            assert_eq!(page.index(), page as u8 as usize);
+            assert!(!page.title().is_empty());
+            assert!(!page.subtitle().is_empty());
+            titles.push(page.title());
+        }
+        titles.sort();
+        titles.dedup();
+        assert_eq!(titles.len(), Page::COUNT);
+        assert_eq!(Page::from_u8(200), Page::Overview);
+    }
+
+    #[test]
+    fn ui_session_state_defaults_closed_and_zeroed() {
+        let ui = UiSessionState::default();
+        assert!(!ui.sidebar_collapsed);
+        assert_eq!(ui.scroll_offsets, [0.0; Page::COUNT]);
+        assert!(!ui.search_open);
+        assert!(ui.search_query.is_empty());
+        assert_eq!(ui.search_selection, 0);
+        assert_eq!(ui.focused_control, None);
+        assert!(!ui.motion_reduced);
+        assert_eq!(ui.theme, AppTheme::System);
+        assert!(!ui.preview_data);
+    }
 }

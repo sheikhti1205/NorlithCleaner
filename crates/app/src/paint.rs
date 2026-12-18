@@ -114,10 +114,7 @@ fn draw_page(
         &secondary,
     )?;
 
-    for (index, item) in [Page::Overview, Page::Cleanup, Page::Settings]
-        .iter()
-        .enumerate()
-    {
+    for (index, item) in Page::ALL.iter().enumerate() {
         let y = 124.0 + index as f32 * 52.0;
         let selected = *item == page;
         if selected {
@@ -169,6 +166,14 @@ fn draw_page(
             target, write, shell, settings, right, &ink, &secondary, &panel_alt, &accent, &hover,
             &border, &on_accent, &track, &panel,
         )?,
+        Page::Cpu
+        | Page::Memory
+        | Page::Gpu
+        | Page::Storage
+        | Page::Battery
+        | Page::Activity => draw_placeholder(
+            target, write, page, right, &ink, &secondary, &panel, &border,
+        )?,
     }
 
     let status = shell.status_text();
@@ -184,6 +189,56 @@ fn draw_page(
         )?;
     }
 
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_placeholder(
+    target: &ID2D1RenderTarget,
+    write: &IDWriteFactory,
+    page: Page,
+    right: f32,
+    ink: &ID2D1Brush,
+    secondary: &ID2D1Brush,
+    panel: &ID2D1Brush,
+    border: &ID2D1Brush,
+) -> Result<()> {
+    let card = rect(CONTENT_LEFT, 118.0, right, 250.0);
+    button(target, card, panel, 14.0);
+    let _ = unsafe {
+        target.DrawRoundedRectangle(
+            &D2D1_ROUNDED_RECT {
+                rect: card,
+                radiusX: 14.0,
+                radiusY: 14.0,
+            },
+            border,
+            1.0,
+            None,
+        )
+    };
+    text(
+        target,
+        write,
+        "Not built yet",
+        20.0,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        rect(CONTENT_LEFT + 24.0, 142.0, right - 24.0, 172.0),
+        ink,
+    )?;
+    let detail = format!(
+        "{} is not built yet. Its route and shared shell are in place.",
+        page.title()
+    );
+    text(
+        target,
+        write,
+        &detail,
+        13.0,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        rect(CONTENT_LEFT + 24.0, 180.0, right - 24.0, 220.0),
+        secondary,
+    )?;
     Ok(())
 }
 
@@ -1044,10 +1099,7 @@ pub fn on_slider(width: f32, x: f32, y: f32) -> bool {
 /// What control is under a pointer, with the current width of the window.
 pub fn hit(shell: &Shell, width: f32, x: f32, y: f32) -> Option<Action> {
     let right = (width - 32.0).max(CONTENT_LEFT + 280.0);
-    for (index, page) in [Page::Overview, Page::Cleanup, Page::Settings]
-        .iter()
-        .enumerate()
-    {
+    for (index, page) in Page::ALL.iter().enumerate() {
         let top = 124.0 + index as f32 * 52.0;
         if x >= 28.0 && x <= 220.0 && y >= top && y <= top + 44.0 {
             return Some(Action::Navigate(*page));
@@ -1125,6 +1177,12 @@ pub fn hit(shell: &Shell, width: f32, x: f32, y: f32) -> Option<Action> {
                 return Some(Action::SetRailSize(slider_value_at(width, x)));
             }
         }
+        Page::Cpu
+        | Page::Memory
+        | Page::Gpu
+        | Page::Storage
+        | Page::Battery
+        | Page::Activity => {}
     }
     None
 }

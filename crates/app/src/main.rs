@@ -17,6 +17,7 @@ mod sampler;
 mod state;
 mod theme;
 mod tray;
+mod ui;
 
 use std::cell::RefCell;
 use std::ffi::c_void;

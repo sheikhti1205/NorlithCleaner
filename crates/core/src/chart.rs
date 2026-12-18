@@ -2397,14 +2397,8 @@ mod tests {
         let clamped_sweep = ring_arc_polygon(Point::new(0.0, 0.0), 10.0, 5.0, 0.0, f64::MAX, 8);
         assert_eq!(clamped_sweep.len(), 18);
         assert!(clamped_sweep.iter().all(|point| point.is_finite()));
-        assert!(ring_arc_polygon(
-            Point::new(0.0, 0.0),
-            10.0,
-            5.0,
-            0.0,
-            f64::INFINITY,
-            8,
-        )
-        .is_empty());
+        assert!(
+            ring_arc_polygon(Point::new(0.0, 0.0), 10.0, 5.0, 0.0, f64::INFINITY, 8,).is_empty()
+        );
     }
 }
