@@ -29,6 +29,8 @@ const _: () = assert!(
     "NorlithCleanerDiagnostic must not link a norlith-platform built with the product feature."
 );
 
+#[path = "ui/a11y.rs"]
+mod a11y;
 mod alerts;
 mod clock;
 mod history_store;
