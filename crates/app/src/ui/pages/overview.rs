@@ -3,17 +3,20 @@
 use norlith_core::metrics::MetricUnit;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
+use crate::alerts::AlertStatus;
 use crate::sampler::telemetry::{ids, MetricEntry};
-use crate::ui::charts::{ChartInput, SeriesColor};
-use crate::ui::tokens::{SPACE_2, SPACE_3};
-use crate::ui::widgets::{rect, Canvas};
+use crate::state::PageCommand;
+use crate::ui::charts::{self, ChartInput, SeriesColor};
+use crate::ui::tokens::{SPACE_1, SPACE_2, SPACE_3, TYPE_CAPTION};
+use crate::ui::widgets::{brush_ref, height, inset, rect, width, Canvas};
 
 use super::{
-    chart_controls_layout, control_hits, draw_chart_card, draw_metric_card, draw_page_heading,
-    draw_process_table, grid_layout, metric_entry, page_header_layout, process_table_layout,
-    screen_rect, series_for_metric, ChartControlsLayout, GridLayout, HitRegion, PageContext,
-    PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING, CHART_CARD_HEIGHT,
-    SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    add_hit, alert_detail, alert_summary, chart_controls_layout, control_hits, draw_chart_card,
+    draw_metric_card, draw_page_heading, draw_process_table, grid_layout, metric_entry,
+    page_header_layout, process_table_layout, screen_rect, series_for_metric, Action,
+    ChartControlsLayout, GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis,
+    ProcessTableLayout, BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
+    SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -68,20 +71,100 @@ pub fn layout(context: &PageContext<'_>) -> OverviewLayout {
     )
 }
 
+const COMPACT_ALERT_HEIGHT: f32 = 32.0;
+
+fn compact_alert_bounds(width: f32) -> Option<D2D_RECT_F> {
+    if width < 280.0 {
+        return None;
+    }
+    let card_width = (width - 140.0).clamp(140.0, 320.0).min(width);
+    Some(rect(
+        width - card_width,
+        4.0,
+        width,
+        4.0 + COMPACT_ALERT_HEIGHT,
+    ))
+}
+
+fn draw_compact_alert(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    status: &AlertStatus,
+) {
+    let Some(world) = compact_alert_bounds(context.content_width) else {
+        return;
+    };
+    let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let action = Action::Command(PageCommand::AcknowledgeAlerts);
+    let clickable = status.active.iter().any(|alert| !alert.acknowledged);
+    let hovered = clickable && context.hover == Some(action);
+    canvas.card_state(bounds, hovered);
+    let (label, tone) = alert_summary(status);
+    let detail = alert_detail(status);
+    let inner = inset(bounds, SPACE_2, SPACE_1);
+    if width(inner) <= 0.0 || height(inner) <= 0.0 {
+        return;
+    }
+    let chip_width = charts::badge_width(&label).min(width(inner));
+    let chip_height = 18.0_f32.min(height(inner));
+    let chip_top = inner.top + ((height(inner) - chip_height) * 0.5).max(0.0);
+    let chip_bounds = rect(
+        inner.left,
+        chip_top,
+        inner.left + chip_width,
+        chip_top + chip_height,
+    );
+    if chip_width > 0.0 && chip_height > 0.0 {
+        canvas.chip(chip_bounds, &label, tone);
+    }
+    let detail_left = (chip_bounds.right + SPACE_2).min(inner.right);
+    if inner.right > detail_left {
+        let detail_bounds = rect(detail_left, inner.top, inner.right, inner.bottom);
+        canvas.text_caption(
+            &charts::fit_text(&detail, width(detail_bounds), TYPE_CAPTION),
+            detail_bounds,
+            brush_ref(&canvas.brushes.muted),
+        );
+    }
+}
+
 /// Interactive regions returned by the Overview page.
 pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
-    control_hits(
+    let measured = layout(context);
+    let mut hits = control_hits(
         context.page,
         context.viewport,
         context.scroll_offset,
-        &layout(context).controls,
-    )
+        &measured.controls,
+    );
+    let status = context.shell.alert_status();
+    let has_unacknowledged = status
+        .active
+        .iter()
+        .any(|alert| !alert.acknowledged);
+    if has_unacknowledged {
+        if let Some(world) = compact_alert_bounds(context.content_width) {
+            add_hit(
+                &mut hits,
+                context,
+                world,
+                Action::Command(PageCommand::AcknowledgeAlerts),
+                None,
+            );
+        }
+    }
+    hits
 }
 
 /// Paints the Overview page and returns its content height and hit regions.
 pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let measured = layout(context);
     draw_page_heading(canvas, context);
+    let status = context.shell.alert_status();
+    draw_compact_alert(canvas, context, &status);
 
     let cards: [(&'static str, &MetricEntry); SUMMARY_CARDS] = [
         ("CPU", &context.telemetry.cpu.total),
@@ -140,12 +223,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
 
     PageOutput {
         content_height: measured.content_height,
-        hits: control_hits(
-            context.page,
-            context.viewport,
-            context.scroll_offset,
-            &measured.controls,
-        ),
+        hits: hit_regions(context),
     }
 }
 
@@ -163,6 +241,19 @@ mod tests {
         let last = layout.processes.rows.last().expect("process row");
         assert!(last.bottom <= layout.processes.card.bottom);
         assert!(layout.content_height >= last.bottom);
+    }
+
+    #[test]
+    fn compact_alert_card_stays_in_the_header_and_hides_when_narrow() {
+        assert!(compact_alert_bounds(220.0).is_none());
+        let bounds = compact_alert_bounds(720.0).expect("compact card");
+        assert!(bounds.left >= 0.0);
+        assert!(bounds.right <= 720.0 + 1e-3);
+        assert!(bounds.top >= 4.0 - 1e-3);
+        assert!(bounds.bottom <= 36.0 + 1e-3);
+        let wide = compact_alert_bounds(1600.0).expect("wide card");
+        assert!(wide.right <= 1600.0 + 1e-3);
+        assert!(wide.left > bounds.left);
     }
 
     #[test]

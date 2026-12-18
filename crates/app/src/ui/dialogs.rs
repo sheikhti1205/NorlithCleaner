@@ -155,6 +155,22 @@ pub fn close_focus(focus: &mut FocusState) -> Option<FocusId> {
     focus.close_overlay_of(OverlayKind::Dialog)
 }
 
+/// Closes the dialog overlay, installs a rebuilt base focus order and restores
+/// the previously focused control when that control still exists.
+pub fn restore_focus(
+    focus: &mut FocusState,
+    base_order: impl IntoIterator<Item = FocusId>,
+) -> Option<FocusId> {
+    let restored = close_focus(focus);
+    focus.set_order(base_order);
+    if let Some(id) = restored {
+        if focus.focus(id) {
+            return Some(id);
+        }
+    }
+    focus.active()
+}
+
 /// Outcome of dismissing a modal with outside click, X or Escape.
 pub fn close_choice(dialog: &Dialog, reason: DialogCloseReason) -> DialogChoice {
     match reason {
@@ -457,6 +473,35 @@ mod tests {
         assert_eq!(close_focus(&mut focus), Some(FocusId::new("nav-overview")));
         assert!(!focus.captures_input());
         assert_eq!(focus.active(), Some(FocusId::new("nav-overview")));
+    }
+
+    #[test]
+    fn restore_focus_keeps_restored_control_after_rebuilding_order() {
+        let mut focus = FocusState::new();
+        focus.set_order([FocusId::new("sidebar-brand"), FocusId::new("nav-overview")]);
+        focus.focus(FocusId::new("nav-overview"));
+        let dialog = Dialog::confirmation("Clean now?", "Body", "Clean", true);
+        assert!(open_focus(&mut focus, &dialog));
+        focus.focus(DIALOG_CANCEL_ID);
+        let restored = restore_focus(
+            &mut focus,
+            [FocusId::new("sidebar-brand"), FocusId::new("nav-overview")],
+        );
+        assert_eq!(restored, Some(FocusId::new("nav-overview")));
+        assert_eq!(focus.active(), Some(FocusId::new("nav-overview")));
+        assert!(!focus.captures_input());
+    }
+
+    #[test]
+    fn restore_focus_falls_back_when_the_saved_control_is_gone() {
+        let mut focus = FocusState::new();
+        focus.set_order([FocusId::new("sidebar-brand"), FocusId::new("nav-overview")]);
+        focus.focus(FocusId::new("nav-overview"));
+        let dialog = Dialog::alert("Notice", "Body");
+        assert!(open_focus(&mut focus, &dialog));
+        let restored = restore_focus(&mut focus, [FocusId::new("sidebar-brand")]);
+        assert_eq!(restored, Some(FocusId::new("sidebar-brand")));
+        assert_eq!(focus.active(), Some(FocusId::new("sidebar-brand")));
     }
 
     #[test]

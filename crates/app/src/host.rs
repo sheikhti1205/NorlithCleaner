@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -19,22 +19,25 @@ use norlith_core::metrics::{MetricUnit, Provenance};
 use norlith_core::motion::Easing;
 use norlith_core::settings::RailEdge;
 use windows::core::{Result, PCWSTR};
-use windows::Win32::Foundation::{HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_UNKNOWN, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-    D2D1_FEATURE_LEVEL_DEFAULT, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
+    D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
+    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LAYER_OPTIONS_NONE, D2D1_LAYER_PARAMETERS,
+    D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
+    D2D1_RENDER_TARGET_USAGE_NONE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_UNKNOWN;
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, EndPaint, InvalidateRect, UpdateWindow, PAINTSTRUCT,
+    BeginPaint, ClientToScreen, EndPaint, InvalidateRect, UpdateWindow, PAINTSTRUCT,
 };
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
@@ -54,22 +57,23 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TranslateMessage, IDC_ARROW, IDI_APPLICATION, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE,
     SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
     WINDOW_EX_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSW, WS_CAPTION,
-    WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSW,
+    WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 
 use crate::history_store::HistoryStore;
 use crate::rail::{self, RailIdentity};
 use crate::sampler::telemetry::{TelemetryBundle, TelemetryCollector};
 use crate::sampler::Sampler;
-use crate::state::{Page, Shell, WM_APP_CLEAN_DONE, WM_APP_SETTINGS_CHANGED};
+use crate::state::{Page, PageCommand, Shell, WM_APP_CLEAN_DONE, WM_APP_SETTINGS_CHANGED};
 use crate::theme;
 use crate::tray::{
     Tray, TrayIdentity, WM_APP_TRAY_ACTIVATED, WM_APP_TRAY_CLEAN, WM_APP_TRAY_EXIT,
     WM_APP_TRAY_RECOVERY_FAILED,
 };
-use crate::ui::dialogs::{self, Dialog, DialogCloseReason, DialogHit};
+use crate::ui::a11y::{self, A11yAction, A11yBounds, A11yNode, A11yRole, A11yTree, PendingAction};
+use crate::ui::dialogs::{self, Dialog, DialogChoice, DialogCloseReason, DialogHit, DialogKind};
 use crate::ui::focus::{FocusId, FocusState, OverlayKind};
 use crate::ui::motion::{self, MotionState};
 use crate::ui::pages::{self, PageContext, PageViewState};
@@ -107,6 +111,8 @@ const HISTORY_FLUSH_TICKS: u32 = 60;
 /// Initial client size in DIPs; clamped to the work area on creation.
 const INITIAL_CLIENT_WIDTH_DIP: f32 = 1024.0;
 const INITIAL_CLIENT_HEIGHT_DIP: f32 = 700.0;
+/// Alpha at or below this value skips painting that motion layer.
+const MOTION_ALPHA_EPSILON: f32 = 0.001;
 
 /// The window classes, titles and tray strings one executable uses.
 ///
@@ -154,12 +160,65 @@ impl Default for HostOptions {
 enum DialogAction {
     None,
     StartCleanup,
+    ClearActivity,
+    ClearHistory,
+}
+
+/// What closing a modal actually runs after its choice is resolved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DialogEffect {
+    None,
+    StartCleanup,
+    ClearActivity,
+    ClearHistory,
 }
 
 /// One open modal plus the action its confirm button runs.
 struct OpenDialog {
     dialog: Dialog,
     action: DialogAction,
+}
+
+/// One sampled frame of the motion channels the paint path consumes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MotionAlphas {
+    page: f32,
+    sidebar: f32,
+    search: f32,
+    dialog: f32,
+    theme: f32,
+}
+
+/// What a sampled alpha means for a paint layer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum AlphaDraw {
+    Skip,
+    Direct,
+    Fade(f32),
+}
+
+/// One frame's UI state used to build the accessibility tree.
+struct A11yFrame<'a> {
+    page: Page,
+    layout: &'a ShellLayout,
+    sidebar_collapsed: bool,
+    active: Option<FocusId>,
+    page_hits: &'a [pages::HitRegion],
+    search: Option<A11ySearch<'a>>,
+    dialog: Option<A11yDialog<'a>>,
+}
+
+/// Search overlay state mirrored into the accessibility tree.
+struct A11ySearch<'a> {
+    query: &'a str,
+    results: &'a [SearchItem],
+    selection: usize,
+}
+
+/// Open modal state mirrored into the accessibility tree.
+struct A11yDialog<'a> {
+    dialog: &'a Dialog,
+    layout: dialogs::DialogLayout,
 }
 
 /// Pointer hover state so repaints only happen when it changes.
@@ -190,6 +249,7 @@ struct App {
     rail_identity: RailIdentity,
     focus: FocusState,
     motion: MotionState,
+    a11y: a11y::A11yProvider,
     timer_on: bool,
     started: Instant,
     search_index: SearchIndex,
@@ -266,6 +326,236 @@ impl App {
         pages::content_height(&context)
     }
 
+    fn page_a11y_hits(&self) -> Vec<pages::HitRegion> {
+        let page = self.shell.current_page();
+        if matches!(pages::surface(page), pages::PageSurface::Placeholder) {
+            return Vec::new();
+        }
+        let viewport = ui::content_viewport(&self.layout);
+        let system_light = theme::system_is_light();
+        let tokens = ui::tokens::for_theme(self.shell.current_theme(), system_light);
+        let content_height = self.measured_content_height(page, &tokens);
+        let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+        let offset = ui::widgets::clamp_scroll_offset(
+            self.shell.scroll_offset(page),
+            content_height,
+            viewport_height,
+        );
+        let context = self.page_context(page, &tokens, &self.layout, viewport, offset);
+        pages::hit_regions(&context)
+    }
+
+    fn sync_a11y(&self) {
+        let page = self.shell.current_page();
+        let query = self.shell.search_query();
+        let search_open = self.shell.search_open();
+        let search_results = if search_open {
+            self.search_index.filter(&query)
+        } else {
+            Vec::new()
+        };
+        let page_hits = self.page_a11y_hits();
+        let search = if search_open {
+            Some(A11ySearch {
+                query: &query,
+                results: &search_results,
+                selection: self.shell.search_selection(),
+            })
+        } else {
+            None
+        };
+        let dialog = self.dialog.as_ref().map(|open| A11yDialog {
+            dialog: &open.dialog,
+            layout: ui::dialog_layout(&self.layout, &open.dialog),
+        });
+        let frame = A11yFrame {
+            page,
+            layout: &self.layout,
+            sidebar_collapsed: self.shell.sidebar_collapsed(),
+            active: self.focus.active(),
+            page_hits: &page_hits,
+            search,
+            dialog,
+        };
+        let tree = build_a11y_tree(&frame, self.dpi, client_origin(self.window));
+        self.a11y.replace_tree(tree);
+    }
+
+    fn drain_a11y_actions(&mut self) {
+        let mut requests = Vec::new();
+        while let Some(request) = self.a11y.pending_request() {
+            requests.push(request);
+            if requests.len() >= 32 {
+                break;
+            }
+        }
+        for request in requests {
+            self.apply_a11y_action(&request);
+        }
+    }
+
+    fn apply_a11y_action(&mut self, request: &PendingAction) {
+        let id = request.node_id.as_str();
+        let action = request.action;
+        if self.dialog.is_some() {
+            let dialog_focus = match id {
+                value if value == dialogs::DIALOG_CONFIRM_ID.as_str() => {
+                    Some(dialogs::DIALOG_CONFIRM_ID)
+                }
+                value if value == dialogs::DIALOG_CANCEL_ID.as_str() => {
+                    Some(dialogs::DIALOG_CANCEL_ID)
+                }
+                value if value == dialogs::DIALOG_CLOSE_ID.as_str() => {
+                    Some(dialogs::DIALOG_CLOSE_ID)
+                }
+                _ => None,
+            };
+            let Some(focus_id) = dialog_focus else {
+                return;
+            };
+            match action {
+                A11yAction::Invoke | A11yAction::Toggle => {
+                    if self.focus.focus(focus_id) {
+                        self.activate_dialog_focus();
+                    }
+                }
+                A11yAction::SetFocus | A11yAction::Select => {
+                    if self.focus.focus(focus_id) {
+                        self.sync_focus();
+                        invalidate(self.window);
+                    }
+                }
+                A11yAction::Expand | A11yAction::Collapse | A11yAction::Scroll => {}
+            }
+            return;
+        }
+        if self.shell.search_open() {
+            if id == search::SEARCH_INPUT_ID.as_str() {
+                if matches!(
+                    action,
+                    A11yAction::Invoke | A11yAction::Select | A11yAction::SetFocus
+                ) && self.focus.focus(search::SEARCH_INPUT_ID)
+                {
+                    self.sync_focus();
+                    invalidate(self.window);
+                }
+                return;
+            }
+            if id == search::SEARCH_CLOSE_ID.as_str() {
+                match action {
+                    A11yAction::Invoke | A11yAction::Toggle => self.close_search(),
+                    A11yAction::SetFocus | A11yAction::Select => {
+                        if self.focus.focus(search::SEARCH_CLOSE_ID) {
+                            self.sync_focus();
+                            invalidate(self.window);
+                        }
+                    }
+                    _ => {}
+                }
+                return;
+            }
+            if let Some(index) = search::result_index_from_node_id(id) {
+                let query = self.shell.search_query();
+                let results = self.search_index.filter(&query);
+                if index >= results.len() {
+                    return;
+                }
+                match action {
+                    A11yAction::Invoke | A11yAction::Select => {
+                        self.shell.set_search_selection(index);
+                        self.activate_search_selection();
+                    }
+                    A11yAction::SetFocus => {
+                        self.shell.set_search_selection(index);
+                        self.sync_a11y();
+                        invalidate(self.window);
+                    }
+                    _ => {}
+                }
+            }
+            return;
+        }
+        if id == "sidebar-brand" {
+            match action {
+                A11yAction::Expand => {
+                    if self.shell.sidebar_collapsed() {
+                        self.toggle_sidebar();
+                    }
+                }
+                A11yAction::Collapse => {
+                    if !self.shell.sidebar_collapsed() {
+                        self.toggle_sidebar();
+                    }
+                }
+                A11yAction::Invoke | A11yAction::Toggle | A11yAction::Select => {
+                    if self.focus.focus(FocusId::new("sidebar-brand")) {
+                        self.sync_focus();
+                    }
+                    self.toggle_sidebar();
+                }
+                A11yAction::SetFocus => {
+                    if self.focus.focus(FocusId::new("sidebar-brand")) {
+                        self.sync_focus();
+                        invalidate(self.window);
+                    }
+                }
+                A11yAction::Scroll => {}
+            }
+            return;
+        }
+        if id == "topbar-search" {
+            match action {
+                A11yAction::Invoke | A11yAction::Toggle | A11yAction::Select => {
+                    if self.focus.focus(FocusId::new("topbar-search")) {
+                        self.sync_focus();
+                    }
+                    self.open_search();
+                }
+                A11yAction::SetFocus => {
+                    if self.focus.focus(FocusId::new("topbar-search")) {
+                        self.sync_focus();
+                        invalidate(self.window);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        if let Some(page) = a11y_page_for_node(id) {
+            match action {
+                A11yAction::Invoke | A11yAction::Select => self.navigate(page),
+                A11yAction::SetFocus => {
+                    if self.focus.focus(ui::page_entry(page).focus) {
+                        self.sync_focus();
+                        invalidate(self.window);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        if let Some(entry) = pages::focus_entries(self.shell.current_page())
+            .iter()
+            .find(|entry| entry.focus.as_str() == id)
+        {
+            match action {
+                A11yAction::Invoke | A11yAction::Select => {
+                    if self.focus.focus(entry.focus) {
+                        self.sync_focus();
+                        self.activate_base_focus();
+                    }
+                }
+                A11yAction::SetFocus => {
+                    if self.focus.focus(entry.focus) {
+                        self.sync_focus();
+                        invalidate(self.window);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn refresh_telemetry(&mut self) {
         let bundle = self.telemetry_collector.collect(&mut self.sampler);
         if record_live_samples(&bundle, &mut self.history) {
@@ -325,20 +615,83 @@ impl App {
             pages::Action::SetRange(page, range) => {
                 self.page_view.set_range(page, range);
                 self.hover.page_action = None;
+                self.sync_a11y();
                 invalidate(self.window);
             }
             pages::Action::SetPresentation(page, presentation) => {
                 self.page_view.set_presentation(page, presentation);
                 self.hover.page_action = None;
+                self.sync_a11y();
                 invalidate(self.window);
             }
             pages::Action::Navigate(page) => self.navigate(page),
             pages::Action::RefreshTelemetry => self.refresh_telemetry(),
             pages::Action::TogglePreviewData => {
                 self.shell.set_preview_data(!self.shell.preview_data());
+                self.sync_a11y();
                 invalidate(self.window);
             }
+            pages::Action::Command(command) => self.apply_page_command(command),
         }
+    }
+
+    /// Routes a page command to dialogs, host-owned history and rail state,
+    /// then to the shell for the remaining state changes.
+    fn apply_page_command(&mut self, command: PageCommand) {
+        match command {
+            PageCommand::StartCleanup => {
+                let dialog = Dialog::confirmation(
+                    "Start cleanup?",
+                    "Clean the selected memory operations now?",
+                    "Clean",
+                    true,
+                );
+                self.open_dialog(dialog, DialogAction::StartCleanup);
+                return;
+            }
+            PageCommand::ClearActivity => {
+                let dialog = Dialog::confirmation(
+                    "Clear activity runs?",
+                    "Remove all recorded cleanup activity runs?",
+                    "Clear",
+                    true,
+                );
+                self.open_dialog(dialog, DialogAction::ClearActivity);
+                return;
+            }
+            PageCommand::ClearHistory => {
+                let dialog = Dialog::confirmation(
+                    "Clear metric history?",
+                    "Remove all stored metric history and rollups?",
+                    "Clear",
+                    true,
+                );
+                self.open_dialog(dialog, DialogAction::ClearHistory);
+                return;
+            }
+            PageCommand::ToggleRailEnabled
+            | PageCommand::SetRailEdge(_)
+            | PageCommand::CycleRailEdge
+            | PageCommand::SetRailSize(_)
+            | PageCommand::CycleRailSize => {
+                self.shell.apply_page_command(command);
+                rail::apply_settings(self.window, &self.shell, self.rail_identity);
+            }
+            PageCommand::SetTheme(_) => {
+                self.shell.apply_page_command(command);
+                self.motion.set(motion::THEME, 0.0);
+                self.start_motion(
+                    motion::THEME,
+                    1.0,
+                    motion::DURATION_STANDARD,
+                    Easing::Standard,
+                );
+            }
+            _ => self.shell.apply_page_command(command),
+        }
+        self.refresh_tooltip();
+        self.sync_a11y();
+        invalidate(self.window);
     }
 
     fn relayout(&mut self) {
@@ -358,6 +711,7 @@ impl App {
             height as f32 * scale,
             self.shell.sidebar_collapsed(),
         );
+        self.sync_a11y();
     }
 
     fn dip_point(&self, x: f32, y: f32) -> (f32, f32) {
@@ -366,6 +720,8 @@ impl App {
     }
 
     fn paint(&mut self) {
+        self.drain_a11y_actions();
+        self.sync_a11y();
         let layout = self.layout;
         let page = self.shell.current_page();
         let query = self.shell.search_query();
@@ -422,26 +778,40 @@ impl App {
         unsafe {
             self.target.BeginDraw();
         }
-        let paint_result: Result<()> = (|| {
-            let canvas = Canvas::new(&self.target, &self.write, &tokens)?;
-            ui::paint_shell(&canvas, &layout, &frame)?;
-            let context = self.page_context(page, &tokens, &layout, viewport, frame.scroll.offset);
-            let _page_output = pages::draw(&canvas, &layout, &context);
-            ui::paint_scrollbar(&canvas, &layout, &frame);
+        let now = self.now_ms();
+        let alphas = motion_alphas(&self.motion, now, layout.sidebar_collapsed);
+        let bounds = ui::window_bounds(&layout);
+        let target: &ID2D1RenderTarget = &self.target;
+        let paint_result: Result<()> = paint_with_alpha(target, bounds, alphas.theme, || {
+            let canvas = Canvas::new(target, &self.write, &tokens)?;
+            paint_with_alpha(target, bounds, alphas.sidebar, || {
+                ui::paint_shell(&canvas, &layout, &frame)
+            })?;
+            let context =
+                self.page_context(page, &tokens, &layout, viewport, frame.scroll.offset);
+            paint_with_alpha(target, bounds, alphas.page, || {
+                let _page_output = pages::draw(&canvas, &layout, &context);
+                ui::paint_scrollbar(&canvas, &layout, &frame);
+                Ok(())
+            })?;
             if search_open {
-                ui::paint_search_overlay(&canvas, &layout, &frame)?;
+                paint_with_alpha(target, bounds, alphas.search, || {
+                    ui::paint_search_overlay(&canvas, &layout, &frame)
+                })?;
             }
             if let Some(open) = &self.dialog {
-                ui::paint_dialog_overlay(
-                    &canvas,
-                    &layout,
-                    &open.dialog,
-                    active,
-                    self.hover.dialog,
-                )?;
+                paint_with_alpha(target, bounds, alphas.dialog, || {
+                    ui::paint_dialog_overlay(
+                        &canvas,
+                        &layout,
+                        &open.dialog,
+                        active,
+                        self.hover.dialog,
+                    )
+                })?;
             }
             Ok(())
-        })();
+        });
         let _ = paint_result;
         let _ = unsafe { self.target.EndDraw(None, None) };
     }
@@ -474,6 +844,7 @@ impl App {
     fn sync_focus(&self) {
         let active = self.focus.active().map(|id| id.as_str().to_string());
         self.shell.set_focused_control(active);
+        self.sync_a11y();
     }
 
     fn ensure_timer(&mut self) {
@@ -503,6 +874,7 @@ impl App {
     }
 
     fn on_timer(&mut self) {
+        self.drain_a11y_actions();
         let now = self.now_ms();
         self.motion.tick(now);
         let settled = self.motion.is_settled(now);
@@ -520,6 +892,7 @@ impl App {
     }
 
     fn on_telemetry_timer(&mut self) {
+        self.drain_a11y_actions();
         let visible =
             unsafe { IsWindowVisible(self.window).as_bool() && !IsIconic(self.window).as_bool() };
         if !visible {
@@ -667,6 +1040,7 @@ impl App {
             motion::DURATION_QUICK,
             Easing::Decelerate,
         );
+        self.sync_a11y();
         invalidate(self.window);
     }
 
@@ -687,6 +1061,7 @@ impl App {
             motion::DURATION_FAST,
             Easing::Decelerate,
         );
+        self.sync_a11y();
         invalidate(self.window);
     }
 
@@ -712,6 +1087,7 @@ impl App {
             motion::DURATION_EMPHASIZED,
             Easing::Standard,
         );
+        self.sync_a11y();
         invalidate(self.window);
     }
 
@@ -719,9 +1095,28 @@ impl App {
         let Some(open) = self.dialog.take() else {
             return;
         };
-        let _ = self.focus.close_overlay_of(OverlayKind::Dialog);
-        self.focus
-            .set_order(base_focus_order(self.shell.current_page()));
+        self.finish_dialog(open, DialogChoice::Confirm);
+    }
+
+    fn cancel_dialog(&mut self) {
+        let Some(open) = self.dialog.take() else {
+            return;
+        };
+        self.finish_dialog(open, DialogChoice::Cancel);
+    }
+
+    fn dismiss_dialog(&mut self, reason: DialogCloseReason) {
+        let Some(open) = self.dialog.take() else {
+            return;
+        };
+        let choice = dialogs::close_choice(&open.dialog, reason);
+        self.finish_dialog(open, choice);
+    }
+
+    fn finish_dialog(&mut self, open: OpenDialog, choice: DialogChoice) {
+        let effect = dialog_effect(choice, open.action, open.dialog.kind);
+        let page = self.shell.current_page();
+        let _ = dialogs::restore_focus(&mut self.focus, base_focus_order(page));
         self.sync_focus();
         self.start_motion(
             motion::DIALOG,
@@ -729,9 +1124,9 @@ impl App {
             motion::DURATION_FAST,
             Easing::Decelerate,
         );
-        match open.action {
-            DialogAction::None => {}
-            DialogAction::StartCleanup => {
+        match effect {
+            DialogEffect::None => {}
+            DialogEffect::StartCleanup => {
                 self.shell.navigate(Page::Overview);
                 self.focus.set_order(base_focus_order(Page::Overview));
                 self.focus.focus(ui::page_entry(Page::Overview).focus);
@@ -739,29 +1134,18 @@ impl App {
                 self.shell.start_cleanup();
                 self.refresh_tooltip();
             }
+            DialogEffect::ClearActivity => {
+                self.shell.apply_page_command(PageCommand::ClearActivity);
+                self.refresh_tooltip();
+            }
+            DialogEffect::ClearHistory => {
+                let _ = self.history.clear();
+                self.history_dirty = false;
+                self.shell.set_status("Metric history cleared.");
+                self.refresh_tooltip();
+            }
         }
-        invalidate(self.window);
-    }
-
-    fn cancel_dialog(&mut self) {
-        self.dismiss_dialog(DialogCloseReason::CloseButton);
-    }
-
-    fn dismiss_dialog(&mut self, reason: DialogCloseReason) {
-        let Some(open) = self.dialog.take() else {
-            return;
-        };
-        let _choice = dialogs::close_choice(&open.dialog, reason);
-        let _ = self.focus.close_overlay_of(OverlayKind::Dialog);
-        self.focus
-            .set_order(base_focus_order(self.shell.current_page()));
-        self.sync_focus();
-        self.start_motion(
-            motion::DIALOG,
-            0.0,
-            motion::DURATION_FAST,
-            Easing::Decelerate,
-        );
+        self.sync_a11y();
         invalidate(self.window);
     }
 
@@ -830,6 +1214,7 @@ impl App {
         model.move_selection(delta, results.len());
         if model.selection != self.shell.search_selection() {
             self.shell.set_search_selection(model.selection);
+            self.sync_a11y();
             invalidate(self.window);
         }
     }
@@ -925,6 +1310,7 @@ impl App {
             .unwrap_or(0);
         self.shell
             .set_scroll_offset(Page::Settings, index as f32 * 72.0);
+        self.sync_a11y();
         invalidate(self.window);
     }
 
@@ -944,6 +1330,7 @@ impl App {
         query.insert_str(at, &filtered);
         self.search_caret = at + filtered.len();
         self.shell.set_search_query(query);
+        self.sync_a11y();
         invalidate(self.window);
     }
 
@@ -958,6 +1345,7 @@ impl App {
         updated.replace_range(start..caret, "");
         self.search_caret = start;
         self.shell.set_search_query(updated);
+        self.sync_a11y();
         invalidate(self.window);
     }
 
@@ -972,6 +1360,7 @@ impl App {
         let mut updated = query;
         updated.replace_range(caret..end, "");
         self.shell.set_search_query(updated);
+        self.sync_a11y();
         invalidate(self.window);
     }
 
@@ -1209,6 +1598,369 @@ impl App {
     }
 }
 
+/// Maps a resolved modal choice onto the host action it may run.
+///
+/// Cancel and dismiss never have a side effect; a destructive dialog resolves
+/// its close paths to `Cancel` through `dialogs::close_choice`. Future receipt,
+/// alert and export actions extend this mapping instead of reaching into host
+/// state from the UI module.
+fn confirmation_only(kind: DialogKind, effect: DialogEffect) -> DialogEffect {
+    match kind {
+        DialogKind::Confirmation => effect,
+        DialogKind::Receipt | DialogKind::Export | DialogKind::Alert => DialogEffect::None,
+    }
+}
+
+fn dialog_effect(choice: DialogChoice, action: DialogAction, kind: DialogKind) -> DialogEffect {
+    match choice {
+        DialogChoice::Confirm => match action {
+            DialogAction::None => DialogEffect::None,
+            DialogAction::StartCleanup => confirmation_only(kind, DialogEffect::StartCleanup),
+            DialogAction::ClearActivity => confirmation_only(kind, DialogEffect::ClearActivity),
+            DialogAction::ClearHistory => confirmation_only(kind, DialogEffect::ClearHistory),
+        },
+        DialogChoice::Cancel | DialogChoice::Dismiss => DialogEffect::None,
+    }
+}
+
+/// Looks up the page route whose sidebar entry owns an accessibility node id.
+fn a11y_page_for_node(id: &str) -> Option<Page> {
+    ui::PAGE_REGISTRY
+        .iter()
+        .find(|entry| entry.focus.as_str() == id)
+        .map(|entry| entry.page)
+}
+
+/// Clamps a motion channel value into a paint opacity.
+fn clamp_alpha(value: f32) -> f32 {
+    if value.is_finite() {
+        ui::widgets::clamp01(value)
+    } else {
+        1.0
+    }
+}
+
+fn channel_alpha(motion: &MotionState, name: &'static str, now: u64) -> f32 {
+    clamp_alpha(motion.sample(name, now).unwrap_or(1.0))
+}
+
+/// Samples every motion channel the host paint path consumes, once per frame.
+fn motion_alphas(motion: &MotionState, now: u64, sidebar_collapsed: bool) -> MotionAlphas {
+    MotionAlphas {
+        page: channel_alpha(motion, motion::PAGE, now),
+        sidebar: sidebar_layer_alpha(motion.sample(motion::SIDEBAR, now), sidebar_collapsed),
+        search: channel_alpha(motion, motion::SEARCH, now),
+        dialog: channel_alpha(motion, motion::DIALOG, now),
+        theme: channel_alpha(motion, motion::THEME, now),
+    }
+}
+
+/// The sidebar channel is expansion progress: 1 when expanded and 0 when
+/// collapsed. When the layout flips, the new shell fades in over the old frame;
+/// both settled states paint at full opacity, and a missing track is settled.
+fn sidebar_layer_alpha(sidebar: Option<f32>, collapsed: bool) -> f32 {
+    match sidebar {
+        Some(value) if value.is_finite() => {
+            let value = ui::widgets::clamp01(value);
+            if collapsed {
+                1.0 - value
+            } else {
+                value
+            }
+        }
+        _ => 1.0,
+    }
+}
+
+fn alpha_draw(alpha: f32) -> AlphaDraw {
+    let alpha = clamp_alpha(alpha);
+    if alpha <= MOTION_ALPHA_EPSILON {
+        AlphaDraw::Skip
+    } else if alpha >= 1.0 - MOTION_ALPHA_EPSILON {
+        AlphaDraw::Direct
+    } else {
+        AlphaDraw::Fade(alpha)
+    }
+}
+
+/// Paints `draw` through one opacity layer when the sampled channel is partial,
+/// skips it when the alpha has faded out, and paints directly when opaque.
+fn paint_with_alpha(
+    target: &ID2D1RenderTarget,
+    bounds: D2D_RECT_F,
+    alpha: f32,
+    draw: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    match alpha_draw(alpha) {
+        AlphaDraw::Skip => Ok(()),
+        AlphaDraw::Direct => draw(),
+        AlphaDraw::Fade(opacity) => {
+            let layer = unsafe { target.CreateLayer(None) }?;
+            let parameters = D2D1_LAYER_PARAMETERS {
+                contentBounds: bounds,
+                opacity,
+                layerOptions: D2D1_LAYER_OPTIONS_NONE,
+                ..Default::default()
+            };
+            unsafe {
+                target.PushLayer(
+                    &parameters as *const D2D1_LAYER_PARAMETERS,
+                    &layer,
+                );
+            }
+            let result = draw();
+            let _ = unsafe { target.PopLayer() };
+            result
+        }
+    }
+}
+
+fn union_rect(a: D2D_RECT_F, b: D2D_RECT_F) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
+    }
+}
+
+/// Converts a client DIP rectangle into client pixels for the current DPI.
+/// A zero DPI falls back to 96, matching `App::current_dpi`.
+fn client_pixel_bounds(rect: D2D_RECT_F, dpi: u32) -> A11yBounds {
+    let scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+    A11yBounds::new(
+        rect.left * scale,
+        rect.top * scale,
+        ((rect.right - rect.left) * scale).max(0.0),
+        ((rect.bottom - rect.top) * scale).max(0.0),
+    )
+}
+
+fn offset_bounds(bounds: A11yBounds, origin_x: i32, origin_y: i32) -> A11yBounds {
+    A11yBounds::new(
+        bounds.x + origin_x as f32,
+        bounds.y + origin_y as f32,
+        bounds.w,
+        bounds.h,
+    )
+}
+
+/// Accessibility bounds are stored in screen pixels: client DIPs scaled by the
+/// window DPI and shifted by the client origin from `ClientToScreen`. UI
+/// Automation bounding rectangles and hit testing both use this space.
+fn screen_bounds(rect: D2D_RECT_F, dpi: u32, origin: (i32, i32)) -> A11yBounds {
+    offset_bounds(client_pixel_bounds(rect, dpi), origin.0, origin.1)
+}
+
+fn client_origin(hwnd: HWND) -> (i32, i32) {
+    let mut point = POINT { x: 0, y: 0 };
+    if unsafe { ClientToScreen(hwnd, &mut point) }.as_bool() {
+        (point.x, point.y)
+    } else {
+        (0, 0)
+    }
+}
+
+/// Builds the window's accessibility tree from one frame of shell, page,
+/// search and dialog state. All node bounds are in screen pixels.
+fn build_a11y_tree(frame: &A11yFrame<'_>, dpi: u32, origin: (i32, i32)) -> A11yTree {
+    let bounds = |rect: D2D_RECT_F| screen_bounds(rect, dpi, origin);
+    let focused = |id: &str| frame.active.map_or(false, |active| active.as_str() == id);
+    let mut tree = A11yTree::with_root(A11yRole::Pane, "Norlith Cleaner");
+    let root = tree.root;
+    tree.set_bounds(root, bounds(ui::window_bounds(frame.layout)));
+
+    let mut base_order = Vec::new();
+    let geometry = ui::sidebar_geometry(frame.layout);
+    let sidebar = tree.add_child(
+        root,
+        a11y::sidebar_node("sidebar", "Navigation", bounds(frame.layout.sidebar)),
+    );
+    let brand_name = if frame.sidebar_collapsed {
+        "Expand sidebar"
+    } else {
+        "Collapse sidebar"
+    };
+    let mut brand = A11yNode::new("sidebar-brand", A11yRole::Button, brand_name)
+        .with_bounds(bounds(frame.layout.brand_button))
+        .with_actions([
+            A11yAction::Invoke,
+            A11yAction::SetFocus,
+            A11yAction::Expand,
+            A11yAction::Collapse,
+        ]);
+    brand.state.expanded = Some(!frame.sidebar_collapsed);
+    brand.state.focused = focused("sidebar-brand");
+    base_order.push(tree.add_child(sidebar, brand));
+    for entry in ui::PAGE_REGISTRY.iter() {
+        let id = entry.focus.as_str();
+        let item_bounds = bounds(geometry.items[entry.page.index()]);
+        let mut node = a11y::button_node(id, entry.label, item_bounds);
+        node.actions.push(A11yAction::Select);
+        node.state.selected = Some(entry.page == frame.page);
+        node.state.focused = focused(id);
+        base_order.push(tree.add_child(sidebar, node));
+    }
+
+    let topbar = tree.add_child(
+        root,
+        a11y::topbar_node("topbar", "Top bar", bounds(frame.layout.topbar)),
+    );
+    let mut search_button = a11y::button_node(
+        "topbar-search",
+        "Search",
+        bounds(frame.layout.search_button),
+    );
+    search_button.state.focused = focused("topbar-search");
+    base_order.push(tree.add_child(topbar, search_button));
+
+    let page_node = tree.add_child(
+        root,
+        a11y::page_node("page", frame.page.title(), bounds(frame.layout.content)),
+    );
+    for entry in pages::focus_entries(frame.page) {
+        let mut combined: Option<D2D_RECT_F> = None;
+        for region in frame.page_hits {
+            if region.focus == Some(entry.focus) {
+                combined = Some(match combined {
+                    Some(existing) => union_rect(existing, region.bounds),
+                    None => region.bounds,
+                });
+            }
+        }
+        let Some(control_bounds) = combined else {
+            continue;
+        };
+        let role = match entry.control {
+            pages::PageControl::Range => A11yRole::Slider,
+            pages::PageControl::Presentation
+            | pages::PageControl::Command(_)
+            | pages::PageControl::Export { .. } => A11yRole::Button,
+        };
+        let id = entry.focus.as_str();
+        let mut node = A11yNode::new(id, role, entry.label)
+            .with_bounds(bounds(control_bounds))
+            .with_actions([A11yAction::Invoke, A11yAction::SetFocus, A11yAction::Select]);
+        node.state.focused = focused(id);
+        base_order.push(tree.add_child(page_node, node));
+    }
+
+    let mut search_order = Vec::new();
+    if let Some(search) = &frame.search {
+        let mut overlay = A11yNode::new("search-overlay", A11yRole::Pane, "Search")
+            .with_bounds(bounds(frame.layout.search_palette));
+        overlay.state.focusable = false;
+        let overlay_node = tree.add_child(root, overlay);
+        let field_id = search::SEARCH_INPUT_ID.as_str();
+        let mut field = a11y::search_field_node(
+            field_id,
+            "Search",
+            search.query,
+            bounds(ui::search_field_bounds(frame.layout)),
+        );
+        field.state.focused = focused(field_id);
+        search_order.push(tree.add_child(overlay_node, field));
+        let close_id = search::SEARCH_CLOSE_ID.as_str();
+        let mut close = a11y::button_node(
+            close_id,
+            "Close search",
+            bounds(ui::search_close_bounds(frame.layout)),
+        );
+        close.state.focused = focused(close_id);
+        search_order.push(tree.add_child(overlay_node, close));
+        let capacity = ui::search_result_capacity(frame.layout);
+        let (start, visible) = search::visible_result_range(
+            search.results.len(),
+            search.selection,
+            capacity,
+        );
+        for slot in 0..visible {
+            let index = start + slot;
+            let Some(item) = search.results.get(index).copied() else {
+                continue;
+            };
+            let Some(result_bounds) = ui::search_result_bounds(frame.layout, slot) else {
+                continue;
+            };
+            let id = search::result_node_id(index);
+            let mut result = a11y::search_result_node(
+                id.as_str(),
+                item.title,
+                bounds(result_bounds),
+            );
+            result.help_text = Some(item.subtitle.to_string());
+            result.state.selected = Some(index == search.selection);
+            result.state.focused = focused(id.as_str());
+            tree.add_child(overlay_node, result);
+        }
+    }
+
+    let mut dialog_order = Vec::new();
+    if let Some(dialog_view) = &frame.dialog {
+        let dialog = dialog_view.dialog;
+        let measured = dialog_view.layout;
+        let mut container = a11y::dialog_node(
+            "dialog",
+            dialog.title.as_str(),
+            bounds(measured.bounds),
+        );
+        container.help_text = Some(dialog.body.clone());
+        let dialog_node = tree.add_child(root, container);
+        for focus in dialogs::focus_order(dialog) {
+            let (name, button_bounds) = if focus == dialogs::DIALOG_CONFIRM_ID {
+                (
+                    dialog.confirm_label.as_deref().unwrap_or("Confirm"),
+                    measured.confirm_button,
+                )
+            } else if focus == dialogs::DIALOG_CANCEL_ID {
+                (
+                    dialog.cancel_label.as_deref().unwrap_or("Cancel"),
+                    measured.cancel_button,
+                )
+            } else {
+                ("Close", measured.close_button)
+            };
+            let mut button = a11y::button_node(focus.as_str(), name, bounds(button_bounds));
+            button.state.focused = focused(focus.as_str());
+            dialog_order.push(tree.add_child(dialog_node, button));
+        }
+    }
+
+    let _ = tree.sync_from_focus(frame.active.map(|id| id.as_str()));
+    if frame.dialog.is_some() {
+        tree.set_focus_order(dialog_order);
+    } else if frame.search.is_some() {
+        tree.set_focus_order(search_order);
+    } else {
+        tree.set_focus_order(base_order);
+    }
+    tree
+}
+
+/// COM apartment acquired for the UI thread's accessibility provider.
+struct ComGuard {
+    uninitialize: bool,
+}
+
+impl ComGuard {
+    fn initialize() -> Self {
+        let code = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.0;
+        Self {
+            uninitialize: code >= 0,
+        }
+    }
+}
+
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.uninitialize {
+            unsafe {
+                CoUninitialize();
+            }
+        }
+    }
+}
+
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
 }
@@ -1345,6 +2097,19 @@ unsafe extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
+        WM_GETOBJECT => {
+            let result = APP.with(|state| {
+                let borrowed = state.borrow();
+                borrowed.as_ref().and_then(|app| {
+                    app.sync_a11y();
+                    unsafe { a11y::handle_wm_getobject(hwnd, wparam, lparam, &app.a11y) }
+                })
+            });
+            match result {
+                Some(result) => result,
+                None => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+            }
+        }
         WM_SIZE => {
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
@@ -1593,6 +2358,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
+    let _com = ComGuard::initialize();
 
     let instance_handle = unsafe { GetModuleHandleW(None) };
     let instance_module = match instance_handle {
@@ -1800,8 +2566,9 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
     let telemetry_timer_on =
         unsafe { SetTimer(Some(window), TELEMETRY_TIMER_ID, TELEMETRY_REFRESH_MS, None) != 0 };
 
+    let a11y = a11y::provider_for(Arc::new(Mutex::new(A11yTree::new())));
     APP.with(|state| {
-        *state.borrow_mut() = Some(App {
+        let mut app = App {
             window,
             shell: Arc::clone(&shell),
             tray,
@@ -1815,6 +2582,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             rail_identity: identity.rail,
             focus,
             motion: MotionState::new(reduced),
+            a11y,
             timer_on: false,
             started: Instant::now(),
             search_index,
@@ -1832,7 +2600,9 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             history_dirty,
             history_flush_in_flight: Arc::new(AtomicBool::new(false)),
             history_flush_thread: None,
-        });
+        };
+        app.sync_a11y();
+        *state.borrow_mut() = Some(app);
     });
 
     if let Some(on_ready) = &options.on_ready {
@@ -1873,6 +2643,11 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
+            APP.with(|state| {
+                if let Some(app) = state.borrow_mut().as_mut() {
+                    app.drain_a11y_actions();
+                }
+            });
         }
     }
 
@@ -1892,7 +2667,12 @@ mod tests {
             &overview[shell_order.len()..],
             pages::focus_order(Page::Overview).as_slice()
         );
-        assert_eq!(base_focus_order(Page::Cleanup), shell_order);
+        let cleanup = base_focus_order(Page::Cleanup);
+        assert_eq!(&cleanup[..shell_order.len()], shell_order.as_slice());
+        assert_eq!(
+            &cleanup[shell_order.len()..],
+            pages::focus_order(Page::Cleanup).as_slice()
+        );
     }
 
     #[test]
@@ -1905,5 +2685,446 @@ mod tests {
         );
         assert_eq!(metric_unit_name(MetricUnit::Count), "count");
         assert_eq!(metric_unit_name(MetricUnit::Text), "text");
+    }
+
+    fn overview_hits() -> Vec<pages::HitRegion> {
+        let focus = pages::focus_entries(Page::Overview)[0].focus;
+        vec![pages::HitRegion {
+            bounds: D2D_RECT_F {
+                left: 20.0,
+                top: 30.0,
+                right: 120.0,
+                bottom: 70.0,
+            },
+            action: pages::Action::Navigate(Page::Overview),
+            focus: Some(focus),
+        }]
+    }
+
+    #[test]
+    fn a11y_tree_mirrors_shell_page_controls_and_screen_bounds() {
+        let layout = ui::shell_layout(1024.0, 700.0, false);
+        let hits = overview_hits();
+        let control_id = pages::focus_entries(Page::Overview)[0].focus;
+        let frame = A11yFrame {
+            page: Page::Overview,
+            layout: &layout,
+            sidebar_collapsed: false,
+            active: Some(ui::PAGE_REGISTRY[0].focus),
+            page_hits: &hits,
+            search: None,
+            dialog: None,
+        };
+        let tree = build_a11y_tree(&frame, 120, (100, 50));
+        let root = tree.node(tree.root).expect("root");
+        assert_eq!(root.role, A11yRole::Pane);
+        assert_eq!(root.name, "Norlith Cleaner");
+        assert_eq!(root.bounds, A11yBounds::new(100.0, 50.0, 1280.0, 875.0));
+
+        let brand = tree.node_by_id("sidebar-brand").expect("brand");
+        assert_eq!(brand.role, A11yRole::Button);
+        assert_eq!(brand.name, "Collapse sidebar");
+        assert_eq!(brand.state.expanded, Some(true));
+        assert!(brand.actions.contains(&A11yAction::Expand));
+
+        for entry in ui::PAGE_REGISTRY.iter() {
+            let node = tree.node_by_id(entry.focus.as_str()).expect("page entry");
+            assert_eq!(node.name, entry.label);
+            assert_eq!(node.state.selected, Some(entry.page == Page::Overview));
+        }
+        let active_id = ui::PAGE_REGISTRY[0].focus.as_str();
+        assert!(tree.node_by_id(active_id).expect("active nav").state.focused);
+
+        let search_button = tree.node_by_id("topbar-search").expect("search button");
+        assert_eq!(search_button.name, "Search");
+        assert_eq!(
+            tree.node_by_id("page").expect("page").name,
+            Page::Overview.title()
+        );
+
+        let control = tree.node_by_id(control_id.as_str()).expect("page control");
+        assert_eq!(control.role, A11yRole::Slider);
+        assert_eq!(control.bounds, A11yBounds::new(125.0, 87.5, 125.0, 50.0));
+
+        let order: Vec<&str> = tree
+            .focus_nodes()
+            .map(|(_, node)| node.id.as_str())
+            .collect();
+        let mut expected: Vec<&str> = vec!["sidebar-brand"];
+        expected.extend(ui::PAGE_REGISTRY.iter().map(|entry| entry.focus.as_str()));
+        expected.push("topbar-search");
+        expected.push(control_id.as_str());
+        assert_eq!(order, expected);
+    }
+
+    #[test]
+    fn a11y_tree_brand_offers_expand_when_sidebar_is_collapsed() {
+        let layout = ui::shell_layout(1024.0, 700.0, true);
+        let frame = A11yFrame {
+            page: Page::Cpu,
+            layout: &layout,
+            sidebar_collapsed: true,
+            active: Some(FocusId::new("sidebar-brand")),
+            page_hits: &[],
+            search: None,
+            dialog: None,
+        };
+        let tree = build_a11y_tree(&frame, 96, (0, 0));
+        let brand = tree.node_by_id("sidebar-brand").expect("brand");
+        assert_eq!(brand.name, "Expand sidebar");
+        assert_eq!(brand.state.expanded, Some(false));
+        assert!(brand.state.focused);
+        assert!(brand.actions.contains(&A11yAction::Expand));
+        assert!(brand.actions.contains(&A11yAction::Collapse));
+        assert_eq!(
+            tree.node_by_id("nav-cpu").expect("cpu nav").state.selected,
+            Some(true)
+        );
+        assert_eq!(
+            tree.node_by_id("nav-overview")
+                .expect("overview nav")
+                .state
+                .selected,
+            Some(false)
+        );
+        assert_eq!(
+            tree.node_by_id("page").expect("page").name,
+            Page::Cpu.title()
+        );
+    }
+
+    #[test]
+    fn a11y_tree_exposes_search_overlay_results_and_focus_order() {
+        let layout = ui::shell_layout(1024.0, 700.0, false);
+        let results = [
+            SearchItem {
+                title: "Overview",
+                subtitle: "Dashboard",
+                group: "Pages",
+                keywords: "home",
+                action: SearchAction::Navigate(Page::Overview),
+            },
+            SearchItem {
+                title: "Clean now",
+                subtitle: "Memory",
+                group: "Actions",
+                keywords: "free",
+                action: SearchAction::StartCleanup,
+            },
+        ];
+        let frame = A11yFrame {
+            page: Page::Overview,
+            layout: &layout,
+            sidebar_collapsed: false,
+            active: Some(search::SEARCH_INPUT_ID),
+            page_hits: &[],
+            search: Some(A11ySearch {
+                query: "o",
+                results: &results,
+                selection: 1,
+            }),
+            dialog: None,
+        };
+        let tree = build_a11y_tree(&frame, 96, (0, 0));
+        let overlay = tree.node_by_id("search-overlay").expect("search overlay");
+        assert_eq!(overlay.role, A11yRole::Pane);
+        assert!(!overlay.state.focusable);
+
+        let field = tree
+            .node_by_id(search::SEARCH_INPUT_ID.as_str())
+            .expect("search field");
+        assert_eq!(field.role, A11yRole::Edit);
+        assert_eq!(field.value.as_deref(), Some("o"));
+        assert!(field.state.focused);
+
+        let close = tree
+            .node_by_id(search::SEARCH_CLOSE_ID.as_str())
+            .expect("search close");
+        assert_eq!(close.role, A11yRole::Button);
+        assert_eq!(close.name, "Close search");
+
+        let first = tree
+            .node_by_id(&search::result_node_id(0))
+            .expect("first result");
+        assert_eq!(first.role, A11yRole::ListItem);
+        assert_eq!(first.name, "Overview");
+        assert_eq!(first.help_text.as_deref(), Some("Dashboard"));
+        assert_eq!(first.state.selected, Some(false));
+        let second = tree
+            .node_by_id(&search::result_node_id(1))
+            .expect("second result");
+        assert_eq!(second.role, A11yRole::ListItem);
+        assert_eq!(second.state.selected, Some(true));
+
+        let order: Vec<&str> = tree
+            .focus_nodes()
+            .map(|(_, node)| node.id.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                search::SEARCH_INPUT_ID.as_str(),
+                search::SEARCH_CLOSE_ID.as_str()
+            ]
+        );
+    }
+
+    #[test]
+    fn a11y_tree_exposes_dialog_buttons_and_focus_order() {
+        let layout = ui::shell_layout(1024.0, 700.0, false);
+        let dialog = Dialog::confirmation("Clean memory", "Free memory now?", "Clean", true);
+        let measured = ui::dialog_layout(&layout, &dialog);
+        let frame = A11yFrame {
+            page: Page::Overview,
+            layout: &layout,
+            sidebar_collapsed: false,
+            active: Some(dialogs::DIALOG_CONFIRM_ID),
+            page_hits: &[],
+            search: None,
+            dialog: Some(A11yDialog {
+                dialog: &dialog,
+                layout: measured,
+            }),
+        };
+        let tree = build_a11y_tree(&frame, 96, (0, 0));
+        let container = tree.node_by_id("dialog").expect("dialog surface");
+        assert_eq!(container.role, A11yRole::Dialog);
+        assert_eq!(container.name, "Clean memory");
+        assert_eq!(container.help_text.as_deref(), Some("Free memory now?"));
+
+        let confirm = tree
+            .node_by_id(dialogs::DIALOG_CONFIRM_ID.as_str())
+            .expect("confirm");
+        assert_eq!(confirm.name, "Clean");
+        assert!(confirm.state.focused);
+        let cancel = tree
+            .node_by_id(dialogs::DIALOG_CANCEL_ID.as_str())
+            .expect("cancel");
+        assert_eq!(cancel.name, "Cancel");
+        let close = tree
+            .node_by_id(dialogs::DIALOG_CLOSE_ID.as_str())
+            .expect("close");
+        assert_eq!(close.name, "Close");
+
+        let order: Vec<&str> = tree
+            .focus_nodes()
+            .map(|(_, node)| node.id.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                dialogs::DIALOG_CONFIRM_ID.as_str(),
+                dialogs::DIALOG_CANCEL_ID.as_str(),
+                dialogs::DIALOG_CLOSE_ID.as_str()
+            ]
+        );
+    }
+
+    #[test]
+    fn screen_bounds_scale_by_dpi_and_offset_by_client_origin() {
+        let rect = D2D_RECT_F {
+            left: 10.0,
+            top: 20.0,
+            right: 110.0,
+            bottom: 220.0,
+        };
+        assert_eq!(
+            client_pixel_bounds(rect, 144),
+            A11yBounds::new(15.0, 30.0, 150.0, 300.0)
+        );
+        assert_eq!(client_pixel_bounds(rect, 0), client_pixel_bounds(rect, 96));
+        assert_eq!(
+            offset_bounds(A11yBounds::new(15.0, 30.0, 150.0, 300.0), 5, -7),
+            A11yBounds::new(20.0, 23.0, 150.0, 300.0)
+        );
+        assert_eq!(
+            screen_bounds(rect, 144, (5, -7)),
+            A11yBounds::new(20.0, 23.0, 150.0, 300.0)
+        );
+
+        let merged = union_rect(
+            D2D_RECT_F {
+                left: 10.0,
+                top: 30.0,
+                right: 40.0,
+                bottom: 60.0,
+            },
+            D2D_RECT_F {
+                left: 5.0,
+                top: 35.0,
+                right: 60.0,
+                bottom: 50.0,
+            },
+        );
+        assert_eq!(merged.left, 5.0);
+        assert_eq!(merged.top, 30.0);
+        assert_eq!(merged.right, 60.0);
+        assert_eq!(merged.bottom, 60.0);
+    }
+
+    #[test]
+    fn clamp_alpha_and_alpha_draw_cover_edge_values() {
+        assert_eq!(clamp_alpha(f32::NAN), 1.0);
+        assert_eq!(clamp_alpha(f32::INFINITY), 1.0);
+        assert_eq!(clamp_alpha(-0.5), 0.0);
+        assert_eq!(clamp_alpha(0.25), 0.25);
+        assert_eq!(clamp_alpha(2.0), 1.0);
+
+        assert_eq!(alpha_draw(0.0), AlphaDraw::Skip);
+        assert_eq!(alpha_draw(-1.0), AlphaDraw::Skip);
+        assert_eq!(alpha_draw(MOTION_ALPHA_EPSILON / 2.0), AlphaDraw::Skip);
+        assert_eq!(alpha_draw(0.5), AlphaDraw::Fade(0.5));
+        assert_eq!(alpha_draw(1.0), AlphaDraw::Direct);
+        assert_eq!(alpha_draw(1.5), AlphaDraw::Direct);
+        assert_eq!(alpha_draw(f32::NAN), AlphaDraw::Direct);
+    }
+
+    #[test]
+    fn sidebar_layer_alpha_tracks_expansion_and_collapse() {
+        assert_eq!(sidebar_layer_alpha(None, false), 1.0);
+        assert_eq!(sidebar_layer_alpha(None, true), 1.0);
+        assert_eq!(sidebar_layer_alpha(Some(f32::NAN), false), 1.0);
+        assert_eq!(sidebar_layer_alpha(Some(0.25), false), 0.25);
+        assert_eq!(sidebar_layer_alpha(Some(0.25), true), 0.75);
+        assert_eq!(sidebar_layer_alpha(Some(1.0), true), 0.0);
+        assert_eq!(sidebar_layer_alpha(Some(2.0), false), 1.0);
+        assert_eq!(sidebar_layer_alpha(Some(-1.0), true), 1.0);
+    }
+
+    #[test]
+    fn motion_alphas_sample_channels_and_settle_when_reduced() {
+        let mut motion = MotionState::new(false);
+        let defaults = motion_alphas(&motion, 0, false);
+        assert_eq!(
+            defaults,
+            MotionAlphas {
+                page: 1.0,
+                sidebar: 1.0,
+                search: 1.0,
+                dialog: 1.0,
+                theme: 1.0,
+            }
+        );
+
+        motion.set(motion::PAGE, 0.5);
+        motion.set(motion::SIDEBAR, 0.25);
+        motion.set(motion::SEARCH, 0.25);
+        motion.set(motion::DIALOG, 0.75);
+        motion.set(motion::THEME, 1.0);
+        let expanded = motion_alphas(&motion, 10, false);
+        assert_eq!(expanded.page, 0.5);
+        assert_eq!(expanded.sidebar, 0.25);
+        assert_eq!(expanded.search, 0.25);
+        assert_eq!(expanded.dialog, 0.75);
+        assert_eq!(expanded.theme, 1.0);
+        let collapsed = motion_alphas(&motion, 10, true);
+        assert_eq!(collapsed.sidebar, 0.75);
+
+        let mut reduced = MotionState::new(true);
+        reduced.retarget(motion::PAGE, 0.25, 0, 200, Easing::Linear);
+        assert_eq!(motion_alphas(&reduced, 0, false).page, 0.25);
+    }
+
+    #[test]
+    fn dialog_effect_runs_cleanup_only_for_confirmed_cleanup_confirmation() {
+        assert_eq!(
+            dialog_effect(
+                DialogChoice::Confirm,
+                DialogAction::StartCleanup,
+                DialogKind::Confirmation
+            ),
+            DialogEffect::StartCleanup
+        );
+        assert_eq!(
+            dialog_effect(
+                DialogChoice::Confirm,
+                DialogAction::StartCleanup,
+                DialogKind::Receipt
+            ),
+            DialogEffect::None
+        );
+        assert_eq!(
+            dialog_effect(
+                DialogChoice::Confirm,
+                DialogAction::StartCleanup,
+                DialogKind::Export
+            ),
+            DialogEffect::None
+        );
+        assert_eq!(
+            dialog_effect(
+                DialogChoice::Confirm,
+                DialogAction::StartCleanup,
+                DialogKind::Alert
+            ),
+            DialogEffect::None
+        );
+        assert_eq!(
+            dialog_effect(
+                DialogChoice::Confirm,
+                DialogAction::None,
+                DialogKind::Confirmation
+            ),
+            DialogEffect::None
+        );
+        assert_eq!(
+            dialog_effect(
+                DialogChoice::Cancel,
+                DialogAction::StartCleanup,
+                DialogKind::Confirmation
+            ),
+            DialogEffect::None
+        );
+        assert_eq!(
+            dialog_effect(
+                DialogChoice::Dismiss,
+                DialogAction::StartCleanup,
+                DialogKind::Confirmation
+            ),
+            DialogEffect::None
+        );
+    }
+
+    #[test]
+    fn dialog_effect_runs_clear_commands_only_for_confirmed_confirmations() {
+        let cases = [
+            (DialogAction::ClearActivity, DialogEffect::ClearActivity),
+            (DialogAction::ClearHistory, DialogEffect::ClearHistory),
+        ];
+        for (action, effect) in cases {
+            assert_eq!(
+                dialog_effect(DialogChoice::Confirm, action, DialogKind::Confirmation),
+                effect
+            );
+            assert_eq!(
+                dialog_effect(DialogChoice::Confirm, action, DialogKind::Receipt),
+                DialogEffect::None
+            );
+            assert_eq!(
+                dialog_effect(DialogChoice::Confirm, action, DialogKind::Export),
+                DialogEffect::None
+            );
+            assert_eq!(
+                dialog_effect(DialogChoice::Confirm, action, DialogKind::Alert),
+                DialogEffect::None
+            );
+            assert_eq!(
+                dialog_effect(DialogChoice::Cancel, action, DialogKind::Confirmation),
+                DialogEffect::None
+            );
+            assert_eq!(
+                dialog_effect(DialogChoice::Dismiss, action, DialogKind::Confirmation),
+                DialogEffect::None
+            );
+        }
+    }
+
+    #[test]
+    fn a11y_page_for_node_maps_registry_focus_ids_only() {
+        for entry in ui::PAGE_REGISTRY.iter() {
+            assert_eq!(a11y_page_for_node(entry.focus.as_str()), Some(entry.page));
+        }
+        assert_eq!(a11y_page_for_node("topbar-search"), None);
+        assert_eq!(a11y_page_for_node("nav-missing"), None);
     }
 }

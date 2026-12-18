@@ -14,6 +14,23 @@ use crate::ui::PAGE_REGISTRY;
 pub const SEARCH_INPUT_ID: FocusId = FocusId::new("search-input");
 pub const SEARCH_CLOSE_ID: FocusId = FocusId::new("search-close");
 
+/// Prefix used for accessibility result-row ids.
+const SEARCH_RESULT_NODE_PREFIX: &str = "search-result-";
+
+/// Stable accessibility node id for one absolute search result index.
+pub fn result_node_id(index: usize) -> String {
+    format!("{SEARCH_RESULT_NODE_PREFIX}{index}")
+}
+
+/// Parses an accessibility result-row id back into its absolute index.
+pub fn result_index_from_node_id(id: &str) -> Option<usize> {
+    let suffix = id.strip_prefix(SEARCH_RESULT_NODE_PREFIX)?;
+    if suffix.is_empty() || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    suffix.parse().ok()
+}
+
 /// Focus order while the palette is visible.
 pub fn focus_order() -> Vec<FocusId> {
     vec![SEARCH_INPUT_ID, SEARCH_CLOSE_ID]
@@ -390,6 +407,18 @@ impl SearchModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn result_node_ids_round_trip_and_reject_other_ids() {
+        assert_eq!(result_node_id(0), "search-result-0");
+        assert_eq!(result_node_id(12), "search-result-12");
+        assert_eq!(result_index_from_node_id("search-result-0"), Some(0));
+        assert_eq!(result_index_from_node_id("search-result-12"), Some(12));
+        assert_eq!(result_index_from_node_id("search-result-"), None);
+        assert_eq!(result_index_from_node_id("search-result-x"), None);
+        assert_eq!(result_index_from_node_id("search-result-12x"), None);
+        assert_eq!(result_index_from_node_id("search-input"), None);
+    }
 
     #[test]
     fn index_lists_every_page_and_implemented_settings_row() {

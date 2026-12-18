@@ -8,22 +8,29 @@ compile_error!(
 );
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
+use norlith_core::alerts::{AlertKind, QuietWindow};
+use norlith_core::cleanup_plan::{
+    CleanupPreviewRow, CleanupPreviewSnapshot, CleanupReceipt,
+};
 use norlith_core::diagnostics::build_report;
 #[cfg(feature = "product")]
 use norlith_core::import::try_read as read_legacy;
 use norlith_core::import::LegacyImportPreview;
 use norlith_core::memory::{MemoryDisplay, MemorySnapshot, MemorySnapshotProvider};
+use norlith_core::metrics::Range;
 use norlith_core::operations::{
     CleanupCoordinator, CleanupPreset, CleanupPresetCatalog, CleanupReport, MemoryOperation,
     MemoryOperationCatalog, MemoryOperationExecutor,
 };
+use norlith_core::report::{ReportDocument, ReportRow};
+use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 #[cfg(feature = "product")]
 use norlith_core::settings::JsonSettingsStore;
 use norlith_core::settings::{
-    AppTheme, CleanerSettings, RailEdge, SettingsSession, SettingsStore, RAIL_SIZE_MAX_DIP,
-    RAIL_SIZE_MIN_DIP,
+    AppTheme, CleanerSettings, HealthAlertSettings, RailEdge, SettingsSession, SettingsStore,
+    RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP,
 };
 use norlith_core::startup::{
     capture_sign_in, reconcile_sign_in, AutoStartRegistration, AutoStartState,
@@ -38,6 +45,11 @@ use norlith_platform::memory::WindowsMemoryOperationExecutor;
 use norlith_platform::memory::WindowsMemorySnapshotProvider;
 #[cfg(feature = "product")]
 use norlith_platform::startup::WindowsAutoStartRegistration;
+
+use crate::activity_store::{ActivityRecord, ActivitySource, ActivityStore};
+use crate::alerts::{AlertBridge, AlertOutput, AlertStatus, NotificationRequest, QuietState};
+use crate::sampler::telemetry::TelemetryBundle;
+use crate::schedules::{DueSchedule, ScheduleRuntime};
 
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::{
@@ -132,6 +144,69 @@ impl Page {
     }
 }
 
+/// Threshold fields the Settings page can adjust.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlertField {
+    MemoryUsed,
+    DiskFree,
+    BatteryLow,
+    BatteryHealth,
+}
+
+/// Process names offered as quick protected-process choices in Settings.
+pub const PROTECTED_PROCESS_CANDIDATES: [&str; 3] =
+    ["explorer.exe", "csrss.exe", "dwm.exe"];
+
+/// Selectable rail sizes, in DIP, used by the Settings slider steps.
+pub const RAIL_SIZE_STEPS: [u32; 7] = [34, 40, 46, 51, 57, 62, 68];
+
+/// Number of quiet-hour presets offered by Settings.
+pub const QUIET_WINDOW_PRESET_COUNT: u8 = 4;
+
+/// Labels for the quiet-hour presets, in preset order.
+pub const QUIET_WINDOW_PRESET_LABELS: [&str; 4] =
+    ["Off", "22:00-07:00", "23:00-06:00", "00:00-08:00"];
+
+/// Commands emitted by the Cleanup, Activity and Settings pages.
+///
+/// The host routes these to dialogs and persistence: cleanup and destructive
+/// confirms open a dialog first, history clear reaches the host history store,
+/// and export opens the native Save dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageCommand {
+    ToggleOperation(usize),
+    ApplyPreset(usize),
+    CyclePreset,
+    StartCleanup,
+    ClearActivity,
+    ClearHistory,
+    Export { range: Range, json: bool },
+    SetTheme(AppTheme),
+    CycleTheme,
+    ToggleAutoStart,
+    ToggleCloseToTray,
+    ToggleRailEnabled,
+    SetRailEdge(RailEdge),
+    CycleRailEdge,
+    SetRailSize(u32),
+    CycleRailSize,
+    ToggleAlertsEnabled,
+    AdjustAlertThreshold { field: AlertField, delta_percent: i32 },
+    AdjustAlertCooldown(i32),
+    ToggleTrayNotifications,
+    ToggleQuietMode,
+    SetQuietWindowPreset(u8),
+    CycleQuietWindowPreset,
+    AddSchedule,
+    ToggleSchedule(usize),
+    RemoveSchedule(usize),
+    CycleScheduleTrigger(usize),
+    ToggleProtectedProcess(usize),
+    ImportLegacy,
+    CopyDiagnostics,
+    AcknowledgeAlerts,
+}
+
 /// Session-only dashboard state: sidebar, scroll offsets, search and the
 /// focus, motion, theme and preview flags the wiring keeps in sync.
 #[derive(Clone, Debug, PartialEq)]
@@ -218,6 +293,10 @@ pub struct Shell {
     tray_present: AtomicBool,
     rail_visible: AtomicBool,
     ui: Mutex<UiSessionState>,
+    activity: Mutex<ActivityStore>,
+    alert_bridge: Mutex<AlertBridge>,
+    schedule_runtime: Mutex<ScheduleRuntime>,
+    self_ref: Mutex<Weak<Shell>>,
 }
 
 /// The process and profile capabilities a shell is built on.
@@ -284,10 +363,13 @@ impl Shell {
         let settings = SettingsSession::new(store);
         settings.load();
         let load_warning = settings.load_warning();
+        let initial_settings = settings.current();
         let ui = UiSessionState {
-            theme: settings.current().theme,
+            theme: initial_settings.theme,
             ..UiSessionState::default()
         };
+        let activity = ActivityStore::open(&settings_path, cfg!(feature = "product"));
+        let schedule_runtime = ScheduleRuntime::new(&initial_settings);
 
         let snapshot_port: Arc<dyn MemorySnapshotProvider> = Arc::clone(&snapshots);
         let coordinator = Arc::new(CleanupCoordinator::new(snapshot_port, executor));
@@ -315,7 +397,12 @@ impl Shell {
             tray_present: AtomicBool::new(false),
             rail_visible: AtomicBool::new(false),
             ui: Mutex::new(ui),
+            activity: Mutex::new(activity),
+            alert_bridge: Mutex::new(AlertBridge::new()),
+            schedule_runtime: Mutex::new(schedule_runtime),
+            self_ref: Mutex::new(Weak::new()),
         });
+        *shell.self_ref.lock().unwrap() = Arc::downgrade(&shell);
 
         shell.refresh_memory();
         shell
@@ -498,6 +585,734 @@ impl Shell {
 
     pub fn last_run(&self) -> Option<CleanupReport> {
         self.last_run.lock().unwrap().clone()
+    }
+
+    pub fn latest_receipt(&self) -> Option<CleanupReceipt> {
+        self.last_run
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(CleanupReceipt::from_report)
+    }
+
+    /// Preview rows for the current selection using the latest memory snapshot.
+    pub fn cleanup_preview(&self) -> Vec<CleanupPreviewRow> {
+        let operations = self.settings.current().operations;
+        self.cleanup_preview_for(&operations)
+    }
+
+    /// Preview rows for an explicit operation list, labelled Estimate or Unavailable.
+    pub fn cleanup_preview_for(
+        &self,
+        operations: &[MemoryOperation],
+    ) -> Vec<CleanupPreviewRow> {
+        let snapshot = match self.memory.lock().unwrap().snapshot {
+            Some(memory) => CleanupPreviewSnapshot::new()
+                .with_available_physical_bytes(memory.available_physical_bytes)
+                .with_total_physical_bytes(memory.total_physical_bytes),
+            None => CleanupPreviewSnapshot::new(),
+        };
+        norlith_core::cleanup_plan::preview_rows(operations, &snapshot)
+    }
+
+    pub fn activity_records(&self) -> Vec<ActivityRecord> {
+        self.activity.lock().unwrap().records().to_vec()
+    }
+
+    pub fn activity_load_warning(&self) -> Option<String> {
+        self.activity.lock().unwrap().load_warning()
+    }
+
+    pub fn activity_is_persistent(&self) -> bool {
+        self.activity.lock().unwrap().is_persistent()
+    }
+
+    pub fn clear_activity(&self) -> Result<(), String> {
+        let result = self.activity.lock().unwrap().clear();
+        match &result {
+            Ok(()) => self.set_status("Activity runs cleared."),
+            Err(error) => self.set_status(format!("Activity runs could not be cleared: {error}")),
+        }
+        result
+    }
+
+    pub fn alert_status(&self) -> AlertStatus {
+        let settings = self.settings.current();
+        let mut status = self.alert_bridge.lock().unwrap().status().clone();
+        status.enabled = settings.health_alerts.enabled;
+        status.quiet = crate::alerts::quiet_state(
+            &settings.health_alerts,
+            crate::alerts::local_minute_of_day(),
+        );
+        status
+    }
+
+    /// Evaluates live-only alert readings and updates the bridge cache.
+    pub fn evaluate_alerts(
+        &self,
+        bundle: &TelemetryBundle,
+        now_ms: u64,
+        local_minute: u16,
+    ) -> AlertOutput {
+        let health = self.settings.current().health_alerts;
+        let mut bridge = self.alert_bridge.lock().unwrap();
+        bridge.evaluate_bundle(&health, bundle, now_ms, local_minute)
+    }
+
+    pub fn acknowledge_alert(&self, kind: AlertKind) -> Option<NotificationRequest> {
+        self.alert_bridge.lock().unwrap().acknowledge(kind)
+    }
+
+    pub fn acknowledge_all_alerts(&self) -> Vec<NotificationRequest> {
+        self.alert_bridge.lock().unwrap().acknowledge_all()
+    }
+
+    pub fn reset_alerts(&self) -> Vec<NotificationRequest> {
+        self.alert_bridge.lock().unwrap().reset()
+    }
+
+    pub fn quiet_state(&self) -> QuietState {
+        crate::alerts::quiet_state(
+            &self.settings.current().health_alerts,
+            crate::alerts::local_minute_of_day(),
+        )
+    }
+
+    pub fn quiet_for_rail(&self) -> bool {
+        self.quiet_state().quiet_for_rail()
+    }
+
+    fn change_health_alerts(
+        &self,
+        change: impl FnOnce(&mut HealthAlertSettings),
+        message: impl FnOnce(&HealthAlertSettings) -> String,
+    ) {
+        let result = self.settings.change(|settings| {
+            let mut health = settings.health_alerts.clone();
+            change(&mut health);
+            CleanerSettings {
+                health_alerts: health,
+                ..settings.clone()
+            }
+        });
+        match result {
+            Ok(()) => {
+                let health = self.settings.current().health_alerts;
+                self.set_status(message(&health));
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn toggle_alerts_enabled(&self) {
+        let next = !self.settings.current().health_alerts.enabled;
+        self.change_health_alerts(
+            |health| health.enabled = next,
+            |_| format!("Health alerts are {}.", if next { "on" } else { "off" })),
+        );
+    }
+
+    pub fn adjust_alert_threshold(&self, field: AlertField, delta: f32) {
+        if !delta.is_finite() {
+            return;
+        }
+        let health = self.settings.current().health_alerts;
+        let before = match field {
+            AlertField::MemoryUsed => health.memory_used_threshold_percent,
+            AlertField::DiskFree => health.disk_free_threshold_percent,
+            AlertField::BatteryLow => health.battery_low_threshold_percent,
+            AlertField::BatteryHealth => health.battery_health_threshold_percent,
+        };
+        let next = (before + delta).clamp(0.0, 100.0);
+        if !next.is_finite() || (next - before).abs() < f32::EPSILON {
+            return;
+        }
+        self.change_health_alerts(
+            |health| match field {
+                AlertField::MemoryUsed => health.memory_used_threshold_percent = next,
+                AlertField::DiskFree => health.disk_free_threshold_percent = next,
+                AlertField::BatteryLow => health.battery_low_threshold_percent = next,
+                AlertField::BatteryHealth => health.battery_health_threshold_percent = next,
+            },
+            |_| format!("Alert threshold: {next:.0}%."),
+        );
+    }
+
+    pub fn adjust_alert_cooldown(&self, delta_minutes: i32) {
+        let before = self.settings.current().health_alerts.cooldown_minutes;
+        let next = (i64::from(before) + i64::from(delta_minutes)).clamp(0, 1_440) as u32;
+        if next == before {
+            return;
+        }
+        self.change_health_alerts(
+            |health| health.cooldown_minutes = next,
+            |_| format!("Alert cooldown: {next} min."),
+        );
+    }
+
+    pub fn toggle_tray_notifications(&self) {
+        let next = !self.settings.current().health_alerts.tray_notifications;
+        self.change_health_alerts(
+            |health| health.tray_notifications = next,
+            |_| {
+                format!(
+                    "Tray notifications are {}.",
+                    if next { "on" } else { "off" }
+                )
+            },
+        );
+    }
+
+    pub fn toggle_quiet_mode(&self) {
+        let next = !self.settings.current().health_alerts.quiet_mode_manual;
+        self.set_quiet_mode(next);
+    }
+
+    pub fn set_quiet_mode(&self, manual: bool) {
+        let changed = self.settings.current().health_alerts.quiet_mode_manual != manual;
+        if !changed {
+            return;
+        }
+        self.change_health_alerts(
+            |health| health.quiet_mode_manual = manual,
+            |_| {
+                format!(
+                    "Quiet mode is {}.",
+                    if manual { "on" } else { "off" }
+                )
+            },
+        );
+    }
+
+    pub fn set_quiet_window_preset(&self, preset: u8) {
+        let window = quiet_window_preset(preset);
+        if self.settings.current().health_alerts.quiet_window == window {
+            return;
+        }
+        self.change_health_alerts(
+            |health| health.quiet_window = window,
+            |_| match window {
+                Some(window) => format!(
+                    "Quiet hours: {}–{}.",
+                    format_minute(window.start_minute),
+                    format_minute(window.end_minute)
+                ),
+                None => "Quiet hours: off.".to_string(),
+            },
+        );
+    }
+
+    pub fn schedule_runtime(&self) -> ScheduleRuntime {
+        self.schedule_runtime.lock().unwrap().clone()
+    }
+
+    fn rebuild_schedule_runtime(&self) {
+        let settings = self.settings.current();
+        *self.schedule_runtime.lock().unwrap() = ScheduleRuntime::new(&settings);
+    }
+
+    pub fn add_default_schedule(&self) -> Result<(), String> {
+        let current = self.settings.current();
+        let mut index = current.schedules.len() + 1;
+        let mut id = format!("schedule-{index}");
+        while current.schedules.iter().any(|schedule| schedule.id == id) {
+            index += 1;
+            id = format!("schedule-{index}");
+        }
+        let candidate = CleanupSchedule::new(
+            id,
+            format!("Cleanup schedule {index}"),
+            ScheduleTrigger::Interval { minutes: 60 },
+            current.operations.clone(),
+        );
+        self.add_schedule(candidate)
+    }
+
+    pub fn add_schedule(&self, candidate: CleanupSchedule) -> Result<(), String> {
+        let current = self.settings.current();
+        let schedules = match crate::schedules::add_schedule(&current.schedules, candidate) {
+            Ok(schedules) => schedules,
+            Err(error) => {
+                let message = error.to_string();
+                self.set_status(format!("Schedule not added: {message}"));
+                return Err(message);
+            }
+        };
+        match self.settings.change(|settings| CleanerSettings {
+            schedules,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.rebuild_schedule_runtime();
+                self.set_status("Schedule added (disabled by default).");
+                Ok(())
+            }
+            Err(error) => {
+                let message = error.to_string();
+                self.set_status(format!("The schedule could not be saved: {message}"));
+                Err(message)
+            }
+        }
+    }
+
+    pub fn toggle_schedule_at(&self, index: usize) -> Result<(), String> {
+        let current = self.settings.current();
+        let Some(schedule) = current.schedules.get(index) else {
+            let message = "That schedule no longer exists.".to_string();
+            self.set_status(message.clone());
+            return Err(message);
+        };
+        let id = schedule.id.clone();
+        let schedules = match crate::schedules::toggle_schedule(&current.schedules, &id) {
+            Ok(schedules) => schedules,
+            Err(error) => {
+                let message = error.to_string();
+                self.set_status(format!("Schedule not changed: {message}"));
+                return Err(message);
+            }
+        };
+        match self.settings.change(|settings| CleanerSettings {
+            schedules,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.rebuild_schedule_runtime();
+                let enabled = self
+                    .settings
+                    .current()
+                    .schedules
+                    .iter()
+                    .any(|schedule| schedule.id == id && schedule.enabled);
+                self.set_status(format!(
+                    "Schedule {}.",
+                    if enabled { "enabled" } else { "disabled" }
+                ));
+                Ok(())
+            }
+            Err(error) => {
+                let message = error.to_string();
+                self.set_status(format!("The schedule could not be saved: {message}"));
+                Err(message)
+            }
+        }
+    }
+
+    pub fn remove_schedule_at(&self, index: usize) -> Result<(), String> {
+        let current = self.settings.current();
+        let Some(schedule) = current.schedules.get(index) else {
+            let message = "That schedule no longer exists.".to_string();
+            self.set_status(message.clone());
+            return Err(message);
+        };
+        let id = schedule.id.clone();
+        let schedules = match crate::schedules::remove_schedule(&current.schedules, &id) {
+            Ok(schedules) => schedules,
+            Err(error) => {
+                let message = error.to_string();
+                self.set_status(format!("Schedule not removed: {message}"));
+                return Err(message);
+            }
+        };
+        match self.settings.change(|settings| CleanerSettings {
+            schedules,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.rebuild_schedule_runtime();
+                self.set_status("Schedule removed.");
+                Ok(())
+            }
+            Err(error) => {
+                let message = error.to_string();
+                self.set_status(format!("The schedule could not be saved: {message}"));
+                Err(message)
+            }
+        }
+    }
+
+    pub fn cycle_schedule_trigger(&self, index: usize) -> Result<(), String> {
+        let current = self.settings.current();
+        let mut schedules = current.schedules.clone();
+        let Some(schedule) = schedules.get_mut(index) else {
+            let message = "That schedule no longer exists.".to_string();
+            self.set_status(message.clone());
+            return Err(message);
+        };
+        schedule.trigger = match schedule.trigger {
+            ScheduleTrigger::SignIn => ScheduleTrigger::Interval { minutes: 60 },
+            ScheduleTrigger::Interval { .. } => {
+                ScheduleTrigger::LowMemory { threshold_percent: 85.0 }
+            }
+            ScheduleTrigger::LowMemory { .. } => ScheduleTrigger::SignIn,
+        };
+        if let Err(error) = schedule.validate() {
+            let message = error.to_string();
+            self.set_status(format!("Schedule not changed: {message}"));
+            return Err(message);
+        }
+        match self.settings.change(|settings| CleanerSettings {
+            schedules,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.rebuild_schedule_runtime();
+                self.set_status("Schedule trigger changed.");
+                Ok(())
+            }
+            Err(error) => {
+                let message = error.to_string();
+                self.set_status(format!("The schedule could not be saved: {message}"));
+                Err(message)
+            }
+        }
+    }
+
+    pub fn toggle_protected_process_name(&self, name: &str) {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let current = self.settings.current();
+        let mut names = current.protected_process_names.clone();
+        if let Some(position) = names.iter().position(|item| item.eq_ignore_ascii_case(trimmed)) {
+            names.remove(position);
+        } else {
+            names.push(trimmed.to_string());
+        }
+        self.set_protected_process_names(&names);
+    }
+
+    pub fn set_protected_process_names(&self, names: &[String]) {
+        let mut cleaned: Vec<String> = Vec::new();
+        for name in names {
+            let trimmed = name.trim();
+            if trimmed.is_empty()
+                || cleaned
+                    .iter()
+                    .any(|item| item.eq_ignore_ascii_case(trimmed))
+            {
+                continue;
+            }
+            cleaned.push(trimmed.to_string());
+        }
+        match self.settings.change(|settings| CleanerSettings {
+            protected_process_names: cleaned,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.rebuild_schedule_runtime();
+                self.set_status("Protected process list saved.");
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    /// Registers enabled sign-in and interval schedule tasks. The diagnostic build
+    /// always refuses and never touches Task Scheduler.
+    pub fn register_schedule_tasks(
+        &self,
+        executable_path: &str,
+        user_id: &str,
+    ) -> Result<Vec<String>, String> {
+        if self.diagnostic {
+            return Err(
+                "Task Scheduler registration is unavailable in the diagnostic build.".to_string(),
+            );
+        }
+        let runtime = self.schedule_runtime.lock().unwrap().clone();
+        runtime
+            .register_enabled(executable_path, user_id)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Removes one schedule's Task Scheduler task. The diagnostic build refuses.
+    pub fn unregister_schedule_task(
+        &self,
+        user_id: &str,
+        schedule_id: &str,
+    ) -> Result<String, String> {
+        if self.diagnostic {
+            return Err(
+                "Task Scheduler removal is unavailable in the diagnostic build.".to_string(),
+            );
+        }
+        crate::schedules::unregister_schedule_task(user_id, schedule_id)
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn evaluate_schedules(
+        &self,
+        now_ms: u64,
+        unix_ms: u64,
+        memory_used_percent: Option<f32>,
+        sign_in_trigger: bool,
+    ) -> Vec<DueSchedule> {
+        self.schedule_runtime.lock().unwrap().evaluate(
+            now_ms,
+            unix_ms,
+            memory_used_percent,
+            sign_in_trigger,
+        )
+    }
+
+    /// Records a completed scheduled run in Activity and updates its last-run time.
+    pub fn record_scheduled_report(
+        &self,
+        report: &CleanupReport,
+        schedule_id: &str,
+        schedule_name: &str,
+        finished_unix_ms: u64,
+    ) -> Result<(), String> {
+        let known = self
+            .settings
+            .current()
+            .schedules
+            .iter()
+            .any(|schedule| schedule.id == schedule_id);
+        if !known {
+            let message = format!("Unknown schedule: {schedule_id}");
+            self.set_status(message.clone());
+            return Err(message);
+        }
+        let source = ActivitySource::Scheduled {
+            schedule_id: schedule_id.to_string(),
+            schedule_name: schedule_name.to_string(),
+        };
+        let record = ActivityRecord::from_report(report, source);
+        if let Err(error) = self.activity.lock().unwrap().push(record) {
+            let message = format!("Activity could not be saved: {error}");
+            self.set_status(message.clone());
+            return Err(message);
+        }
+        let result = self.settings.change(|settings| {
+            let mut schedules = settings.schedules.clone();
+            if let Some(schedule) = schedules
+                .iter_mut()
+                .find(|schedule| schedule.id == schedule_id)
+            {
+                schedule.last_run_ms = Some(finished_unix_ms);
+            }
+            CleanerSettings {
+                schedules,
+                ..settings.clone()
+            }
+        });
+        match result {
+            Ok(()) => {
+                self.rebuild_schedule_runtime();
+                Ok(())
+            }
+            Err(error) => {
+                let message = error.to_string();
+                self.set_status(format!("The schedule run could not be saved: {message}"));
+                Err(message)
+            }
+        }
+    }
+
+    /// Builds a local export document from real recorded cleanup runs.
+    pub fn export_document(&self, range: Range, exported_at_ms: u64) -> ReportDocument {
+        let window_ms = match range {
+            Range::Live => 3_600_000u64,
+            Range::Day => 86_400_000u64,
+            Range::Week => 604_800_000u64,
+            Range::Month => 2_592_000_000u64,
+            Range::Lifetime => u64::MAX,
+        };
+        let cutoff = if window_ms == u64::MAX {
+            0
+        } else {
+            exported_at_ms.saturating_sub(window_ms)
+        };
+        let records = self.activity.lock().unwrap().records().to_vec();
+        let mut rows = Vec::new();
+        for record in records {
+            if window_ms != u64::MAX && record.finished_at_ms < cutoff {
+                continue;
+            }
+            rows.push(ReportRow {
+                timestamp_ms: record.finished_at_ms,
+                metric: "cleanup.available_change_bytes".to_string(),
+                value: record.available_change_bytes() as f64,
+                unit: "bytes".to_string(),
+                provenance: "Live".to_string(),
+            });
+            rows.push(ReportRow {
+                timestamp_ms: record.finished_at_ms,
+                metric: "cleanup.elapsed_ms".to_string(),
+                value: record.elapsed_ms as f64,
+                unit: "ms".to_string(),
+                provenance: "Live".to_string(),
+            });
+            for outcome in &record.rows {
+                rows.push(ReportRow {
+                    timestamp_ms: record.finished_at_ms,
+                    metric: format!("cleanup.operation.{}", outcome.operation),
+                    value: if outcome.succeeded { 1.0 } else { 0.0 },
+                    unit: "outcome".to_string(),
+                    provenance: "Live".to_string(),
+                });
+            }
+        }
+        ReportDocument::new(exported_at_ms, range.name(), rows)
+    }
+
+    /// Exports local activity data through the native Save dialog in the product.
+    pub fn export_report(&self, json: bool, range: Range) -> Result<std::path::PathBuf, String> {
+        if self.diagnostic {
+            let message = "Export is unavailable in the diagnostic build.".to_string();
+            self.set_status(message.clone());
+            return Err(message);
+        }
+        #[cfg(feature = "product")]
+        {
+            use norlith_platform::export::{save_report, ExportFormat};
+            let now = crate::activity_store::system_time_to_unix_ms(
+                std::time::SystemTime::now(),
+            );
+            let document = self.export_document(range, now);
+            let format = if json {
+                ExportFormat::Json
+            } else {
+                ExportFormat::Csv
+            };
+            let contents = if json {
+                document.to_json()
+            } else {
+                document.to_csv()
+            };
+            match save_report("norlith-report", format, &contents) {
+                Ok(path) => {
+                    self.set_status(format!(
+                        "Exported {} rows to {}.",
+                        document.rows.len(),
+                        path.display()
+                    ));
+                    Ok(path)
+                }
+                Err(error) => {
+                    let message = format!("Export failed: {error}");
+                    self.set_status(message.clone());
+                    Err(message)
+                }
+            }
+        }
+        #[cfg(not(feature = "product"))]
+        {
+            let _ = (json, range);
+            let message = "Export is unavailable.".to_string();
+            self.set_status(message.clone());
+            Err(message)
+        }
+    }
+
+    pub fn request_cleanup(&self) {
+        let shell = self.self_ref.lock().unwrap().upgrade();
+        if let Some(shell) = shell {
+            shell.start_cleanup();
+        } else {
+            self.set_status("Cleanup is unavailable.");
+        }
+    }
+
+    /// Applies a page command directly. The host should intercept cleanup and
+    /// destructive commands to open their confirmation dialogs first, and must
+    /// clear the stored metric history itself for `ClearHistory`.
+    pub fn apply_page_command(&self, command: PageCommand) {
+        match command {
+            PageCommand::ToggleOperation(index) => {
+                if let Some(operation) = MemoryOperation::ALL.get(index).copied() {
+                    self.toggle_operation(operation);
+                }
+            }
+            PageCommand::ApplyPreset(index) => {
+                let preset = match index {
+                    0 => CleanupPreset::Conservative,
+                    1 => CleanupPreset::Advanced,
+                    _ => CleanupPreset::Custom,
+                };
+                self.apply_preset(preset);
+            }
+            PageCommand::CyclePreset => {
+                let next = match CleanupPresetCatalog::name_for(
+                    &self.settings.current().operations,
+                ) {
+                    CleanupPreset::Conservative => CleanupPreset::Advanced,
+                    CleanupPreset::Advanced => CleanupPreset::Custom,
+                    CleanupPreset::Custom => CleanupPreset::Conservative,
+                };
+                self.apply_preset(next);
+            }
+            PageCommand::StartCleanup => self.request_cleanup(),
+            PageCommand::ClearActivity => {
+                let _ = self.clear_activity();
+            }
+            PageCommand::ClearHistory => {}
+            PageCommand::Export { range, json } => {
+                let _ = self.export_report(json, range);
+            }
+            PageCommand::SetTheme(theme) => self.set_theme(theme),
+            PageCommand::CycleTheme => {
+                let next = match self.settings.current().theme {
+                    AppTheme::System => AppTheme::Light,
+                    AppTheme::Light => AppTheme::Dark,
+                    AppTheme::Dark => AppTheme::Amoled,
+                    AppTheme::Amoled => AppTheme::System,
+                };
+                self.set_theme(next);
+            }
+            PageCommand::ToggleAutoStart => self.toggle_auto_start(),
+            PageCommand::ToggleCloseToTray => self.toggle_close_to_tray(),
+            PageCommand::ToggleRailEnabled => self.toggle_rail_enabled(),
+            PageCommand::SetRailEdge(edge) => self.set_rail_edge(edge),
+            PageCommand::CycleRailEdge => {
+                let next = match self.settings.current().rail_edge {
+                    RailEdge::Left => RailEdge::Right,
+                    RailEdge::Right => RailEdge::Left,
+                };
+                self.set_rail_edge(next);
+            }
+            PageCommand::SetRailSize(dip) => self.set_rail_size(dip),
+            PageCommand::CycleRailSize => {
+                self.set_rail_size(next_rail_size(self.settings.current().rail_size_dip));
+            }
+            PageCommand::ToggleAlertsEnabled => self.toggle_alerts_enabled(),
+            PageCommand::AdjustAlertThreshold {
+                field,
+                delta_percent,
+            } => self.adjust_alert_threshold(field, delta_percent as f32),
+            PageCommand::AdjustAlertCooldown(delta) => self.adjust_alert_cooldown(delta),
+            PageCommand::ToggleTrayNotifications => self.toggle_tray_notifications(),
+            PageCommand::ToggleQuietMode => self.toggle_quiet_mode(),
+            PageCommand::SetQuietWindowPreset(preset) => self.set_quiet_window_preset(preset),
+            PageCommand::CycleQuietWindowPreset => {
+                let current =
+                    quiet_window_preset_index(self.settings.current().health_alerts.quiet_window);
+                self.set_quiet_window_preset((current + 1) % QUIET_WINDOW_PRESET_COUNT);
+            }
+            PageCommand::AddSchedule => {
+                let _ = self.add_default_schedule();
+            }
+            PageCommand::ToggleSchedule(index) => {
+                let _ = self.toggle_schedule_at(index);
+            }
+            PageCommand::RemoveSchedule(index) => {
+                let _ = self.remove_schedule_at(index);
+            }
+            PageCommand::CycleScheduleTrigger(index) => {
+                let _ = self.cycle_schedule_trigger(index);
+            }
+            PageCommand::ToggleProtectedProcess(index) => {
+                if let Some(name) = PROTECTED_PROCESS_CANDIDATES.get(index) {
+                    self.toggle_protected_process_name(name);
+                }
+            }
+            PageCommand::ImportLegacy => self.import_legacy(),
+            PageCommand::CopyDiagnostics => self.copy_diagnostics(),
+            PageCommand::AcknowledgeAlerts => {
+                let _ = self.acknowledge_all_alerts();
+            }
+        }
     }
 
     pub fn memory_snapshot(&self) -> MemoryState {
@@ -796,7 +1611,14 @@ impl Shell {
                             memory.snapshot = Some(report.after);
                             memory.error = None;
                         }
-                        shell.set_status(summarize_report(&report));
+                        let record = ActivityRecord::from_report(&report, ActivitySource::Manual);
+                        match shell.activity.lock().unwrap().push(record) {
+                            Ok(()) => shell.set_status(summarize_report(&report)),
+                            Err(error) => shell.set_status(format!(
+                                "{} Activity could not be saved: {error}",
+                                summarize_report(&report)
+                            )),
+                        }
                     }
                     Err(error) => shell.set_status(error.to_string()),
                 }
@@ -915,6 +1737,50 @@ pub fn registered_word(registered: bool) -> &'static str {
     } else {
         "off"
     }
+}
+
+/// Quiet-window preset by index: 0 is off, 1..=3 are daily windows.
+pub fn quiet_window_preset(preset: u8) -> Option<QuietWindow> {
+    match preset {
+        1 => Some(QuietWindow {
+            start_minute: 22 * 60,
+            end_minute: 7 * 60,
+        }),
+        2 => Some(QuietWindow {
+            start_minute: 23 * 60,
+            end_minute: 6 * 60,
+        }),
+        3 => Some(QuietWindow {
+            start_minute: 0,
+            end_minute: 8 * 60,
+        }),
+        _ => None,
+    }
+}
+
+/// Index of a quiet window among the presets, or zero for off or a custom window.
+pub fn quiet_window_preset_index(window: Option<QuietWindow>) -> u8 {
+    for preset in 0..QUIET_WINDOW_PRESET_COUNT {
+        if quiet_window_preset(preset) == window {
+            return preset;
+        }
+    }
+    0
+}
+
+/// Formats a minute of day as `HH:MM`.
+pub fn format_minute(minute: u16) -> String {
+    format!("{:02}:{:02}", (minute / 60) % 24, minute % 60)
+}
+
+/// Next rail size step after `current`, wrapping to the minimum.
+pub fn next_rail_size(current: u32) -> u32 {
+    for step in RAIL_SIZE_STEPS {
+        if step > current {
+            return step;
+        }
+    }
+    RAIL_SIZE_STEPS[0]
 }
 
 pub fn preset_name(preset: CleanupPreset) -> &'static str {

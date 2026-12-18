@@ -7,11 +7,14 @@
 //! which pages have a dedicated rich module and which keep the honest shared
 //! placeholder.
 
+pub mod activity;
 pub mod battery;
+pub mod cleanup;
 pub mod cpu;
 pub mod gpu;
 pub mod memory;
 pub mod overview;
+pub mod settings;
 pub mod storage;
 
 use norlith_core::metrics::{MetricId, MetricUnit, Provenance, Range, Series, SeriesPoint};
@@ -19,9 +22,10 @@ use norlith_core::preview::PreviewSpec;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
 
+use crate::alerts::{AlertSeverity, AlertStatus};
 use crate::history_store::HistoryStore;
 use crate::sampler::telemetry::{CoreReading, MetricEntry, ProcessReading, TelemetryBundle};
-use crate::state::{Page, Shell};
+use crate::state::{Page, PageCommand, Shell};
 use crate::ui::charts::{self, ChartInput, ChartMotion, ChartPresentation};
 use crate::ui::focus::FocusId;
 use crate::ui::motion::MotionState;
@@ -30,7 +34,8 @@ use crate::ui::tokens::{
     TYPE_HEADING, TYPE_SMALL,
 };
 use crate::ui::widgets::{
-    brush_ref, clamp01, contains, height, inset, rect, segment_rect, width, Canvas, ChipTone,
+    brush_ref, clamp01, contains, height, inset, rect, segment_rect, width, ButtonKind,
+    ButtonVisual, Canvas, ChipTone,
 };
 use crate::ui::{self, ShellLayout};
 
@@ -146,6 +151,8 @@ pub enum Action {
     Navigate(Page),
     RefreshTelemetry,
     TogglePreviewData,
+    /// Runs a page control command through `Shell::apply_page_command`.
+    Command(PageCommand),
 }
 
 /// Alias used by callers that name page actions independently of shell actions.
@@ -191,8 +198,10 @@ pub fn surface(page: Page) -> PageSurface {
         | Page::Memory
         | Page::Gpu
         | Page::Storage
-        | Page::Battery => PageSurface::Rich,
-        Page::Cleanup | Page::Activity | Page::Settings => PageSurface::Placeholder,
+        | Page::Battery
+        | Page::Cleanup
+        | Page::Activity
+        | Page::Settings => PageSurface::Rich,
     }
 }
 
@@ -207,7 +216,7 @@ pub struct SearchEntry {
     pub action: Action,
 }
 
-pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 8] = [
+pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 13] = [
     SearchEntry {
         title: "Overview",
         subtitle: "Live system summary",
@@ -251,6 +260,27 @@ pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 8] = [
         action: Action::Navigate(Page::Battery),
     },
     SearchEntry {
+        title: "Cleanup",
+        subtitle: "Operations, preview and last receipt",
+        group: "Pages",
+        keywords: "clean cleanup operations preset preview receipt free memory",
+        action: Action::Navigate(Page::Cleanup),
+    },
+    SearchEntry {
+        title: "Activity",
+        subtitle: "Cleanup history, schedules and export",
+        group: "Pages",
+        keywords: "activity history runs scheduled cleanup export csv json report",
+        action: Action::Navigate(Page::Activity),
+    },
+    SearchEntry {
+        title: "Settings",
+        subtitle: "Theme, rail, alerts and maintenance",
+        group: "Pages",
+        keywords: "settings preferences theme amoled alerts quiet rail schedules version",
+        action: Action::Navigate(Page::Settings),
+    },
+    SearchEntry {
         title: "Refresh telemetry",
         subtitle: "Action",
         group: "Actions",
@@ -264,6 +294,20 @@ pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 8] = [
         keywords: "preview sample data chart demonstration",
         action: Action::TogglePreviewData,
     },
+    SearchEntry {
+        title: "Start cleanup",
+        subtitle: "Action",
+        group: "Actions",
+        keywords: "clean run start cleanup memory",
+        action: Action::Command(PageCommand::StartCleanup),
+    },
+    SearchEntry {
+        title: "Toggle quiet mode",
+        subtitle: "Action",
+        group: "Actions",
+        keywords: "quiet alerts notifications silence",
+        action: Action::Command(PageCommand::ToggleQuietMode),
+    },
 ];
 
 /// Static search entries for the page framework.
@@ -276,6 +320,9 @@ pub fn search_entries() -> &'static [SearchEntry] {
 pub enum PageControl {
     Range,
     Presentation,
+    Command(PageCommand),
+    /// Export uses the page's selected range, read when focus activates it.
+    Export { json: bool },
 }
 
 /// Static focus metadata for one page control.
@@ -377,6 +424,285 @@ pub const BATTERY_FOCUS: [FocusEntry; 2] = [
     },
 ];
 
+pub const CLEANUP_FOCUS: [FocusEntry; 10] = [
+    FocusEntry {
+        focus: FocusId::new("cleanup-preset"),
+        page: Page::Cleanup,
+        control: PageControl::Command(PageCommand::CyclePreset),
+        label: "Cleanup preset",
+    },
+    FocusEntry {
+        focus: FocusId::new("cleanup-operation-0"),
+        page: Page::Cleanup,
+        control: PageControl::Command(PageCommand::ToggleOperation(0)),
+        label: "Standby list, low priority",
+    },
+    FocusEntry {
+        focus: FocusId::new("cleanup-operation-1"),
+        page: Page::Cleanup,
+        control: PageControl::Command(PageCommand::ToggleOperation(1)),
+        label: "Standby list, all",
+    },
+    FocusEntry {
+        focus: FocusId::new("cleanup-operation-2"),
+        page: Page::Cleanup,
+        control: PageControl::Command(PageCommand::ToggleOperation(2)),
+        label: "Working sets",
+    },
+    FocusEntry {
+        focus: FocusId::new("cleanup-operation-3"),
+        page: Page::Cleanup,
+        control: PageControl::Command(PageCommand::ToggleOperation(3)),
+        label: "Modified page list",
+    },
+    FocusEntry {
+        focus: FocusId::new("cleanup-operation-4"),
+        page: Page::Cleanup,
+        control: PageControl::Command(PageCommand::ToggleOperation(4)),
+        label: "Combined page list",
+    },
+    FocusEntry {
+        focus: FocusId::new("cleanup-operation-5"),
+        page: Page::Cleanup,
+        control: PageControl::Command(PageCommand::ToggleOperation(5)),
+        label: "Registry cache",
+    },
+    FocusEntry {
+        focus: FocusId::new("cleanup-operation-6"),
+        page: Page::Cleanup,
+        control: PageControl::Command(PageCommand::ToggleOperation(6)),
+        label: "Modified file cache",
+    },
+    FocusEntry {
+        focus: FocusId::new("cleanup-operation-7"),
+        page: Page::Cleanup,
+        control: PageControl::Command(PageCommand::ToggleOperation(7)),
+        label: "System file cache",
+    },
+    FocusEntry {
+        focus: FocusId::new("cleanup-start"),
+        page: Page::Cleanup,
+        control: PageControl::Command(PageCommand::StartCleanup),
+        label: "Start cleanup",
+    },
+];
+
+pub const ACTIVITY_FOCUS: [FocusEntry; 5] = [
+    FocusEntry {
+        focus: FocusId::new("page-activity-range"),
+        page: Page::Activity,
+        control: PageControl::Range,
+        label: "Activity export range",
+    },
+    FocusEntry {
+        focus: FocusId::new("activity-add-schedule"),
+        page: Page::Activity,
+        control: PageControl::Command(PageCommand::AddSchedule),
+        label: "Add schedule",
+    },
+    FocusEntry {
+        focus: FocusId::new("activity-export-csv"),
+        page: Page::Activity,
+        control: PageControl::Export { json: false },
+        label: "Export activity CSV",
+    },
+    FocusEntry {
+        focus: FocusId::new("activity-export-json"),
+        page: Page::Activity,
+        control: PageControl::Export { json: true },
+        label: "Export activity JSON",
+    },
+    FocusEntry {
+        focus: FocusId::new("activity-clear"),
+        page: Page::Activity,
+        control: PageControl::Command(PageCommand::ClearActivity),
+        label: "Clear activity runs",
+    },
+];
+
+pub const SETTINGS_FOCUS: [FocusEntry; 26] = [
+    FocusEntry {
+        focus: FocusId::new("settings-theme"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleTheme),
+        label: "Theme",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-start-with-windows"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleAutoStart),
+        label: "Start with Windows",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-close-to-tray"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleCloseToTray),
+        label: "Close to tray",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleRailEnabled),
+        label: "Edge rail",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-edge"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleRailEdge),
+        label: "Rail side",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-size"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleRailSize),
+        label: "Rail size",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-alerts-enabled"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleAlertsEnabled),
+        label: "Health alerts",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-alert-memory-minus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustAlertThreshold {
+            field: crate::state::AlertField::MemoryUsed,
+            delta_percent: -5,
+        }),
+        label: "Lower memory alert threshold",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-alert-memory-plus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustAlertThreshold {
+            field: crate::state::AlertField::MemoryUsed,
+            delta_percent: 5,
+        }),
+        label: "Raise memory alert threshold",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-alert-disk-minus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustAlertThreshold {
+            field: crate::state::AlertField::DiskFree,
+            delta_percent: -5,
+        }),
+        label: "Lower disk free alert threshold",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-alert-disk-plus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustAlertThreshold {
+            field: crate::state::AlertField::DiskFree,
+            delta_percent: 5,
+        }),
+        label: "Raise disk free alert threshold",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-alert-battery-low-minus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustAlertThreshold {
+            field: crate::state::AlertField::BatteryLow,
+            delta_percent: -5,
+        }),
+        label: "Lower battery low alert threshold",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-alert-battery-low-plus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustAlertThreshold {
+            field: crate::state::AlertField::BatteryLow,
+            delta_percent: 5,
+        }),
+        label: "Raise battery low alert threshold",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-alert-battery-health-minus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustAlertThreshold {
+            field: crate::state::AlertField::BatteryHealth,
+            delta_percent: -5,
+        }),
+        label: "Lower battery health alert threshold",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-alert-battery-health-plus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustAlertThreshold {
+            field: crate::state::AlertField::BatteryHealth,
+            delta_percent: 5,
+        }),
+        label: "Raise battery health alert threshold",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-alert-cooldown-minus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustAlertCooldown(-5)),
+        label: "Lower alert cooldown",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-alert-cooldown-plus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustAlertCooldown(5)),
+        label: "Raise alert cooldown",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-tray-notifications"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleTrayNotifications),
+        label: "Tray notifications",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-quiet-mode"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleQuietMode),
+        label: "Quiet mode",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-quiet-window"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleQuietWindowPreset),
+        label: "Quiet hours",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-protected-0"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleProtectedProcess(0)),
+        label: "Protect explorer.exe",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-protected-1"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleProtectedProcess(1)),
+        label: "Protect csrss.exe",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-protected-2"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleProtectedProcess(2)),
+        label: "Protect dwm.exe",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-acknowledge-alerts"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AcknowledgeAlerts),
+        label: "Acknowledge all alerts",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-import-legacy"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ImportLegacy),
+        label: "Import legacy selection",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-copy-diagnostics"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CopyDiagnostics),
+        label: "Copy diagnostics",
+    },
+];
+
 pub const NO_FOCUS: [FocusEntry; 0] = [];
 
 /// Focus entries available on one route.
@@ -388,7 +714,9 @@ pub fn focus_entries(page: Page) -> &'static [FocusEntry] {
         Page::Gpu => &GPU_FOCUS[..],
         Page::Storage => &STORAGE_FOCUS[..],
         Page::Battery => &BATTERY_FOCUS[..],
-        _ => &NO_FOCUS[..],
+        Page::Cleanup => &CLEANUP_FOCUS[..],
+        Page::Activity => &ACTIVITY_FOCUS[..],
+        Page::Settings => &SETTINGS_FOCUS[..],
     }
 }
 
@@ -449,6 +777,11 @@ pub fn focus_action(
             let next = PAGE_PRESENTATIONS[(index + 1) % PAGE_PRESENTATIONS.len()];
             Some(Action::SetPresentation(page, next))
         }
+        PageControl::Command(command) => Some(Action::Command(command)),
+        PageControl::Export { json } => Some(Action::Command(PageCommand::Export {
+            range: state.range(page),
+            json,
+        })),
     }
 }
 
@@ -758,6 +1091,126 @@ pub fn draw_chart_card(
     let chart_bounds = screen_rect(context.viewport, chart_world, context.scroll_offset);
     let motion = ChartMotion::from_state(context.motion, context.now_ms, input.presentation);
     charts::draw_chart(canvas, chart_bounds, input, motion, None);
+}
+
+/// Compact label and tone for the alert status card.
+pub fn alert_summary(status: &AlertStatus) -> (String, ChipTone) {
+    let count = status.active.len();
+    if !status.enabled {
+        return ("Alerts off".to_string(), ChipTone::Neutral);
+    }
+    if status.quiet.active && count == 0 {
+        return ("Quiet mode".to_string(), ChipTone::Neutral);
+    }
+    if count == 0 {
+        return ("No active alerts".to_string(), ChipTone::Success);
+    }
+    let label = if count == 1 {
+        "1 active alert".to_string()
+    } else {
+        format!("{count} active alerts")
+    };
+    let critical = status
+        .active
+        .iter()
+        .any(|alert| alert.severity == AlertSeverity::Critical);
+    let tone = if critical {
+        ChipTone::Danger
+    } else {
+        ChipTone::Warning
+    };
+    (label, tone)
+}
+
+/// One-line detail for the alert status card.
+pub fn alert_detail(status: &AlertStatus) -> String {
+    if !status.enabled {
+        return "Health alerts are off.".to_string();
+    }
+    if let Some(first) = status.active.first() {
+        if status.active.len() > 1 {
+            return format!(
+                "{} (+{} more)",
+                first.message,
+                status.active.len() - 1
+            );
+        }
+        return first.message.clone();
+    }
+    if status.quiet.active {
+        return match (status.quiet.manual, status.quiet.window_active) {
+            (true, true) => "Manual quiet and quiet hours are active.".to_string(),
+            (true, false) => "Manual quiet mode is on.".to_string(),
+            _ => "Quiet hours are active.".to_string(),
+        };
+    }
+    "Health alerts are on.".to_string()
+}
+
+/// Adds a clipped hit region in content space when the control is enabled.
+pub fn add_hit(
+    hits: &mut Vec<HitRegion>,
+    context: &PageContext<'_>,
+    world: D2D_RECT_F,
+    action: Action,
+    focus: Option<FocusId>,
+) {
+    let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+    if let Some(clipped) = clip_rect(bounds, context.viewport) {
+        hits.push(HitRegion {
+            bounds: clipped,
+            action,
+            focus,
+        });
+    }
+}
+
+/// Adds a hit region only when a control is enabled.
+pub fn command_hit(
+    hits: &mut Vec<HitRegion>,
+    context: &PageContext<'_>,
+    world: D2D_RECT_F,
+    action: Action,
+    focus: Option<FocusId>,
+    enabled: bool,
+) {
+    if enabled {
+        add_hit(hits, context, world, action, focus);
+    }
+}
+
+/// Visual state for a command button: disabled, focused, hovered or at rest.
+pub fn button_visual(
+    context: &PageContext<'_>,
+    action: Action,
+    focus: Option<FocusId>,
+    enabled: bool,
+) -> ButtonVisual {
+    if !enabled {
+        ButtonVisual::Disabled
+    } else if focus.map_or(false, |id| Some(id) == context.focused) {
+        ButtonVisual::Focused
+    } else if context.hover == Some(action) {
+        ButtonVisual::Hover
+    } else {
+        ButtonVisual::Rest
+    }
+}
+
+/// Paints a shared command button in content-space bounds.
+pub fn draw_command_button(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    world: D2D_RECT_F,
+    label: &str,
+    kind: ButtonKind,
+    action: Action,
+    focus: Option<FocusId>,
+    enabled: bool,
+) {
+    let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+    let visual = button_visual(context, action, focus, enabled);
+    canvas.button(bounds, label, kind, visual);
 }
 
 /// Summary card content: a metric entry plus an optional caller note.
@@ -1570,10 +2023,9 @@ pub fn draw(
         Page::Gpu => gpu::draw(canvas, context),
         Page::Storage => storage::draw(canvas, context),
         Page::Battery => battery::draw(canvas, context),
-        _ => PageOutput {
-            content_height: ui::placeholder_content_height(layout),
-            hits: Vec::new(),
-        },
+        Page::Cleanup => cleanup::draw(canvas, context),
+        Page::Activity => activity::draw(canvas, context),
+        Page::Settings => settings::draw(canvas, context),
     };
     unsafe {
         canvas.target.PopAxisAlignedClip();
@@ -1590,7 +2042,9 @@ pub fn content_height(context: &PageContext<'_>) -> f32 {
         Page::Gpu => gpu::layout(context).content_height,
         Page::Storage => storage::layout(context).content_height,
         Page::Battery => battery::layout(context).content_height,
-        _ => ui::placeholder_content_height(context.layout),
+        Page::Cleanup => cleanup::layout(context).content_height,
+        Page::Activity => activity::layout(context).content_height,
+        Page::Settings => settings::layout(context).content_height,
     }
 }
 
@@ -1603,7 +2057,9 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Page::Gpu => gpu::hit_regions(context),
         Page::Storage => storage::hit_regions(context),
         Page::Battery => battery::hit_regions(context),
-        _ => Vec::new(),
+        Page::Cleanup => cleanup::hit_regions(context),
+        Page::Activity => activity::hit_regions(context),
+        Page::Settings => settings::hit_regions(context),
     }
 }
 
@@ -1758,7 +2214,7 @@ mod tests {
     }
 
     #[test]
-    fn focus_metadata_lists_controls_for_rich_pages_and_none_for_placeholders() {
+    fn focus_metadata_lists_controls_for_every_rich_page() {
         for page in [
             Page::Overview,
             Page::Cpu,
@@ -1772,9 +2228,13 @@ mod tests {
             assert!(presentation_focus_id(page).is_some());
             assert_eq!(surface(page), PageSurface::Rich);
         }
-        for page in [Page::Cleanup, Page::Activity, Page::Settings] {
-            assert!(focus_order(page).is_empty());
-            assert_eq!(surface(page), PageSurface::Placeholder);
+        for (page, len) in [
+            (Page::Cleanup, 10),
+            (Page::Activity, 5),
+            (Page::Settings, 26),
+        ] {
+            assert_eq!(focus_order(page).len(), len);
+            assert_eq!(surface(page), PageSurface::Rich);
         }
         assert!(!search_entries().is_empty());
         for page in [
@@ -1784,11 +2244,20 @@ mod tests {
             Page::Gpu,
             Page::Storage,
             Page::Battery,
+            Page::Cleanup,
+            Page::Activity,
+            Page::Settings,
         ] {
             assert!(search_entries()
                 .iter()
                 .any(|entry| entry.action == Action::Navigate(page)));
         }
+        assert!(search_entries()
+            .iter()
+            .any(|entry| entry.action == Action::Command(PageCommand::StartCleanup)));
+        assert!(search_entries()
+            .iter()
+            .any(|entry| entry.action == Action::Command(PageCommand::ToggleQuietMode)));
     }
 
     #[test]
