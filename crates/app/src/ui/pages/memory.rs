@@ -1,0 +1,237 @@
+//! Memory page: summary cards, load history chart, composition bars and top
+//! processes by working set.
+
+use norlith_core::metrics::MetricUnit;
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+
+use crate::sampler::telemetry::{ids, MemorySection, MetricEntry};
+use crate::ui::charts::{ChartInput, SeriesColor};
+use crate::ui::tokens::{SPACE_2, SPACE_3};
+use crate::ui::widgets::{rect, Canvas};
+
+use super::{
+    chart_controls_layout, composition_layout, control_hits, draw_chart_card,
+    draw_composition_card, draw_metric_card, draw_page_heading, draw_process_table,
+    grid_layout, metric_entry, page_header_layout, process_table_layout, ratio_fraction,
+    screen_rect, series_for_metric, BarRowData, ChartControlsLayout, CompositionLayout,
+    GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout,
+    BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
+    SUMMARY_CARD_MIN_WIDTH,
+};
+
+const SUMMARY_CARDS: usize = 4;
+
+/// Measured content-space geometry of the Memory page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MemoryLayout {
+    pub header: D2D_RECT_F,
+    pub summary: GridLayout,
+    pub controls: ChartControlsLayout,
+    pub chart: D2D_RECT_F,
+    pub composition: CompositionLayout,
+    pub processes: ProcessTableLayout,
+    pub content_height: f32,
+}
+
+/// Lays out the Memory page for a content width, composition rows and process count.
+pub fn layout_for(
+    width: f32,
+    composition_rows: usize,
+    process_count: usize,
+) -> MemoryLayout {
+    let width = width.max(0.0);
+    let header = page_header_layout(width);
+    let mut y = header.bottom + SECTION_GAP;
+    let summary = grid_layout(
+        width,
+        y,
+        SUMMARY_CARDS,
+        SUMMARY_CARD_HEIGHT,
+        SUMMARY_CARD_MIN_WIDTH,
+        SPACE_3,
+        4,
+    );
+    y += summary.height + SECTION_GAP;
+    let controls = chart_controls_layout(width, y);
+    y += controls.height + SPACE_2;
+    let chart = rect(0.0, y, width, y + CHART_CARD_HEIGHT);
+    y = chart.bottom + SECTION_GAP;
+    let composition = composition_layout(width, y, composition_rows);
+    y = composition.card.bottom + SECTION_GAP;
+    let processes = process_table_layout(width, y, process_count);
+    let content_height = processes.card.bottom + BOTTOM_PADDING;
+    MemoryLayout {
+        header,
+        summary,
+        controls,
+        chart,
+        composition,
+        processes,
+        content_height,
+    }
+}
+
+/// Composition rows derived from the live memory entries.
+pub fn composition_rows(memory: &MemorySection) -> Vec<BarRowData> {
+    let total = &memory.total;
+    vec![
+        BarRowData {
+            label: "In use",
+            value: memory.used.value.display_value(),
+            fraction: ratio_fraction(&memory.used, total),
+        },
+        BarRowData {
+            label: "Available",
+            value: memory.available.value.display_value(),
+            fraction: ratio_fraction(&memory.available, total),
+        },
+        BarRowData {
+            label: "Cached",
+            value: memory.cached.value.display_value(),
+            fraction: ratio_fraction(&memory.cached, total),
+        },
+        BarRowData {
+            label: "Kernel paged",
+            value: memory.kernel_paged.value.display_value(),
+            fraction: ratio_fraction(&memory.kernel_paged, total),
+        },
+        BarRowData {
+            label: "Kernel nonpaged",
+            value: memory.kernel_nonpaged.value.display_value(),
+            fraction: ratio_fraction(&memory.kernel_nonpaged, total),
+        },
+        BarRowData {
+            label: "Committed",
+            value: memory.committed.value.display_value(),
+            fraction: ratio_fraction(&memory.committed, &memory.commit_limit),
+        },
+    ]
+}
+
+/// Measures the Memory page from the active telemetry bundle.
+pub fn layout(context: &PageContext<'_>) -> MemoryLayout {
+    layout_for(
+        context.content_width,
+        composition_rows(&context.telemetry.memory).len(),
+        context.telemetry.memory.top_processes.len(),
+    )
+}
+
+/// Interactive regions returned by the Memory page.
+pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
+    control_hits(
+        context.page,
+        context.viewport,
+        context.scroll_offset,
+        &layout(context).controls,
+    )
+}
+
+/// Paints the Memory page and returns its content height and hit regions.
+pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
+    let measured = layout(context);
+    draw_page_heading(canvas, context);
+
+    let cards: [(&'static str, &MetricEntry); SUMMARY_CARDS] = [
+        ("Memory in use", &context.telemetry.memory.used),
+        ("Available", &context.telemetry.memory.available),
+        ("Committed", &context.telemetry.memory.committed),
+        ("Cached", &context.telemetry.memory.cached),
+    ];
+    for ((title, entry), bounds) in cards.into_iter().zip(measured.summary.cards.iter()) {
+        draw_metric_card(
+            canvas,
+            screen_rect(context.viewport, *bounds, context.scroll_offset),
+            title,
+            entry,
+            None,
+        );
+    }
+
+    let series = [series_for_metric(
+        context,
+        ids::MEMORY_UTILIZATION,
+        MetricUnit::Percent,
+        23,
+    )];
+    let labels = ["Memory"];
+    let colors = [SeriesColor::Teal];
+    let reason = metric_entry(context.telemetry, ids::MEMORY_UTILIZATION)
+        .and_then(|entry| entry.reason())
+        .unwrap_or("No live memory load reading is available.");
+    let input = ChartInput {
+        title: "Memory load",
+        unit: MetricUnit::Percent,
+        range: context.range(),
+        series: &series,
+        labels: &labels,
+        colors: &colors,
+        presentation: context.presentation(),
+        baseline: 0.0,
+        full_scale: Some(100.0),
+        unavailable_reason: Some(reason),
+    };
+    draw_chart_card(
+        canvas,
+        context,
+        &measured.controls,
+        measured.chart,
+        &input,
+    );
+
+    let rows = composition_rows(&context.telemetry.memory);
+    draw_composition_card(canvas, context, &measured.composition, &rows, None);
+
+    draw_process_table(
+        canvas,
+        context,
+        &measured.processes,
+        "Top processes by memory",
+        &context.telemetry.memory.top_processes,
+        ProcessEmphasis::Memory,
+        context.telemetry.memory.processes_unavailable_reason.as_deref(),
+    );
+
+    PageOutput {
+        content_height: measured.content_height,
+        hits: control_hits(
+            context.page,
+            context.viewport,
+            context.scroll_offset,
+            &measured.controls,
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_reaches_process_rows_after_composition_card() {
+        let layout = layout_for(720.0, 6, 4);
+        assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
+        assert_eq!(layout.composition.rows.len(), 6);
+        assert_eq!(layout.processes.rows.len(), 4);
+        assert!(layout.composition.card.top > layout.chart.bottom);
+        assert!(layout.processes.card.top > layout.composition.card.bottom);
+        assert!(layout.content_height > layout.processes.card.bottom);
+        let last = layout.processes.rows.last().expect("process row");
+        assert!(last.bottom <= layout.processes.card.bottom);
+        assert!(layout.content_height >= last.bottom);
+    }
+
+    #[test]
+    fn narrow_layout_wraps_summary_cards_and_stacks_controls() {
+        let layout = layout_for(220.0, 6, 0);
+        assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
+        for card in &layout.summary.cards {
+            assert!(card.left >= 0.0);
+            assert!(card.right <= 220.0 + 1e-3);
+        }
+        assert!(layout.controls.range.bottom < layout.controls.presentation.top);
+        assert!(layout.chart.top > layout.controls.presentation.bottom);
+        assert!(layout.processes.message.is_some());
+        assert!(layout.content_height > layout.processes.card.bottom);
+    }
+}

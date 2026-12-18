@@ -6,8 +6,6 @@
 
 #![windows_subsystem = "windows"]
 
-#[path = "ui/a11y.rs"]
-mod a11y;
 mod alerts;
 mod clock;
 mod history_store;

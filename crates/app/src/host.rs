@@ -10,15 +10,18 @@
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::Instant;
 
+use norlith_core::metrics::{MetricUnit, Provenance};
 use norlith_core::motion::Easing;
 use norlith_core::settings::RailEdge;
 use windows::core::{PCWSTR, Result};
 use windows::Win32::Foundation::{HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_UNKNOWN, D2D1_PIXEL_FORMAT, D2D_SIZE_U,
+    D2D1_ALPHA_MODE_UNKNOWN, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, D2D1_FACTORY_TYPE_SINGLE_THREADED,
@@ -56,7 +59,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 
+use crate::history_store::HistoryStore;
 use crate::rail::{self, RailIdentity};
+use crate::sampler::telemetry::{TelemetryBundle, TelemetryCollector};
+use crate::sampler::Sampler;
 use crate::state::{Page, Shell, WM_APP_CLEAN_DONE, WM_APP_SETTINGS_CHANGED};
 use crate::theme;
 use crate::tray::{
@@ -66,7 +72,9 @@ use crate::tray::{
 use crate::ui::dialogs::{self, Dialog, DialogCloseReason, DialogHit};
 use crate::ui::focus::{FocusId, FocusState, OverlayKind};
 use crate::ui::motion::{self, MotionState};
+use crate::ui::pages::{self, PageContext, PageViewState};
 use crate::ui::search::{self, SearchAction, SearchIndex, SearchItem, SearchModel, SettingsRow};
+use crate::ui::tokens::Tokens;
 use crate::ui::widgets::Canvas;
 use crate::ui::{self, ScrollContainer, ShellFrame, ShellLayout};
 
@@ -88,6 +96,14 @@ pub const WM_APP_BRING_TO_FRONT: u32 = WM_APP + 20;
 const MOTION_TIMER_ID: usize = 1;
 /// Frame interval while a motion channel has not settled.
 const MOTION_FRAME_MS: u32 = 16;
+/// Slow timer id for telemetry refresh and local history recording.
+const TELEMETRY_TIMER_ID: usize = 2;
+/// Telemetry refresh cadence while the window is visible. This is a low-rate
+/// timer rather than a busy loop, and a hidden or minimized window skips the
+/// sample entirely.
+const TELEMETRY_REFRESH_MS: u32 = 1000;
+/// Number of telemetry ticks between periodic history flushes (one minute).
+const HISTORY_FLUSH_TICKS: u32 = 60;
 /// Initial client size in DIPs; clamped to the work area on creation.
 const INITIAL_CLIENT_WIDTH_DIP: f32 = 1024.0;
 const INITIAL_CLIENT_HEIGHT_DIP: f32 = 700.0;
@@ -156,6 +172,7 @@ struct HoverState {
     search_close: bool,
     result: Option<usize>,
     dialog: Option<DialogHit>,
+    page_action: Option<pages::Action>,
 }
 
 /// What the window owns while it is open.
@@ -179,6 +196,17 @@ struct App {
     search_caret: usize,
     dialog: Option<OpenDialog>,
     hover: HoverState,
+    mouse: Option<(f32, f32)>,
+    sampler: Sampler,
+    telemetry_collector: TelemetryCollector,
+    telemetry: TelemetryBundle,
+    history: HistoryStore,
+    page_view: PageViewState,
+    telemetry_timer_on: bool,
+    telemetry_ticks: u32,
+    history_dirty: bool,
+    history_flush_in_flight: Arc<AtomicBool>,
+    history_flush_thread: Option<JoinHandle<()>>,
 }
 
 impl App {
@@ -192,6 +220,124 @@ impl App {
             96
         } else {
             dpi
+        }
+    }
+
+    fn page_context<'a>(
+        &'a self,
+        page: Page,
+        tokens: &'a Tokens,
+        layout: &'a ShellLayout,
+        viewport: D2D_RECT_F,
+        scroll_offset: f32,
+    ) -> PageContext<'a> {
+        let overlay_active = self.dialog.is_some() || self.shell.search_open();
+        let viewport_width = (viewport.right - viewport.left).max(0.0);
+        let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+        PageContext {
+            page,
+            shell: self.shell.as_ref(),
+            telemetry: &self.telemetry,
+            history: &self.history,
+            tokens,
+            layout,
+            viewport,
+            viewport_width,
+            viewport_height,
+            content_width: pages::page_content_width(viewport),
+            scroll_offset,
+            motion: &self.motion,
+            now_ms: self.now_ms(),
+            hover: if overlay_active {
+                None
+            } else {
+                self.hover.page_action
+            },
+            mouse: if overlay_active { None } else { self.mouse },
+            focused: self.focus.active(),
+            view: &self.page_view,
+        }
+    }
+
+    fn measured_content_height(&self, page: Page, tokens: &Tokens) -> f32 {
+        let viewport = ui::content_viewport(&self.layout);
+        let offset = self.shell.scroll_offset(page);
+        let context = self.page_context(page, tokens, &self.layout, viewport, offset);
+        pages::content_height(&context)
+    }
+
+    fn refresh_telemetry(&mut self) {
+        let bundle = self.telemetry_collector.collect(&mut self.sampler);
+        if record_live_samples(&bundle, &mut self.history) {
+            self.history_dirty = true;
+        }
+        self.telemetry = bundle;
+        invalidate(self.window);
+    }
+
+    fn flush_history_periodic(&mut self) {
+        if !self.history.is_persistent() {
+            self.history_dirty = false;
+            return;
+        }
+        if !self.history_dirty || self.history_flush_in_flight.load(Ordering::SeqCst) {
+            return;
+        }
+        let store = self.history.clone();
+        let flag = Arc::clone(&self.history_flush_in_flight);
+        flag.store(true, Ordering::SeqCst);
+        let handle = std::thread::spawn(move || {
+            let _ = store.flush();
+            flag.store(false, Ordering::SeqCst);
+        });
+        self.history_flush_thread = Some(handle);
+        self.history_dirty = false;
+    }
+
+    fn shutdown_history(&mut self) {
+        if let Some(handle) = self.history_flush_thread.take() {
+            let _ = handle.join();
+        }
+        self.history_flush_in_flight.store(false, Ordering::SeqCst);
+        if self.history.is_persistent() {
+            let _ = self.history.flush();
+        }
+    }
+
+    fn page_hit_region(&self, x: f32, y: f32) -> Option<pages::HitRegion> {
+        let page = self.shell.current_page();
+        let viewport = ui::content_viewport(&self.layout);
+        let system_light = theme::system_is_light();
+        let tokens = ui::tokens::for_theme(self.shell.current_theme(), system_light);
+        let content_height = self.measured_content_height(page, &tokens);
+        let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+        let offset = ui::widgets::clamp_scroll_offset(
+            self.shell.scroll_offset(page),
+            content_height,
+            viewport_height,
+        );
+        let context = self.page_context(page, &tokens, &self.layout, viewport, offset);
+        pages::hit_region(&context, x, y)
+    }
+
+    fn activate_page_action(&mut self, action: pages::Action) {
+        match action {
+            pages::Action::SetRange(page, range) => {
+                self.page_view.set_range(page, range);
+                self.hover.page_action = None;
+                invalidate(self.window);
+            }
+            pages::Action::SetPresentation(page, presentation) => {
+                self.page_view.set_presentation(page, presentation);
+                self.hover.page_action = None;
+                invalidate(self.window);
+            }
+            pages::Action::Navigate(page) => self.navigate(page),
+            pages::Action::RefreshTelemetry => self.refresh_telemetry(),
+            pages::Action::TogglePreviewData => {
+                self.shell.set_preview_data(!self.shell.preview_data());
+                invalidate(self.window);
+            }
         }
     }
 
@@ -231,9 +377,12 @@ impl App {
         };
         let viewport = ui::content_viewport(&layout);
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
-        let mut scroll = ScrollContainer::new(viewport_height);
-        scroll.set_content_height(ui::placeholder_content_height(&layout));
+        let system_light = theme::system_is_light();
+        let tokens = ui::tokens::for_theme(self.shell.current_theme(), system_light);
         let stored_offset = self.shell.scroll_offset(page);
+        let measure_context = self.page_context(page, &tokens, &layout, viewport, stored_offset);
+        let mut scroll = ScrollContainer::new(viewport_height);
+        scroll.set_content_height(pages::content_height(&measure_context));
         scroll.set_offset(stored_offset);
         if scroll.offset != stored_offset {
             self.shell.set_scroll_offset(page, scroll.offset);
@@ -265,8 +414,6 @@ impl App {
             search_close_focused: active == Some(search::SEARCH_CLOSE_ID),
             search_close_hovered: self.hover.search_close,
         };
-        let system_light = theme::system_is_light();
-        let tokens = ui::tokens::for_theme(self.shell.current_theme(), system_light);
 
         unsafe {
             self.target.BeginDraw();
@@ -274,7 +421,14 @@ impl App {
         let paint_result: Result<()> = (|| {
             let canvas = Canvas::new(&self.target, &self.write, &tokens)?;
             ui::paint_shell(&canvas, &layout, &frame)?;
-            ui::paint_placeholder_page_scrolled(&canvas, &layout, page, frame.scroll.offset);
+            let context = self.page_context(
+                page,
+                &tokens,
+                &layout,
+                viewport,
+                frame.scroll.offset,
+            );
+            let _page_output = pages::draw(&canvas, &layout, &context);
             ui::paint_scrollbar(&canvas, &layout, &frame);
             if search_open {
                 ui::paint_search_overlay(&canvas, &layout, &frame)?;
@@ -387,6 +541,20 @@ impl App {
         invalidate(self.window);
     }
 
+    fn on_telemetry_timer(&mut self) {
+        let visible = unsafe {
+            IsWindowVisible(self.window).as_bool() && !IsIconic(self.window).as_bool()
+        };
+        if !visible {
+            return;
+        }
+        self.refresh_telemetry();
+        self.telemetry_ticks = self.telemetry_ticks.wrapping_add(1);
+        if self.telemetry_ticks % HISTORY_FLUSH_TICKS == 0 {
+            self.flush_history_periodic();
+        }
+    }
+
     fn refresh_system_settings(&mut self) {
         let now = self.now_ms();
         self.motion.refresh_reduced(now);
@@ -398,8 +566,10 @@ impl App {
         let page = self.shell.current_page();
         let viewport = ui::content_viewport(&self.layout);
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+        let system_light = theme::system_is_light();
+        let tokens = ui::tokens::for_theme(self.shell.current_theme(), system_light);
         let mut scroll = ScrollContainer::new(viewport_height);
-        scroll.set_content_height(ui::placeholder_content_height(&self.layout));
+        scroll.set_content_height(self.measured_content_height(page, &tokens));
         scroll.set_offset(self.shell.scroll_offset(page));
         scroll
     }
@@ -466,8 +636,12 @@ impl App {
 
     fn navigate(&mut self, page: Page) {
         self.shell.navigate(page);
+        if self.focus.overlay_depth() == 0 {
+            self.focus.set_order(base_focus_order(page));
+        }
         self.focus.focus(ui::page_entry(page).focus);
         self.sync_focus();
+        self.hover.page_action = None;
         self.motion.set(motion::PAGE, 0.0);
         self.start_motion(
             motion::PAGE,
@@ -526,6 +700,8 @@ impl App {
         self.shell.close_search();
         self.search_caret = 0;
         let _ = self.focus.close_overlay_of(OverlayKind::Search);
+        self.focus
+            .set_order(base_focus_order(self.shell.current_page()));
         self.sync_focus();
         self.hover = HoverState::default();
         self.start_motion(
@@ -567,6 +743,8 @@ impl App {
             return;
         };
         let _ = self.focus.close_overlay_of(OverlayKind::Dialog);
+        self.focus
+            .set_order(base_focus_order(self.shell.current_page()));
         self.sync_focus();
         self.start_motion(
             motion::DIALOG,
@@ -578,6 +756,7 @@ impl App {
             DialogAction::None => {}
             DialogAction::StartCleanup => {
                 self.shell.navigate(Page::Overview);
+                self.focus.set_order(base_focus_order(Page::Overview));
                 self.focus.focus(ui::page_entry(Page::Overview).focus);
                 self.sync_focus();
                 self.shell.start_cleanup();
@@ -597,6 +776,8 @@ impl App {
         };
         let _choice = dialogs::close_choice(&open.dialog, reason);
         let _ = self.focus.close_overlay_of(OverlayKind::Dialog);
+        self.focus
+            .set_order(base_focus_order(self.shell.current_page()));
         self.sync_focus();
         self.start_motion(
             motion::DIALOG,
@@ -645,6 +826,10 @@ impl App {
             .find(|entry| entry.focus == active)
         {
             self.navigate(entry.page);
+        } else if let Some(action) =
+            pages::focus_action(self.shell.current_page(), active, &self.page_view)
+        {
+            self.activate_page_action(action);
         }
     }
 
@@ -851,6 +1036,7 @@ impl App {
     fn key_down(&mut self, key: u16, ctrl: bool, shift: bool) {
         if key == VK_F5.0 || (ctrl && key == b'R' as u16) {
             self.shell.refresh_memory();
+            self.refresh_telemetry();
             self.refresh_tooltip();
             invalidate(self.window);
             return;
@@ -988,11 +1174,21 @@ impl App {
         }
         if self.scrollbar_hit(x, y) {
             self.begin_scroll_drag(y);
+            return;
+        }
+        if let Some(region) = self.page_hit_region(x, y) {
+            if let Some(focus) = region.focus {
+                if self.focus.focus(focus) {
+                    self.sync_focus();
+                }
+            }
+            self.activate_page_action(region.action);
         }
     }
 
     fn mouse_move(&mut self, px: f32, py: f32) {
         let (x, y) = self.dip_point(px, py);
+        self.mouse = Some((x, y));
         if self.dragging_scrollbar {
             self.drag_scrollbar_to(y);
         }
@@ -1026,6 +1222,11 @@ impl App {
             next.brand = ui::brand_hit(&self.layout, x, y);
             next.search = ui::search_button_hit(&self.layout, x, y);
             next.scrollbar = self.dragging_scrollbar || self.scrollbar_hit(x, y);
+            next.page_action = if self.dragging_scrollbar {
+                None
+            } else {
+                self.page_hit_region(x, y).map(|region| region.action)
+            };
         }
         if previous != next {
             self.hover = next;
@@ -1036,6 +1237,60 @@ impl App {
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+/// Shell focus order plus the current page's focusable controls.
+fn base_focus_order(page: Page) -> Vec<FocusId> {
+    let mut order = ui::shell_focus_order();
+    order.extend(pages::focus_order(page));
+    order
+}
+
+/// Canonical unit names stored with live history samples.
+fn metric_unit_name(unit: MetricUnit) -> &'static str {
+    match unit {
+        MetricUnit::Percent => "percent",
+        MetricUnit::Bytes => "bytes",
+        MetricUnit::BytesPerSecond => "bytes_per_second",
+        MetricUnit::Hertz => "hertz",
+        MetricUnit::Celsius => "celsius",
+        MetricUnit::Watts => "watts",
+        MetricUnit::Seconds => "seconds",
+        MetricUnit::Minutes => "minutes",
+        MetricUnit::Count => "count",
+        MetricUnit::Text => "text",
+    }
+}
+
+/// Records only live, fresh readings from the bundle into local history.
+///
+/// Preview, estimate, stored-history and unavailable entries are never offered
+/// by `history_hints().live_metrics` and are checked again here.
+fn record_live_samples(bundle: &TelemetryBundle, history: &mut HistoryStore) -> bool {
+    let mut recorded = false;
+    let hints = bundle.history_hints();
+    for metric in hints.live_metrics {
+        let Some(entry) = pages::metric_entry(bundle, metric) else {
+            continue;
+        };
+        if entry.provenance() != Provenance::Live || !entry.is_live() {
+            continue;
+        }
+        let value = entry.value.value;
+        if !value.is_finite() {
+            continue;
+        }
+        let at_unix_ms = entry.captured_at.saturating_mul(1000);
+        if history.record_metric(
+            at_unix_ms,
+            metric,
+            metric_unit_name(entry.value.unit),
+            value,
+        ) {
+            recorded = true;
+        }
+    }
+    recorded
 }
 
 fn invalidate(hwnd: HWND) {
@@ -1209,6 +1464,12 @@ unsafe extern "system" fn window_proc(
                         app.on_timer();
                     }
                 });
+            } else if wparam.0 == TELEMETRY_TIMER_ID {
+                APP.with(|state| {
+                    if let Some(app) = state.borrow_mut().as_mut() {
+                        app.on_telemetry_timer();
+                    }
+                });
             }
             LRESULT(0)
         }
@@ -1331,12 +1592,18 @@ unsafe extern "system" fn window_proc(
         WM_DESTROY => {
             APP.with(|state| {
                 let taken = state.borrow_mut().take();
-                if let Some(app) = taken {
+                if let Some(mut app) = taken {
                     if app.timer_on {
                         unsafe {
                             let _ = KillTimer(Some(app.window), MOTION_TIMER_ID);
                         }
                     }
+                    if app.telemetry_timer_on {
+                        unsafe {
+                            let _ = KillTimer(Some(app.window), TELEMETRY_TIMER_ID);
+                        }
+                    }
+                    app.shutdown_history();
                 }
             });
             rail::shutdown();
@@ -1530,7 +1797,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
     }
 
     let mut focus = FocusState::new();
-    focus.set_order(ui::shell_focus_order());
+    focus.set_order(base_focus_order(shell.current_page()));
     let initial_focus = focus.active().map(|id| id.as_str().to_string());
     shell.set_focused_control(initial_focus);
     let reduced = motion::system_reduced_motion();
@@ -1542,6 +1809,28 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
         client_height as f32 * scale,
         shell.sidebar_collapsed(),
     );
+    let mut sampler = Sampler::new();
+    let mut telemetry_collector = TelemetryCollector::new();
+    let telemetry = telemetry_collector.collect(&mut sampler);
+    let mut history = if shell.diagnostic {
+        HistoryStore::new_in_memory()
+    } else {
+        let mut store = HistoryStore::open_default();
+        let outcome = store.load();
+        if let Some(warning) = outcome.warning() {
+            eprintln!("{}: {warning}", identity.name);
+        }
+        store
+    };
+    let history_dirty = record_live_samples(&telemetry, &mut history);
+    let telemetry_timer_on = unsafe {
+        SetTimer(
+            Some(window),
+            TELEMETRY_TIMER_ID,
+            TELEMETRY_REFRESH_MS,
+            None,
+        ) != 0
+    };
 
     APP.with(|state| {
         *state.borrow_mut() = Some(App {
@@ -1564,6 +1853,17 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             search_caret: 0,
             dialog: None,
             hover: HoverState::default(),
+            mouse: None,
+            sampler,
+            telemetry_collector,
+            telemetry,
+            history,
+            page_view: PageViewState::default(),
+            telemetry_timer_on,
+            telemetry_ticks: 0,
+            history_dirty,
+            history_flush_in_flight: Arc::new(AtomicBool::new(false)),
+            history_flush_thread: None,
         });
     });
 
@@ -1609,4 +1909,33 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
     }
 
     exit_code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base_focus_order_keeps_shell_order_and_appends_page_controls() {
+        let shell_order = ui::shell_focus_order();
+        let overview = base_focus_order(Page::Overview);
+        assert_eq!(&overview[..shell_order.len()], shell_order.as_slice());
+        assert_eq!(
+            &overview[shell_order.len()..],
+            pages::focus_order(Page::Overview).as_slice()
+        );
+        assert_eq!(base_focus_order(Page::Gpu), shell_order);
+    }
+
+    #[test]
+    fn metric_unit_names_are_stable_strings() {
+        assert_eq!(metric_unit_name(MetricUnit::Percent), "percent");
+        assert_eq!(metric_unit_name(MetricUnit::Bytes), "bytes");
+        assert_eq!(
+            metric_unit_name(MetricUnit::BytesPerSecond),
+            "bytes_per_second"
+        );
+        assert_eq!(metric_unit_name(MetricUnit::Count), "count");
+        assert_eq!(metric_unit_name(MetricUnit::Text), "text");
+    }
 }

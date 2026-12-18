@@ -1,0 +1,1678 @@
+//! Shared page framework for the dashboard.
+//!
+//! Pages receive one [`PageContext`], paint through the shared widget and chart
+//! modules, and return a [`PageOutput`] whose content height and hit regions use
+//! the same measured geometry that painting used. The route table in
+//! [`super::PAGE_REGISTRY`] still describes the shell; [`PageSurface`] decides
+//! which pages have a dedicated rich module and which keep the honest shared
+//! placeholder.
+
+pub mod cpu;
+pub mod memory;
+pub mod overview;
+
+use norlith_core::metrics::{MetricId, MetricUnit, Provenance, Range, Series, SeriesPoint};
+use norlith_core::preview::PreviewSpec;
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
+
+use crate::history_store::HistoryStore;
+use crate::sampler::telemetry::{CoreReading, MetricEntry, ProcessReading, TelemetryBundle};
+use crate::state::{Page, Shell};
+use crate::ui::charts::{self, ChartInput, ChartMotion, ChartPresentation};
+use crate::ui::focus::FocusId;
+use crate::ui::motion::MotionState;
+use crate::ui::tokens::{
+    Tokens, RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
+    TYPE_HEADING, TYPE_SMALL,
+};
+use crate::ui::widgets::{
+    brush_ref, clamp01, contains, height, inset, rect, segment_rect, width, Canvas, ChipTone,
+};
+use crate::ui::{self, ShellLayout};
+
+/// Height of the shared page title and subtitle block.
+pub const PAGE_HEADER_HEIGHT: f32 = 72.0;
+/// Vertical space between major page sections.
+pub const SECTION_GAP: f32 = SPACE_4;
+/// Padding below the last row of a page.
+pub const BOTTOM_PADDING: f32 = SPACE_6;
+
+/// Summary card measurements.
+pub const SUMMARY_CARD_HEIGHT: f32 = 104.0;
+pub const SUMMARY_CARD_MIN_WIDTH: f32 = 160.0;
+
+/// Chart controls and chart card measurements.
+pub const CONTROL_HEIGHT: f32 = 32.0;
+pub const CHART_CARD_HEIGHT: f32 = 278.0;
+
+/// Process table measurements.
+pub const PROCESS_ROW_HEIGHT: f32 = 34.0;
+pub const PROCESS_EMPTY_HEIGHT: f32 = 44.0;
+
+/// Per-core card measurements.
+pub const CORE_CARD_HEIGHT: f32 = 78.0;
+pub const CORE_CARD_MIN_WIDTH: f32 = 144.0;
+pub const CORE_MESSAGE_HEIGHT: f32 = 72.0;
+
+/// Memory composition measurements.
+pub const COMPOSITION_ROW_HEIGHT: f32 = 34.0;
+pub const COMPOSITION_EMPTY_HEIGHT: f32 = 44.0;
+
+/// Chart presentations offered by the dashboard chart selector.
+pub const PAGE_PRESENTATIONS: [ChartPresentation; 5] = [
+    ChartPresentation::Line,
+    ChartPresentation::Area,
+    ChartPresentation::Bars,
+    ChartPresentation::Donut,
+    ChartPresentation::Sparkline,
+];
+
+/// One page's selected chart range and presentation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChartSelection {
+    pub range: Range,
+    pub presentation: ChartPresentation,
+}
+
+impl Default for ChartSelection {
+    fn default() -> Self {
+        Self {
+            range: Range::Live,
+            presentation: ChartPresentation::Line,
+        }
+    }
+}
+
+/// Session state for page controls, owned by the host but pure enough for tests.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageViewState {
+    selections: [ChartSelection; Page::COUNT],
+}
+
+impl Default for PageViewState {
+    fn default() -> Self {
+        Self {
+            selections: [ChartSelection::default(); Page::COUNT],
+        }
+    }
+}
+
+impl PageViewState {
+    pub fn selection(&self, page: Page) -> ChartSelection {
+        self.selections
+            .get(page.index())
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub fn range(&self, page: Page) -> Range {
+        self.selection(page).range
+    }
+
+    pub fn presentation(&self, page: Page) -> ChartPresentation {
+        self.selection(page).presentation
+    }
+
+    pub fn set_range(&mut self, page: Page, range: Range) {
+        if let Some(selection) = self.selections.get_mut(page.index()) {
+            selection.range = range;
+        }
+    }
+
+    pub fn set_presentation(&mut self, page: Page, presentation: ChartPresentation) {
+        if !presentation_is_supported(presentation) {
+            return;
+        }
+        if let Some(selection) = self.selections.get_mut(page.index()) {
+            selection.presentation = presentation;
+        }
+    }
+}
+
+/// Chart presentations the page selectors expose.
+pub fn presentation_is_supported(presentation: ChartPresentation) -> bool {
+    PAGE_PRESENTATIONS.contains(&presentation)
+}
+
+/// An action emitted by page hit testing or keyboard focus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    SetRange(Page, Range),
+    SetPresentation(Page, ChartPresentation),
+    Navigate(Page),
+    RefreshTelemetry,
+    TogglePreviewData,
+}
+
+/// Alias used by callers that name page actions independently of shell actions.
+pub type PageAction = Action;
+
+/// One interactive region returned by a page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HitRegion {
+    pub bounds: D2D_RECT_F,
+    pub action: Action,
+    pub focus: Option<FocusId>,
+}
+
+/// Result of painting one page: measured content height and hit regions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageOutput {
+    pub content_height: f32,
+    pub hits: Vec<HitRegion>,
+}
+
+impl PageOutput {
+    pub fn action_at(&self, x: f32, y: f32) -> Option<Action> {
+        self.hits
+            .iter()
+            .find(|region| contains(region.bounds, x, y))
+            .map(|region| region.action)
+    }
+}
+
+/// Which dedicated drawing a route has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageSurface {
+    Rich,
+    Placeholder,
+}
+
+/// Routes with a dedicated module; the remaining six pages keep the shared
+/// placeholder body, routed through this module so the host has one paint seam.
+pub fn surface(page: Page) -> PageSurface {
+    match page {
+        Page::Overview | Page::Cpu | Page::Memory => PageSurface::Rich,
+        Page::Gpu
+        | Page::Storage
+        | Page::Battery
+        | Page::Cleanup
+        | Page::Activity
+        | Page::Settings => PageSurface::Placeholder,
+    }
+}
+
+/// Static page actions exposed for search integration without editing the
+/// fixed shell search index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchEntry {
+    pub title: &'static str,
+    pub subtitle: &'static str,
+    pub group: &'static str,
+    pub keywords: &'static str,
+    pub action: Action,
+}
+
+pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 5] = [
+    SearchEntry {
+        title: "Overview",
+        subtitle: "Live system summary",
+        group: "Pages",
+        keywords: "overview dashboard cpu memory gpu disk battery chart processes",
+        action: Action::Navigate(Page::Overview),
+    },
+    SearchEntry {
+        title: "CPU",
+        subtitle: "Processor activity",
+        group: "Pages",
+        keywords: "processor cores kernel user max core processes",
+        action: Action::Navigate(Page::Cpu),
+    },
+    SearchEntry {
+        title: "Memory",
+        subtitle: "Physical and committed memory",
+        group: "Pages",
+        keywords: "ram used available installed committed cached composition processes",
+        action: Action::Navigate(Page::Memory),
+    },
+    SearchEntry {
+        title: "Refresh telemetry",
+        subtitle: "Action",
+        group: "Actions",
+        keywords: "refresh reload update live readings snapshot",
+        action: Action::RefreshTelemetry,
+    },
+    SearchEntry {
+        title: "Toggle preview data",
+        subtitle: "Action",
+        group: "Actions",
+        keywords: "preview sample data chart demonstration",
+        action: Action::TogglePreviewData,
+    },
+];
+
+/// Static search entries for the page framework.
+pub fn search_entries() -> &'static [SearchEntry] {
+    &PAGE_SEARCH_ENTRIES
+}
+
+/// Focusable chart control kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageControl {
+    Range,
+    Presentation,
+}
+
+/// Static focus metadata for one page control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FocusEntry {
+    pub focus: FocusId,
+    pub page: Page,
+    pub control: PageControl,
+    pub label: &'static str,
+}
+
+pub const OVERVIEW_FOCUS: [FocusEntry; 2] = [
+    FocusEntry {
+        focus: FocusId::new("page-overview-range"),
+        page: Page::Overview,
+        control: PageControl::Range,
+        label: "Overview chart range",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-overview-presentation"),
+        page: Page::Overview,
+        control: PageControl::Presentation,
+        label: "Overview chart presentation",
+    },
+];
+
+pub const CPU_FOCUS: [FocusEntry; 2] = [
+    FocusEntry {
+        focus: FocusId::new("page-cpu-range"),
+        page: Page::Cpu,
+        control: PageControl::Range,
+        label: "CPU chart range",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-cpu-presentation"),
+        page: Page::Cpu,
+        control: PageControl::Presentation,
+        label: "CPU chart presentation",
+    },
+];
+
+pub const MEMORY_FOCUS: [FocusEntry; 2] = [
+    FocusEntry {
+        focus: FocusId::new("page-memory-range"),
+        page: Page::Memory,
+        control: PageControl::Range,
+        label: "Memory chart range",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-memory-presentation"),
+        page: Page::Memory,
+        control: PageControl::Presentation,
+        label: "Memory chart presentation",
+    },
+];
+
+pub const NO_FOCUS: [FocusEntry; 0] = [];
+
+/// Focus entries available on one route.
+pub fn focus_entries(page: Page) -> &'static [FocusEntry] {
+    match page {
+        Page::Overview => &OVERVIEW_FOCUS[..],
+        Page::Cpu => &CPU_FOCUS[..],
+        Page::Memory => &MEMORY_FOCUS[..],
+        _ => &NO_FOCUS[..],
+    }
+}
+
+/// Focus order for one route's controls.
+pub fn focus_order(page: Page) -> Vec<FocusId> {
+    focus_entries(page)
+        .iter()
+        .map(|entry| entry.focus)
+        .collect()
+}
+
+/// Looks up one page focus entry.
+pub fn focus_entry(page: Page, focus: FocusId) -> Option<&'static FocusEntry> {
+    focus_entries(page)
+        .iter()
+        .find(|entry| entry.focus == focus)
+}
+
+/// Focus id of a page's range control, when present.
+pub fn range_focus_id(page: Page) -> Option<FocusId> {
+    focus_entries(page)
+        .iter()
+        .find(|entry| entry.control == PageControl::Range)
+        .map(|entry| entry.focus)
+}
+
+/// Focus id of a page's presentation control, when present.
+pub fn presentation_focus_id(page: Page) -> Option<FocusId> {
+    focus_entries(page)
+        .iter()
+        .find(|entry| entry.control == PageControl::Presentation)
+        .map(|entry| entry.focus)
+}
+
+/// Action produced by activating a focused page control with the keyboard.
+pub fn focus_action(
+    page: Page,
+    focus: FocusId,
+    state: &PageViewState,
+) -> Option<Action> {
+    let entry = focus_entry(page, focus)?;
+    match entry.control {
+        PageControl::Range => {
+            let current = state.range(page);
+            let index = Range::ALL
+                .iter()
+                .position(|range| *range == current)
+                .unwrap_or(0);
+            let next = Range::ALL[(index + 1) % Range::ALL.len()];
+            Some(Action::SetRange(page, next))
+        }
+        PageControl::Presentation => {
+            let current = state.presentation(page);
+            let index = PAGE_PRESENTATIONS
+                .iter()
+                .position(|presentation| *presentation == current)
+                .unwrap_or(0);
+            let next = PAGE_PRESENTATIONS[(index + 1) % PAGE_PRESENTATIONS.len()];
+            Some(Action::SetPresentation(page, next))
+        }
+    }
+}
+
+/// Everything one page paint or measurement pass reads.
+#[derive(Clone, Copy)]
+pub struct PageContext<'a> {
+    pub page: Page,
+    pub shell: &'a Shell,
+    pub telemetry: &'a TelemetryBundle,
+    pub history: &'a HistoryStore,
+    pub tokens: &'a Tokens,
+    pub layout: &'a ShellLayout,
+    pub viewport: D2D_RECT_F,
+    pub viewport_width: f32,
+    pub viewport_height: f32,
+    pub content_width: f32,
+    pub scroll_offset: f32,
+    pub motion: &'a MotionState,
+    pub now_ms: u64,
+    pub hover: Option<Action>,
+    pub mouse: Option<(f32, f32)>,
+    pub focused: Option<FocusId>,
+    pub view: &'a PageViewState,
+}
+
+impl PageContext<'_> {
+    pub fn selection(&self) -> ChartSelection {
+        self.view.selection(self.page)
+    }
+
+    pub fn range(&self) -> Range {
+        self.view.range(self.page)
+    }
+
+    pub fn presentation(&self) -> ChartPresentation {
+        self.view.presentation(self.page)
+    }
+
+    pub fn hovered_range(&self) -> Option<Range> {
+        match self.hover {
+            Some(Action::SetRange(page, range)) if page == self.page => Some(range),
+            _ => None,
+        }
+    }
+
+    pub fn hovered_presentation(&self) -> Option<ChartPresentation> {
+        match self.hover {
+            Some(Action::SetPresentation(page, presentation)) if page == self.page => {
+                Some(presentation)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn range_focused(&self) -> bool {
+        range_focus_id(self.page).map_or(false, |id| Some(id) == self.focused)
+    }
+
+    pub fn presentation_focused(&self) -> bool {
+        presentation_focus_id(self.page).map_or(false, |id| Some(id) == self.focused)
+    }
+}
+
+/// Converts content-space bounds into client DIPs for the current scroll.
+pub fn screen_rect(
+    viewport: D2D_RECT_F,
+    world: D2D_RECT_F,
+    scroll_offset: f32,
+) -> D2D_RECT_F {
+    rect(
+        viewport.left + world.left,
+        viewport.top + world.top - scroll_offset,
+        viewport.left + world.right,
+        viewport.top + world.bottom - scroll_offset,
+    )
+}
+
+/// Clips hit bounds to the visible content viewport.
+pub fn clip_rect(bounds: D2D_RECT_F, viewport: D2D_RECT_F) -> Option<D2D_RECT_F> {
+    let left = bounds.left.max(viewport.left);
+    let top = bounds.top.max(viewport.top);
+    let right = bounds.right.min(viewport.right);
+    let bottom = bounds.bottom.min(viewport.bottom);
+    if right <= left || bottom <= top {
+        None
+    } else {
+        Some(rect(left, top, right, bottom))
+    }
+}
+
+/// Width available to page content after reserving the scrollbar gutter.
+pub fn page_content_width(viewport: D2D_RECT_F) -> f32 {
+    (width(viewport) - SPACE_4).max(0.0)
+}
+
+/// World bounds of the title and subtitle block.
+pub fn page_header_layout(width: f32) -> D2D_RECT_F {
+    rect(0.0, 0.0, width.max(0.0), PAGE_HEADER_HEIGHT)
+}
+
+/// Paints a page's shared title and subtitle.
+pub fn draw_page_heading(canvas: &Canvas<'_>, context: &PageContext<'_>) {
+    let width = context.content_width;
+    if width <= 0.0 {
+        return;
+    }
+    let title = screen_rect(
+        context.viewport,
+        rect(0.0, 0.0, width, 36.0),
+        context.scroll_offset,
+    );
+    canvas.text_display(context.page.title(), title, brush_ref(&canvas.brushes.ink));
+    let subtitle = screen_rect(
+        context.viewport,
+        rect(0.0, 40.0, width, 68.0),
+        context.scroll_offset,
+    );
+    canvas.text_small(
+        context.page.subtitle(),
+        subtitle,
+        brush_ref(&canvas.brushes.muted),
+    );
+}
+
+/// Shared grid layout for summary and per-core cards.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GridLayout {
+    pub cards: Vec<D2D_RECT_F>,
+    pub height: f32,
+}
+
+/// Picks how many equal columns fit in `width` for `count` cards.
+pub fn grid_columns(
+    width: f32,
+    count: usize,
+    min_width: f32,
+    gap: f32,
+    max_columns: usize,
+) -> usize {
+    if count <= 1 || width <= 0.0 {
+        return 1;
+    }
+    let upper = max_columns.max(1).min(count);
+    for candidate in (1..=upper).rev() {
+        let needed = candidate as f32 * min_width + (candidate - 1) as f32 * gap;
+        if width >= needed {
+            return candidate;
+        }
+    }
+    1
+}
+
+/// Lays out cards in a responsive grid and returns their bounds and total height.
+pub fn grid_layout(
+    width: f32,
+    y: f32,
+    count: usize,
+    card_height: f32,
+    min_width: f32,
+    gap: f32,
+    max_columns: usize,
+) -> GridLayout {
+    if count == 0 {
+        return GridLayout {
+            cards: Vec::new(),
+            height: 0.0,
+        };
+    }
+    let columns = grid_columns(width, count, min_width, gap, max_columns);
+    let rows = (count + columns - 1) / columns;
+    let card_height = card_height.max(0.0);
+    let gap = gap.max(0.0);
+    let height = rows as f32 * card_height + rows.saturating_sub(1) as f32 * gap;
+    let width = width.max(0.0);
+    if width <= 0.0 {
+        return GridLayout {
+            cards: vec![rect(0.0, y, 0.0, y); count],
+            height,
+        };
+    }
+    let card_width = ((width - gap * (columns.saturating_sub(1)) as f32) / columns as f32)
+        .max(0.0);
+    let mut cards = Vec::with_capacity(count);
+    for index in 0..count {
+        let column = index % columns;
+        let row = index / columns;
+        let left = column as f32 * (card_width + gap);
+        let top = y + row as f32 * (card_height + gap);
+        cards.push(rect(left, top, left + card_width, top + card_height));
+    }
+    GridLayout { cards, height }
+}
+
+/// Bounds and height of the chart range and presentation controls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChartControlsLayout {
+    pub range: D2D_RECT_F,
+    pub presentation: D2D_RECT_F,
+    pub height: f32,
+}
+
+/// Lays out range chips and the presentation selector above a chart.
+pub fn chart_controls_layout(width: f32, y: f32) -> ChartControlsLayout {
+    let width = width.max(0.0);
+    if width >= 560.0 {
+        let range_width = (width * 0.38).clamp(220.0, 300.0).min(width);
+        let presentation_left = range_width + SPACE_3;
+        ChartControlsLayout {
+            range: rect(0.0, y, range_width, y + CONTROL_HEIGHT),
+            presentation: rect(
+                presentation_left,
+                y,
+                width.max(presentation_left),
+                y + CONTROL_HEIGHT,
+            ),
+            height: CONTROL_HEIGHT,
+        }
+    } else {
+        let presentation_top = y + CONTROL_HEIGHT + SPACE_2;
+        ChartControlsLayout {
+            range: rect(0.0, y, width, y + CONTROL_HEIGHT),
+            presentation: rect(
+                0.0,
+                presentation_top,
+                width,
+                presentation_top + CONTROL_HEIGHT,
+            ),
+            height: CONTROL_HEIGHT * 2.0 + SPACE_2,
+        }
+    }
+}
+
+/// Segment hit regions for the chart controls, clipped to the viewport.
+pub fn control_hits(
+    page: Page,
+    viewport: D2D_RECT_F,
+    scroll_offset: f32,
+    controls: &ChartControlsLayout,
+) -> Vec<HitRegion> {
+    let mut hits = Vec::new();
+    let range_screen = screen_rect(viewport, controls.range, scroll_offset);
+    for (index, range) in Range::ALL.iter().copied().enumerate() {
+        if let Some(segment) = segment_rect(range_screen, index, Range::ALL.len()) {
+            if let Some(bounds) = clip_rect(segment, viewport) {
+                hits.push(HitRegion {
+                    bounds,
+                    action: Action::SetRange(page, range),
+                    focus: range_focus_id(page),
+                });
+            }
+        }
+    }
+    let presentation_screen = screen_rect(viewport, controls.presentation, scroll_offset);
+    for (index, presentation) in PAGE_PRESENTATIONS.iter().copied().enumerate() {
+        if let Some(segment) = segment_rect(presentation_screen, index, PAGE_PRESENTATIONS.len()) {
+            if let Some(bounds) = clip_rect(segment, viewport) {
+                hits.push(HitRegion {
+                    bounds,
+                    action: Action::SetPresentation(page, presentation),
+                    focus: presentation_focus_id(page),
+                });
+            }
+        }
+    }
+    hits
+}
+
+/// Paints the range chips and presentation selector.
+pub fn draw_chart_controls(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    controls: &ChartControlsLayout,
+) {
+    let range_bounds = screen_rect(context.viewport, controls.range, context.scroll_offset);
+    charts::draw_range_chips(
+        canvas,
+        range_bounds,
+        context.range(),
+        context.hovered_range(),
+    );
+    if context.range_focused() {
+        canvas.focus_ring(range_bounds, RADIUS_CONTROL);
+    }
+    let presentation_bounds =
+        screen_rect(context.viewport, controls.presentation, context.scroll_offset);
+    charts::draw_presentation_selector(
+        canvas,
+        presentation_bounds,
+        &PAGE_PRESENTATIONS,
+        context.presentation(),
+        context.hovered_presentation(),
+    );
+    if context.presentation_focused() {
+        canvas.focus_ring(presentation_bounds, RADIUS_CONTROL);
+    }
+}
+
+/// Paints controls and the shared chart card for one page.
+pub fn draw_chart_card(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    controls: &ChartControlsLayout,
+    chart_world: D2D_RECT_F,
+    input: &ChartInput<'_>,
+) {
+    draw_chart_controls(canvas, context, controls);
+    let chart_bounds = screen_rect(context.viewport, chart_world, context.scroll_offset);
+    let motion = ChartMotion::from_state(context.motion, context.now_ms, input.presentation);
+    charts::draw_chart(canvas, chart_bounds, input, motion, None);
+}
+
+/// Summary card content: a metric entry plus an optional caller note.
+pub struct MetricCardData<'a> {
+    pub title: &'static str,
+    pub entry: &'a MetricEntry,
+    pub detail: Option<String>,
+}
+
+/// Draws one shared summary metric card.
+pub fn draw_metric_card(
+    canvas: &Canvas<'_>,
+    bounds: D2D_RECT_F,
+    title: &str,
+    entry: &MetricEntry,
+    detail: Option<&str>,
+) {
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    canvas.card(bounds);
+    let inner = inset(bounds, SPACE_4, SPACE_3);
+    if width(inner) <= 0.0 || height(inner) <= 0.0 {
+        return;
+    }
+    let title_bounds = rect(inner.left, inner.top, inner.right, inner.top + 16.0);
+    canvas.text_small(
+        &charts::fit_text(title, width(inner), TYPE_SMALL),
+        title_bounds,
+        brush_ref(&canvas.brushes.muted),
+    );
+    let value_bounds = rect(inner.left, inner.top + 18.0, inner.right, inner.top + 48.0);
+    let value_text = entry.value.display_value();
+    canvas.text_heading(
+        &charts::fit_text(&value_text, width(inner), TYPE_HEADING),
+        value_bounds,
+        brush_ref(&canvas.brushes.ink),
+    );
+    let bottom_top = (inner.bottom - 18.0).max(inner.top + 48.0);
+    let bottom_bounds = rect(inner.left, bottom_top, inner.right, inner.bottom);
+    let provenance = entry.provenance();
+    let (badge_label, badge_tone) = if provenance == Provenance::Live && !entry.is_live() {
+        ("Stale", ChipTone::Warning)
+    } else if provenance == Provenance::Unavailable {
+        ("Unavailable", ChipTone::Danger)
+    } else {
+        charts::provenance_badge(provenance).unwrap_or(("Unavailable", ChipTone::Danger))
+    };
+    let chip_width = charts::badge_width(badge_label).min(width(bottom_bounds));
+    let chip_height = 18.0_f32.min(height(bottom_bounds));
+    let chip_bounds = rect(
+        bottom_bounds.left,
+        bottom_bounds.top,
+        bottom_bounds.left + chip_width,
+        bottom_bounds.top + chip_height,
+    );
+    if chip_width > 0.0 && chip_height > 0.0 {
+        canvas.chip(chip_bounds, badge_label, badge_tone);
+    }
+    let note_left = (chip_bounds.right + SPACE_2).min(bottom_bounds.right);
+    let note = entry.reason().or(detail).unwrap_or("");
+    if !note.is_empty() && bottom_bounds.right > note_left {
+        let note_bounds =
+            rect(note_left, bottom_bounds.top, bottom_bounds.right, bottom_bounds.bottom);
+        canvas.text_small(
+            &charts::fit_text(note, width(note_bounds), TYPE_SMALL),
+            note_bounds,
+            brush_ref(&canvas.brushes.muted),
+        );
+    }
+}
+
+/// Draws one summary card from its shared content struct.
+pub fn draw_metric_card_data(
+    canvas: &Canvas<'_>,
+    bounds: D2D_RECT_F,
+    data: &MetricCardData<'_>,
+) {
+    draw_metric_card(
+        canvas,
+        bounds,
+        data.title,
+        data.entry,
+        data.detail.as_deref(),
+    );
+}
+
+/// Paints wrapped small text inside a message region.
+pub fn draw_message(
+    canvas: &Canvas<'_>,
+    bounds: D2D_RECT_F,
+    message: &str,
+    unavailable: bool,
+) {
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let max_chars = ((width(bounds) / (TYPE_SMALL * 0.55)).floor() as usize).max(8);
+    let lines = charts::wrap_lines(message, max_chars, 2);
+    let line_height = 16.0_f32;
+    for (index, line) in lines.iter().enumerate() {
+        let top = bounds.top + index as f32 * line_height;
+        if top >= bounds.bottom {
+            break;
+        }
+        let line_bounds = rect(
+            bounds.left,
+            top,
+            bounds.right,
+            (top + line_height).min(bounds.bottom),
+        );
+        canvas.text_small(
+            line,
+            line_bounds,
+            if unavailable {
+                brush_ref(&canvas.brushes.amber)
+            } else {
+                brush_ref(&canvas.brushes.muted)
+            },
+        );
+    }
+}
+
+/// Paints a label, formatted value and horizontal bar row.
+pub fn draw_bar_row(
+    canvas: &Canvas<'_>,
+    bounds: D2D_RECT_F,
+    label: &str,
+    value: &str,
+    fraction: f32,
+) {
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let label_width = (width(bounds) * 0.30).clamp(72.0, 170.0).min(width(bounds));
+    let value_width = (width(bounds) * 0.22)
+        .clamp(56.0, 110.0)
+        .min((width(bounds) - label_width).max(0.0));
+    let label_bounds = rect(bounds.left, bounds.top, bounds.left + label_width, bounds.bottom);
+    let value_bounds = rect(bounds.right - value_width, bounds.top, bounds.right, bounds.bottom);
+    let text_top = bounds.top + ((height(bounds) - 16.0) * 0.5).max(0.0);
+    let line_bounds = |left: f32, right: f32| {
+        rect(left, text_top, right, (text_top + 16.0).min(bounds.bottom))
+    };
+    canvas.text_small(
+        &charts::fit_text(label, width(label_bounds), TYPE_SMALL),
+        line_bounds(label_bounds.left, label_bounds.right),
+        brush_ref(&canvas.brushes.ink),
+    );
+    canvas.text_small(
+        &charts::fit_text(value, width(value_bounds), TYPE_SMALL),
+        line_bounds(value_bounds.left, value_bounds.right),
+        brush_ref(&canvas.brushes.muted),
+    );
+    let track_left = (label_bounds.right + SPACE_2)
+        .min((value_bounds.left - SPACE_2).max(label_bounds.right))
+        .max(bounds.left);
+    let track_right = (value_bounds.left - SPACE_2).max(track_left);
+    let center_y = bounds.top + height(bounds) * 0.5;
+    let track_height = 8.0_f32.min(height(bounds)).max(2.0);
+    let track = rect(
+        track_left,
+        center_y - track_height * 0.5,
+        track_right,
+        center_y + track_height * 0.5,
+    );
+    canvas.fill_round(track, RADIUS_SMALL, brush_ref(&canvas.brushes.track));
+    let fraction = clamp01(fraction);
+    let fill_right = track.left + width(track) * fraction;
+    if fill_right > track.left && width(track) > 0.0 {
+        let fill = rect(track.left, track.top, fill_right, track.bottom);
+        canvas.fill_round(fill, RADIUS_SMALL, brush_ref(&canvas.brushes.accent));
+    }
+}
+
+/// A row of the composition card.
+pub struct BarRowData {
+    pub label: &'static str,
+    pub value: String,
+    pub fraction: f32,
+}
+
+/// Process table geometry in content space.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProcessTableLayout {
+    pub card: D2D_RECT_F,
+    pub title: D2D_RECT_F,
+    pub column_header: D2D_RECT_F,
+    pub rows: Vec<D2D_RECT_F>,
+    pub message: Option<D2D_RECT_F>,
+    pub height: f32,
+}
+
+/// Measures a process table card for `rows` entries.
+pub fn process_table_layout(width: f32, y: f32, rows: usize) -> ProcessTableLayout {
+    let width = width.max(0.0);
+    let inner_left = SPACE_4;
+    let inner_right = (width - SPACE_4).max(inner_left);
+    let title_top = y + SPACE_4;
+    let title = rect(inner_left, title_top, inner_right, title_top + 22.0);
+    let column_top = title.bottom + SPACE_1;
+    let column_header = rect(inner_left, column_top, inner_right, column_top + 20.0);
+    let body_top = column_header.bottom + SPACE_1;
+    let mut row_rects = Vec::with_capacity(rows);
+    for index in 0..rows {
+        let top = body_top + index as f32 * PROCESS_ROW_HEIGHT;
+        row_rects.push(rect(
+            inner_left,
+            top,
+            inner_right,
+            top + PROCESS_ROW_HEIGHT,
+        ));
+    }
+    let message = if rows == 0 {
+        Some(rect(
+            inner_left,
+            body_top,
+            inner_right,
+            body_top + PROCESS_EMPTY_HEIGHT,
+        ))
+    } else {
+        None
+    };
+    let body_bottom = message
+        .map(|bounds| bounds.bottom)
+        .or_else(|| row_rects.last().map(|bounds| bounds.bottom))
+        .unwrap_or(body_top);
+    let card = rect(0.0, y, width, body_bottom + SPACE_4);
+    ProcessTableLayout {
+        card,
+        title,
+        column_header,
+        rows: row_rects,
+        message,
+        height: card.bottom - y,
+    }
+}
+
+/// Which metric each process row emphasises in the primary value column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProcessEmphasis {
+    Cpu,
+    Memory,
+}
+
+/// Splits a process row into name, primary value and secondary value bounds.
+pub fn process_columns(
+    bounds: D2D_RECT_F,
+) -> (D2D_RECT_F, D2D_RECT_F, D2D_RECT_F) {
+    let available = width(bounds);
+    let gap = SPACE_3;
+    let primary_width = (available * 0.20).clamp(56.0, 120.0);
+    let secondary_width = (available * 0.24).clamp(68.0, 140.0);
+    let name_width = (available - primary_width - secondary_width - gap * 2.0).max(0.0);
+    let name = rect(bounds.left, bounds.top, bounds.left + name_width, bounds.bottom);
+    let primary = rect(
+        name.right + gap,
+        bounds.top,
+        name.right + gap + primary_width,
+        bounds.bottom,
+    );
+    let secondary = rect(
+        primary.right + gap,
+        bounds.top,
+        bounds.right.max(primary.right + gap),
+        bounds.bottom,
+    );
+    (name, primary, secondary)
+}
+
+/// Paints one shared process table card.
+pub fn draw_process_table(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    layout: &ProcessTableLayout,
+    title: &str,
+    entries: &[ProcessReading],
+    emphasis: ProcessEmphasis,
+    unavailable_reason: Option<&str>,
+) {
+    let card = screen_rect(context.viewport, layout.card, context.scroll_offset);
+    if width(card) <= 0.0 || height(card) <= 0.0 {
+        return;
+    }
+    canvas.card(card);
+    let title_bounds = screen_rect(context.viewport, layout.title, context.scroll_offset);
+    canvas.text_section(
+        &charts::fit_text(title, width(title_bounds), 15.0),
+        title_bounds,
+        brush_ref(&canvas.brushes.ink),
+    );
+    let header_bounds = screen_rect(context.viewport, layout.column_header, context.scroll_offset);
+    let (header_name, header_primary, header_secondary) = process_columns(header_bounds);
+    let primary_label = match emphasis {
+        ProcessEmphasis::Cpu => "CPU",
+        ProcessEmphasis::Memory => "Memory",
+    };
+    let secondary_label = match emphasis {
+        ProcessEmphasis::Cpu => "Memory",
+        ProcessEmphasis::Memory => "CPU",
+    };
+    canvas.text_caption("Process", header_name, brush_ref(&canvas.brushes.muted));
+    canvas.text_caption(primary_label, header_primary, brush_ref(&canvas.brushes.muted));
+    canvas.text_caption(secondary_label, header_secondary, brush_ref(&canvas.brushes.muted));
+    if entries.is_empty() {
+        let message_bounds = layout
+            .message
+            .map(|bounds| screen_rect(context.viewport, bounds, context.scroll_offset))
+            .unwrap_or(header_bounds);
+        let message = match unavailable_reason {
+            Some(reason) if !reason.trim().is_empty() => format!("Unavailable: {reason}"),
+            _ => "No process readings.".to_string(),
+        };
+        let inner = inset(message_bounds, SPACE_3, SPACE_2);
+        draw_message(canvas, inner, &message, unavailable_reason.is_some());
+        return;
+    }
+    for (entry, row) in entries.iter().zip(layout.rows.iter()) {
+        let row_bounds = screen_rect(context.viewport, *row, context.scroll_offset);
+        let (name_bounds, primary_bounds, secondary_bounds) = process_columns(row_bounds);
+        let text_offset = 9.0_f32.min(height(row_bounds) * 0.3);
+        let line = |bounds: D2D_RECT_F| {
+            rect(
+                bounds.left,
+                bounds.top + text_offset,
+                bounds.right,
+                bounds.bottom,
+            )
+        };
+        let display_name = match entry.pid {
+            Some(pid) => format!("{} ({pid})", entry.name),
+            None => entry.name.clone(),
+        };
+        let (primary_value, secondary_value) = match emphasis {
+            ProcessEmphasis::Cpu => (
+                entry.cpu.value.display_value(),
+                entry.working_set.value.display_value(),
+            ),
+            ProcessEmphasis::Memory => (
+                entry.working_set.value.display_value(),
+                entry.cpu.value.display_value(),
+            ),
+        };
+        canvas.text_small(
+            &charts::fit_text(&display_name, width(name_bounds), TYPE_SMALL),
+            line(name_bounds),
+            brush_ref(&canvas.brushes.ink),
+        );
+        canvas.text_small(
+            &charts::fit_text(&primary_value, width(primary_bounds), TYPE_SMALL),
+            line(primary_bounds),
+            brush_ref(&canvas.brushes.muted),
+        );
+        canvas.text_small(
+            &charts::fit_text(&secondary_value, width(secondary_bounds), TYPE_SMALL),
+            line(secondary_bounds),
+            brush_ref(&canvas.brushes.muted),
+        );
+        let separator_y = row_bounds.bottom.max(row_bounds.top);
+        canvas.line(
+            row_bounds.left,
+            separator_y,
+            row_bounds.right,
+            separator_y,
+            1.0,
+            brush_ref(&canvas.brushes.border),
+        );
+    }
+}
+
+/// Memory composition card geometry in content space.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompositionLayout {
+    pub card: D2D_RECT_F,
+    pub title: D2D_RECT_F,
+    pub rows: Vec<D2D_RECT_F>,
+    pub message: Option<D2D_RECT_F>,
+    pub height: f32,
+}
+
+/// Measures a composition card for `rows` bar rows.
+pub fn composition_layout(width: f32, y: f32, rows: usize) -> CompositionLayout {
+    let width = width.max(0.0);
+    let inner_left = SPACE_4;
+    let inner_right = (width - SPACE_4).max(inner_left);
+    let title_top = y + SPACE_4;
+    let title = rect(inner_left, title_top, inner_right, title_top + 22.0);
+    let body_top = title.bottom + SPACE_2;
+    let mut row_rects = Vec::with_capacity(rows);
+    for index in 0..rows {
+        let top = body_top + index as f32 * COMPOSITION_ROW_HEIGHT;
+        row_rects.push(rect(
+            inner_left,
+            top,
+            inner_right,
+            top + COMPOSITION_ROW_HEIGHT,
+        ));
+    }
+    let message = if rows == 0 {
+        Some(rect(
+            inner_left,
+            body_top,
+            inner_right,
+            body_top + COMPOSITION_EMPTY_HEIGHT,
+        ))
+    } else {
+        None
+    };
+    let body_bottom = message
+        .map(|bounds| bounds.bottom)
+        .or_else(|| row_rects.last().map(|bounds| bounds.bottom))
+        .unwrap_or(body_top);
+    let card = rect(0.0, y, width, body_bottom + SPACE_4);
+    CompositionLayout {
+        card,
+        title,
+        rows: row_rects,
+        message,
+        height: card.bottom - y,
+    }
+}
+
+/// Paints the memory composition card.
+pub fn draw_composition_card(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    layout: &CompositionLayout,
+    rows: &[BarRowData],
+    unavailable_reason: Option<&str>,
+) {
+    let card = screen_rect(context.viewport, layout.card, context.scroll_offset);
+    if width(card) <= 0.0 || height(card) <= 0.0 {
+        return;
+    }
+    canvas.card(card);
+    let title_bounds = screen_rect(context.viewport, layout.title, context.scroll_offset);
+    canvas.text_section("Memory composition", title_bounds, brush_ref(&canvas.brushes.ink));
+    if rows.is_empty() {
+        let message_bounds = layout
+            .message
+            .map(|bounds| screen_rect(context.viewport, bounds, context.scroll_offset))
+            .unwrap_or(title_bounds);
+        let message = match unavailable_reason {
+            Some(reason) if !reason.trim().is_empty() => format!("Unavailable: {reason}"),
+            _ => "No composition readings.".to_string(),
+        };
+        draw_message(
+            canvas,
+            inset(message_bounds, SPACE_3, SPACE_2),
+            &message,
+            unavailable_reason.is_some(),
+        );
+        return;
+    }
+    for (row, bounds) in rows.iter().zip(layout.rows.iter()) {
+        let row_bounds = screen_rect(context.viewport, *bounds, context.scroll_offset);
+        draw_bar_row(
+            canvas,
+            row_bounds,
+            row.label,
+            &row.value,
+            row.fraction,
+        );
+    }
+}
+
+/// Per-core section geometry in content space.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CoreSectionLayout {
+    pub title: D2D_RECT_F,
+    pub cards: Vec<D2D_RECT_F>,
+    pub message: Option<D2D_RECT_F>,
+    pub height: f32,
+}
+
+/// Measures the per-core section for `count` logical cores.
+pub fn core_section_layout(width: f32, y: f32, count: usize) -> CoreSectionLayout {
+    let width = width.max(0.0);
+    let title = rect(0.0, y, width, y + 24.0);
+    let body_top = title.bottom + SPACE_2;
+    if count == 0 {
+        let message = rect(
+            0.0,
+            body_top,
+            width,
+            body_top + CORE_MESSAGE_HEIGHT,
+        );
+        return CoreSectionLayout {
+            title,
+            cards: Vec::new(),
+            message: Some(message),
+            height: message.bottom - y,
+        };
+    }
+    let grid = grid_layout(
+        width,
+        body_top,
+        count,
+        CORE_CARD_HEIGHT,
+        CORE_CARD_MIN_WIDTH,
+        SPACE_3,
+        6,
+    );
+    CoreSectionLayout {
+        title,
+        cards: grid.cards,
+        message: None,
+        height: body_top - y + grid.height,
+    }
+}
+
+/// Paints the per-core section.
+pub fn draw_core_section(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    layout: &CoreSectionLayout,
+    cores: &[CoreReading],
+    unavailable_reason: Option<&str>,
+) {
+    let title_bounds = screen_rect(context.viewport, layout.title, context.scroll_offset);
+    if width(title_bounds) > 0.0 {
+        canvas.text_section("Per-core activity", title_bounds, brush_ref(&canvas.brushes.ink));
+    }
+    if cores.is_empty() {
+        let message_bounds = layout
+            .message
+            .map(|bounds| screen_rect(context.viewport, bounds, context.scroll_offset))
+            .unwrap_or(title_bounds);
+        if width(message_bounds) > 0.0 && height(message_bounds) > 0.0 {
+            canvas.card(message_bounds);
+        }
+        let message = match unavailable_reason {
+            Some(reason) if !reason.trim().is_empty() => format!("Unavailable: {reason}"),
+            _ => "No per-core readings.".to_string(),
+        };
+        draw_message(
+            canvas,
+            inset(message_bounds, SPACE_4, SPACE_3),
+            &message,
+            unavailable_reason.is_some(),
+        );
+        return;
+    }
+    for (core, bounds) in cores.iter().zip(layout.cards.iter()) {
+        let card = screen_rect(context.viewport, *bounds, context.scroll_offset);
+        if width(card) <= 0.0 || height(card) <= 0.0 {
+            continue;
+        }
+        canvas.card(card);
+        let inner = inset(card, SPACE_3, SPACE_2);
+        if width(inner) <= 0.0 || height(inner) <= 0.0 {
+            continue;
+        }
+        let title = rect(inner.left, inner.top, inner.right, inner.top + 16.0);
+        canvas.text_small(
+            &charts::fit_text(
+                &format!("Core {}", core.index),
+                width(title),
+                TYPE_SMALL,
+            ),
+            title,
+            brush_ref(&canvas.brushes.muted),
+        );
+        let value_bounds = rect(
+            inner.left,
+            inner.top + 16.0,
+            inner.right,
+            (inner.top + 42.0).min(inner.bottom),
+        );
+        canvas.text_heading(
+            &core.utilization.value.display_value(),
+            value_bounds,
+            brush_ref(&canvas.brushes.ink),
+        );
+        let track_top = (inner.bottom - 8.0).max(value_bounds.bottom);
+        let track = rect(inner.left, track_top, inner.right, inner.bottom);
+        canvas.fill_round(track, RADIUS_SMALL, brush_ref(&canvas.brushes.track));
+        let fraction = if core.utilization.is_available() {
+            clamp01((core.utilization.value.value / 100.0) as f32)
+        } else {
+            0.0
+        };
+        let fill_right = track.left + width(track) * fraction;
+        if fill_right > track.left && width(track) > 0.0 {
+            let fill = rect(track.left, track.top, fill_right, track.bottom);
+            canvas.fill_round(fill, RADIUS_SMALL, brush_ref(&canvas.brushes.accent));
+        }
+    }
+}
+
+/// Looks up one metric entry across the assembled page metric maps.
+pub fn metric_entry<'a>(
+    bundle: &'a TelemetryBundle,
+    metric: MetricId,
+) -> Option<&'a MetricEntry> {
+    bundle
+        .pages
+        .iter()
+        .find_map(|page| page.metric(metric))
+}
+
+/// Builds a deterministic preview series through `norlith_core::preview`.
+pub fn preview_series(
+    metric: MetricId,
+    unit: MetricUnit,
+    range: Range,
+    seed: u64,
+    now_unix: i64,
+) -> Series {
+    let (min, max) = match unit {
+        MetricUnit::Percent => (0.0, 100.0),
+        MetricUnit::Bytes => (0.0, 16_000_000_000.0),
+        MetricUnit::BytesPerSecond => (0.0, 100_000_000.0),
+        MetricUnit::Hertz => (0.0, 4_000_000_000.0),
+        MetricUnit::Celsius => (20.0, 90.0),
+        MetricUnit::Watts => (0.0, 150.0),
+        MetricUnit::Seconds | MetricUnit::Minutes => (0.0, 60.0),
+        _ => (0.0, 100.0),
+    };
+    let points = 48usize;
+    let step = match range {
+        Range::Live => 5i64,
+        Range::Day => 1_800,
+        Range::Week => 12_600,
+        Range::Month => 54_000,
+        Range::Lifetime => 86_400,
+    };
+    let range_offset = Range::ALL
+        .iter()
+        .position(|item| *item == range)
+        .unwrap_or(0) as u64;
+    let start = now_unix.saturating_sub(step.saturating_mul(points as i64 - 1));
+    PreviewSpec::new(metric, unit, min, max, points)
+        .with_seed(seed.wrapping_add(range_offset + 1))
+        .with_start_at(start)
+        .with_step_seconds(step)
+        .series()
+}
+
+/// Builds one chart series from stored history, the live reading, or preview.
+///
+/// Preview data is only consulted when `Shell::preview_data` is on, and every
+/// preview series comes from `norlith_core::preview` with Preview provenance.
+pub fn series_for_metric(
+    context: &PageContext<'_>,
+    metric: MetricId,
+    unit: MetricUnit,
+    preview_seed: u64,
+) -> Series {
+    let range = context.range();
+    if context.shell.preview_data() {
+        return preview_series(
+            metric,
+            unit,
+            range,
+            preview_seed,
+            context.telemetry.captured_at,
+        );
+    }
+    if let Some(history) = context.history.series(metric.as_str(), range) {
+        if !history.is_empty() {
+            let points = history
+                .points
+                .into_iter()
+                .map(|point| SeriesPoint {
+                    at: point.at,
+                    value: point.value,
+                })
+                .collect();
+            return Series::new(metric, unit, history.provenance, points);
+        }
+    }
+    if range == Range::Live {
+        if let Some(entry) = metric_entry(context.telemetry, metric) {
+            if entry.is_live() && entry.value.value.is_finite() {
+                return Series::new(
+                    metric,
+                    unit,
+                    Provenance::Live,
+                    vec![SeriesPoint {
+                        at: entry.captured_at,
+                        value: entry.value.value,
+                    }],
+                );
+            }
+            return Series::new(metric, unit, Provenance::Unavailable, Vec::new());
+        }
+    }
+    Series::new(metric, unit, Provenance::History, Vec::new())
+}
+
+/// Fraction of `part` inside `whole`, or zero when either side is unavailable.
+pub fn ratio_fraction(part: &MetricEntry, whole: &MetricEntry) -> f32 {
+    if !part.is_available() || !whole.is_available() {
+        return 0.0;
+    }
+    let value = part.value.value;
+    let total = whole.value.value;
+    if !value.is_finite() || !total.is_finite() || total <= 0.0 || value <= 0.0 {
+        return 0.0;
+    }
+    clamp01((value / total) as f32)
+}
+
+/// Paints one page and returns its measured content height and hit regions.
+pub fn draw(
+    canvas: &Canvas<'_>,
+    layout: &ShellLayout,
+    context: &PageContext<'_>,
+) -> PageOutput {
+    let viewport = context.viewport;
+    if width(viewport) <= 0.0 || height(viewport) <= 0.0 {
+        return PageOutput {
+            content_height: content_height(context),
+            hits: Vec::new(),
+        };
+    }
+    if surface(context.page) == PageSurface::Placeholder {
+        ui::paint_placeholder_page_scrolled(
+            canvas,
+            layout,
+            context.page,
+            context.scroll_offset,
+        );
+        return PageOutput {
+            content_height: ui::placeholder_content_height(layout),
+            hits: Vec::new(),
+        };
+    }
+    unsafe {
+        canvas
+            .target
+            .PushAxisAlignedClip(&viewport, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    }
+    let output = match context.page {
+        Page::Overview => overview::draw(canvas, context),
+        Page::Cpu => cpu::draw(canvas, context),
+        Page::Memory => memory::draw(canvas, context),
+        _ => PageOutput {
+            content_height: ui::placeholder_content_height(layout),
+            hits: Vec::new(),
+        },
+    };
+    unsafe {
+        canvas.target.PopAxisAlignedClip();
+    }
+    output
+}
+
+/// Measured content height of one page without painting.
+pub fn content_height(context: &PageContext<'_>) -> f32 {
+    match context.page {
+        Page::Overview => overview::layout(context).content_height,
+        Page::Cpu => cpu::layout(context).content_height,
+        Page::Memory => memory::layout(context).content_height,
+        _ => ui::placeholder_content_height(context.layout),
+    }
+}
+
+/// Hit regions of one page without painting.
+pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
+    match context.page {
+        Page::Overview => overview::hit_regions(context),
+        Page::Cpu => cpu::hit_regions(context),
+        Page::Memory => memory::hit_regions(context),
+        _ => Vec::new(),
+    }
+}
+
+/// Page hit region under a client DIP point, if any.
+pub fn hit_region(
+    context: &PageContext<'_>,
+    x: f32,
+    y: f32,
+) -> Option<HitRegion> {
+    hit_regions(context)
+        .into_iter()
+        .find(|region| contains(region.bounds, x, y))
+}
+
+/// Page action under a client DIP point, if any.
+pub fn hit_test(context: &PageContext<'_>, x: f32, y: f32) -> Option<Action> {
+    hit_region(context, x, y).map(|region| region.action)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(actual: f32, expected: f32) {
+        assert!(
+            (actual - expected).abs() < 1e-3,
+            "expected {expected}, got {actual}"
+        );
+    }
+
+    #[test]
+    fn grid_layout_wraps_cards_without_overlap_and_reports_height() {
+        let grid = grid_layout(
+            720.0,
+            10.0,
+            5,
+            SUMMARY_CARD_HEIGHT,
+            SUMMARY_CARD_MIN_WIDTH,
+            SPACE_3,
+            6,
+        );
+        assert_eq!(grid.cards.len(), 5);
+        let columns = grid_columns(
+            720.0,
+            5,
+            SUMMARY_CARD_MIN_WIDTH,
+            SPACE_3,
+            6,
+        );
+        assert_eq!(columns, 4);
+        let rows = 2;
+        let expected_height = rows as f32 * SUMMARY_CARD_HEIGHT + SPACE_3;
+        close(grid.height, expected_height);
+        for (index, card) in grid.cards.iter().enumerate() {
+            assert!(card.left >= 0.0);
+            assert!(card.right <= 720.0 + 1e-3);
+            assert!(card.bottom <= 10.0 + grid.height + 1e-3);
+            for other in grid.cards.iter().skip(index + 1) {
+                let overlaps_x = card.left < other.right && other.left < card.right;
+                let overlaps_y = card.top < other.bottom && other.top < card.bottom;
+                assert!(!(overlaps_x && overlaps_y));
+            }
+        }
+    }
+
+    #[test]
+    fn grid_layout_handles_empty_and_narrow_bounds() {
+        let empty = grid_layout(500.0, 0.0, 0, 100.0, 120.0, 8.0, 4);
+        assert!(empty.cards.is_empty());
+        close(empty.height, 0.0);
+        let narrow = grid_layout(90.0, 20.0, 3, 50.0, 120.0, 8.0, 4);
+        assert_eq!(narrow.cards.len(), 3);
+        for card in &narrow.cards {
+            assert!(card.left >= 0.0);
+            assert!(card.right <= 90.0 + 1e-3);
+        }
+        close(narrow.height, 3.0 * 50.0 + 2.0 * 8.0);
+    }
+
+    #[test]
+    fn chart_controls_stack_on_narrow_pages_and_hit_every_segment() {
+        let wide = chart_controls_layout(800.0, 100.0);
+        close(wide.height, CONTROL_HEIGHT);
+        assert!(wide.range.right <= wide.presentation.left);
+        let compact = chart_controls_layout(320.0, 100.0);
+        close(compact.height, CONTROL_HEIGHT * 2.0 + SPACE_2);
+        assert!(compact.range.bottom < compact.presentation.top);
+        let viewport = rect(20.0, 40.0, 340.0, 600.0);
+        let hits = control_hits(Page::Overview, viewport, 0.0, &compact);
+        assert_eq!(hits.len(), Range::ALL.len() + PAGE_PRESENTATIONS.len());
+        for range in Range::ALL {
+            assert!(hits
+                .iter()
+                .any(|hit| hit.action == Action::SetRange(Page::Overview, range)));
+        }
+        for presentation in PAGE_PRESENTATIONS {
+            assert!(hits.iter().any(|hit| {
+                hit.action == Action::SetPresentation(Page::Overview, presentation)
+            }));
+        }
+        for hit in &hits {
+            assert!(contains(viewport, hit.bounds.left, hit.bounds.top));
+            assert!(hit.bounds.right <= viewport.right + 1e-3);
+            assert!(hit.bounds.bottom <= viewport.bottom + 1e-3);
+        }
+    }
+
+    #[test]
+    fn control_hits_clip_scrolled_controls_to_the_viewport() {
+        let controls = chart_controls_layout(600.0, 100.0);
+        let viewport = rect(0.0, 0.0, 600.0, 150.0);
+        let hits = control_hits(Page::Cpu, viewport, 100.0, &controls);
+        assert!(!hits.is_empty());
+        for hit in &hits {
+            assert!(hit.bounds.top >= viewport.top - 1e-3);
+            assert!(hit.bounds.bottom <= viewport.bottom + 1e-3);
+            assert!(height(hit.bounds) > 0.0);
+        }
+        let hidden = control_hits(Page::Cpu, viewport, 1000.0, &controls);
+        assert!(hidden.is_empty());
+    }
+
+    #[test]
+    fn focus_order_cycles_ranges_and_supported_presentations() {
+        let mut state = PageViewState::default();
+        assert_eq!(state.range(Page::Cpu), Range::Live);
+        assert_eq!(state.presentation(Page::Cpu), ChartPresentation::Line);
+        let range_focus = range_focus_id(Page::Cpu).expect("range focus");
+        let action = focus_action(Page::Cpu, range_focus, &state).expect("range action");
+        match action {
+            Action::SetRange(page, range) => {
+                state.set_range(page, range);
+                assert_eq!(state.range(Page::Cpu), Range::Day);
+            }
+            _ => panic!("expected range action"),
+        }
+        let presentation_focus = presentation_focus_id(Page::Cpu).expect("presentation focus");
+        let action = focus_action(Page::Cpu, presentation_focus, &state)
+            .expect("presentation action");
+        match action {
+            Action::SetPresentation(page, presentation) => {
+                state.set_presentation(page, presentation);
+                assert_eq!(
+                    state.presentation(Page::Cpu),
+                    ChartPresentation::Area
+                );
+            }
+            _ => panic!("expected presentation action"),
+        }
+        state.set_presentation(Page::Cpu, ChartPresentation::Ring);
+        assert_ne!(state.presentation(Page::Cpu), ChartPresentation::Ring);
+    }
+
+    #[test]
+    fn focus_metadata_lists_controls_for_rich_pages_and_none_for_placeholders() {
+        for page in [Page::Overview, Page::Cpu, Page::Memory] {
+            assert_eq!(focus_order(page).len(), 2);
+            assert!(range_focus_id(page).is_some());
+            assert!(presentation_focus_id(page).is_some());
+        }
+        for page in [
+            Page::Gpu,
+            Page::Storage,
+            Page::Battery,
+            Page::Cleanup,
+            Page::Activity,
+            Page::Settings,
+        ] {
+            assert!(focus_order(page).is_empty());
+            assert_eq!(surface(page), PageSurface::Placeholder);
+        }
+        assert_eq!(surface(Page::Overview), PageSurface::Rich);
+        assert_eq!(surface(Page::Cpu), PageSurface::Rich);
+        assert_eq!(surface(Page::Memory), PageSurface::Rich);
+        assert!(!search_entries().is_empty());
+        assert!(search_entries()
+            .iter()
+            .any(|entry| entry.action == Action::Navigate(Page::Memory)));
+    }
+
+    #[test]
+    fn preview_series_uses_core_preview_and_stays_preview() {
+        let series = preview_series(
+            MetricId("cpu.total"),
+            MetricUnit::Percent,
+            Range::Day,
+            7,
+            1_700_000_000,
+        );
+        assert_eq!(series.provenance, Provenance::Preview);
+        assert_eq!(series.len(), 48);
+        assert_eq!(series.metric, MetricId("cpu.total"));
+        assert!(series.points.iter().all(|point| point.value >= 0.0
+            && point.value <= 100.0));
+        let other = preview_series(
+            MetricId("cpu.total"),
+            MetricUnit::Percent,
+            Range::Day,
+            7,
+            1_700_000_000,
+        );
+        assert_eq!(series, other);
+    }
+
+    #[test]
+    fn process_and_composition_layouts_keep_rows_inside_cards() {
+        let processes = process_table_layout(640.0, 50.0, 3);
+        assert_eq!(processes.rows.len(), 3);
+        assert!(processes.message.is_none());
+        for row in &processes.rows {
+            assert!(row.top >= processes.card.top);
+            assert!(row.bottom <= processes.card.bottom);
+        }
+        let empty = process_table_layout(640.0, 50.0, 0);
+        let message = empty.message.expect("empty message bounds");
+        assert!(message.bottom <= empty.card.bottom);
+        close(empty.height, empty.card.bottom - 50.0);
+
+        let composition = composition_layout(640.0, 80.0, 6);
+        assert_eq!(composition.rows.len(), 6);
+        assert!(composition.rows.last().unwrap().bottom < composition.card.bottom);
+        assert!(composition.title.bottom < composition.rows[0].top);
+    }
+}

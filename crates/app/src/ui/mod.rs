@@ -4,10 +4,12 @@
 //! One layout model feeds painting and hit testing. Page modules and the host
 //! wiring compose these helpers instead of recalculating shell geometry.
 
+pub mod a11y;
 pub mod charts;
 pub mod dialogs;
 pub mod focus;
 pub mod motion;
+pub mod pages;
 pub mod search;
 pub mod tokens;
 pub mod widgets;
