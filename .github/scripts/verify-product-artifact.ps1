@@ -12,12 +12,11 @@
 # The manifest is read with the Windows SDK Manifest Tool (mt.exe), documented at
 # https://learn.microsoft.com/windows/win32/sbscs/mt-exe and invoked as
 # `mt.exe -nologo -inputresource:<artifact> -out:<temp file>`. With no resource
-# ID, mt.exe defaults to RT_MANIFEST resource ID 1. The MSVC linker normally
-# embeds a default manifest with an asInvoker execution level, so the expected
-# failure on an unconfigured product build is the requestedExecutionLevel check
-# below, not a missing manifest. A manifest that is genuinely missing or
-# unreadable also fails: mt.exe returns nonzero and this script reports that it
-# could not extract the manifest.
+# ID, mt.exe defaults to RT_MANIFEST resource ID 1. The product build must
+# actually embed a manifest, and this script fails when mt.exe cannot extract
+# one: on the unconfigured build at run 50233751456 that was exit code 31. It
+# also rejects a missing, duplicated or wrong requestedExecutionLevel, such as
+# asInvoker.
 
 [CmdletBinding()]
 param(

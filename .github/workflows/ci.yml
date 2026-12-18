@@ -292,8 +292,14 @@ jobs:
   # desktop witness as a genuinely fresh standard account, and it checks the child's
   # token itself rather than trusting the child's report. It is independent of the
   # product build because it never runs the product.
+  #
+  # Manual only: a hosted runner gives the fresh standard user a working window and
+  # token, but `Shell_NotifyIconW(NIM_ADD)` fails there (run 50232792405,
+  # witness-results.txt `tray-added=FAILED`). A default push must not require a
+  # standard-user shell tray, so this runs on demand only.
   runtime-witness:
     name: Standard-user desktop witness
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
