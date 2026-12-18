@@ -280,3 +280,33 @@ jobs:
           if (@($pageHashes | Sort-Object -Unique).Count -ne 3) {
             throw 'The diagnostic self-check did not produce three distinct page images.'
           }
+
+  # A standard user is not an administrator, so the shell treats its window and
+  # notification-area icon differently from the runner's. This job proves the probe's
+  # desktop witness as a genuinely fresh standard account, and it checks the child's
+  # token itself rather than trusting the child's report. It is independent of the
+  # product build because it never runs the product.
+  runtime-witness:
+    name: Standard-user desktop witness
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 1
+
+      - name: Build the probe
+        run: cargo build -p norlith-probe
+
+      - name: Run the witness as a fresh standard user
+        shell: pwsh
+        timeout-minutes: 10
+        run: ./.github/scripts/run-standard-user-witness.ps1 -ProbePath target\debug\norlith-probe.exe -OutFolder "${{ runner.temp }}\runtime-witness"
+
+      - name: Keep the runtime witness evidence
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: norlithcleaner-runtime-witness
+          path: ${{ runner.temp }}\runtime-witness
+          if-no-files-found: warn
