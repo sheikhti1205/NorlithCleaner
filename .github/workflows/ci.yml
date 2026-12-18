@@ -182,6 +182,12 @@ jobs:
           New-Item -ItemType Directory -Path $folder | Out-Null
           ./.github/scripts/verify-live-rail-capture.ps1 -AppPath target\release\NorlithCleaner.exe -OutFolder $folder
 
+      # Elevation happens once, at launch, and the manifest is where the product
+      # states it. This reads the built file; it never starts the program.
+      - name: Verify the product elevation manifest
+        shell: pwsh
+        run: ./.github/scripts/verify-product-artifact.ps1 -Path target\release\NorlithCleaner.exe
+
       - name: Attach the page images
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
