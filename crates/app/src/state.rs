@@ -708,7 +708,7 @@ impl Shell {
         let next = !self.settings.current().health_alerts.enabled;
         self.change_health_alerts(
             |health| health.enabled = next,
-            |_| format!("Health alerts are {}.", if next { "on" } else { "off" })),
+            |_| format!("Health alerts are {}.", if next { "on" } else { "off" }),
         );
     }
 
