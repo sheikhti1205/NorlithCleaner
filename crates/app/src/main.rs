@@ -6,6 +6,7 @@
 
 #![windows_subsystem = "windows"]
 
+mod alerts;
 mod clock;
 mod history_store;
 mod host;

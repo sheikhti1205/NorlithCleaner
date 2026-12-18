@@ -29,6 +29,7 @@ const _: () = assert!(
     "NorlithCleanerDiagnostic must not link a norlith-platform built with the product feature."
 );
 
+mod alerts;
 mod clock;
 mod history_store;
 mod host;
