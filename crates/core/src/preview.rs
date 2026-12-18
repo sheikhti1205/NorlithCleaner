@@ -189,15 +189,25 @@ mod tests {
         assert_eq!(series.len(), 120);
         for point in &series.points {
             assert!(point.value.is_finite());
-            assert!(point.value >= spec.min, "{} is below {}", point.value, spec.min);
-            assert!(point.value <= spec.max, "{} is above {}", point.value, spec.max);
+            assert!(
+                point.value >= spec.min,
+                "{} is below {}",
+                point.value,
+                spec.min
+            );
+            assert!(
+                point.value <= spec.max,
+                "{} is above {}",
+                point.value,
+                spec.max
+            );
         }
     }
 
     #[test]
     fn a_preview_series_is_always_marked_preview() {
-        let series = PreviewSpec::new(MetricId("cpu.total"), MetricUnit::Percent, 0.0, 100.0, 10)
-            .series();
+        let series =
+            PreviewSpec::new(MetricId("cpu.total"), MetricUnit::Percent, 0.0, 100.0, 10).series();
         assert_eq!(series.provenance, Provenance::Preview);
         assert!(!series.provenance.is_live());
     }
@@ -225,8 +235,8 @@ mod tests {
 
     #[test]
     fn no_points_draws_nothing_but_stays_a_preview() {
-        let series = PreviewSpec::new(MetricId("cpu.total"), MetricUnit::Percent, 0.0, 100.0, 0)
-            .series();
+        let series =
+            PreviewSpec::new(MetricId("cpu.total"), MetricUnit::Percent, 0.0, 100.0, 0).series();
         assert!(series.is_empty());
         assert_eq!(series.provenance, Provenance::Preview);
     }
@@ -241,9 +251,14 @@ mod tests {
 
     #[test]
     fn a_bound_that_is_not_a_number_draws_nothing() {
-        let series =
-            PreviewSpec::new(MetricId("cpu.total"), MetricUnit::Percent, f64::NAN, 100.0, 10)
-                .series();
+        let series = PreviewSpec::new(
+            MetricId("cpu.total"),
+            MetricUnit::Percent,
+            f64::NAN,
+            100.0,
+            10,
+        )
+        .series();
         assert!(series.is_empty());
         assert_eq!(series.provenance, Provenance::Preview);
     }

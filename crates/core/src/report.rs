@@ -33,11 +33,7 @@ pub struct ReportDocument {
 
 impl ReportDocument {
     /// Creates a document at the current schema version.
-    pub fn new(
-        exported_at_ms: u64,
-        range_label: impl Into<String>,
-        rows: Vec<ReportRow>,
-    ) -> Self {
+    pub fn new(exported_at_ms: u64, range_label: impl Into<String>, rows: Vec<ReportRow>) -> Self {
         Self {
             schema_version: REPORT_SCHEMA_VERSION,
             exported_at_ms,
@@ -161,11 +157,8 @@ mod tests {
 
     #[test]
     fn csv_quotes_commas_quotes_and_newlines_rfc_4180_style() {
-        let document = ReportDocument::new(
-            0,
-            "Quoted",
-            vec![row(7, "a,b\"c\nd\re", 1.0, "%", "Live")],
-        );
+        let document =
+            ReportDocument::new(0, "Quoted", vec![row(7, "a,b\"c\nd\re", 1.0, "%", "Live")]);
 
         assert_eq!(
             document.to_csv(),
@@ -236,10 +229,7 @@ mod tests {
         let rows = parsed["rows"].as_array().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["timestamp_ms"].as_u64(), Some(1_600_000_000_000));
-        assert_eq!(
-            rows[0]["metric"].as_str(),
-            Some("memory.used.percent")
-        );
+        assert_eq!(rows[0]["metric"].as_str(), Some("memory.used.percent"));
         let value = rows[0]["value"].as_f64().unwrap();
         assert!((value - 42.5).abs() < 1e-9);
         assert_eq!(rows[0]["unit"].as_str(), Some("%"));

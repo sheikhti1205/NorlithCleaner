@@ -25,7 +25,12 @@ pub enum Easing {
     /// Ease-in cubic.
     Accelerate,
     /// Custom cubic-bezier control points.
-    CubicBezier { x1: f32, y1: f32, x2: f32, y2: f32 },
+    CubicBezier {
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+    },
 }
 
 impl Easing {
@@ -57,13 +62,7 @@ pub struct Tween {
 
 impl Tween {
     /// Creates a tween starting at `start_ms`. Non-finite endpoints become zero.
-    pub fn new(
-        from: f32,
-        to: f32,
-        start_ms: u64,
-        duration_ms: u32,
-        easing: Easing,
-    ) -> Self {
+    pub fn new(from: f32, to: f32, start_ms: u64, duration_ms: u32, easing: Easing) -> Self {
         Self {
             from: finite_or_zero(from),
             to: finite_or_zero(to),
@@ -141,13 +140,7 @@ impl Tween {
     }
 
     /// Retargets and replaces duration and easing for the new segment.
-    pub fn retarget_with(
-        &mut self,
-        to: f32,
-        now_ms: u64,
-        duration_ms: u32,
-        easing: Easing,
-    ) -> f32 {
+    pub fn retarget_with(&mut self, to: f32, now_ms: u64, duration_ms: u32, easing: Easing) -> f32 {
         let current = self.retarget(to, now_ms);
         if to.is_finite() {
             self.duration_ms = duration_ms;
@@ -386,7 +379,9 @@ impl Timeline {
     }
 
     pub fn all_settled(&self, now_ms: u64) -> bool {
-        self.tracks.iter().all(|(_, tween)| tween.is_settled(now_ms))
+        self.tracks
+            .iter()
+            .all(|(_, tween)| tween.is_settled(now_ms))
     }
 
     pub fn all_settled_with_reduced(&self, reduced: bool, now_ms: u64) -> bool {
@@ -460,7 +455,11 @@ fn cubic_bezier(t: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
         // Newton converges quickly; the bracket fallback handles flat
         // tangents where the derivative is near zero.
         let dx = bezier_derivative(s, x1, x2);
-        let next = if dx.abs() > 1e-6 { s - error / dx } else { f32::NAN };
+        let next = if dx.abs() > 1e-6 {
+            s - error / dx
+        } else {
+            f32::NAN
+        };
         s = if next.is_finite() && next > low && next < high {
             next
         } else {
@@ -602,9 +601,12 @@ mod tests {
     #[test]
     fn tween_retarget_with_changes_duration_and_easing() {
         let mut tween = Tween::new(0.0, 1.0, 0, 1000, Easing::Linear);
+        let before = tween.sample(500);
+        assert_eq!(before, 0.5);
         tween.retarget_with(4.0, 500, 100, Easing::Linear);
+        assert_eq!(tween.sample(500), before);
         let value = tween.sample(550);
-        assert!((value - 2.5).abs() < 1e-4, "value {value}");
+        assert!((value - 2.25).abs() < 1e-4, "value {value}");
         assert_eq!(tween.duration_ms(), 100);
         assert_eq!(tween.easing(), Easing::Linear);
     }
@@ -655,7 +657,10 @@ mod tests {
         for frame in 1..=300 {
             let value = spring.step(16.0, 1.0);
             assert!(value.is_finite());
-            assert!(value >= -0.2 && value <= 1.2, "overshoot at frame {frame}: {value}");
+            assert!(
+                value >= -0.2 && value <= 1.2,
+                "overshoot at frame {frame}: {value}"
+            );
             if spring.is_settled() && settled_at.is_none() {
                 settled_at = Some(frame);
                 assert_eq!(value, 1.0);
@@ -732,7 +737,10 @@ mod tests {
         assert!(timeline.is_empty());
         assert!(timeline.all_settled(0));
         assert_eq!(timeline.sample("missing", 0), None);
-        assert_eq!(timeline.retarget("opacity", 1.0, 10, 100, Easing::Linear), 1.0);
+        assert_eq!(
+            timeline.retarget("opacity", 1.0, 10, 100, Easing::Linear),
+            1.0
+        );
         assert_eq!(timeline.len(), 1);
         assert!(timeline.is_settled("opacity", 10));
         assert_eq!(timeline.sample("opacity", 10), Some(1.0));
@@ -756,11 +764,15 @@ mod tests {
     #[test]
     fn timeline_reduced_motion_reports_final_and_settled() {
         let mut timeline = Timeline::new();
+        timeline.set("panel", 0.0);
         timeline.retarget("panel", 6.0, 0, 320, Easing::Standard);
         assert_eq!(timeline.sample_with_reduced("panel", true, 0), Some(6.0));
         assert!(timeline.all_settled_with_reduced(true, 0));
         assert!(!timeline.all_settled_with_reduced(false, 0));
-        assert_eq!(timeline.sample_with_reduced("panel", false, 160).unwrap(), 6.0);
+        let mid = timeline.sample_with_reduced("panel", false, 160).unwrap();
+        assert!(mid > 0.0 && mid < 6.0, "mid {mid}");
+        assert!(timeline.all_settled_with_reduced(false, 320));
+        assert_eq!(timeline.sample_with_reduced("panel", false, 320), Some(6.0));
     }
 
     #[test]

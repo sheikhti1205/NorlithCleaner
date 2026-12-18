@@ -5,7 +5,10 @@
 
 pub mod alerts;
 pub mod chart;
+pub mod cleanup_plan;
 pub mod diagnostics;
+pub mod estimate;
+pub mod history;
 pub mod import;
 pub mod memory;
 pub mod metrics;

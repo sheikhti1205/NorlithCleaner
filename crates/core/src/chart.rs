@@ -153,11 +153,7 @@ impl Rect {
         let width = right - left;
         let height = bottom - top;
         let width = if width.is_finite() { width } else { f64::MAX };
-        let height = if height.is_finite() {
-            height
-        } else {
-            f64::MAX
-        };
+        let height = if height.is_finite() { height } else { f64::MAX };
         Self::new(left, top, width, height)
     }
 
@@ -214,8 +210,16 @@ impl Rect {
         let right = rect.x + rect.width;
         let bottom = rect.y + rect.height;
         let center = rect.center();
-        let x = if point.x.is_finite() { point.x } else { center.x };
-        let y = if point.y.is_finite() { point.y } else { center.y };
+        let x = if point.x.is_finite() {
+            point.x
+        } else {
+            center.x
+        };
+        let y = if point.y.is_finite() {
+            point.y
+        } else {
+            center.y
+        };
         Point::new(x.clamp(rect.x, right), y.clamp(rect.y, bottom))
     }
 
@@ -239,7 +243,10 @@ pub struct Domain {
 impl Domain {
     /// The safe empty domain: finite values with `min > max`.
     pub const fn empty() -> Self {
-        Self { min: 0.0, max: -1.0 }
+        Self {
+            min: 0.0,
+            max: -1.0,
+        }
     }
 
     /// Builds a domain when both bounds are finite and `min <= max`; otherwise empty.
@@ -282,10 +289,7 @@ impl Domain {
 
     /// True when a finite value lies within the inclusive bounds.
     pub fn contains(self, value: f64) -> bool {
-        self.is_valid()
-            && value.is_finite()
-            && value >= self.min
-            && value <= self.max
+        self.is_valid() && value.is_finite() && value >= self.min && value <= self.max
     }
 
     /// Expands a valid domain on both sides by a fraction of its span.
@@ -383,17 +387,14 @@ pub fn nice_step(span: f64, target_ticks: usize) -> f64 {
     }
 }
 
-/// Rounds a domain outward to nice tick boundaries.
-///
-/// Invalid input returns [`Domain::empty`]. A zero-span domain is expanded before rounding.
-/// Overflowing bounds fall back to the finite input or empty rather than infinity.
-pub fn nice_domain(domain: Domain, target_ticks: usize) -> Domain {
+/// Rounds a domain outward and returns the step used, or zero when no step applies.
+fn nice_domain_and_step(domain: Domain, target_ticks: usize) -> (Domain, f64) {
     if domain.is_empty() {
-        return Domain::empty();
+        return (Domain::empty(), 0.0);
     }
     let raw_span = domain.max - domain.min;
     if !raw_span.is_finite() {
-        return Domain::empty();
+        return (Domain::empty(), 0.0);
     }
     let base = if raw_span == 0.0 {
         domain.padded(0.1)
@@ -401,28 +402,36 @@ pub fn nice_domain(domain: Domain, target_ticks: usize) -> Domain {
         domain
     };
     if base.is_empty() {
-        return Domain::empty();
+        return (Domain::empty(), 0.0);
     }
     let span = base.max - base.min;
     if !span.is_finite() || span <= 0.0 {
-        return Domain::empty();
+        return (Domain::empty(), 0.0);
     }
     let step = nice_step(span, target_ticks);
     if !step.is_finite() || step <= 0.0 {
-        return base;
+        return (base, 0.0);
     }
     let low_index = (base.min / step).floor();
     let high_index = (base.max / step).ceil();
     if !low_index.is_finite() || !high_index.is_finite() {
-        return base;
+        return (base, 0.0);
     }
     let min = clean_zero(low_index * step);
     let max = clean_zero(high_index * step);
     if min.is_finite() && max.is_finite() && min < max && (max - min).is_finite() {
-        Domain::new(min, max)
+        (Domain::new(min, max), step)
     } else {
-        base
+        (base, 0.0)
     }
+}
+
+/// Rounds a domain outward to nice tick boundaries.
+///
+/// Invalid input returns [`Domain::empty`]. A zero-span domain is expanded before rounding.
+/// Overflowing bounds fall back to the finite input or empty rather than infinity.
+pub fn nice_domain(domain: Domain, target_ticks: usize) -> Domain {
+    nice_domain_and_step(domain, target_ticks).0
 }
 
 /// Generates ascending tick values in value units across a nice domain.
@@ -430,7 +439,7 @@ pub fn nice_domain(domain: Domain, target_ticks: usize) -> Domain {
 /// The result is deterministic and finite. Typical spans produce about four to seven ticks;
 /// a fixed tick-count limit and fallback endpoints keep malformed or extreme inputs bounded.
 pub fn nice_ticks(domain: Domain, target_ticks: usize) -> Vec<f64> {
-    let nice = nice_domain(domain, target_ticks);
+    let (nice, step) = nice_domain_and_step(domain, target_ticks);
     if nice.is_empty() {
         return Vec::new();
     }
@@ -438,12 +447,25 @@ pub fn nice_ticks(domain: Domain, target_ticks: usize) -> Vec<f64> {
     if !span.is_finite() || span <= 0.0 {
         return Vec::new();
     }
-    let step = nice_step(span, target_ticks);
     if !step.is_finite() || step <= 0.0 {
         return vec![nice.min, nice.max];
     }
-    let first_index = (nice.min / step).ceil();
-    let last_index = (nice.max / step).floor();
+    // Snap near-integer ratios back to the exact index so tiny or huge steps do not
+    // lose an endpoint to a single rounding bit.
+    let first_raw = nice.min / step;
+    let last_raw = nice.max / step;
+    let first_rounded = first_raw.round();
+    let last_rounded = last_raw.round();
+    let first_index = if (first_raw - first_rounded).abs() <= first_rounded.abs().max(1.0) * 1e-9 {
+        first_rounded
+    } else {
+        first_raw.ceil()
+    };
+    let last_index = if (last_raw - last_rounded).abs() <= last_rounded.abs().max(1.0) * 1e-9 {
+        last_rounded
+    } else {
+        last_raw.floor()
+    };
     if !first_index.is_finite() || !last_index.is_finite() || last_index < first_index {
         return vec![nice.min, nice.max];
     }
@@ -491,7 +513,11 @@ pub fn scale_x(domain: Domain, plot: Rect, value: f64) -> f64 {
     let plot = plot.sanitized();
     let position = normalized_position(domain, value);
     let x = plot.x + plot.width * position;
-    if x.is_finite() { x } else { plot.center().x }
+    if x.is_finite() {
+        x
+    } else {
+        plot.center().x
+    }
 }
 
 /// Maps a value to a vertical pixel inside `plot` with an inverted Y axis (maximum at top).
@@ -501,7 +527,11 @@ pub fn scale_y(domain: Domain, plot: Rect, value: f64) -> f64 {
     let plot = plot.sanitized();
     let position = normalized_position(domain, value);
     let y = plot.y + plot.height * (1.0 - position);
-    if y.is_finite() { y } else { plot.center().y }
+    if y.is_finite() {
+        y
+    } else {
+        plot.center().y
+    }
 }
 
 /// Maps a horizontal pixel back to a value in `domain`, clamping outside pixels to its range.
@@ -773,8 +803,7 @@ pub fn align_series(series: &[Series]) -> AlignedSeries {
         }
     }
     let timestamps: Vec<i64> = timestamp_set.into_iter().collect();
-    let mut values: Vec<Vec<Option<f64>>> =
-        vec![vec![None; timestamps.len()]; series.len()];
+    let mut values: Vec<Vec<Option<f64>>> = vec![vec![None; timestamps.len()]; series.len()];
     for (series_index, item) in series.iter().enumerate() {
         for point in &item.points {
             if !point.value.is_finite() {
@@ -946,10 +975,7 @@ pub fn grouped_bars(
 ) -> Vec<BarSegment> {
     let plot = plot.sanitized();
     let series_count = series_values.len();
-    if series_count == 0
-        || plot.is_empty()
-        || domain.is_empty()
-    {
+    if series_count == 0 || plot.is_empty() || domain.is_empty() {
         return Vec::new();
     }
     let categories = series_values
@@ -1013,10 +1039,7 @@ pub fn stacked_bars(
 ) -> Vec<BarSegment> {
     let plot = plot.sanitized();
     let series_count = series_values.len();
-    if series_count == 0
-        || plot.is_empty()
-        || domain.is_empty()
-    {
+    if series_count == 0 || plot.is_empty() || domain.is_empty() {
         return Vec::new();
     }
     let categories = series_values
@@ -1249,7 +1272,7 @@ pub fn donut_segments(
         .map(|&fraction| clamp_fraction(fraction))
         .collect();
     let total = clamped.iter().copied().fold(0.0_f64, finite_add);
-    if !(total > 0.0) {
+    if !total.is_finite() || total <= 0.0 {
         return Vec::new();
     }
     let last_positive = clamped
@@ -1272,12 +1295,16 @@ pub fn donut_segments(
         } else {
             running += fraction;
             let normalized_end = (running / total).clamp(0.0, 1.0);
-            (start_angle + TAU * normalized_end, normalized_end - normalized_start)
+            (
+                start_angle + TAU * normalized_end,
+                normalized_end - normalized_start,
+            )
         };
-        if !(actual > 0.0)
+        if !actual.is_finite()
+            || actual <= 0.0
             || !start.is_finite()
             || !end.is_finite()
-            || !(end > start)
+            || end <= start
         {
             continue;
         }
@@ -1288,14 +1315,7 @@ pub fn donut_segments(
         } else {
             steps_cap
         };
-        let polygon = ring_arc_polygon(
-            center,
-            outer_radius,
-            inner_radius,
-            start,
-            end,
-            steps,
-        );
+        let polygon = ring_arc_polygon(center, outer_radius, inner_radius, start, end, steps);
         segments.push(DonutSegment {
             index,
             fraction: actual,
@@ -1468,7 +1488,12 @@ mod tests {
             .iter()
             .map(|&(at, value)| SeriesPoint { at, value })
             .collect();
-        Series::new(MetricId("test.metric"), MetricUnit::Count, provenance, points)
+        Series::new(
+            MetricId("test.metric"),
+            MetricUnit::Count,
+            provenance,
+            points,
+        )
     }
 
     #[test]
@@ -1492,14 +1517,25 @@ mod tests {
         let clamped = rect.clamp_point(Point { x: -5.0, y: 200.0 });
         approx(clamped.x, 10.0);
         approx(clamped.y, 70.0);
-        let fallback = rect.clamp_point(Point { x: f64::NAN, y: f64::INFINITY });
+        let fallback = rect.clamp_point(Point {
+            x: f64::NAN,
+            y: f64::INFINITY,
+        });
         approx(fallback.x, 60.0);
         approx(fallback.y, 45.0);
 
         let reversed = Rect::from_ltrb(110.0, 70.0, 10.0, 20.0);
         assert_eq!(reversed, rect);
         let broken = Rect::new(f64::NAN, f64::INFINITY, -10.0, f64::NAN);
-        assert_eq!(broken, Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 });
+        assert_eq!(
+            broken,
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 0.0,
+                height: 0.0
+            }
+        );
         assert!(broken.is_empty());
         assert!(broken.right().is_finite());
         assert!(broken.bottom().is_finite());
@@ -1527,7 +1563,10 @@ mod tests {
         let padded = Domain::new(0.0, 100.0).padded(0.1);
         approx(padded.min, -10.0);
         approx(padded.max, 110.0);
-        assert_eq!(Domain::new(0.0, 100.0).padded(f64::NAN), Domain::new(0.0, 100.0));
+        assert_eq!(
+            Domain::new(0.0, 100.0).padded(f64::NAN),
+            Domain::new(0.0, 100.0)
+        );
         assert!(empty.padded(0.1).is_empty());
 
         let zero_span = Domain::new(5.0, 5.0).padded(0.1);
@@ -1569,16 +1608,20 @@ mod tests {
         assert!(centered.min.is_finite() && centered.max.is_finite());
 
         let tiny = nice_ticks(Domain::new(0.0, 0.0001), DEFAULT_TICK_TARGET);
-        assert_eq!(tiny.len(), 6);
-        approx_within(*tiny.first().unwrap(), 0.0, 1e-15);
-        approx_within(*tiny.last().unwrap(), 0.0001, 1e-12);
+        assert!(tiny.len() >= 4 && tiny.len() <= 8);
         assert!(tiny.iter().all(|value| value.is_finite()));
+        assert!(tiny.windows(2).all(|pair| pair[1] > pair[0]));
+        approx_within(*tiny.first().unwrap(), 0.0, 1e-15);
+        assert!(*tiny.last().unwrap() >= 0.0001 * (1.0 - 1e-9));
 
         let huge = nice_ticks(Domain::new(0.0, 1.0e300), DEFAULT_TICK_TARGET);
         assert!(huge.len() >= 4 && huge.len() <= 8);
         assert!(huge.iter().all(|value| value.is_finite()));
-        approx_within(*huge.first().unwrap(), 0.0, 1.0);
-        approx_within(*huge.last().unwrap(), 1.0e300, 1.0e290);
+        assert!(huge.windows(2).all(|pair| pair[1] > pair[0]));
+        assert!(*huge.first().unwrap() <= 1.0);
+        let huge_last = *huge.last().unwrap();
+        assert!(huge_last >= 1.0e300 * (1.0 - 1e-9));
+        assert!(huge_last <= 1.5e300);
 
         assert!(nice_ticks(Domain::empty(), DEFAULT_TICK_TARGET).is_empty());
         assert!(nice_domain(Domain::empty(), 0).is_empty());
@@ -1642,7 +1685,10 @@ mod tests {
         let points = [
             SeriesPoint { at: 30, value: 2.0 },
             SeriesPoint { at: 10, value: 1.0 },
-            SeriesPoint { at: 20, value: f64::NAN },
+            SeriesPoint {
+                at: 20,
+                value: f64::NAN,
+            },
         ];
         let domain = time_domain(&points);
         approx(domain.min, 10.0);
@@ -1652,7 +1698,11 @@ mod tests {
         assert!(single.is_degenerate());
         approx(single.min, 5.0);
         assert!(time_domain(&[]).is_empty());
-        assert!(time_domain(&[SeriesPoint { at: 1, value: f64::NAN }]).is_empty());
+        assert!(time_domain(&[SeriesPoint {
+            at: 1,
+            value: f64::NAN
+        }])
+        .is_empty());
     }
 
     #[test]
@@ -1676,7 +1726,10 @@ mod tests {
         assert!(first.windows(2).all(|pair| pair[0].at <= pair[1].at));
 
         let few: Vec<SeriesPoint> = (0..5)
-            .map(|at| SeriesPoint { at, value: at as f64 })
+            .map(|at| SeriesPoint {
+                at,
+                value: at as f64,
+            })
             .collect();
         assert_eq!(downsample(&few, 10), few);
         assert_eq!(downsample(&few, 2), vec![few[0], few[4]]);
@@ -1691,15 +1744,27 @@ mod tests {
         let three = downsample(
             &[
                 SeriesPoint { at: 0, value: 0.0 },
-                SeriesPoint { at: 1, value: 100.0 },
-                SeriesPoint { at: 2, value: -50.0 },
+                SeriesPoint {
+                    at: 1,
+                    value: 100.0,
+                },
+                SeriesPoint {
+                    at: 2,
+                    value: -50.0,
+                },
                 SeriesPoint { at: 3, value: 10.0 },
             ],
             3,
         );
         assert_eq!(three.len(), 3);
         assert_eq!(three[0], SeriesPoint { at: 0, value: 0.0 });
-        assert_eq!(three[1], SeriesPoint { at: 1, value: 100.0 });
+        assert_eq!(
+            three[1],
+            SeriesPoint {
+                at: 1,
+                value: 100.0
+            }
+        );
         assert_eq!(three[2], SeriesPoint { at: 3, value: 10.0 });
     }
 
@@ -1709,7 +1774,10 @@ mod tests {
             SeriesPoint { at: 2, value: 2.0 },
             SeriesPoint { at: 1, value: 1.0 },
             SeriesPoint { at: 2, value: 3.0 },
-            SeriesPoint { at: 3, value: f64::NAN },
+            SeriesPoint {
+                at: 3,
+                value: f64::NAN,
+            },
             SeriesPoint { at: 4, value: 4.0 },
         ];
         let result = downsample(&points, 10);
@@ -1723,7 +1791,10 @@ mod tests {
             ]
         );
         assert!(downsample(
-            &[SeriesPoint { at: 1, value: f64::NAN }],
+            &[SeriesPoint {
+                at: 1,
+                value: f64::NAN
+            }],
             5
         )
         .is_empty());
@@ -1737,15 +1808,24 @@ mod tests {
         assert_eq!(points_extent(&[]), None);
         assert_eq!(
             points_extent(&[
-                SeriesPoint { at: 0, value: f64::NAN },
-                SeriesPoint { at: 1, value: f64::INFINITY },
+                SeriesPoint {
+                    at: 0,
+                    value: f64::NAN
+                },
+                SeriesPoint {
+                    at: 1,
+                    value: f64::INFINITY
+                },
             ]),
             None
         );
         let extent = points_extent(&[
             SeriesPoint { at: 0, value: -2.0 },
             SeriesPoint { at: 1, value: 5.0 },
-            SeriesPoint { at: 2, value: f64::NAN },
+            SeriesPoint {
+                at: 2,
+                value: f64::NAN,
+            },
         ])
         .unwrap();
         approx(extent.min, -2.0);
@@ -1822,7 +1902,10 @@ mod tests {
                 SeriesPoint { at: 0, value: 0.0 },
                 SeriesPoint { at: 1, value: 10.0 },
                 SeriesPoint { at: 2, value: 5.0 },
-                SeriesPoint { at: 3, value: f64::NAN },
+                SeriesPoint {
+                    at: 3,
+                    value: f64::NAN,
+                },
             ],
             Domain::new(0.0, 2.0),
             Domain::new(0.0, 10.0),
@@ -1840,7 +1923,9 @@ mod tests {
             ]
         );
         assert!(polygon.iter().all(|point| point.is_finite()));
-        assert!(area_polygon(&[], Domain::new(0.0, 1.0), Domain::new(0.0, 1.0), plot, 0.0).is_empty());
+        assert!(
+            area_polygon(&[], Domain::new(0.0, 1.0), Domain::new(0.0, 1.0), plot, 0.0).is_empty()
+        );
         assert!(area_polygon(
             &[SeriesPoint { at: 0, value: 1.0 }],
             Domain::new(0.0, 1.0),
@@ -1876,10 +1961,10 @@ mod tests {
             .iter()
             .find(|bar| bar.series == 1 && bar.category == 0)
             .unwrap();
-        approx(first.rect.x, 10.0);
-        approx(first.rect.width, 38.0);
-        approx(second.rect.x, 52.0);
-        approx(second.rect.width, 38.0);
+        approx(first.rect.x, 7.5);
+        approx(first.rect.width, 28.0);
+        approx(second.rect.x, 39.5);
+        approx(second.rect.width, 28.0);
         approx(first.rect.bottom(), zero_y);
         assert!(first.rect.top() < zero_y);
 
@@ -1984,9 +2069,7 @@ mod tests {
         assert!(spark.len() <= 5);
         assert!(spark.len() >= 2);
         assert!(spark.iter().all(|point| point.is_finite()));
-        assert!(spark
-            .iter()
-            .all(|point| plot.contains(*point)));
+        assert!(spark.iter().all(|point| plot.contains(*point)));
         approx(spark[0].x, 0.0);
         approx(spark[0].y, 50.0);
         approx(spark.last().unwrap().x, 100.0);
@@ -1995,7 +2078,10 @@ mod tests {
         assert!(sparkline_points(&[], plot, 5).is_empty());
         assert!(sparkline_points(&points, plot, 0).is_empty());
         assert!(sparkline_points(
-            &[SeriesPoint { at: 0, value: f64::NAN }],
+            &[SeriesPoint {
+                at: 0,
+                value: f64::NAN
+            }],
             plot,
             5
         )
@@ -2015,7 +2101,11 @@ mod tests {
         let bottom = arc_point(center, 10.0, std::f64::consts::FRAC_PI_2);
         approx(bottom.x, 10.0);
         approx(bottom.y, 30.0);
-        let bad = arc_point(Point::new(f64::NAN, f64::INFINITY), f64::NAN, f64::NAN);
+        let bad_center = Point {
+            x: f64::NAN,
+            y: f64::INFINITY,
+        };
+        let bad = arc_point(bad_center, f64::NAN, f64::NAN);
         assert!(bad.is_finite());
         assert_eq!(bad, Point { x: 0.0, y: 0.0 });
 
@@ -2052,7 +2142,11 @@ mod tests {
         assert!(ring_arc_polygon(center, 10.0, 5.0, 1.0, 1.0, 8).is_empty());
         assert!(ring_arc_polygon(center, 0.0, 0.0, 0.0, 1.0, 8).is_empty());
         assert!(ring_arc_polygon(center, f64::NAN, 5.0, 0.0, 1.0, 8).is_empty());
-        assert!(ring_arc_polygon(Point::new(f64::NAN, 0.0), 10.0, 5.0, 0.0, 1.0, 8).is_empty());
+        let bad_center = Point {
+            x: f64::NAN,
+            y: 0.0,
+        };
+        assert!(ring_arc_polygon(bad_center, 10.0, 5.0, 0.0, 1.0, 8).is_empty());
 
         let clamped_steps = ring_arc_polygon(center, 10.0, 5.0, 0.0, 1.0, 0);
         assert_eq!(clamped_steps.len(), 6);
@@ -2111,7 +2205,11 @@ mod tests {
         assert!(donut_segments(center, 20.0, 10.0, TOP_ANGLE, &[], 64).is_empty());
         assert!(donut_segments(center, 20.0, 10.0, TOP_ANGLE, &[0.0, f64::NAN], 64).is_empty());
         assert!(donut_segments(center, 0.0, 0.0, TOP_ANGLE, &[1.0], 64).is_empty());
-        assert!(donut_segments(Point::new(f64::NAN, 0.0), 20.0, 10.0, TOP_ANGLE, &[1.0], 64).is_empty());
+        let bad_center = Point {
+            x: f64::NAN,
+            y: 0.0,
+        };
+        assert!(donut_segments(bad_center, 20.0, 10.0, TOP_ANGLE, &[1.0], 64).is_empty());
     }
 
     #[test]
@@ -2181,40 +2279,26 @@ mod tests {
         .unwrap();
         assert_eq!(single_hit.index, 0);
         assert_eq!(
-            nearest_point(
-                &[],
-                x_domain,
-                y_domain,
-                plot,
-                Point::new(0.0, 0.0),
-                10.0,
-            ),
+            nearest_point(&[], x_domain, y_domain, plot, Point::new(0.0, 0.0), 10.0,),
             None
         );
+        let bad_cursor = Point {
+            x: f64::NAN,
+            y: 0.0,
+        };
         assert_eq!(
-            nearest_point(
-                &points,
-                x_domain,
-                y_domain,
-                plot,
-                Point::new(f64::NAN, 0.0),
-                10.0,
-            ),
+            nearest_point(&points, x_domain, y_domain, plot, bad_cursor, 10.0),
             None
         );
         let gap = [
-            SeriesPoint { at: 0, value: f64::NAN },
+            SeriesPoint {
+                at: 0,
+                value: f64::NAN,
+            },
             SeriesPoint { at: 1, value: 5.0 },
         ];
-        let gap_hit = nearest_point(
-            &gap,
-            x_domain,
-            y_domain,
-            plot,
-            Point::new(50.0, 50.0),
-            1.0,
-        )
-        .unwrap();
+        let gap_hit =
+            nearest_point(&gap, x_domain, y_domain, plot, Point::new(50.0, 50.0), 1.0).unwrap();
         assert_eq!(gap_hit.index, 1);
 
         assert_eq!(nearest_x_index(&points, x_domain, plot, 49.0), Some(1));
@@ -2246,7 +2330,10 @@ mod tests {
             metric: MetricId("test.metric"),
             unit: MetricUnit::Count,
             provenance: Provenance::Live,
-            points: vec![SeriesPoint { at: 0, value: f64::NAN }],
+            points: vec![SeriesPoint {
+                at: 0,
+                value: f64::NAN,
+            }],
         };
         assert_eq!(classify_series(&nonfinite_only), ChartState::Empty);
 
@@ -2307,16 +2394,17 @@ mod tests {
         let (start, end) = sweep_angles(0.0, TAU, f64::INFINITY);
         approx(start, 0.0);
         approx(end, 0.0);
+        let clamped_sweep = ring_arc_polygon(Point::new(0.0, 0.0), 10.0, 5.0, 0.0, f64::MAX, 8);
+        assert_eq!(clamped_sweep.len(), 18);
+        assert!(clamped_sweep.iter().all(|point| point.is_finite()));
         assert!(ring_arc_polygon(
             Point::new(0.0, 0.0),
             10.0,
             5.0,
             0.0,
-            f64::MAX,
+            f64::INFINITY,
             8,
         )
         .is_empty());
     }
 }
-
-

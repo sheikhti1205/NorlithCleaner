@@ -85,7 +85,10 @@ impl Range {
     /// rejected rather than guessed, so a bad stored value cannot silently become Live.
     pub fn parse(value: &str) -> Option<Range> {
         let trimmed = value.trim();
-        Range::ALL.iter().copied().find(|range| trimmed.eq_ignore_ascii_case(range.name()))
+        Range::ALL
+            .iter()
+            .copied()
+            .find(|range| trimmed.eq_ignore_ascii_case(range.name()))
     }
 
     pub fn as_str(self) -> &'static str {
@@ -356,7 +359,10 @@ impl MetricValue {
         }
 
         if matches!(self.unit, MetricUnit::Text) {
-            return self.label.clone().unwrap_or_else(|| UNAVAILABLE_TEXT.to_string());
+            return self
+                .label
+                .clone()
+                .unwrap_or_else(|| UNAVAILABLE_TEXT.to_string());
         }
 
         self.unit.format_value(self.value)
@@ -499,7 +505,10 @@ mod tests {
     fn each_unit_formats_its_value() {
         assert_eq!(MetricUnit::Percent.format_value(42.0), "42%");
         assert_eq!(MetricUnit::Bytes.format_value(1_500.0), "1.5 kB");
-        assert_eq!(MetricUnit::BytesPerSecond.format_value(2_000_000.0), "2.0 MB/s");
+        assert_eq!(
+            MetricUnit::BytesPerSecond.format_value(2_000_000.0),
+            "2.0 MB/s"
+        );
         assert_eq!(MetricUnit::Hertz.format_value(3_600_000_000.0), "3.6 GHz");
         assert_eq!(MetricUnit::Celsius.format_value(45.5), "45.5 °C");
         assert_eq!(MetricUnit::Watts.format_value(7.0), "7.0 W");
@@ -522,8 +531,14 @@ mod tests {
     #[test]
     fn a_value_that_is_not_a_number_shows_as_unavailable() {
         assert_eq!(MetricUnit::Percent.format_value(f64::NAN), UNAVAILABLE_TEXT);
-        assert_eq!(MetricUnit::Bytes.format_value(f64::INFINITY), UNAVAILABLE_TEXT);
-        assert_eq!(MetricUnit::Seconds.format_value(f64::NEG_INFINITY), UNAVAILABLE_TEXT);
+        assert_eq!(
+            MetricUnit::Bytes.format_value(f64::INFINITY),
+            UNAVAILABLE_TEXT
+        );
+        assert_eq!(
+            MetricUnit::Seconds.format_value(f64::NEG_INFINITY),
+            UNAVAILABLE_TEXT
+        );
         assert_eq!(MetricUnit::Percent.format_value(-0.0), "0%");
     }
 
@@ -593,7 +608,11 @@ mod tests {
         assert_eq!(series.len(), 3);
         assert!(!series.is_empty());
         assert_eq!(
-            series.points.iter().map(|point| point.at).collect::<Vec<i64>>(),
+            series
+                .points
+                .iter()
+                .map(|point| point.at)
+                .collect::<Vec<i64>>(),
             vec![10, 30, 40]
         );
         assert_eq!(series.first().map(|point| point.at), Some(10));

@@ -386,7 +386,7 @@ mod tests {
 
         let exact = AlertInput {
             memory_used_percent: Some(85.0),
-            disk_free_percent: Some(10.9),
+            disk_free_percent: Some(10.0),
             battery_percent: Some(20.0),
             battery_health_percent: Some(80.0),
         };
@@ -437,7 +437,10 @@ mod tests {
             memory_used_percent: Some(84.9),
             ..AlertInput::default()
         };
-        assert!(state.evaluate(&cfg, &just_below_memory, 0, 0).events.is_empty());
+        assert!(state
+            .evaluate(&cfg, &just_below_memory, 0, 0)
+            .events
+            .is_empty());
         assert!(state.active().is_empty());
 
         let at_thresholds = AlertInput {
@@ -465,12 +468,7 @@ mod tests {
         assert_eq!(raised.events.len(), 1);
         assert_eq!(raised.events[0].transition, AlertTransition::Raised);
 
-        for (now, value) in [
-            (1_000, 84.9),
-            (2_000, 80.0),
-            (3_000, 84.9),
-            (4_000, 80.0),
-        ] {
+        for (now, value) in [(1_000, 84.9), (2_000, 80.0), (3_000, 84.9), (4_000, 80.0)] {
             let steady = state.evaluate(&cfg, &with_memory(Some(value)), now, 0);
             assert!(steady.events.is_empty());
             assert!(state.is_active(AlertKind::MemoryPressure));
