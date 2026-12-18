@@ -10,46 +10,42 @@ use std::ffi::c_void;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use windows::core::{BSTR, Error, Interface, IUnknown};
+use windows::core::{Error, IUnknown, Interface, BSTR};
 use windows::Win32::Foundation::{
     E_FAIL, HWND, LPARAM, LRESULT, VARIANT_FALSE, VARIANT_TRUE, WPARAM,
 };
 use windows::Win32::System::Com::SAFEARRAY;
-use windows::Win32::System::Ole::{
-    SafeArrayCreateVector, SafeArrayDestroy, SafeArrayPutElement,
-};
+use windows::Win32::System::Ole::{SafeArrayCreateVector, SafeArrayDestroy, SafeArrayPutElement};
 use windows::Win32::System::Variant::{
-    VARENUM, VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_ARRAY, VT_BOOL, VT_BSTR,
-    VT_EMPTY, VT_I4, VT_R8,
+    VARENUM, VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_ARRAY, VT_BOOL, VT_BSTR, VT_EMPTY,
+    VT_I4, VT_R8,
 };
 use windows::Win32::UI::Accessibility::{
     ExpandCollapseState, ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded,
     ExpandCollapseState_LeafNode, IExpandCollapseProvider, IExpandCollapseProvider_Impl,
     IInvokeProvider, IInvokeProvider_Impl, IRawElementProviderFragment,
     IRawElementProviderFragmentRoot, IRawElementProviderFragmentRoot_Impl,
-    IRawElementProviderFragment_Impl, IRawElementProviderSimple,
-    IRawElementProviderSimple_Impl, IToggleProvider, IToggleProvider_Impl, NavigateDirection,
-    NavigateDirection_FirstChild, NavigateDirection_LastChild, NavigateDirection_NextSibling,
-    NavigateDirection_Parent, NavigateDirection_PreviousSibling, ProviderOptions,
-    ProviderOptions_ServerSideProvider, ToggleState, ToggleState_Indeterminate,
-    ToggleState_Off, ToggleState_On, UiaAppendRuntimeId, UiaRect, UiaReturnRawElementProvider,
-    UiaRootObjectId, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
-    UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId, UIA_ClassNamePropertyId,
-    UIA_ControlTypePropertyId, UIA_EditControlTypeId,
-    UIA_ExpandCollapseExpandCollapseStatePropertyId, UIA_ExpandCollapsePatternId,
-    UIA_FrameworkIdPropertyId, UIA_GroupControlTypeId, UIA_HasKeyboardFocusPropertyId,
-    UIA_HelpTextPropertyId, UIA_HyperlinkControlTypeId, UIA_ImageControlTypeId,
-    UIA_InvokePatternId, UIA_IsContentElementPropertyId, UIA_IsControlElementPropertyId,
-    UIA_IsEnabledPropertyId, UIA_IsExpandCollapsePatternAvailablePropertyId,
-    UIA_IsInvokePatternAvailablePropertyId, UIA_IsKeyboardFocusablePropertyId,
-    UIA_IsOffscreenPropertyId, UIA_IsTogglePatternAvailablePropertyId,
-    UIA_ListItemControlTypeId, UIA_ListControlTypeId,
-    UIA_NamePropertyId, UIA_PaneControlTypeId, UIA_PATTERN_ID, UIA_PROPERTY_ID,
-    UIA_ScrollBarControlTypeId, UIA_SelectionItemIsSelectedPropertyId,
-    UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_StatusBarControlTypeId,
-    UIA_TabControlTypeId, UIA_TabItemControlTypeId, UIA_TextControlTypeId,
-    UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId, UIA_ValueValuePropertyId,
-    UIA_WindowControlTypeId,
+    IRawElementProviderFragment_Impl, IRawElementProviderSimple, IRawElementProviderSimple_Impl,
+    IToggleProvider, IToggleProvider_Impl, NavigateDirection, NavigateDirection_FirstChild,
+    NavigateDirection_LastChild, NavigateDirection_NextSibling, NavigateDirection_Parent,
+    NavigateDirection_PreviousSibling, ProviderOptions, ProviderOptions_ServerSideProvider,
+    ToggleState, ToggleState_Indeterminate, ToggleState_Off, ToggleState_On,
+    UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId,
+    UIA_CheckBoxControlTypeId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId,
+    UIA_EditControlTypeId, UIA_ExpandCollapseExpandCollapseStatePropertyId,
+    UIA_ExpandCollapsePatternId, UIA_FrameworkIdPropertyId, UIA_GroupControlTypeId,
+    UIA_HasKeyboardFocusPropertyId, UIA_HelpTextPropertyId, UIA_HyperlinkControlTypeId,
+    UIA_ImageControlTypeId, UIA_InvokePatternId, UIA_IsContentElementPropertyId,
+    UIA_IsControlElementPropertyId, UIA_IsEnabledPropertyId,
+    UIA_IsExpandCollapsePatternAvailablePropertyId, UIA_IsInvokePatternAvailablePropertyId,
+    UIA_IsKeyboardFocusablePropertyId, UIA_IsOffscreenPropertyId,
+    UIA_IsTogglePatternAvailablePropertyId, UIA_ListControlTypeId, UIA_ListItemControlTypeId,
+    UIA_NamePropertyId, UIA_PaneControlTypeId, UIA_ScrollBarControlTypeId,
+    UIA_SelectionItemIsSelectedPropertyId, UIA_SelectionItemPatternId, UIA_SliderControlTypeId,
+    UIA_StatusBarControlTypeId, UIA_TabControlTypeId, UIA_TabItemControlTypeId,
+    UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId,
+    UIA_ValueValuePropertyId, UIA_WindowControlTypeId, UiaAppendRuntimeId, UiaRect,
+    UiaReturnRawElementProvider, UiaRootObjectId, UIA_PATTERN_ID, UIA_PROPERTY_ID,
 };
 
 /// A UI Automation control type for an accessibility element.
@@ -620,11 +616,7 @@ pub fn search_result_node(
 ) -> A11yNode {
     A11yNode::new(id, A11yRole::ListItem, name)
         .with_bounds(bounds)
-        .with_actions([
-            A11yAction::Select,
-            A11yAction::Invoke,
-            A11yAction::SetFocus,
-        ])
+        .with_actions([A11yAction::Select, A11yAction::Invoke, A11yAction::SetFocus])
 }
 
 /// Modal dialog surface.
@@ -726,10 +718,7 @@ impl A11yProvider {
 
     /// Queues an action for the host without calling into host state.
     pub fn queue_action(&self, node_id: impl Into<String>, action: A11yAction) {
-        let mut pending = self
-            .pending
-            .lock()
-            .unwrap_or_else(|err| err.into_inner());
+        let mut pending = self.pending.lock().unwrap_or_else(|err| err.into_inner());
         pending.push_back(PendingAction {
             node_id: node_id.into(),
             action,
@@ -757,10 +746,7 @@ impl A11yProvider {
     }
 
     fn root_index(&self) -> usize {
-        self.tree
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .root
+        self.tree.lock().unwrap_or_else(|err| err.into_inner()).root
     }
 
     fn node_provider(&self, node: usize) -> NodeProvider {
@@ -834,10 +820,7 @@ impl NodeProvider {
         let Some(node) = self.node_snapshot() else {
             return Err(Error::from_hresult(E_FAIL));
         };
-        let mut pending = self
-            .pending
-            .lock()
-            .unwrap_or_else(|err| err.into_inner());
+        let mut pending = self.pending.lock().unwrap_or_else(|err| err.into_inner());
         pending.push_back(PendingAction {
             node_id: node.id,
             action,
@@ -881,11 +864,7 @@ impl NodeProvider {
             let values = [UiaAppendRuntimeId as i32, self.node as i32];
             for (slot, value) in values.iter().enumerate() {
                 let index = slot as i32;
-                let put = SafeArrayPutElement(
-                    array,
-                    &index,
-                    value as *const i32 as *const c_void,
-                );
+                let put = SafeArrayPutElement(array, &index, value as *const i32 as *const c_void);
                 if put.is_err() {
                     let _ = SafeArrayDestroy(array);
                     return Err(Error::from_hresult(E_FAIL));
@@ -948,11 +927,7 @@ fn variant_rect(bounds: A11yBounds) -> VARIANT {
         }
         for (slot, value) in values.iter().enumerate() {
             let index = slot as i32;
-            let put = SafeArrayPutElement(
-                array,
-                &index,
-                value as *const f64 as *const c_void,
-            );
+            let put = SafeArrayPutElement(array, &index, value as *const f64 as *const c_void);
             if put.is_err() {
                 let _ = SafeArrayDestroy(array);
                 return variant_empty();
@@ -1201,7 +1176,11 @@ mod tests {
         );
         tree.add_child(
             panel,
-            button_node("clean", "Clean memory", A11yBounds::new(10.0, 20.0, 120.0, 32.0)),
+            button_node(
+                "clean",
+                "Clean memory",
+                A11yBounds::new(10.0, 20.0, 120.0, 32.0),
+            ),
         );
         tree.add_child(
             panel,
@@ -1331,9 +1310,15 @@ mod tests {
         assert_eq!(tree.sibling(clean, 1), Some(quiet));
         assert_eq!(tree.sibling(root, 1), None);
 
-        let ids: Vec<&str> = tree.focus_nodes().map(|(_, node)| node.id.as_str()).collect();
+        let ids: Vec<&str> = tree
+            .focus_nodes()
+            .map(|(_, node)| node.id.as_str())
+            .collect();
         assert_eq!(ids, vec!["clean", "quiet", "search"]);
-        assert!(tree.focus_order.iter().all(|&index| tree.nodes[index].state.focusable));
+        assert!(tree
+            .focus_order
+            .iter()
+            .all(|&index| tree.nodes[index].state.focusable));
     }
 
     #[test]
@@ -1422,7 +1407,10 @@ mod tests {
         let clean = tree.find("clean").unwrap();
         let quiet = tree.find("quiet").unwrap();
         tree.set_focus_order([quiet, 99, clean, quiet]);
-        let ids: Vec<&str> = tree.focus_nodes().map(|(_, node)| node.id.as_str()).collect();
+        let ids: Vec<&str> = tree
+            .focus_nodes()
+            .map(|(_, node)| node.id.as_str())
+            .collect();
         assert_eq!(ids, vec!["quiet", "clean"]);
     }
 
@@ -1458,10 +1446,10 @@ mod tests {
         assert_eq!(provider.snapshot().nodes[0].name, "Replacement");
 
         let shared = provider.tree();
-        shared.lock().unwrap().set_bounds_by_id(
-            "root",
-            A11yBounds::new(0.0, 0.0, 5.0, 5.0),
-        );
+        shared
+            .lock()
+            .unwrap()
+            .set_bounds_by_id("root", A11yBounds::new(0.0, 0.0, 5.0, 5.0));
         assert_eq!(
             provider.snapshot().node_by_id("root").unwrap().bounds,
             A11yBounds::new(0.0, 0.0, 5.0, 5.0)

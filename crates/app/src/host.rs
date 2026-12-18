@@ -18,7 +18,7 @@ use std::time::Instant;
 use norlith_core::metrics::{MetricUnit, Provenance};
 use norlith_core::motion::Easing;
 use norlith_core::settings::RailEdge;
-use windows::core::{PCWSTR, Result};
+use windows::core::{Result, PCWSTR};
 use windows::Win32::Foundation::{HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_UNKNOWN, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
@@ -399,7 +399,11 @@ impl App {
             page,
             search_open,
             search_query: &query,
-            hovered_page: if overlay_active { None } else { self.hover.page },
+            hovered_page: if overlay_active {
+                None
+            } else {
+                self.hover.page
+            },
             focused_page,
             brand_hovered: !overlay_active && self.hover.brand,
             brand_focused: active == Some(brand_id),
@@ -421,13 +425,7 @@ impl App {
         let paint_result: Result<()> = (|| {
             let canvas = Canvas::new(&self.target, &self.write, &tokens)?;
             ui::paint_shell(&canvas, &layout, &frame)?;
-            let context = self.page_context(
-                page,
-                &tokens,
-                &layout,
-                viewport,
-                frame.scroll.offset,
-            );
+            let context = self.page_context(page, &tokens, &layout, viewport, frame.scroll.offset);
             let _page_output = pages::draw(&canvas, &layout, &context);
             ui::paint_scrollbar(&canvas, &layout, &frame);
             if search_open {
@@ -488,25 +486,12 @@ impl App {
                 self.timer_on = false;
             }
         } else if !self.timer_on {
-            let id = unsafe {
-                SetTimer(
-                    Some(self.window),
-                    MOTION_TIMER_ID,
-                    MOTION_FRAME_MS,
-                    None,
-                )
-            };
+            let id = unsafe { SetTimer(Some(self.window), MOTION_TIMER_ID, MOTION_FRAME_MS, None) };
             self.timer_on = id != 0;
         }
     }
 
-    fn start_motion(
-        &mut self,
-        name: &'static str,
-        to: f32,
-        duration_ms: u32,
-        easing: Easing,
-    ) {
+    fn start_motion(&mut self, name: &'static str, to: f32, duration_ms: u32, easing: Easing) {
         let now = self.now_ms();
         let current = self.motion.sample(name, now);
         if current.map_or(false, |value| (value - to).abs() < f32::EPSILON) {
@@ -527,14 +512,7 @@ impl App {
             }
             self.timer_on = false;
         } else if !settled && !self.timer_on {
-            let id = unsafe {
-                SetTimer(
-                    Some(self.window),
-                    MOTION_TIMER_ID,
-                    MOTION_FRAME_MS,
-                    None,
-                )
-            };
+            let id = unsafe { SetTimer(Some(self.window), MOTION_TIMER_ID, MOTION_FRAME_MS, None) };
             self.timer_on = id != 0;
         }
         self.shell.set_motion_reduced(self.motion.reduced());
@@ -542,9 +520,8 @@ impl App {
     }
 
     fn on_telemetry_timer(&mut self) {
-        let visible = unsafe {
-            IsWindowVisible(self.window).as_bool() && !IsIconic(self.window).as_bool()
-        };
+        let visible =
+            unsafe { IsWindowVisible(self.window).as_bool() && !IsIconic(self.window).as_bool() };
         if !visible {
             return;
         }
@@ -821,10 +798,7 @@ impl App {
             self.toggle_sidebar();
         } else if active == FocusId::new("topbar-search") {
             self.open_search();
-        } else if let Some(entry) = ui::PAGE_REGISTRY
-            .iter()
-            .find(|entry| entry.focus == active)
-        {
+        } else if let Some(entry) = ui::PAGE_REGISTRY.iter().find(|entry| entry.focus == active) {
             self.navigate(entry.page);
         } else if let Some(action) =
             pages::focus_action(self.shell.current_page(), active, &self.page_view)
@@ -1823,14 +1797,8 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
         store
     };
     let history_dirty = record_live_samples(&telemetry, &mut history);
-    let telemetry_timer_on = unsafe {
-        SetTimer(
-            Some(window),
-            TELEMETRY_TIMER_ID,
-            TELEMETRY_REFRESH_MS,
-            None,
-        ) != 0
-    };
+    let telemetry_timer_on =
+        unsafe { SetTimer(Some(window), TELEMETRY_TIMER_ID, TELEMETRY_REFRESH_MS, None) != 0 };
 
     APP.with(|state| {
         *state.borrow_mut() = Some(App {
@@ -1924,7 +1892,7 @@ mod tests {
             &overview[shell_order.len()..],
             pages::focus_order(Page::Overview).as_slice()
         );
-        assert_eq!(base_focus_order(Page::Gpu), shell_order);
+        assert_eq!(base_focus_order(Page::Cleanup), shell_order);
     }
 
     #[test]

@@ -9,11 +9,11 @@ use crate::ui::tokens::{SPACE_2, SPACE_3};
 use crate::ui::widgets::{rect, Canvas};
 
 use super::{
-    chart_controls_layout, control_hits, draw_chart_card, draw_metric_card,
-    draw_page_heading, draw_process_table, grid_layout, metric_entry, page_header_layout,
-    process_table_layout, screen_rect, series_for_metric, ChartControlsLayout, GridLayout,
-    HitRegion, PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING,
-    CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    chart_controls_layout, control_hits, draw_chart_card, draw_metric_card, draw_page_heading,
+    draw_process_table, grid_layout, metric_entry, page_header_layout, process_table_layout,
+    screen_rect, series_for_metric, ChartControlsLayout, GridLayout, HitRegion, PageContext,
+    PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING, CHART_CARD_HEIGHT,
+    SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -122,13 +122,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         full_scale: Some(100.0),
         unavailable_reason: Some(reason),
     };
-    draw_chart_card(
-        canvas,
-        context,
-        &measured.controls,
-        measured.chart,
-        &input,
-    );
+    draw_chart_card(canvas, context, &measured.controls, measured.chart, &input);
 
     draw_process_table(
         canvas,
@@ -137,7 +131,11 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         "Top processes",
         &context.telemetry.cpu.top_processes,
         ProcessEmphasis::Cpu,
-        context.telemetry.cpu.processes_unavailable_reason.as_deref(),
+        context
+            .telemetry
+            .cpu
+            .processes_unavailable_reason
+            .as_deref(),
     );
 
     PageOutput {

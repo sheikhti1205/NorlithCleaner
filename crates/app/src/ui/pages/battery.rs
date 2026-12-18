@@ -1,0 +1,249 @@
+//! Battery page: power and charge summary, charge chart, and honest detail
+//! rows for estimate, capacity, health and unsupported fields.
+
+use norlith_core::metrics::MetricUnit;
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+
+use crate::sampler::telemetry::{ids, BatterySection, MetricEntry};
+use crate::ui::charts::{ChartInput, SeriesColor};
+use crate::ui::tokens::{SPACE_2, SPACE_3};
+use crate::ui::widgets::{rect, Canvas};
+
+use super::{
+    chart_controls_layout, composition_layout, control_hits, draw_bar_list_card,
+    draw_chart_card, draw_metric_card, draw_page_heading, grid_layout, metric_entry,
+    page_header_layout, row_value, screen_rect, series_for_metric, BarListRow,
+    ChartControlsLayout, CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput,
+    BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
+    SUMMARY_CARD_MIN_WIDTH,
+};
+
+const SUMMARY_CARDS: usize = 4;
+
+/// Measured content-space geometry of the Battery page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BatteryLayout {
+    pub header: D2D_RECT_F,
+    pub summary: GridLayout,
+    pub controls: ChartControlsLayout,
+    pub chart: D2D_RECT_F,
+    pub details: CompositionLayout,
+    pub content_height: f32,
+}
+
+/// Lays out the Battery page for a content width and detail row count.
+pub fn layout_for(width: f32, detail_count: usize) -> BatteryLayout {
+    let width = width.max(0.0);
+    let header = page_header_layout(width);
+    let mut y = header.bottom + SECTION_GAP;
+    let summary = grid_layout(
+        width,
+        y,
+        SUMMARY_CARDS,
+        SUMMARY_CARD_HEIGHT,
+        SUMMARY_CARD_MIN_WIDTH,
+        SPACE_3,
+        4,
+    );
+    y += summary.height + SECTION_GAP;
+    let controls = chart_controls_layout(width, y);
+    y += controls.height + SPACE_2;
+    let chart = rect(0.0, y, width, y + CHART_CARD_HEIGHT);
+    y = chart.bottom + SECTION_GAP;
+    let details = composition_layout(width, y, detail_count);
+    let content_height = details.card.bottom + BOTTOM_PADDING;
+    BatteryLayout {
+        header,
+        summary,
+        controls,
+        chart,
+        details,
+        content_height,
+    }
+}
+
+fn percent_fraction(entry: &MetricEntry) -> f32 {
+    if entry.is_available() {
+        (entry.value.value / 100.0).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    }
+}
+
+/// Battery detail rows, naming unavailable and estimated fields honestly.
+pub fn detail_rows(battery: &BatterySection) -> Vec<BarListRow> {
+    vec![
+        BarListRow {
+            label: "Charge".to_string(),
+            value: row_value(&battery.percent),
+            fraction: percent_fraction(&battery.percent),
+        },
+        BarListRow {
+            label: "Health".to_string(),
+            value: row_value(&battery.health),
+            fraction: percent_fraction(&battery.health),
+        },
+        BarListRow {
+            label: "Remaining (estimate)".to_string(),
+            value: row_value(&battery.remaining),
+            fraction: 0.0,
+        },
+        BarListRow {
+            label: "Reported remaining".to_string(),
+            value: row_value(&battery.remaining_reported),
+            fraction: 0.0,
+        },
+        BarListRow {
+            label: "Rate".to_string(),
+            value: row_value(&battery.rate),
+            fraction: 0.0,
+        },
+        BarListRow {
+            label: "Full charge".to_string(),
+            value: row_value(&battery.full_capacity),
+            fraction: 0.0,
+        },
+        BarListRow {
+            label: "Design capacity".to_string(),
+            value: row_value(&battery.design_capacity),
+            fraction: 0.0,
+        },
+        BarListRow {
+            label: "Cycle count".to_string(),
+            value: row_value(&battery.cycle_count),
+            fraction: 0.0,
+        },
+    ]
+}
+
+/// Measures the Battery page from the active telemetry bundle.
+pub fn layout(context: &PageContext<'_>) -> BatteryLayout {
+    layout_for(
+        context.content_width,
+        detail_rows(&context.telemetry.battery).len(),
+    )
+}
+
+/// Interactive regions returned by the Battery page.
+pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
+    control_hits(
+        context.page,
+        context.viewport,
+        context.scroll_offset,
+        &layout(context).controls,
+    )
+}
+
+/// Paints the Battery page and returns its content height and hit regions.
+pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
+    let measured = layout(context);
+    draw_page_heading(canvas, context);
+    let battery = &context.telemetry.battery;
+
+    let cards: [(&'static str, &MetricEntry); SUMMARY_CARDS] = [
+        ("AC power", &battery.ac),
+        ("Charging", &battery.charging),
+        ("Charge", &battery.percent),
+        ("Remaining", &battery.remaining),
+    ];
+    for ((title, entry), bounds) in cards.into_iter().zip(measured.summary.cards.iter()) {
+        draw_metric_card(
+            canvas,
+            screen_rect(context.viewport, *bounds, context.scroll_offset),
+            title,
+            entry,
+            None,
+        );
+    }
+
+    let series = [series_for_metric(
+        context,
+        ids::BATTERY_PERCENT,
+        MetricUnit::Percent,
+        37,
+    )];
+    let labels = ["Charge"];
+    let colors = [SeriesColor::Mint];
+    let reason = metric_entry(context.telemetry, ids::BATTERY_PERCENT)
+        .and_then(|entry| entry.reason())
+        .unwrap_or("No live battery charge reading is available.");
+    let input = ChartInput {
+        title: "Battery charge",
+        unit: MetricUnit::Percent,
+        range: context.range(),
+        series: &series,
+        labels: &labels,
+        colors: &colors,
+        presentation: context.presentation(),
+        baseline: 0.0,
+        full_scale: Some(100.0),
+        unavailable_reason: Some(reason),
+    };
+    draw_chart_card(
+        canvas,
+        context,
+        &measured.controls,
+        measured.chart,
+        &input,
+    );
+
+    let rows = detail_rows(battery);
+    draw_bar_list_card(
+        canvas,
+        context,
+        &measured.details,
+        "Battery details",
+        &rows,
+        "No battery detail readings.",
+        false,
+    );
+
+    PageOutput {
+        content_height: measured.content_height,
+        hits: control_hits(
+            context.page,
+            context.viewport,
+            context.scroll_offset,
+            &measured.controls,
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_reaches_detail_rows_after_chart() {
+        let layout = layout_for(720.0, 8);
+        assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
+        assert_eq!(layout.details.rows.len(), 8);
+        assert!(layout.chart.top >= layout.controls.presentation.bottom);
+        assert!(layout.details.card.top > layout.chart.bottom);
+        assert!(layout.content_height > layout.details.card.bottom);
+        let last = layout.details.rows.last().expect("detail row");
+        assert!(last.bottom <= layout.details.card.bottom);
+        assert!(layout.content_height >= last.bottom);
+    }
+
+    #[test]
+    fn layout_keeps_message_space_when_details_are_missing() {
+        let layout = layout_for(720.0, 0);
+        let message = layout.details.message.expect("detail message");
+        assert!(message.top >= layout.chart.bottom);
+        assert!(layout.content_height > layout.details.card.bottom);
+    }
+
+    #[test]
+    fn narrow_layout_wraps_summary_cards_and_stacks_controls() {
+        let layout = layout_for(220.0, 8);
+        assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
+        for card in &layout.summary.cards {
+            assert!(card.left >= 0.0);
+            assert!(card.right <= 220.0 + 1e-3);
+        }
+        assert!(layout.controls.range.bottom < layout.controls.presentation.top);
+        assert!(layout.chart.top > layout.controls.presentation.bottom);
+        assert!(layout.content_height > layout.details.card.bottom);
+    }
+}

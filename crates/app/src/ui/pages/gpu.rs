@@ -1,0 +1,280 @@
+//! GPU & devices page: adapter and VRAM summary, engine-activity chart,
+//! per-engine utilization, the device-monitoring stub and top processes by GPU.
+
+use norlith_core::metrics::MetricUnit;
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+
+use crate::sampler::telemetry::{ids, GpuSection, MetricEntry};
+use crate::ui::charts::{ChartInput, SeriesColor};
+use crate::ui::tokens::{SPACE_2, SPACE_3};
+use crate::ui::widgets::{rect, Canvas};
+
+use super::{
+    chart_controls_layout, composition_layout, control_hits, draw_bar_list_card,
+    draw_chart_card, draw_metric_card, draw_page_heading, draw_process_table, grid_layout,
+    metric_entry, page_header_layout, process_table_layout, row_value, screen_rect,
+    series_for_metric, unavailable_message, BarListRow, ChartControlsLayout, CompositionLayout,
+    GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout,
+    BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
+    SUMMARY_CARD_MIN_WIDTH,
+};
+
+const SUMMARY_CARDS: usize = 4;
+
+/// Honest message for the device-monitoring area that is not built yet.
+pub const DEVICES_NOT_BUILT: &str =
+    "Not built yet: connected device monitoring is not available.";
+
+/// Measured content-space geometry of the GPU & devices page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GpuLayout {
+    pub header: D2D_RECT_F,
+    pub summary: GridLayout,
+    pub controls: ChartControlsLayout,
+    pub chart: D2D_RECT_F,
+    pub engines: CompositionLayout,
+    pub devices: CompositionLayout,
+    pub processes: ProcessTableLayout,
+    pub content_height: f32,
+}
+
+/// Lays out the GPU & devices page for a content width, engine count and
+/// process count.
+pub fn layout_for(width: f32, engine_count: usize, process_count: usize) -> GpuLayout {
+    let width = width.max(0.0);
+    let header = page_header_layout(width);
+    let mut y = header.bottom + SECTION_GAP;
+    let summary = grid_layout(
+        width,
+        y,
+        SUMMARY_CARDS,
+        SUMMARY_CARD_HEIGHT,
+        SUMMARY_CARD_MIN_WIDTH,
+        SPACE_3,
+        4,
+    );
+    y += summary.height + SECTION_GAP;
+    let controls = chart_controls_layout(width, y);
+    y += controls.height + SPACE_2;
+    let chart = rect(0.0, y, width, y + CHART_CARD_HEIGHT);
+    y = chart.bottom + SECTION_GAP;
+    let engines = composition_layout(width, y, engine_count);
+    y = engines.card.bottom + SECTION_GAP;
+    let devices = composition_layout(width, y, 0);
+    y = devices.card.bottom + SECTION_GAP;
+    let processes = process_table_layout(width, y, process_count);
+    let content_height = processes.card.bottom + BOTTOM_PADDING;
+    GpuLayout {
+        header,
+        summary,
+        controls,
+        chart,
+        engines,
+        devices,
+        processes,
+        content_height,
+    }
+}
+
+/// Engine utilization rows derived from the live GPU entries.
+pub fn engine_rows(gpu: &GpuSection) -> Vec<BarListRow> {
+    gpu.engines
+        .iter()
+        .map(|engine| {
+            let label = if engine.label.trim().is_empty() {
+                engine.key.clone()
+            } else {
+                engine.label.clone()
+            };
+            let fraction = if engine.utilization.is_available() {
+                (engine.utilization.value.value / 100.0).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            };
+            BarListRow {
+                label,
+                value: row_value(&engine.utilization),
+                fraction,
+            }
+        })
+        .collect()
+}
+
+/// Measures the GPU & devices page from the active telemetry bundle.
+pub fn layout(context: &PageContext<'_>) -> GpuLayout {
+    layout_for(
+        context.content_width,
+        context.telemetry.gpu.engines.len(),
+        context.telemetry.gpu.top_processes.len(),
+    )
+}
+
+/// Interactive regions returned by the GPU & devices page.
+pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
+    control_hits(
+        context.page,
+        context.viewport,
+        context.scroll_offset,
+        &layout(context).controls,
+    )
+}
+
+/// Paints the GPU & devices page and returns its content height and hits.
+pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
+    let measured = layout(context);
+    draw_page_heading(canvas, context);
+    let gpu = &context.telemetry.gpu;
+
+    let adapter_detail = if gpu.adapter.is_available() {
+        Some(format!("Adapter: {}", gpu.adapter.value.display_value()))
+    } else {
+        gpu.adapter
+            .reason()
+            .map(|reason| format!("Adapter unavailable: {reason}"))
+    };
+    let cards: [(&'static str, &MetricEntry); SUMMARY_CARDS] = [
+        ("Max engine", &gpu.max_engine),
+        ("VRAM used", &gpu.vram_used),
+        ("VRAM budget", &gpu.vram_budget),
+        ("VRAM share", &gpu.vram_share),
+    ];
+    for (index, ((title, entry), bounds)) in
+        cards.into_iter().zip(measured.summary.cards.iter()).enumerate()
+    {
+        let detail = if index == 0 {
+            adapter_detail.as_deref()
+        } else {
+            None
+        };
+        draw_metric_card(
+            canvas,
+            screen_rect(context.viewport, *bounds, context.scroll_offset),
+            title,
+            entry,
+            detail,
+        );
+    }
+
+    let series = [series_for_metric(
+        context,
+        ids::GPU_ENGINE_MAX,
+        MetricUnit::Percent,
+        29,
+    )];
+    let labels = ["Max engine"];
+    let colors = [SeriesColor::Mauve];
+    let reason = metric_entry(context.telemetry, ids::GPU_ENGINE_MAX)
+        .and_then(|entry| entry.reason())
+        .unwrap_or("No live GPU engine reading is available.");
+    let input = ChartInput {
+        title: "GPU engine activity",
+        unit: MetricUnit::Percent,
+        range: context.range(),
+        series: &series,
+        labels: &labels,
+        colors: &colors,
+        presentation: context.presentation(),
+        baseline: 0.0,
+        full_scale: Some(100.0),
+        unavailable_reason: Some(reason),
+    };
+    draw_chart_card(
+        canvas,
+        context,
+        &measured.controls,
+        measured.chart,
+        &input,
+    );
+
+    let rows = engine_rows(gpu);
+    let engine_message = unavailable_message(
+        gpu.engines_unavailable_reason.as_deref(),
+        "No GPU engine readings.",
+    );
+    draw_bar_list_card(
+        canvas,
+        context,
+        &measured.engines,
+        "GPU engines",
+        &rows,
+        &engine_message,
+        gpu.engines_unavailable_reason.is_some(),
+    );
+    draw_bar_list_card(
+        canvas,
+        context,
+        &measured.devices,
+        "Devices",
+        &[],
+        DEVICES_NOT_BUILT,
+        false,
+    );
+
+    draw_process_table(
+        canvas,
+        context,
+        &measured.processes,
+        "Top processes by GPU",
+        &gpu.top_processes,
+        ProcessEmphasis::Gpu,
+        gpu.processes_unavailable_reason.as_deref(),
+    );
+
+    PageOutput {
+        content_height: measured.content_height,
+        hits: control_hits(
+            context.page,
+            context.viewport,
+            context.scroll_offset,
+            &measured.controls,
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_reaches_process_rows_after_engine_and_device_sections() {
+        let layout = layout_for(720.0, 4, 3);
+        assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
+        assert_eq!(layout.engines.rows.len(), 4);
+        assert!(layout.devices.message.is_some());
+        assert_eq!(layout.processes.rows.len(), 3);
+        assert!(layout.chart.top >= layout.controls.presentation.bottom);
+        assert!(layout.engines.card.top > layout.chart.bottom);
+        assert!(layout.devices.card.top > layout.engines.card.bottom);
+        assert!(layout.processes.card.top > layout.devices.card.bottom);
+        assert!(layout.content_height > layout.processes.card.bottom);
+        let last = layout.processes.rows.last().expect("process row");
+        assert!(last.bottom <= layout.processes.card.bottom);
+        assert!(layout.content_height >= last.bottom);
+    }
+
+    #[test]
+    fn layout_keeps_honest_messages_when_engines_and_devices_are_missing() {
+        let layout = layout_for(720.0, 0, 0);
+        let engines_message = layout.engines.message.expect("engine message");
+        let devices_message = layout.devices.message.expect("device message");
+        assert!(engines_message.top >= layout.chart.bottom);
+        assert!(devices_message.top >= layout.engines.card.bottom);
+        assert!(layout.processes.message.is_some());
+        assert!(DEVICES_NOT_BUILT.contains("Not built yet"));
+        assert!(layout.content_height > layout.processes.card.bottom);
+    }
+
+    #[test]
+    fn narrow_layout_wraps_summary_cards_and_stacks_controls() {
+        let layout = layout_for(220.0, 2, 0);
+        assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
+        for card in &layout.summary.cards {
+            assert!(card.left >= 0.0);
+            assert!(card.right <= 220.0 + 1e-3);
+        }
+        assert!(layout.controls.range.bottom < layout.controls.presentation.top);
+        assert!(layout.chart.top > layout.controls.presentation.bottom);
+        assert!(layout.processes.message.is_some());
+        assert!(layout.content_height > layout.processes.card.bottom);
+    }
+}

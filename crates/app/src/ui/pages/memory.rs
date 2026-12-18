@@ -11,12 +11,11 @@ use crate::ui::widgets::{rect, Canvas};
 
 use super::{
     chart_controls_layout, composition_layout, control_hits, draw_chart_card,
-    draw_composition_card, draw_metric_card, draw_page_heading, draw_process_table,
-    grid_layout, metric_entry, page_header_layout, process_table_layout, ratio_fraction,
-    screen_rect, series_for_metric, BarRowData, ChartControlsLayout, CompositionLayout,
-    GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout,
-    BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
-    SUMMARY_CARD_MIN_WIDTH,
+    draw_composition_card, draw_metric_card, draw_page_heading, draw_process_table, grid_layout,
+    metric_entry, page_header_layout, process_table_layout, ratio_fraction, screen_rect,
+    series_for_metric, BarRowData, ChartControlsLayout, CompositionLayout, GridLayout, HitRegion,
+    PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING,
+    CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -34,11 +33,7 @@ pub struct MemoryLayout {
 }
 
 /// Lays out the Memory page for a content width, composition rows and process count.
-pub fn layout_for(
-    width: f32,
-    composition_rows: usize,
-    process_count: usize,
-) -> MemoryLayout {
+pub fn layout_for(width: f32, composition_rows: usize, process_count: usize) -> MemoryLayout {
     let width = width.max(0.0);
     let header = page_header_layout(width);
     let mut y = header.bottom + SECTION_GAP;
@@ -171,13 +166,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         full_scale: Some(100.0),
         unavailable_reason: Some(reason),
     };
-    draw_chart_card(
-        canvas,
-        context,
-        &measured.controls,
-        measured.chart,
-        &input,
-    );
+    draw_chart_card(canvas, context, &measured.controls, measured.chart, &input);
 
     let rows = composition_rows(&context.telemetry.memory);
     draw_composition_card(canvas, context, &measured.composition, &rows, None);
@@ -189,7 +178,11 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         "Top processes by memory",
         &context.telemetry.memory.top_processes,
         ProcessEmphasis::Memory,
-        context.telemetry.memory.processes_unavailable_reason.as_deref(),
+        context
+            .telemetry
+            .memory
+            .processes_unavailable_reason
+            .as_deref(),
     );
 
     PageOutput {

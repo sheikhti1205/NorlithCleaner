@@ -149,12 +149,9 @@ pub enum PageRoute {
 pub fn page_route(page: Page) -> PageRoute {
     match page {
         Page::Overview | Page::Cleanup | Page::Settings => PageRoute::Legacy,
-        Page::Cpu
-        | Page::Memory
-        | Page::Gpu
-        | Page::Storage
-        | Page::Battery
-        | Page::Activity => PageRoute::Placeholder,
+        Page::Cpu | Page::Memory | Page::Gpu | Page::Storage | Page::Battery | Page::Activity => {
+            PageRoute::Placeholder
+        }
     }
 }
 
@@ -186,7 +183,11 @@ pub struct ShellLayout {
 
 /// Computes the shell layout once from the real client bounds.
 pub fn shell_layout(width: f32, height: f32, sidebar_collapsed: bool) -> ShellLayout {
-    let width = if width.is_finite() { width.max(0.0) } else { 0.0 };
+    let width = if width.is_finite() {
+        width.max(0.0)
+    } else {
+        0.0
+    };
     let height = if height.is_finite() {
         height.max(0.0)
     } else {
@@ -211,13 +212,25 @@ pub fn shell_layout(width: f32, height: f32, sidebar_collapsed: bool) -> ShellLa
     let brand_left = ((sidebar_width - brand_width) / 2.0).max(0.0);
     let brand_top = 10.0_f32.min(height);
     let brand_bottom = 46.0_f32.min(height).max(brand_top);
-    let brand_button = rect(brand_left, brand_top, brand_left + brand_width, brand_bottom);
+    let brand_button = rect(
+        brand_left,
+        brand_top,
+        brand_left + brand_width,
+        brand_bottom,
+    );
 
-    let search_size = 36.0_f32.min((width - sidebar_width).max(0.0)).min(topbar_height);
+    let search_size = 36.0_f32
+        .min((width - sidebar_width).max(0.0))
+        .min(topbar_height);
     let search_top = ((topbar_height - search_size) / 2.0).max(0.0);
     let search_right = (width - SPACE_3).max(sidebar_width + search_size);
     let search_left = (search_right - search_size).max(sidebar_width);
-    let search_button = rect(search_left, search_top, search_right, search_top + search_size);
+    let search_button = rect(
+        search_left,
+        search_top,
+        search_right,
+        search_top + search_size,
+    );
 
     let palette_width = 520.0_f32.min((width - SPACE_6 * 2.0).max(0.0));
     let palette_height = 360.0_f32.min((height - topbar_height - SPACE_6 * 2.0).max(0.0));
@@ -466,11 +479,8 @@ impl ScrollContainer {
     }
 
     pub fn clamp(&mut self) {
-        self.offset = widgets::clamp_scroll_offset(
-            self.offset,
-            self.content_height,
-            self.viewport_height,
-        );
+        self.offset =
+            widgets::clamp_scroll_offset(self.offset, self.content_height, self.viewport_height);
     }
 
     /// Scrolls the smallest amount that brings an item fully into view.
@@ -490,7 +500,12 @@ impl ScrollContainer {
     }
 
     pub fn scrollbar(&self, track: D2D_RECT_F) -> Option<ScrollbarGeometry> {
-        widgets::scrollbar_geometry(track, self.content_height, self.viewport_height, self.offset)
+        widgets::scrollbar_geometry(
+            track,
+            self.content_height,
+            self.viewport_height,
+            self.offset,
+        )
     }
 
     pub fn scrollbar_drag_offset(&self, track: D2D_RECT_F, y: f32) -> f32 {
@@ -545,22 +560,14 @@ impl<'a> ShellFrame<'a> {
 
 /// Paints the background, sidebar and topbar. Page content and overlays are
 /// painted by their own functions on top of this frame.
-pub fn paint_shell(
-    canvas: &Canvas,
-    layout: &ShellLayout,
-    frame: &ShellFrame,
-) -> Result<()> {
+pub fn paint_shell(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> Result<()> {
     let window = rect(0.0, 0.0, layout.width, layout.height);
     canvas.fill_rect(window, brush_ref(&canvas.brushes.bg));
     paint_sidebar(canvas, layout, frame)?;
     paint_topbar(canvas, layout, frame)
 }
 
-fn paint_sidebar(
-    canvas: &Canvas,
-    layout: &ShellLayout,
-    frame: &ShellFrame,
-) -> Result<()> {
+fn paint_sidebar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> Result<()> {
     if width(layout.sidebar) > 0.0 && height(layout.sidebar) > 0.0 {
         canvas.fill_rect(layout.sidebar, brush_ref(&canvas.brushes.sidebar));
         if layout.sidebar.right < layout.width {
@@ -608,7 +615,11 @@ fn paint_sidebar(
             );
             canvas.fill_round(bar, 1.5, brush_ref(&canvas.brushes.accent));
         } else if hovered {
-            canvas.fill_round(bounds, RADIUS_CONTROL, brush_ref(&canvas.brushes.card_hover));
+            canvas.fill_round(
+                bounds,
+                RADIUS_CONTROL,
+                brush_ref(&canvas.brushes.card_hover),
+            );
         }
         if focused {
             canvas.focus_ring(bounds, RADIUS_CONTROL);
@@ -646,17 +657,17 @@ fn paint_sidebar(
     Ok(())
 }
 
-fn paint_brand(
-    canvas: &Canvas,
-    layout: &ShellLayout,
-    frame: &ShellFrame,
-) -> Result<()> {
+fn paint_brand(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> Result<()> {
     let bounds = layout.brand_button;
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return Ok(());
     }
     if frame.brand_hovered || frame.brand_focused {
-        canvas.fill_round(bounds, RADIUS_CONTROL, brush_ref(&canvas.brushes.card_hover));
+        canvas.fill_round(
+            bounds,
+            RADIUS_CONTROL,
+            brush_ref(&canvas.brushes.card_hover),
+        );
     }
     if frame.brand_focused {
         canvas.focus_ring(bounds, RADIUS_CONTROL);
@@ -685,9 +696,8 @@ fn paint_brand(
         let text_left = mark.right + SPACE_2;
         if text_left < bounds.right - SPACE_1 {
             let middle = bounds.top + height(bounds) / 2.0;
-            let line_bounds = |top: f32, bottom: f32| {
-                rect(text_left, top, bounds.right - SPACE_1, bottom)
-            };
+            let line_bounds =
+                |top: f32, bottom: f32| rect(text_left, top, bounds.right - SPACE_1, bottom);
             canvas.text(
                 "Norlith",
                 line_bounds(bounds.top, middle),
@@ -711,11 +721,7 @@ fn paint_brand(
     Ok(())
 }
 
-fn paint_topbar(
-    canvas: &Canvas,
-    layout: &ShellLayout,
-    frame: &ShellFrame,
-) -> Result<()> {
+fn paint_topbar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> Result<()> {
     if width(layout.topbar) <= 0.0 || height(layout.topbar) <= 0.0 {
         return Ok(());
     }
@@ -812,7 +818,12 @@ pub fn paint_search_overlay(
         return Ok(());
     }
     canvas.fill_round(palette, RADIUS_DIALOG, brush_ref(&canvas.brushes.card));
-    canvas.stroke_round(palette, RADIUS_DIALOG, brush_ref(&canvas.brushes.border), 1.0);
+    canvas.stroke_round(
+        palette,
+        RADIUS_DIALOG,
+        brush_ref(&canvas.brushes.border),
+        1.0,
+    );
 
     let field = search_field_bounds(layout);
     canvas.fill_round(field, RADIUS_CONTROL, brush_ref(&canvas.brushes.card_alt));
@@ -827,12 +838,7 @@ pub fn paint_search_overlay(
     }
     let close = search_close_bounds(layout);
     let text_right = (close.left - SPACE_2).max(field.left + SPACE_3);
-    let text_bounds = rect(
-        field.left + SPACE_3,
-        field.top,
-        text_right,
-        field.bottom,
-    );
+    let text_bounds = rect(field.left + SPACE_3, field.top, text_right, field.bottom);
     let empty = frame.search_query.is_empty();
     let label = if empty {
         "Search pages and actions"
@@ -1011,11 +1017,7 @@ pub fn paint_placeholder_page(canvas: &Canvas, layout: &ShellLayout, page: Page)
         (heading.bottom + SPACE_1 + 36.0).min(viewport.bottom),
     );
     if height(subtitle) > 0.0 {
-        canvas.text_small(
-            page.subtitle(),
-            subtitle,
-            brush_ref(&canvas.brushes.muted),
-        );
+        canvas.text_small(page.subtitle(), subtitle, brush_ref(&canvas.brushes.muted));
     }
     let card_top = subtitle.bottom + SPACE_4;
     let card_bottom = (card_top + 132.0).min(viewport.bottom);
@@ -1038,12 +1040,7 @@ pub fn paint_placeholder_page(canvas: &Canvas, layout: &ShellLayout, page: Page)
         );
         canvas.text_small(
             "This page's live view is not built yet. Its route and shared shell are in place.",
-            rect(
-                inner.left,
-                inner.top + 32.0,
-                inner.right,
-                inner.top + 82.0,
-            ),
+            rect(inner.left, inner.top + 32.0, inner.right, inner.top + 82.0),
             brush_ref(&canvas.brushes.muted),
         );
     }
@@ -1069,11 +1066,7 @@ pub fn paint_placeholder_page_scrolled(
         return;
     }
     let content_height = placeholder_content_height(layout);
-    let offset = widgets::clamp_scroll_offset(
-        scroll_offset,
-        content_height,
-        height(viewport),
-    );
+    let offset = widgets::clamp_scroll_offset(scroll_offset, content_height, height(viewport));
     let right = (viewport.right - SPACE_4).max(viewport.left);
     let visible = |top: f32, tall: f32| -> Option<D2D_RECT_F> {
         let top = viewport.top + top - offset;
@@ -1093,11 +1086,7 @@ pub fn paint_placeholder_page_scrolled(
         canvas.text_display(page.title(), bounds, brush_ref(&canvas.brushes.ink));
     }
     if let Some(bounds) = visible(36.0 + SPACE_1, 36.0) {
-        canvas.text_small(
-            page.subtitle(),
-            bounds,
-            brush_ref(&canvas.brushes.muted),
-        );
+        canvas.text_small(page.subtitle(), bounds, brush_ref(&canvas.brushes.muted));
     }
     let card_top = 36.0 + SPACE_1 + 36.0 + SPACE_4;
     if let Some(bounds) = visible(card_top, 132.0) {
@@ -1111,12 +1100,7 @@ pub fn paint_placeholder_page_scrolled(
             );
             canvas.text_small(
                 "This page's live view is not built yet. Its route and shared shell are in place.",
-                rect(
-                    inner.left,
-                    inner.top + 32.0,
-                    inner.right,
-                    inner.top + 82.0,
-                ),
+                rect(inner.left, inner.top + 32.0, inner.right, inner.top + 82.0),
                 brush_ref(&canvas.brushes.muted),
             );
         }
@@ -1136,12 +1120,7 @@ pub fn paint_placeholder_page_scrolled(
                 );
                 canvas.text_small(
                     "Not built yet.",
-                    rect(
-                        inner.left,
-                        inner.top + 28.0,
-                        inner.right,
-                        inner.top + 52.0,
-                    ),
+                    rect(inner.left, inner.top + 28.0, inner.right, inner.top + 52.0),
                     brush_ref(&canvas.brushes.muted),
                 );
             }
@@ -1202,8 +1181,16 @@ mod tests {
         assert_eq!(expanded.content.top, expanded.topbar.bottom);
         assert!(contains(expanded.sidebar, 0.0, 0.0));
         assert!(contains(expanded.search_button, 730.0, 28.0));
-        assert!(contains(expanded.search_palette, expanded.width / 2.0, 80.0));
-        assert!(contains(expanded.brand_button, expanded.brand_button.left + 1.0, 20.0));
+        assert!(contains(
+            expanded.search_palette,
+            expanded.width / 2.0,
+            80.0
+        ));
+        assert!(contains(
+            expanded.brand_button,
+            expanded.brand_button.left + 1.0,
+            20.0
+        ));
     }
 
     #[test]
@@ -1285,7 +1272,11 @@ mod tests {
             assert!(index < 32);
         }
         assert!(index > 0);
-        assert!(search_palette_hit(&layout, field.left + 2.0, field.top + 2.0));
+        assert!(search_palette_hit(
+            &layout,
+            field.left + 2.0,
+            field.top + 2.0
+        ));
     }
 
     #[test]
@@ -1347,7 +1338,11 @@ mod tests {
         unique.sort();
         unique.dedup();
         assert_eq!(unique.len(), order.len());
-        assert!(search_button_hit(&shell_layout(760.0, 620.0, false), 730.0, 28.0));
+        assert!(search_button_hit(
+            &shell_layout(760.0, 620.0, false),
+            730.0,
+            28.0
+        ));
     }
 
     #[test]
@@ -1399,7 +1394,11 @@ mod tests {
         let measured = dialog_layout(&layout, &dialog);
         let window = window_bounds(&layout);
         assert!(contains(window, measured.bounds.left, measured.bounds.top));
-        assert!(contains(window, measured.bounds.right, measured.bounds.bottom));
+        assert!(contains(
+            window,
+            measured.bounds.right,
+            measured.bounds.bottom
+        ));
         assert_eq!(measured.hit(2.0, 2.0), dialogs::DialogHit::Outside);
         assert_eq!(
             measured.hit(

@@ -7,9 +7,12 @@
 //! which pages have a dedicated rich module and which keep the honest shared
 //! placeholder.
 
+pub mod battery;
 pub mod cpu;
+pub mod gpu;
 pub mod memory;
 pub mod overview;
+pub mod storage;
 
 use norlith_core::metrics::{MetricId, MetricUnit, Provenance, Range, Series, SeriesPoint};
 use norlith_core::preview::PreviewSpec;
@@ -179,17 +182,17 @@ pub enum PageSurface {
     Placeholder,
 }
 
-/// Routes with a dedicated module; the remaining six pages keep the shared
+/// Routes with a dedicated module; the remaining three pages keep the shared
 /// placeholder body, routed through this module so the host has one paint seam.
 pub fn surface(page: Page) -> PageSurface {
     match page {
-        Page::Overview | Page::Cpu | Page::Memory => PageSurface::Rich,
-        Page::Gpu
+        Page::Overview
+        | Page::Cpu
+        | Page::Memory
+        | Page::Gpu
         | Page::Storage
-        | Page::Battery
-        | Page::Cleanup
-        | Page::Activity
-        | Page::Settings => PageSurface::Placeholder,
+        | Page::Battery => PageSurface::Rich,
+        Page::Cleanup | Page::Activity | Page::Settings => PageSurface::Placeholder,
     }
 }
 
@@ -204,7 +207,7 @@ pub struct SearchEntry {
     pub action: Action,
 }
 
-pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 5] = [
+pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 8] = [
     SearchEntry {
         title: "Overview",
         subtitle: "Live system summary",
@@ -225,6 +228,27 @@ pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 5] = [
         group: "Pages",
         keywords: "ram used available installed committed cached composition processes",
         action: Action::Navigate(Page::Memory),
+    },
+    SearchEntry {
+        title: "GPU & devices",
+        subtitle: "Graphics adapter, engines and VRAM",
+        group: "Pages",
+        keywords: "gpu graphics adapter engines vram video memory devices processes",
+        action: Action::Navigate(Page::Gpu),
+    },
+    SearchEntry {
+        title: "Storage",
+        subtitle: "Disk activity, drives and capacity",
+        group: "Pages",
+        keywords: "disk storage drives capacity used free read write smart health",
+        action: Action::Navigate(Page::Storage),
+    },
+    SearchEntry {
+        title: "Battery",
+        subtitle: "Power, charge and remaining time",
+        group: "Pages",
+        keywords: "battery power charge ac charging rate health remaining estimate",
+        action: Action::Navigate(Page::Battery),
     },
     SearchEntry {
         title: "Refresh telemetry",
@@ -308,6 +332,51 @@ pub const MEMORY_FOCUS: [FocusEntry; 2] = [
     },
 ];
 
+pub const GPU_FOCUS: [FocusEntry; 2] = [
+    FocusEntry {
+        focus: FocusId::new("page-gpu-range"),
+        page: Page::Gpu,
+        control: PageControl::Range,
+        label: "GPU chart range",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-gpu-presentation"),
+        page: Page::Gpu,
+        control: PageControl::Presentation,
+        label: "GPU chart presentation",
+    },
+];
+
+pub const STORAGE_FOCUS: [FocusEntry; 2] = [
+    FocusEntry {
+        focus: FocusId::new("page-storage-range"),
+        page: Page::Storage,
+        control: PageControl::Range,
+        label: "Storage chart range",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-storage-presentation"),
+        page: Page::Storage,
+        control: PageControl::Presentation,
+        label: "Storage chart presentation",
+    },
+];
+
+pub const BATTERY_FOCUS: [FocusEntry; 2] = [
+    FocusEntry {
+        focus: FocusId::new("page-battery-range"),
+        page: Page::Battery,
+        control: PageControl::Range,
+        label: "Battery chart range",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-battery-presentation"),
+        page: Page::Battery,
+        control: PageControl::Presentation,
+        label: "Battery chart presentation",
+    },
+];
+
 pub const NO_FOCUS: [FocusEntry; 0] = [];
 
 /// Focus entries available on one route.
@@ -316,6 +385,9 @@ pub fn focus_entries(page: Page) -> &'static [FocusEntry] {
         Page::Overview => &OVERVIEW_FOCUS[..],
         Page::Cpu => &CPU_FOCUS[..],
         Page::Memory => &MEMORY_FOCUS[..],
+        Page::Gpu => &GPU_FOCUS[..],
+        Page::Storage => &STORAGE_FOCUS[..],
+        Page::Battery => &BATTERY_FOCUS[..],
         _ => &NO_FOCUS[..],
     }
 }
@@ -868,6 +940,13 @@ pub struct BarRowData {
     pub fraction: f32,
 }
 
+/// A row of a generic bar card with a runtime label.
+pub struct BarListRow {
+    pub label: String,
+    pub value: String,
+    pub fraction: f32,
+}
+
 /// Process table geometry in content space.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProcessTableLayout {
@@ -929,6 +1008,7 @@ pub fn process_table_layout(width: f32, y: f32, rows: usize) -> ProcessTableLayo
 pub enum ProcessEmphasis {
     Cpu,
     Memory,
+    Gpu,
 }
 
 /// Splits a process row into name, primary value and secondary value bounds.
@@ -982,10 +1062,12 @@ pub fn draw_process_table(
     let primary_label = match emphasis {
         ProcessEmphasis::Cpu => "CPU",
         ProcessEmphasis::Memory => "Memory",
+        ProcessEmphasis::Gpu => "GPU",
     };
     let secondary_label = match emphasis {
         ProcessEmphasis::Cpu => "Memory",
         ProcessEmphasis::Memory => "CPU",
+        ProcessEmphasis::Gpu => "CPU",
     };
     canvas.text_caption("Process", header_name, brush_ref(&canvas.brushes.muted));
     canvas.text_caption(primary_label, header_primary, brush_ref(&canvas.brushes.muted));
@@ -1026,6 +1108,10 @@ pub fn draw_process_table(
             ),
             ProcessEmphasis::Memory => (
                 entry.working_set.value.display_value(),
+                entry.cpu.value.display_value(),
+            ),
+            ProcessEmphasis::Gpu => (
+                entry.gpu.value.display_value(),
                 entry.cpu.value.display_value(),
             ),
         };
@@ -1149,6 +1235,46 @@ pub fn draw_composition_card(
             &row.value,
             row.fraction,
         );
+    }
+}
+
+/// Paints a titled bar-row card using shared composition geometry.
+pub fn draw_bar_list_card(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    layout: &CompositionLayout,
+    title: &str,
+    rows: &[BarListRow],
+    empty_message: &str,
+    unavailable: bool,
+) {
+    let card = screen_rect(context.viewport, layout.card, context.scroll_offset);
+    if width(card) <= 0.0 || height(card) <= 0.0 {
+        return;
+    }
+    canvas.card(card);
+    let title_bounds = screen_rect(context.viewport, layout.title, context.scroll_offset);
+    canvas.text_section(
+        &charts::fit_text(title, width(title_bounds), 15.0),
+        title_bounds,
+        brush_ref(&canvas.brushes.ink),
+    );
+    if rows.is_empty() {
+        let message_bounds = layout
+            .message
+            .map(|bounds| screen_rect(context.viewport, bounds, context.scroll_offset))
+            .unwrap_or(title_bounds);
+        draw_message(
+            canvas,
+            inset(message_bounds, SPACE_3, SPACE_2),
+            empty_message,
+            unavailable,
+        );
+        return;
+    }
+    for (row, bounds) in rows.iter().zip(layout.rows.iter()) {
+        let row_bounds = screen_rect(context.viewport, *bounds, context.scroll_offset);
+        draw_bar_row(canvas, row_bounds, &row.label, &row.value, row.fraction);
     }
 }
 
@@ -1377,6 +1503,23 @@ pub fn series_for_metric(
     Series::new(metric, unit, Provenance::History, Vec::new())
 }
 
+/// Formats a row's value, naming an unavailable reading explicitly.
+pub fn row_value(entry: &MetricEntry) -> String {
+    if entry.is_available() {
+        entry.value.display_value()
+    } else {
+        "Unavailable".to_string()
+    }
+}
+
+/// Formats an empty card message, naming the unavailable reason when present.
+pub fn unavailable_message(reason: Option<&str>, fallback: &str) -> String {
+    match reason {
+        Some(reason) if !reason.trim().is_empty() => format!("Unavailable: {reason}"),
+        _ => fallback.to_string(),
+    }
+}
+
 /// Fraction of `part` inside `whole`, or zero when either side is unavailable.
 pub fn ratio_fraction(part: &MetricEntry, whole: &MetricEntry) -> f32 {
     if !part.is_available() || !whole.is_available() {
@@ -1424,6 +1567,9 @@ pub fn draw(
         Page::Overview => overview::draw(canvas, context),
         Page::Cpu => cpu::draw(canvas, context),
         Page::Memory => memory::draw(canvas, context),
+        Page::Gpu => gpu::draw(canvas, context),
+        Page::Storage => storage::draw(canvas, context),
+        Page::Battery => battery::draw(canvas, context),
         _ => PageOutput {
             content_height: ui::placeholder_content_height(layout),
             hits: Vec::new(),
@@ -1441,6 +1587,9 @@ pub fn content_height(context: &PageContext<'_>) -> f32 {
         Page::Overview => overview::layout(context).content_height,
         Page::Cpu => cpu::layout(context).content_height,
         Page::Memory => memory::layout(context).content_height,
+        Page::Gpu => gpu::layout(context).content_height,
+        Page::Storage => storage::layout(context).content_height,
+        Page::Battery => battery::layout(context).content_height,
         _ => ui::placeholder_content_height(context.layout),
     }
 }
@@ -1451,6 +1600,9 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Page::Overview => overview::hit_regions(context),
         Page::Cpu => cpu::hit_regions(context),
         Page::Memory => memory::hit_regions(context),
+        Page::Gpu => gpu::hit_regions(context),
+        Page::Storage => storage::hit_regions(context),
+        Page::Battery => battery::hit_regions(context),
         _ => Vec::new(),
     }
 }
@@ -1607,29 +1759,36 @@ mod tests {
 
     #[test]
     fn focus_metadata_lists_controls_for_rich_pages_and_none_for_placeholders() {
-        for page in [Page::Overview, Page::Cpu, Page::Memory] {
-            assert_eq!(focus_order(page).len(), 2);
-            assert!(range_focus_id(page).is_some());
-            assert!(presentation_focus_id(page).is_some());
-        }
         for page in [
+            Page::Overview,
+            Page::Cpu,
+            Page::Memory,
             Page::Gpu,
             Page::Storage,
             Page::Battery,
-            Page::Cleanup,
-            Page::Activity,
-            Page::Settings,
         ] {
+            assert_eq!(focus_order(page).len(), 2);
+            assert!(range_focus_id(page).is_some());
+            assert!(presentation_focus_id(page).is_some());
+            assert_eq!(surface(page), PageSurface::Rich);
+        }
+        for page in [Page::Cleanup, Page::Activity, Page::Settings] {
             assert!(focus_order(page).is_empty());
             assert_eq!(surface(page), PageSurface::Placeholder);
         }
-        assert_eq!(surface(Page::Overview), PageSurface::Rich);
-        assert_eq!(surface(Page::Cpu), PageSurface::Rich);
-        assert_eq!(surface(Page::Memory), PageSurface::Rich);
         assert!(!search_entries().is_empty());
-        assert!(search_entries()
-            .iter()
-            .any(|entry| entry.action == Action::Navigate(Page::Memory)));
+        for page in [
+            Page::Overview,
+            Page::Cpu,
+            Page::Memory,
+            Page::Gpu,
+            Page::Storage,
+            Page::Battery,
+        ] {
+            assert!(search_entries()
+                .iter()
+                .any(|entry| entry.action == Action::Navigate(page)));
+        }
     }
 
     #[test]
