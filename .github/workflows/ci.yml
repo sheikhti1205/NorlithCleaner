@@ -310,6 +310,22 @@ jobs:
           & .\target\debug\norlith-probe.exe diagnostic-isolation 'target\release\NorlithCleanerDiagnostic.exe' $folder
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Record the diagnostic executable hash
+        shell: pwsh
+        run: |
+          $exe = Get-Item -LiteralPath 'target\release\NorlithCleanerDiagnostic.exe'
+          $hash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $line = "diagnostic-exe-sha256=$hash bytes=$($exe.Length)"
+          $line | Write-Host
+          $line | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the diagnostic build
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: norlithcleaner-diagnostic
+          path: target/release/NorlithCleanerDiagnostic.exe
+          if-no-files-found: error
+
   # A standard user is not an administrator, so the shell treats its window and
   # notification-area icon differently from the runner's. This job proves the probe's
   # desktop witness as a genuinely fresh standard account, and it checks the child's
