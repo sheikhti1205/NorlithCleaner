@@ -30,7 +30,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use norlith_core::rail::{RailLayout, RailPanel, RailVariant, RectF};
-use norlith_core::settings::RailEdge;
+use norlith_core::settings::{AppTheme, RailEdge};
 use norlith_core::startup::is_supported_windows_build;
 use norlith_platform::diagnostics::windows_version;
 use norlith_platform::settings_location;
@@ -304,15 +304,22 @@ fn run_self_check(
         failures += 1;
     }
 
-    for (name, page) in [
-        ("overview", Page::Overview),
-        ("cleanup", Page::Cleanup),
-        ("settings", Page::Settings),
-    ] {
-        shell.navigate(page);
-        tray::pump_for(600);
+    fn capture(
+        shell: &Shell,
+        folder: &Path,
+        name: &str,
+        theme: Option<AppTheme>,
+        summary: &mut String,
+        failures: &mut u32,
+    ) {
         let path = folder.join(format!("{name}.png"));
-        match render::capture_page(shell, &path, SELF_CHECK_WIDTH, SELF_CHECK_HEIGHT) {
+        match render::capture_page_with_theme(
+            shell,
+            &path,
+            SELF_CHECK_WIDTH,
+            SELF_CHECK_HEIGHT,
+            theme,
+        ) {
             Ok((colours, bytes)) => {
                 summary.push_str(&format!(
                     "page={name} width={SELF_CHECK_WIDTH} height={SELF_CHECK_HEIGHT} colours={colours} bytes={bytes}\n"
@@ -321,15 +328,70 @@ fn run_self_check(
                     summary.push_str(&format!(
                         "problem={name} rendered only {colours} colours at {SELF_CHECK_WIDTH}x{SELF_CHECK_HEIGHT}\n"
                     ));
-                    failures += 1;
+                    *failures += 1;
                 }
             }
             Err(error) => {
                 summary.push_str(&format!("problem={name} {error}\n"));
-                failures += 1;
+                *failures += 1;
             }
         }
     }
+
+    for (name, page) in [
+        ("overview", Page::Overview),
+        ("cpu", Page::Cpu),
+        ("memory", Page::Memory),
+        ("gpu", Page::Gpu),
+        ("storage", Page::Storage),
+        ("battery", Page::Battery),
+        ("cleanup", Page::Cleanup),
+        ("activity", Page::Activity),
+        ("settings", Page::Settings),
+    ] {
+        shell.navigate(page);
+        tray::pump_for(600);
+        capture(shell, folder, name, None, &mut summary, &mut failures);
+    }
+
+    shell.navigate(Page::Overview);
+    capture(shell, folder, "overview-dark", Some(AppTheme::Dark), &mut summary, &mut failures);
+    capture(shell, folder, "overview-amoled", Some(AppTheme::Amoled), &mut summary, &mut failures);
+
+    shell.navigate(Page::Settings);
+    capture(shell, folder, "settings-dark", Some(AppTheme::Dark), &mut summary, &mut failures);
+
+    let previous_collapsed = shell.sidebar_collapsed();
+    shell.navigate(Page::Overview);
+    shell.set_sidebar_collapsed(true);
+    capture(shell, folder, "overview-collapsed", None, &mut summary, &mut failures);
+    shell.set_sidebar_collapsed(previous_collapsed);
+
+    let previous_query = shell.search_query();
+    let previous_selection = shell.search_selection();
+    shell.navigate(Page::Overview);
+    shell.open_search();
+    capture(shell, folder, "search-open", None, &mut summary, &mut failures);
+    shell.set_search_query("memory");
+    shell.set_search_selection(0);
+    capture(shell, folder, "search-filtered", None, &mut summary, &mut failures);
+    shell.set_search_query("zzzzzz");
+    shell.set_search_selection(0);
+    capture(shell, folder, "search-empty", None, &mut summary, &mut failures);
+    shell.close_search();
+    shell.set_search_query(previous_query);
+    shell.set_search_selection(previous_selection);
+
+    let previous_preview = shell.preview_data();
+    shell.navigate(Page::Cleanup);
+    shell.set_preview_data(true);
+    capture(shell, folder, "cleanup-preview", None, &mut summary, &mut failures);
+    shell.set_preview_data(previous_preview);
+
+    shell.navigate(Page::Settings);
+    shell.set_scroll_offset(Page::Settings, 360.0);
+    capture(shell, folder, "settings-scrolled", None, &mut summary, &mut failures);
+    shell.set_scroll_offset(Page::Settings, 0.0);
 
     if failures == 0 {
         summary.push_str("result=ok\n");

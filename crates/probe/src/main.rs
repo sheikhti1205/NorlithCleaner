@@ -1840,7 +1840,29 @@ fn read_summary(folder: &std::path::Path) -> u32 {
         }
     }
 
-    for expected in ["overview", "cleanup", "settings"] {
+    let standard_pages = [
+        "overview",
+        "cpu",
+        "memory",
+        "gpu",
+        "storage",
+        "battery",
+        "cleanup",
+        "activity",
+        "settings",
+    ];
+    let state_captures = [
+        "overview-dark",
+        "overview-amoled",
+        "settings-dark",
+        "overview-collapsed",
+        "search-open",
+        "search-filtered",
+        "search-empty",
+        "cleanup-preview",
+        "settings-scrolled",
+    ];
+    for expected in standard_pages.iter().chain(state_captures.iter()).copied() {
         if !rendered.iter().any(|name| name == expected) {
             eprintln!("pages: {expected} was not rendered");
             problems += 1;

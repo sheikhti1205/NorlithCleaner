@@ -1504,11 +1504,11 @@ mod tests {
     #[test]
     fn rail_preview_texts_are_labelled_preview() {
         let left = rail_preview_heading_text(RailEdge::Left, 51);
-        assert!(left.contains("Preview"));
+        assert!(left.contains("Rail preview"));
         assert!(left.contains("left edge"));
         assert!(left.contains("51 DIP"));
         let right = rail_preview_heading_text(RailEdge::Right, 68);
-        assert!(right.contains("Preview"));
+        assert!(right.contains("Rail preview"));
         assert!(right.contains("right edge"));
         assert!(right.contains("68 DIP"));
         let enabled = rail_preview_note_text(true);

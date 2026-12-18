@@ -6,6 +6,7 @@ use std::fs::File;
 use std::io::BufWriter;
 
 use norlith_core::rail::{RailLayout, RectF};
+use norlith_core::settings::AppTheme;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
@@ -25,9 +26,14 @@ use windows::Win32::Graphics::Gdi::{
     ROP_CODE, SRCCOPY,
 };
 
-use crate::paint;
+use crate::history_store::HistoryStore;
 use crate::rail_paint::{self, Scene};
 use crate::state::Shell;
+use crate::ui::motion::MotionState;
+use crate::ui::pages::{self, PageContext, PageViewState};
+use crate::ui::search::SearchIndex;
+use crate::ui::widgets::Canvas;
+use crate::ui::{self, ScrollContainer, ShellFrame};
 
 pub(crate) struct Dib {
     memory: HDC,
@@ -163,13 +169,86 @@ pub fn capture_page(
     width: u32,
     height: u32,
 ) -> Result<(u32, u64), String> {
+    capture_page_with_theme(shell, path, width, height, None)
+}
+
+/// Draws one dashboard page through the shared shell paint path. `theme`
+/// overrides the shell's theme for this capture only and writes no settings.
+pub fn capture_page_with_theme(
+    shell: &Shell,
+    path: &std::path::Path,
+    width: u32,
+    height: u32,
+    theme: Option<AppTheme>,
+) -> Result<(u32, u64), String> {
+    let width_f = width as f32;
+    let height_f = height as f32;
     let width_i = width as i32;
     let height_i = height as i32;
     let dib = Dib::new(width_i, height_i)?;
 
+    let page = shell.current_page();
+    let query = shell.search_query();
+    let search_open = shell.search_open();
+    let search_index = SearchIndex::build(shell.diagnostic, shell.import_preview.is_some());
+    let search_results = if search_open {
+        search_index.filter(&query)
+    } else {
+        Vec::new()
+    };
+    let layout = ui::shell_layout(width_f, height_f, shell.sidebar_collapsed());
+    let viewport = ui::content_viewport(&layout);
+    let viewport_width = (viewport.right - viewport.left).max(0.0);
+    let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+    let system_light = crate::theme::system_is_light();
+    let tokens = crate::ui::tokens::for_theme(
+        theme.unwrap_or_else(|| shell.current_theme()),
+        system_light,
+    );
+    let telemetry = crate::sampler::telemetry::TelemetryCollector::new()
+        .collect(&mut crate::sampler::Sampler::new());
+    let history = HistoryStore::new_in_memory();
+    let view = PageViewState::default();
+    let mut motion = MotionState::new(true);
+    motion.snap_all(0);
+    let stored_offset = shell.scroll_offset(page);
+    let measure_context = PageContext {
+        page,
+        shell,
+        telemetry: &telemetry,
+        history: &history,
+        tokens: &tokens,
+        layout: &layout,
+        viewport,
+        viewport_width,
+        viewport_height,
+        content_width: pages::page_content_width(viewport),
+        scroll_offset: stored_offset,
+        motion: &motion,
+        now_ms: 0,
+        hover: None,
+        mouse: None,
+        focused: None,
+        view: &view,
+    };
+    let mut scroll = ScrollContainer::new(viewport_height);
+    scroll.set_content_height(pages::content_height(&measure_context));
+    scroll.set_offset(stored_offset);
+    if scroll.offset != stored_offset {
+        shell.set_scroll_offset(page, scroll.offset);
+    }
+    let mut frame = ShellFrame::for_page(page, scroll);
+    frame.search_open = search_open;
+    frame.search_query = query.as_str();
+    frame.search_results = search_results.as_slice();
+    frame.search_selection = shell.search_selection();
+    frame.search_field_focused = search_open;
+
     unsafe {
         let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)
             .map_err(|error| format!("The drawing factory could not be created: {error}"))?;
+        let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)
+            .map_err(|error| format!("The text factory could not be created: {error}"))?;
         let target: ID2D1DCRenderTarget = factory
             .CreateDCRenderTarget(&properties())
             .map_err(|error| format!("The picture target could not be created: {error}"))?;
@@ -185,10 +264,41 @@ pub fn capture_page(
 
         target.BeginDraw();
         let base: &ID2D1RenderTarget = &target;
-        paint::draw(base, shell, width as f32, height as f32);
-        target
-            .EndDraw(None, None)
-            .map_err(|error| format!("The page could not be drawn: {error}"))?;
+        let context = PageContext {
+            page,
+            shell,
+            telemetry: &telemetry,
+            history: &history,
+            tokens: &tokens,
+            layout: &layout,
+            viewport,
+            viewport_width,
+            viewport_height,
+            content_width: pages::page_content_width(viewport),
+            scroll_offset: frame.scroll.offset,
+            motion: &motion,
+            now_ms: 0,
+            hover: None,
+            mouse: None,
+            focused: None,
+            view: &view,
+        };
+        let draw_result: Result<(), String> = (|| {
+            let canvas = Canvas::new(base, &write, &tokens)
+                .map_err(|error| format!("The dashboard brushes could not be created: {error}"))?;
+            ui::paint_shell(&canvas, &layout, &frame)
+                .map_err(|error| format!("The shell could not be painted: {error}"))?;
+            let _page_output = pages::draw(&canvas, &layout, &context);
+            ui::paint_scrollbar(&canvas, &layout, &frame);
+            if search_open {
+                ui::paint_search_overlay(&canvas, &layout, &frame)
+                    .map_err(|error| format!("The search overlay could not be painted: {error}"))?;
+            }
+            Ok(())
+        })();
+        let end_result = target.EndDraw(None, None);
+        draw_result?;
+        end_result.map_err(|error| format!("The page could not be drawn: {error}"))?;
     }
 
     let rgba = dib.rgba();
