@@ -10,20 +10,18 @@ use crate::ui::tokens::{SPACE_2, SPACE_3};
 use crate::ui::widgets::{rect, Canvas};
 
 use super::{
-    chart_controls_layout, composition_layout, control_hits, draw_bar_list_card,
-    draw_chart_card, draw_metric_card, draw_page_heading, draw_process_table, grid_layout,
-    metric_entry, page_header_layout, process_table_layout, row_value, screen_rect,
-    series_for_metric, unavailable_message, BarListRow, ChartControlsLayout, CompositionLayout,
-    GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout,
-    BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
-    SUMMARY_CARD_MIN_WIDTH,
+    chart_controls_layout, composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
+    draw_metric_card, draw_page_heading, draw_process_table, grid_layout, metric_entry,
+    page_header_layout, process_table_layout, row_value, screen_rect, series_for_metric,
+    unavailable_message, BarListRow, ChartControlsLayout, CompositionLayout, GridLayout, HitRegion,
+    PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING,
+    CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
 
 /// Honest message for the device-monitoring area that is not built yet.
-pub const DEVICES_NOT_BUILT: &str =
-    "Not built yet: connected device monitoring is not available.";
+pub const DEVICES_NOT_BUILT: &str = "Not built yet: connected device monitoring is not available.";
 
 /// Measured content-space geometry of the GPU & devices page.
 #[derive(Clone, Debug, PartialEq)]
@@ -138,8 +136,10 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         ("VRAM budget", &gpu.vram_budget),
         ("VRAM share", &gpu.vram_share),
     ];
-    for (index, ((title, entry), bounds)) in
-        cards.into_iter().zip(measured.summary.cards.iter()).enumerate()
+    for (index, ((title, entry), bounds)) in cards
+        .into_iter()
+        .zip(measured.summary.cards.iter())
+        .enumerate()
     {
         let detail = if index == 0 {
             adapter_detail.as_deref()
@@ -178,13 +178,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         full_scale: Some(100.0),
         unavailable_reason: Some(reason),
     };
-    draw_chart_card(
-        canvas,
-        context,
-        &measured.controls,
-        measured.chart,
-        &input,
-    );
+    draw_chart_card(canvas, context, &measured.controls, measured.chart, &input);
 
     let rows = engine_rows(gpu);
     let engine_message = unavailable_message(

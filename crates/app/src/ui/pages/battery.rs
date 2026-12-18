@@ -10,12 +10,11 @@ use crate::ui::tokens::{SPACE_2, SPACE_3};
 use crate::ui::widgets::{rect, Canvas};
 
 use super::{
-    chart_controls_layout, composition_layout, control_hits, draw_bar_list_card,
-    draw_chart_card, draw_metric_card, draw_page_heading, grid_layout, metric_entry,
-    page_header_layout, row_value, screen_rect, series_for_metric, BarListRow,
-    ChartControlsLayout, CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput,
-    BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
-    SUMMARY_CARD_MIN_WIDTH,
+    chart_controls_layout, composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
+    draw_metric_card, draw_page_heading, grid_layout, metric_entry, page_header_layout, row_value,
+    screen_rect, series_for_metric, BarListRow, ChartControlsLayout, CompositionLayout, GridLayout,
+    HitRegion, PageContext, PageOutput, BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP,
+    SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -179,13 +178,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         full_scale: Some(100.0),
         unavailable_reason: Some(reason),
     };
-    draw_chart_card(
-        canvas,
-        context,
-        &measured.controls,
-        measured.chart,
-        &input,
-    );
+    draw_chart_card(canvas, context, &measured.controls, measured.chart, &input);
 
     let rows = detail_rows(battery);
     draw_bar_list_card(

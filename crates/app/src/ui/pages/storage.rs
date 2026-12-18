@@ -10,12 +10,11 @@ use crate::ui::tokens::{SPACE_2, SPACE_3};
 use crate::ui::widgets::{rect, Canvas};
 
 use super::{
-    chart_controls_layout, composition_layout, control_hits, draw_bar_list_card,
-    draw_chart_card, draw_metric_card, draw_page_heading, grid_layout, metric_entry,
-    page_header_layout, ratio_fraction, row_value, screen_rect, series_for_metric,
-    unavailable_message, BarListRow, ChartControlsLayout, CompositionLayout, GridLayout,
-    HitRegion, PageContext, PageOutput, BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP,
-    SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    chart_controls_layout, composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
+    draw_metric_card, draw_page_heading, grid_layout, metric_entry, page_header_layout,
+    ratio_fraction, row_value, screen_rect, series_for_metric, unavailable_message, BarListRow,
+    ChartControlsLayout, CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput,
+    BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -55,11 +54,7 @@ pub fn layout_for(width: f32, drive_count: usize) -> StorageLayout {
     y = chart.bottom + SECTION_GAP;
     let drives = composition_layout(width, y, drive_count);
     y = drives.card.bottom + SECTION_GAP;
-    let capacity = composition_layout(
-        width,
-        y,
-        if drive_count > 0 { CAPACITY_ROWS } else { 0 },
-    );
+    let capacity = composition_layout(width, y, if drive_count > 0 { CAPACITY_ROWS } else { 0 });
     y = capacity.card.bottom + SECTION_GAP;
     let health = composition_layout(width, y, drive_count * 2);
     let content_height = health.card.bottom + BOTTOM_PADDING;
@@ -149,7 +144,10 @@ pub fn health_rows(storage: &StorageSection) -> Vec<BarListRow> {
 
 /// Measures the Storage page from the active telemetry bundle.
 pub fn layout(context: &PageContext<'_>) -> StorageLayout {
-    layout_for(context.content_width, context.telemetry.storage.drives.len())
+    layout_for(
+        context.content_width,
+        context.telemetry.storage.drives.len(),
+    )
 }
 
 /// Interactive regions returned by the Storage page.
@@ -207,13 +205,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         full_scale: Some(100.0),
         unavailable_reason: Some(reason),
     };
-    draw_chart_card(
-        canvas,
-        context,
-        &measured.controls,
-        measured.chart,
-        &input,
-    );
+    draw_chart_card(canvas, context, &measured.controls, measured.chart, &input);
 
     let drives_reason = storage.drives_unavailable_reason.as_deref();
     let empty_reason = drives_reason.or_else(|| storage.total.reason());
