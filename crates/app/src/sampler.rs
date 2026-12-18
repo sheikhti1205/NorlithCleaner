@@ -5,19 +5,35 @@
 //! counters, so the rings reflect what the machine is doing now rather than a
 //! usage share that barely moves.
 
+use std::collections::HashMap;
 use std::mem::size_of;
 
-use windows::core::{w, Interface};
+use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIAdapter3, IDXGIFactory1, DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
-    DXGI_QUERY_VIDEO_MEMORY_INFO,
+    CreateDXGIFactory1, IDXGIAdapter3, IDXGIFactory1, DXGI_ADAPTER_DESC1,
+    DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO,
 };
-use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+use windows::Win32::Storage::FileSystem::{
+    GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW,
+};
+use windows::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::GetSystemTimes;
+use windows::Win32::System::WindowsProgramming::{
+    DRIVE_CDROM, DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOTE, DRIVE_REMOVABLE,
+};
 
 use crate::rail_paint::{CardMetric, CardRow};
+
+use self::telemetry::{
+    CoreSample, CpuSnapshot, DriveKind, DriveSample, GpuEngineSample, GpuProcessSample,
+    GpuSnapshot, MachineSnapshot, MemoryComposition, MemorySnapshot, ProcessSample,
+    StorageSnapshot,
+};
+
+#[path = "telemetry.rs"]
+pub mod telemetry;
 
 type PdhQuery = isize;
 type PdhCounter = isize;
@@ -86,11 +102,21 @@ pub struct Sampler {
     cpu: f32,
     kernel_busy: f32,
     user_share: f32,
+    cpu_measured: bool,
     query: PdhQuery,
     disk_time: PdhCounter,
     disk_read: PdhCounter,
     disk_write: PdhCounter,
     gpu: PdhCounter,
+    cpu_cores: PdhCounter,
+    process_cpu: PdhCounter,
+    process_working_set: PdhCounter,
+    process_id: PdhCounter,
+}
+
+struct CpuRefresh {
+    responded: bool,
+    measured: bool,
 }
 
 fn filetime_ticks(value: &FILETIME) -> u64 {
@@ -129,11 +155,16 @@ impl Sampler {
             cpu: 0.0,
             kernel_busy: 0.0,
             user_share: 0.0,
+            cpu_measured: false,
             query: 0,
             disk_time: 0,
             disk_read: 0,
             disk_write: 0,
             gpu: 0,
+            cpu_cores: 0,
+            process_cpu: 0,
+            process_working_set: 0,
+            process_id: 0,
         };
         if let Some((idle, kernel, user)) = cpu_times() {
             sampler.last_idle = idle;
@@ -150,31 +181,52 @@ impl Sampler {
                 sampler.disk_write =
                     add_counter(query, r"\PhysicalDisk(_Total)\Disk Write Bytes/sec");
                 sampler.gpu = add_counter(query, r"\GPU Engine(*)\Utilization Percentage");
+                sampler.cpu_cores = add_counter(query, r"\Processor(*)\% Processor Time");
+                sampler.process_cpu = add_counter(query, r"\Process(*)\% Processor Time");
+                sampler.process_working_set = add_counter(query, r"\Process(*)\Working Set");
+                sampler.process_id = add_counter(query, r"\Process(*)\ID Process");
                 let _ = PdhCollectQueryData(query);
             }
         }
         sampler
     }
 
+    fn refresh_cpu(&mut self) -> CpuRefresh {
+        let Some((idle, kernel, user_ticks)) = cpu_times() else {
+            return CpuRefresh {
+                responded: false,
+                measured: false,
+            };
+        };
+        let delta_idle = idle.saturating_sub(self.last_idle);
+        let delta_kernel = kernel.saturating_sub(self.last_kernel);
+        let delta_user = user_ticks.saturating_sub(self.last_user);
+        let total = delta_kernel + delta_user;
+        let mut measured = false;
+        if total > 0 {
+            let busy = total.saturating_sub(delta_idle);
+            self.cpu = (busy as f64 / total as f64).clamp(0.0, 1.0) as f32;
+            let busy_kernel = delta_kernel.saturating_sub(delta_idle);
+            self.kernel_busy = (busy_kernel as f64 / total as f64).clamp(0.0, 1.0) as f32;
+            self.user_share = (delta_user as f64 / total as f64).clamp(0.0, 1.0) as f32;
+            self.cpu_measured = true;
+            measured = true;
+        }
+        self.last_idle = idle;
+        self.last_kernel = kernel;
+        self.last_user = user_ticks;
+        CpuRefresh {
+            responded: true,
+            measured,
+        }
+    }
+
     /// Refreshes and returns the readings.
     pub fn sample(&mut self) -> Readings {
+        let refresh = self.refresh_cpu();
         let mut user = 0.0_f32;
         let mut kernel_busy = 0.0_f32;
-        if let Some((idle, kernel, user_ticks)) = cpu_times() {
-            let delta_idle = idle.saturating_sub(self.last_idle);
-            let delta_kernel = kernel.saturating_sub(self.last_kernel);
-            let delta_user = user_ticks.saturating_sub(self.last_user);
-            let total = delta_kernel + delta_user;
-            if total > 0 {
-                let busy = total.saturating_sub(delta_idle);
-                self.cpu = (busy as f64 / total as f64).clamp(0.0, 1.0) as f32;
-                let busy_kernel = delta_kernel.saturating_sub(delta_idle);
-                self.kernel_busy = (busy_kernel as f64 / total as f64).clamp(0.0, 1.0) as f32;
-                self.user_share = (delta_user as f64 / total as f64).clamp(0.0, 1.0) as f32;
-            }
-            self.last_idle = idle;
-            self.last_kernel = kernel;
-            self.last_user = user_ticks;
+        if refresh.responded {
             kernel_busy = self.kernel_busy;
             user = self.user_share;
         }
@@ -298,6 +350,227 @@ impl Sampler {
         Readings {
             values: [self.cpu, gpu_share, memory_share, disk_activity],
             cards,
+        }
+    }
+
+    /// Reads every metric the dashboard telemetry needs into one snapshot. This
+    /// collects the same counter query as `sample`, so call one or the other per
+    /// refresh rather than both back to back.
+    pub fn snapshot(&mut self) -> MachineSnapshot {
+        let refresh = self.refresh_cpu();
+        if self.query != 0 {
+            unsafe {
+                let _ = PdhCollectQueryData(self.query);
+            }
+        }
+
+        let cpu = self.cpu_snapshot(refresh);
+        let memory = memory_snapshot();
+        let pid_names = process_pid_names(&cpu);
+        let gpu = self.gpu_snapshot(&pid_names);
+        let storage = self.storage_snapshot();
+        let power = norlith_platform::power::read_power();
+
+        MachineSnapshot {
+            captured_at_unix: telemetry::unix_now(),
+            cpu,
+            memory,
+            gpu,
+            storage,
+            power,
+        }
+    }
+
+    fn cpu_snapshot(&self, refresh: CpuRefresh) -> CpuSnapshot {
+        let logical_processors = std::thread::available_parallelism()
+            .map(|count| count.get() as u32)
+            .unwrap_or(0);
+        let mut snapshot = CpuSnapshot {
+            logical_processors,
+            ..CpuSnapshot::default()
+        };
+        if !refresh.responded {
+            snapshot.error = Some("The system CPU time could not be read.".to_string());
+        } else if refresh.measured || self.cpu_measured {
+            snapshot.total_share = Some(self.cpu);
+            snapshot.kernel_share = Some(self.kernel_busy);
+            snapshot.user_share = Some(self.user_share);
+        } else {
+            snapshot.error = Some("No CPU time has elapsed since the previous sample.".to_string());
+        }
+
+        match self.cpu_cores() {
+            Ok(cores) => snapshot.cores = Some(cores),
+            Err(error) => snapshot.cores_error = Some(error),
+        }
+
+        match self.process_samples(logical_processors) {
+            Ok((samples, error)) => {
+                snapshot.processes = Some(samples);
+                snapshot.processes_error = error;
+            }
+            Err(error) => snapshot.processes_error = Some(error),
+        }
+        snapshot
+    }
+
+    fn cpu_cores(&self) -> Result<Vec<CoreSample>, String> {
+        let values = self
+            .read_named_array(self.cpu_cores, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100)
+            .ok_or_else(|| counter_reason(self.cpu_cores, "per-core CPU"))?;
+        let cores = cpu_cores_from_values(&values);
+        if cores.is_empty() {
+            Err("No per-core CPU readings were returned.".to_string())
+        } else {
+            Ok(cores)
+        }
+    }
+
+    fn process_samples(
+        &self,
+        logical_processors: u32,
+    ) -> Result<(Vec<ProcessSample>, Option<String>), String> {
+        let cpu_values = self
+            .read_named_array(self.process_cpu, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100)
+            .ok_or_else(|| counter_reason(self.process_cpu, "process CPU"))?;
+        let working_sets = self.read_named_array(self.process_working_set, PDH_FMT_DOUBLE);
+        let pid_values = self.read_named_array(self.process_id, PDH_FMT_DOUBLE);
+        let mut missing = Vec::new();
+        if working_sets.is_none() {
+            missing.push("working set");
+        }
+        if pid_values.is_none() {
+            missing.push("ID");
+        }
+        let working_set_map: HashMap<String, f64> =
+            working_sets.unwrap_or_default().into_iter().collect();
+        let pid_map: HashMap<String, f64> = pid_values.unwrap_or_default().into_iter().collect();
+        let samples = process_samples_from_values(
+            &cpu_values,
+            &working_set_map,
+            &pid_map,
+            logical_processors.max(1),
+        );
+        let error = if missing.is_empty() {
+            None
+        } else {
+            Some(format!(
+                "The process {} counter could not be read; those fields are unavailable.",
+                missing.join(" and ")
+            ))
+        };
+        Ok((samples, error))
+    }
+
+    fn gpu_snapshot(&self, pid_names: &HashMap<u32, String>) -> GpuSnapshot {
+        let mut snapshot = GpuSnapshot::default();
+        match dxgi_adapter_name() {
+            Ok(name) => snapshot.adapter_name = Some(name),
+            Err(error) => snapshot.adapter_error = Some(error),
+        }
+        match gpu_memory_snapshot() {
+            Ok((share, used, budget)) => {
+                snapshot.vram_share = Some(share);
+                snapshot.vram_used_bytes = Some(used);
+                snapshot.vram_budget_bytes = Some(budget);
+            }
+            Err(error) => snapshot.vram_error = Some(error),
+        }
+        match self.read_named_array(self.gpu, PDH_FMT_DOUBLE) {
+            Some(values) => {
+                let (engines, processes) = gpu_samples_from_values(&values, pid_names);
+                snapshot.engines = Some(engines);
+                snapshot.processes = Some(processes);
+            }
+            None => {
+                let reason = counter_reason(self.gpu, "GPU Engine");
+                snapshot.engines_error = Some(reason.clone());
+                snapshot.processes_error = Some(reason);
+            }
+        }
+        snapshot
+    }
+
+    fn storage_snapshot(&self) -> StorageSnapshot {
+        let activity = self
+            .read_counter(self.disk_time, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100)
+            .map(|value| (value / 100.0).clamp(0.0, 1.0) as f32);
+        let read = self
+            .read_counter(self.disk_read, PDH_FMT_DOUBLE)
+            .map(|value| value.max(0.0));
+        let write = self
+            .read_counter(self.disk_write, PDH_FMT_DOUBLE)
+            .map(|value| value.max(0.0));
+        let mut missing = Vec::new();
+        if activity.is_none() {
+            missing.push("activity");
+        }
+        if read.is_none() {
+            missing.push("read");
+        }
+        if write.is_none() {
+            missing.push("write");
+        }
+        let counters_error = if self.query == 0 {
+            Some("The performance counter query could not be opened.".to_string())
+        } else if missing.is_empty() {
+            None
+        } else {
+            Some(format!(
+                "The disk {} performance counter could not be read.",
+                missing.join(", ")
+            ))
+        };
+        let (drives, drives_error) = match drive_samples() {
+            Ok(drives) => (Some(drives), None),
+            Err(error) => (None, Some(error)),
+        };
+        StorageSnapshot {
+            activity_share: activity,
+            read_bytes_per_second: read,
+            write_bytes_per_second: write,
+            counters_error,
+            drives,
+            drives_error,
+        }
+    }
+
+    fn read_named_array(&self, counter: PdhCounter, format: u32) -> Option<Vec<(String, f64)>> {
+        if counter == 0 {
+            return None;
+        }
+        unsafe {
+            let mut size = 0u32;
+            let mut count = 0u32;
+            let mut status = PdhGetFormattedCounterArrayW(
+                counter,
+                format,
+                &mut size,
+                &mut count,
+                std::ptr::null_mut(),
+            );
+            if status != PDH_MORE_DATA || size == 0 || count == 0 {
+                return None;
+            }
+            let words = (size as usize).div_ceil(8);
+            let mut buffer: Vec<u64> = vec![0; words];
+            let mut filled = count;
+            status = PdhGetFormattedCounterArrayW(
+                counter,
+                format,
+                &mut size,
+                &mut filled,
+                buffer.as_mut_ptr() as *mut PdhItem,
+            );
+            if status != 0 {
+                return None;
+            }
+            let capacity = (size as usize) / size_of::<PdhItem>();
+            let items = std::slice::from_raw_parts(
+                buffer.as_ptr() as *const PdhItem,
+                (filled as usize).min(capacity),
+            );
+            Some(collect_named_values(items))
         }
     }
 
@@ -438,6 +711,352 @@ fn engine_key(name: &str) -> Option<&str> {
     }
 }
 
+fn counter_reason(counter: PdhCounter, label: &str) -> String {
+    if counter == 0 {
+        format!("The {label} performance counter is not available on this system.")
+    } else {
+        format!("The {label} performance counter could not be read.")
+    }
+}
+
+fn collect_named_values(items: &[PdhItem]) -> Vec<(String, f64)> {
+    let mut values = Vec::new();
+    for item in items {
+        if item.value.status > 1 || !item.value.double_value.is_finite() {
+            continue;
+        }
+        let Some(name) = item_name(item) else {
+            continue;
+        };
+        values.push((name, item.value.double_value));
+    }
+    values
+}
+
+fn base_process_name(instance: &str) -> String {
+    if let Some(index) = instance.rfind('#') {
+        let suffix = &instance[index + 1..];
+        if !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit()) {
+            return instance[..index].to_string();
+        }
+    }
+    instance.to_string()
+}
+
+fn process_pid_names(cpu: &CpuSnapshot) -> HashMap<u32, String> {
+    let mut names = HashMap::new();
+    if let Some(samples) = &cpu.processes {
+        for sample in samples {
+            if let Some(pid) = sample.pid {
+                names.entry(pid).or_insert_with(|| sample.name.clone());
+            }
+        }
+    }
+    names
+}
+
+fn cpu_cores_from_values(values: &[(String, f64)]) -> Vec<CoreSample> {
+    let mut cores = Vec::new();
+    for (name, value) in values {
+        let Ok(index) = name.parse::<u32>() else {
+            continue;
+        };
+        if !value.is_finite() {
+            continue;
+        }
+        cores.push(CoreSample {
+            index,
+            share: (value.max(0.0) / 100.0).clamp(0.0, 1.0) as f32,
+        });
+    }
+    cores.sort_by_key(|core| core.index);
+    cores
+}
+
+fn process_samples_from_values(
+    cpu_values: &[(String, f64)],
+    working_sets: &HashMap<String, f64>,
+    pids: &HashMap<String, f64>,
+    logical_processors: u32,
+) -> Vec<ProcessSample> {
+    let divisor = 100.0 * logical_processors.max(1) as f64;
+    let mut samples = Vec::new();
+    for (instance, value) in cpu_values {
+        if instance == "_Total" || instance.eq_ignore_ascii_case("Idle") {
+            continue;
+        }
+        let name = base_process_name(instance);
+        let pid = pids.get(instance).and_then(|raw| pid_from_value(*raw));
+        let cpu_share = if value.is_finite() {
+            Some((value.max(0.0) / divisor).clamp(0.0, 1.0) as f32)
+        } else {
+            None
+        };
+        let working_set_bytes = working_sets.get(instance).and_then(|raw| {
+            if raw.is_finite() && *raw >= 0.0 {
+                Some(raw.round() as u64)
+            } else {
+                None
+            }
+        });
+        samples.push(ProcessSample {
+            pid,
+            name,
+            cpu_share,
+            working_set_bytes,
+        });
+    }
+    samples.sort_by(|left, right| left.name.cmp(&right.name));
+    samples
+}
+
+fn pid_from_value(raw: f64) -> Option<u32> {
+    if !raw.is_finite() || raw < 0.0 || raw > u32::MAX as f64 {
+        return None;
+    }
+    Some(raw.round() as u32)
+}
+
+fn gpu_instance_parts(name: &str) -> Option<(u32, &str)> {
+    let rest = name.strip_prefix("pid_")?;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    let pid = rest[..digits].parse::<u32>().ok()?;
+    let key = rest[digits..].strip_prefix('_')?;
+    if key.is_empty() {
+        None
+    } else {
+        Some((pid, key))
+    }
+}
+
+fn engine_label(key: &str) -> String {
+    if let Some((_, rest)) = key.split_once("engtype_") {
+        let end = rest.find('_').unwrap_or(rest.len());
+        let label = &rest[..end];
+        if !label.is_empty() {
+            return label.to_string();
+        }
+    }
+    key.to_string()
+}
+
+fn gpu_samples_from_values(
+    values: &[(String, f64)],
+    pid_names: &HashMap<u32, String>,
+) -> (Vec<GpuEngineSample>, Vec<GpuProcessSample>) {
+    let mut engine_totals: HashMap<String, f64> = HashMap::new();
+    let mut process_totals: HashMap<u32, f64> = HashMap::new();
+    for (name, value) in values {
+        if !value.is_finite() {
+            continue;
+        }
+        let Some((pid, key)) = gpu_instance_parts(name) else {
+            continue;
+        };
+        *engine_totals.entry(key.to_string()).or_insert(0.0) += value.max(0.0);
+        *process_totals.entry(pid).or_insert(0.0) += value.max(0.0);
+    }
+    let mut engines: Vec<GpuEngineSample> = engine_totals
+        .into_iter()
+        .map(|(key, total)| GpuEngineSample {
+            label: engine_label(&key),
+            key,
+            share: (total / 100.0).clamp(0.0, 1.0) as f32,
+        })
+        .collect();
+    engines.sort_by(|left, right| {
+        right
+            .share
+            .partial_cmp(&left.share)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| left.key.cmp(&right.key))
+    });
+    let mut processes: Vec<GpuProcessSample> = process_totals
+        .into_iter()
+        .map(|(pid, total)| GpuProcessSample {
+            pid,
+            name: pid_names
+                .get(&pid)
+                .cloned()
+                .unwrap_or_else(|| format!("pid {pid}")),
+            share: (total / 100.0).clamp(0.0, 1.0) as f32,
+        })
+        .collect();
+    processes.sort_by(|left, right| {
+        right
+            .share
+            .partial_cmp(&left.share)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| left.pid.cmp(&right.pid))
+    });
+    (engines, processes)
+}
+
+fn utf16_lossy_nul(units: &[u16]) -> String {
+    let end = units.iter().position(|&unit| unit == 0).unwrap_or(units.len());
+    String::from_utf16_lossy(&units[..end]).trim().to_string()
+}
+
+fn memory_snapshot() -> MemorySnapshot {
+    let mut status = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    let mut snapshot = MemorySnapshot::default();
+    if unsafe { GlobalMemoryStatusEx(&mut status) }.is_err() || status.ullTotalPhys == 0 {
+        snapshot.error = Some("The system memory information could not be read.".to_string());
+    } else {
+        let total = status.ullTotalPhys;
+        let available = status.ullAvailPhys.min(total);
+        snapshot.total_bytes = Some(total);
+        snapshot.available_bytes = Some(available);
+        snapshot.used_bytes = Some(total.saturating_sub(available));
+    }
+    match performance_info() {
+        Ok(composition) => snapshot.composition = Some(composition),
+        Err(error) => snapshot.composition_error = Some(error),
+    }
+    snapshot
+}
+
+fn performance_info() -> Result<MemoryComposition, String> {
+    let mut info = PERFORMANCE_INFORMATION {
+        cb: size_of::<PERFORMANCE_INFORMATION>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetPerformanceInfo(&mut info, info.cb) }.is_err() {
+        return Err("The Windows performance information could not be read.".to_string());
+    }
+    if info.PageSize == 0 {
+        return Err("Windows reported an invalid memory page size.".to_string());
+    }
+    let page = info.PageSize as u64;
+    Ok(MemoryComposition {
+        committed_bytes: (info.CommitTotal as u64).saturating_mul(page),
+        commit_limit_bytes: (info.CommitLimit as u64).saturating_mul(page),
+        cached_bytes: (info.SystemCache as u64).saturating_mul(page),
+        kernel_paged_bytes: (info.KernelPaged as u64).saturating_mul(page),
+        kernel_nonpaged_bytes: (info.KernelNonpaged as u64).saturating_mul(page),
+        process_count: info.ProcessCount,
+        thread_count: info.ThreadCount,
+        handle_count: info.HandleCount,
+    })
+}
+
+fn drive_kind_from_raw(raw: u32) -> DriveKind {
+    match raw {
+        DRIVE_FIXED => DriveKind::Fixed,
+        DRIVE_REMOVABLE => DriveKind::Removable,
+        DRIVE_REMOTE => DriveKind::Remote,
+        DRIVE_CDROM => DriveKind::CdRom,
+        DRIVE_RAMDISK => DriveKind::RamDisk,
+        _ => DriveKind::Unknown,
+    }
+}
+
+fn drive_samples() -> Result<Vec<DriveSample>, String> {
+    let mut buffer = vec![0u16; 260];
+    let mut length = unsafe { GetLogicalDriveStringsW(Some(buffer.as_mut_slice())) } as usize;
+    if length == 0 {
+        return Err("The logical drive list could not be read.".to_string());
+    }
+    if length >= buffer.len() {
+        buffer = vec![0u16; length + 1];
+        length = unsafe { GetLogicalDriveStringsW(Some(buffer.as_mut_slice())) } as usize;
+        if length == 0 {
+            return Err("The logical drive list could not be read.".to_string());
+        }
+    }
+
+    let mut drives = Vec::new();
+    let mut start = 0usize;
+    for index in 0..length.min(buffer.len()) {
+        if buffer[index] == 0 {
+            if index > start {
+                let name = String::from_utf16_lossy(&buffer[start..index]);
+                let name_wide = wide(&name);
+                let raw_kind = unsafe { GetDriveTypeW(PCWSTR::from_raw(name_wide.as_ptr())) };
+                let kind = drive_kind_from_raw(raw_kind);
+                let letter = name.trim_end_matches('\\').to_string();
+                let mut total = 0u64;
+                let mut free = 0u64;
+                let (total_bytes, free_bytes, used_bytes, error) = if unsafe {
+                    GetDiskFreeSpaceExW(
+                        PCWSTR::from_raw(name_wide.as_ptr()),
+                        None,
+                        Some(&mut total as *mut u64),
+                        Some(&mut free as *mut u64),
+                    )
+                }
+                .is_err()
+                    || total == 0
+                {
+                    (
+                        None,
+                        None,
+                        None,
+                        Some(format!("Capacity could not be read for {letter}.")),
+                    )
+                } else {
+                    (
+                        Some(total),
+                        Some(free),
+                        Some(total.saturating_sub(free)),
+                        None,
+                    )
+                };
+                drives.push(DriveSample {
+                    letter,
+                    kind,
+                    total_bytes,
+                    free_bytes,
+                    used_bytes,
+                    error,
+                });
+            }
+            start = index + 1;
+        }
+    }
+    Ok(drives)
+}
+
+fn dxgi_adapter_name() -> Result<String, String> {
+    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }
+        .map_err(|error| format!("The graphics factory could not be created: {error}"))?;
+    let adapter = unsafe { factory.EnumAdapters1(0) }
+        .map_err(|error| format!("No graphics adapter could be opened: {error}"))?;
+    let mut desc = DXGI_ADAPTER_DESC1::default();
+    unsafe { adapter.GetDesc1(&mut desc) }
+        .map_err(|error| format!("The graphics adapter description could not be read: {error}"))?;
+    let name = utf16_lossy_nul(&desc.Description);
+    if name.is_empty() {
+        Err("Windows returned an empty graphics adapter name.".to_string())
+    } else {
+        Ok(name)
+    }
+}
+
+fn gpu_memory_snapshot() -> Result<(f32, u64, u64), String> {
+    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }
+        .map_err(|error| format!("The graphics factory could not be created: {error}"))?;
+    let adapter = unsafe { factory.EnumAdapters1(0) }
+        .map_err(|error| format!("No graphics adapter could be opened: {error}"))?;
+    let adapter: IDXGIAdapter3 = adapter
+        .cast()
+        .map_err(|error| format!("The adapter memory information is not available: {error}"))?;
+    let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+    unsafe { adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }
+        .map_err(|error| format!("The video memory information could not be read: {error}"))?;
+    if info.Budget == 0 {
+        return Err("DXGI did not report a video memory budget.".to_string());
+    }
+    let share = (info.CurrentUsage as f64 / info.Budget as f64).clamp(0.0, 1.0) as f32;
+    Ok((share, info.CurrentUsage, info.Budget))
+}
+
 impl Drop for Sampler {
     fn drop(&mut self) {
         if self.query != 0 {
@@ -530,7 +1149,14 @@ fn format_rate(bytes_per_second: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{busiest_engine_share, PdhItem, PdhValue};
+    use std::collections::HashMap;
+
+    use super::{
+        base_process_name, busiest_engine_share, collect_named_values, cpu_cores_from_values,
+        drive_kind_from_raw, engine_label, gpu_instance_parts, gpu_samples_from_values,
+        process_samples_from_values, utf16_lossy_nul, DriveKind, PdhItem, PdhValue, DRIVE_CDROM,
+        DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOTE, DRIVE_REMOVABLE,
+    };
 
     /// One formatted GPU Engine record, built the way PDH hands it over: a name
     /// pointer plus a formatted value. The UTF-16 name buffer is returned with
@@ -577,5 +1203,168 @@ mod tests {
             "two processes at 45% on the same Compute engine make it the busiest engine at 90%; got {:.0}%",
             share * 100.0
         );
+    }
+
+    #[test]
+    fn named_values_drop_failed_counters_and_missing_names() {
+        let (_name_a, good_a) = record("alpha", 12.5);
+        let (_name_b, good_b) = record("beta", 4.0);
+        let bad_status = PdhItem {
+            name: std::ptr::null(),
+            value: PdhValue {
+                status: 2,
+                _padding: 0,
+                double_value: 1.0,
+            },
+        };
+        let (_name_c, not_finite) = record("gamma", f64::NAN);
+        let null_name = PdhItem {
+            name: std::ptr::null(),
+            value: PdhValue {
+                status: 0,
+                _padding: 0,
+                double_value: 3.0,
+            },
+        };
+
+        let values = collect_named_values(&[good_a, bad_status, not_finite, null_name, good_b]);
+        assert_eq!(
+            values,
+            vec![("alpha".to_string(), 12.5), ("beta".to_string(), 4.0)]
+        );
+    }
+
+    #[test]
+    fn cpu_cores_parse_numeric_instances_and_skip_total() {
+        let values = vec![
+            ("_Total".to_string(), 40.0),
+            ("1".to_string(), 150.0),
+            ("0".to_string(), 25.0),
+            ("weird".to_string(), 10.0),
+        ];
+        let cores = cpu_cores_from_values(&values);
+        assert_eq!(cores.len(), 2);
+        assert_eq!(cores[0].index, 0);
+        assert!((cores[0].share - 0.25).abs() < 1e-6);
+        assert_eq!(cores[1].index, 1);
+        assert!((cores[1].share - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn duplicate_instance_suffix_is_stripped_only_when_numeric() {
+        assert_eq!(base_process_name("chrome#12"), "chrome");
+        assert_eq!(base_process_name("chrome#beta"), "chrome#beta");
+        assert_eq!(base_process_name("chrome#"), "chrome#");
+        assert_eq!(base_process_name("chrome"), "chrome");
+    }
+
+    #[test]
+    fn process_samples_scale_by_processors_and_keep_only_usable_fields() {
+        let cpu = vec![
+            ("_Total".to_string(), 200.0),
+            ("Idle".to_string(), 400.0),
+            ("app".to_string(), 200.0),
+            ("app#1".to_string(), 100.0),
+            ("app#2".to_string(), f64::NAN),
+        ];
+        let mut working_sets = HashMap::new();
+        working_sets.insert("app".to_string(), 4096.0);
+        working_sets.insert("app#1".to_string(), 1024.0);
+        let mut pids = HashMap::new();
+        pids.insert("app".to_string(), 10.0);
+        pids.insert("app#1".to_string(), 11.0);
+
+        let samples = process_samples_from_values(&cpu, &working_sets, &pids, 4);
+        assert_eq!(samples.len(), 3);
+        assert!(samples.iter().all(|sample| sample.name == "app"));
+
+        let first = samples.iter().find(|sample| sample.pid == Some(10)).unwrap();
+        assert!((first.cpu_share.unwrap() - 0.5).abs() < 1e-6);
+        assert_eq!(first.working_set_bytes, Some(4096));
+
+        let second = samples
+            .iter()
+            .find(|sample| sample.pid == Some(11))
+            .unwrap();
+        assert!((second.cpu_share.unwrap() - 0.25).abs() < 1e-6);
+        assert_eq!(second.working_set_bytes, Some(1024));
+
+        let unreadable = samples.iter().find(|sample| sample.pid.is_none()).unwrap();
+        assert_eq!(unreadable.cpu_share, None);
+        assert_eq!(unreadable.working_set_bytes, None);
+    }
+
+    #[test]
+    fn gpu_instance_parts_and_labels_follow_pdh_names() {
+        let name = "pid_1388_luid_0x00000000_0x00011372_phys_0_eng_8_engtype_Compute_1";
+        assert_eq!(
+            gpu_instance_parts(name),
+            Some((1388, "luid_0x00000000_0x00011372_phys_0_eng_8_engtype_Compute_1"))
+        );
+        assert_eq!(
+            engine_label("luid_0x00000000_0x00011372_phys_0_eng_8_engtype_Compute_1"),
+            "Compute"
+        );
+        assert_eq!(engine_label("no-type-segment"), "no-type-segment");
+        assert_eq!(gpu_instance_parts("pid_x_bad"), None);
+        assert_eq!(gpu_instance_parts("pid_12_"), None);
+    }
+
+    #[test]
+    fn gpu_samples_sum_processes_per_engine_and_engines_per_process() {
+        let values = vec![
+            (
+                "pid_1388_luid_0x0_phys_0_eng_8_engtype_Compute_1".to_string(),
+                45.0,
+            ),
+            (
+                "pid_2404_luid_0x0_phys_0_eng_8_engtype_Compute_1".to_string(),
+                45.0,
+            ),
+            (
+                "pid_1388_luid_0x0_phys_0_eng_3_engtype_3D_1".to_string(),
+                70.0,
+            ),
+            ("bad_name".to_string(), 99.0),
+        ];
+        let mut names = HashMap::new();
+        names.insert(1388, "alpha".to_string());
+        names.insert(2404, "beta".to_string());
+
+        let (engines, processes) = gpu_samples_from_values(&values, &names);
+        assert_eq!(engines.len(), 2);
+        assert_eq!(engines[0].label, "Compute");
+        assert!((engines[0].share - 0.9).abs() < 1e-6);
+        assert_eq!(engines[1].label, "3D");
+        assert!((engines[1].share - 0.7).abs() < 1e-6);
+
+        assert_eq!(processes.len(), 2);
+        assert_eq!(processes[0].pid, 1388);
+        assert_eq!(processes[0].name, "alpha");
+        assert!((processes[0].share - 1.0).abs() < 1e-6);
+        assert_eq!(processes[1].pid, 2404);
+        assert_eq!(processes[1].name, "beta");
+        assert!((processes[1].share - 0.45).abs() < 1e-6);
+    }
+
+    #[test]
+    fn drive_kinds_map_from_win32_values() {
+        assert_eq!(drive_kind_from_raw(DRIVE_FIXED), DriveKind::Fixed);
+        assert_eq!(drive_kind_from_raw(DRIVE_REMOVABLE), DriveKind::Removable);
+        assert_eq!(drive_kind_from_raw(DRIVE_REMOTE), DriveKind::Remote);
+        assert_eq!(drive_kind_from_raw(DRIVE_CDROM), DriveKind::CdRom);
+        assert_eq!(drive_kind_from_raw(DRIVE_RAMDISK), DriveKind::RamDisk);
+        assert_eq!(drive_kind_from_raw(0), DriveKind::Unknown);
+        assert_eq!(drive_kind_from_raw(99), DriveKind::Unknown);
+    }
+
+    #[test]
+    fn adapter_desc_names_stop_at_the_nul_and_trim() {
+        let mut units = [0u16; 8];
+        for (index, unit) in " Intel Arc ".encode_utf16().enumerate() {
+            units[index] = unit;
+        }
+        assert_eq!(utf16_lossy_nul(&units), "Intel Arc");
+        assert_eq!(utf16_lossy_nul(&[0u16; 4]), "");
     }
 }

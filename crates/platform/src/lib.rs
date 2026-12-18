@@ -16,6 +16,7 @@ pub mod diagnostics;
 #[cfg(feature = "product")]
 pub mod import;
 pub mod memory;
+pub mod power;
 #[cfg(feature = "product")]
 pub mod settings_location;
 #[cfg(feature = "product")]

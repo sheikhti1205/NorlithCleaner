@@ -101,8 +101,11 @@ impl MotionState {
             self.timeline.set(name, to);
             return;
         }
-        let from = self.timeline.sample(name, now_ms);
-        let from = from.unwrap_or(to);
+        let existing = self.timeline.sample(name, now_ms);
+        if existing.is_none() {
+            self.timeline.set(name, 0.0);
+        }
+        let from = existing.unwrap_or(0.0);
         self.timeline
             .retarget(name, to, now_ms, duration_ms, easing);
         if from == to {
