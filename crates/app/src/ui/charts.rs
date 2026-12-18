@@ -1319,13 +1319,13 @@ fn fill_polygon(canvas: &Canvas<'_>, points: &[chart::Point], brush: &ID2D1Brush
     if points.len() < 3 {
         return;
     }
-    let Ok(factory) = unsafe { canvas.target.GetFactory() } else {
+    let Ok(factory) = (unsafe { canvas.target.GetFactory() }) else {
         return;
     };
-    let Ok(path) = unsafe { factory.CreatePathGeometry() } else {
+    let Ok(path) = (unsafe { factory.CreatePathGeometry() }) else {
         return;
     };
-    let Ok(sink) = unsafe { path.Open() } else {
+    let Ok(sink) = (unsafe { path.Open() }) else {
         return;
     };
     let first = Vector2 {
@@ -2502,15 +2502,15 @@ mod tests {
         ];
         let selector_bounds = rect(0.0, 0.0, 150.0, 30.0);
         assert_eq!(
-            presentation_selector_hit(&selector_bounds, &selector, 60.0, 15.0),
+            presentation_selector_hit(selector_bounds, &selector, 60.0, 15.0),
             Some(ChartPresentation::Area)
         );
         assert_eq!(
-            presentation_selector_hit(&selector_bounds, &selector, 150.0, 15.0),
+            presentation_selector_hit(selector_bounds, &selector, 150.0, 15.0),
             Some(ChartPresentation::Bars)
         );
         assert_eq!(
-            presentation_selector_hit(&selector_bounds, &selector, -1.0, 15.0),
+            presentation_selector_hit(selector_bounds, &selector, -1.0, 15.0),
             None
         );
     }

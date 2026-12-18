@@ -30,6 +30,7 @@ const _: () = assert!(
 );
 
 mod clock;
+mod history_store;
 mod host;
 mod media;
 mod paint;

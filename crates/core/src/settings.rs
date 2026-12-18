@@ -551,9 +551,7 @@ fn parse_percent_field(
     match get_ci(value, key) {
         None => default,
         Some(field) => match field.as_f64() {
-            Some(number) if number.is_finite() && (0.0..=100.0).contains(&number) => {
-                number as f32
-            }
+            Some(number) if number.is_finite() && (0.0..=100.0).contains(&number) => number as f32,
             _ => {
                 warnings.push(format!(
                     "The {label} is not a percentage from 0 to 100; the default is in use."
@@ -612,9 +610,8 @@ fn parse_quiet_window(value: &Value, warnings: &mut Vec<String>) -> Option<Quiet
             end_minute,
         }),
         _ => {
-            warnings.push(
-                "The quiet window needs a start and end minute and was ignored.".to_string(),
-            );
+            warnings
+                .push("The quiet window needs a start and end minute and was ignored.".to_string());
             None
         }
     }
@@ -924,9 +921,7 @@ fn parse_last_run_ms(value: &Value, warnings: &mut Vec<String>, id: &str) -> Opt
 
 fn parse_schedule(value: &Value, warnings: &mut Vec<String>) -> Option<CleanupSchedule> {
     if !value.is_object() {
-        warnings.push(
-            "A cleanup schedule entry is not an object and was ignored.".to_string(),
-        );
+        warnings.push("A cleanup schedule entry is not an object and was ignored.".to_string());
         return None;
     }
 
@@ -969,13 +964,8 @@ fn parse_schedule(value: &Value, warnings: &mut Vec<String>) -> Option<CleanupSc
         warnings,
         "protected process names",
     );
-    let cooldown_minutes = parse_cooldown_minutes(
-        value,
-        "cooldownMinutes",
-        0,
-        warnings,
-        "schedule cooldown",
-    );
+    let cooldown_minutes =
+        parse_cooldown_minutes(value, "cooldownMinutes", 0, warnings, "schedule cooldown");
     let last_run_ms = parse_last_run_ms(value, warnings, &id);
 
     Some(CleanupSchedule {
@@ -995,9 +985,7 @@ fn parse_schedules(document: &Value, warnings: &mut Vec<String>) -> Vec<CleanupS
         return Vec::new();
     };
     let Some(items) = field.as_array() else {
-        warnings.push(
-            "The cleanup schedules are not a list and were ignored.".to_string(),
-        );
+        warnings.push("The cleanup schedules are not a list and were ignored.".to_string());
         return Vec::new();
     };
 
