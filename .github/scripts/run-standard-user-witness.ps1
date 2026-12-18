@@ -658,7 +658,7 @@ public static class WitnessHost
         }
     }
 
-    public static int TokenIntegrityLevel(IntPtr token)
+    public static int TokenIntegrityLevelRid(IntPtr token)
     {
         IntPtr buffer = ReadToken(token, TokenIntegrityLevel);
         try
@@ -1176,7 +1176,7 @@ try {
     $tokenSid = [WitnessHost]::TokenUserSid($child.TokenHandle)
     $elevated = [WitnessHost]::TokenIsElevated($child.TokenHandle)
     $admin = [WitnessHost]::IsMember($child.TokenHandle, 'S-1-5-32-544')
-    $integrity = [WitnessHost]::TokenIntegrityLevel($child.TokenHandle)
+    $integrity = [WitnessHost]::TokenIntegrityLevelRid($child.TokenHandle)
     $childSession = [WitnessHost]::ProcessSession($child.ProcessId)
 
     $diag['token-user'] = $tokenSid
