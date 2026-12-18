@@ -465,7 +465,10 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
 
     let atom = unsafe { RegisterClassW(&class) };
     if atom == 0 {
-        eprintln!("{} could not start: the window class could not be registered.", identity.name);
+        eprintln!(
+            "{} could not start: the window class could not be registered.",
+            identity.name
+        );
         return 1;
     }
 
@@ -530,7 +533,10 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
         match unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) } {
             Ok(factory) => factory,
             Err(error) => {
-                eprintln!("{} could not start: the drawing factory failed: {error}", identity.name);
+                eprintln!(
+                    "{} could not start: the drawing factory failed: {error}",
+                    identity.name
+                );
                 unsafe {
                     let _ = DestroyWindow(window);
                 }
@@ -564,7 +570,10 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
         match unsafe { factory.CreateHwndRenderTarget(&render_properties, &properties) } {
             Ok(target) => target,
             Err(error) => {
-                eprintln!("{} could not start: the window target failed: {error}", identity.name);
+                eprintln!(
+                    "{} could not start: the window target failed: {error}",
+                    identity.name
+                );
                 unsafe {
                     let _ = DestroyWindow(window);
                 }

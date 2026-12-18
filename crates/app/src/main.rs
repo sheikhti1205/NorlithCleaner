@@ -229,15 +229,17 @@ fn run() -> u8 {
 
     let self_check_hook: Option<Box<dyn Fn(&Arc<Shell>, &TrayReport) -> u8>> =
         self_check.map(|folder| {
-            Box::new(move |shell: &Arc<Shell>, report: &TrayReport| {
-                run_self_check(
-                    shell,
-                    &folder,
-                    report.created,
-                    report.restart,
-                    report.setup_failure.as_deref(),
-                )
-            })
+            let hook: Box<dyn Fn(&Arc<Shell>, &TrayReport) -> u8> =
+                Box::new(move |shell: &Arc<Shell>, report: &TrayReport| {
+                    run_self_check(
+                        shell,
+                        &folder,
+                        report.created,
+                        report.restart,
+                        report.setup_failure.as_deref(),
+                    )
+                });
+            hook
         });
 
     host::run(
