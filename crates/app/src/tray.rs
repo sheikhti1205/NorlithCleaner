@@ -25,8 +25,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_RBUTTONUP, WNDCLASSEXW, WS_POPUP,
 };
 
-const TRAY_CLASS: PCWSTR = w!("NorlithCleaner.TrayWindow");
-const TRAY_TITLE: PCWSTR = w!("Norlith Cleaner notification area");
+/// The notification-area window class, title and menu strings one executable uses.
+///
+/// The product keeps its existing strings exactly; the diagnostic uses its own.
+#[derive(Clone, Copy)]
+pub struct TrayIdentity {
+    pub class: PCWSTR,
+    pub title: PCWSTR,
+    pub menu_open: PCWSTR,
+    pub menu_clean: PCWSTR,
+    pub menu_exit: PCWSTR,
+}
+
 const ICON_MESSAGE: u32 = WM_APP + 1;
 
 pub const WM_APP_TRAY_ACTIVATED: u32 = WM_APP + 10;
@@ -37,6 +47,7 @@ pub const WM_APP_TRAY_RECOVERY_FAILED: u32 = WM_APP + 13;
 struct TrayState {
     hwnd: HWND,
     main_hwnd: HWND,
+    identity: TrayIdentity,
     icon: isize,
     icon_owned: bool,
     added: bool,
@@ -155,16 +166,20 @@ fn update_tip(text: &str) {
 }
 
 fn show_menu(hwnd: HWND) {
+    let identity = TRAY.with(|cell| cell.borrow().as_ref().map(|state| state.identity));
+    let Some(identity) = identity else {
+        return;
+    };
     unsafe {
         let mut point = POINT::default();
         let _ = GetCursorPos(&mut point);
         let Ok(menu) = CreatePopupMenu() else {
             return;
         };
-        let _ = AppendMenuW(menu, MF_STRING, 1, w!("Open Norlith Cleaner"));
-        let _ = AppendMenuW(menu, MF_STRING, 2, w!("Clean now"));
+        let _ = AppendMenuW(menu, MF_STRING, 1, identity.menu_open);
+        let _ = AppendMenuW(menu, MF_STRING, 2, identity.menu_clean);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(menu, MF_STRING, 3, w!("Exit"));
+        let _ = AppendMenuW(menu, MF_STRING, 3, identity.menu_exit);
         let _ = SetForegroundWindow(hwnd);
         let command = TrackPopupMenu(
             menu,
@@ -245,7 +260,7 @@ fn current_tooltip() -> String {
 
 impl Tray {
     /// Creates the hidden notification-area window and adds the icon.
-    pub fn create(main_hwnd: HWND, tooltip: &str) -> Result<Tray, String> {
+    pub fn create(main_hwnd: HWND, identity: TrayIdentity, tooltip: &str) -> Result<Tray, String> {
         unsafe {
             let instance = GetModuleHandleW(None).map_err(|error| error.to_string())?;
             let cursor = LoadCursorW(None, windows::Win32::UI::WindowsAndMessaging::IDC_ARROW)
@@ -256,7 +271,7 @@ impl Tray {
                 lpfnWndProc: Some(tray_proc),
                 hInstance: HINSTANCE(instance.0),
                 hCursor: cursor,
-                lpszClassName: TRAY_CLASS,
+                lpszClassName: identity.class,
                 ..Default::default()
             };
 
@@ -274,8 +289,8 @@ impl Tray {
 
             let hwnd = match CreateWindowExW(
                 windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE(0),
-                TRAY_CLASS,
-                TRAY_TITLE,
+                identity.class,
+                identity.title,
                 WS_POPUP,
                 0,
                 0,
@@ -289,7 +304,7 @@ impl Tray {
                 Ok(hwnd) => hwnd,
                 Err(error) => {
                     if class_owned {
-                        let _ = UnregisterClassW(TRAY_CLASS, Some(HINSTANCE(instance.0)));
+                        let _ = UnregisterClassW(identity.class, Some(HINSTANCE(instance.0)));
                     }
                     return Err(format!(
                         "The notification-area window could not be created. {error}"
@@ -301,7 +316,7 @@ impl Tray {
             if taskbar_created == 0 {
                 let _ = DestroyWindow(hwnd);
                 if class_owned {
-                    let _ = UnregisterClassW(TRAY_CLASS, Some(HINSTANCE(instance.0)));
+                    let _ = UnregisterClassW(identity.class, Some(HINSTANCE(instance.0)));
                 }
                 return Err("The Explorer-restart message could not be registered.".to_string());
             }
@@ -333,6 +348,7 @@ impl Tray {
                 *cell.borrow_mut() = Some(TrayState {
                     hwnd,
                     main_hwnd,
+                    identity,
                     icon,
                     icon_owned,
                     added: false,
@@ -430,6 +446,7 @@ impl Tray {
 impl Drop for Tray {
     fn drop(&mut self) {
         let _ = remove_icon();
+        let identity = TRAY.with(|cell| cell.borrow().as_ref().map(|state| state.identity));
         let details = TRAY.with(|cell| {
             cell.borrow_mut()
                 .take()
@@ -445,7 +462,9 @@ impl Drop for Tray {
                 let _ = DestroyWindow(hwnd);
                 if class_owned {
                     if let Ok(instance) = GetModuleHandleW(None) {
-                        let _ = UnregisterClassW(TRAY_CLASS, Some(HINSTANCE(instance.0)));
+                        if let Some(identity) = identity {
+                            let _ = UnregisterClassW(identity.class, Some(HINSTANCE(instance.0)));
+                        }
                     }
                 }
             }

@@ -13,7 +13,7 @@ use norlith_core::rail::{
     Machine, Phase, PointerInput, RailLayout, RailPanel, RectF, FRAME_MS, NEAR_EDGE_DIP,
     POLL_FAR_MS, POLL_NEAR_MS,
 };
-use windows::core::{w, Interface, PCWSTR};
+use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::Direct2D::{
@@ -55,16 +55,25 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOPMOST, WS_POPUP,
 };
 
+use crate::host::WM_APP_BRING_TO_FRONT;
 use crate::media::Media;
 use crate::rail_paint::{draw_scene, Scene};
 use crate::sampler::{Readings, Sampler};
 use crate::state::{Page, Shell};
 use crate::theme;
 use crate::tray::WM_APP_TRAY_EXIT;
-use crate::WM_APP_BRING_TO_FRONT;
 
-const RAIL_CLASS: PCWSTR = w!("NorlithCleanerRailWindow");
-const RAIL_TITLE: PCWSTR = w!("Norlith Cleaner Rail");
+/// The rail's window class, title and whether it may send media transport commands.
+///
+/// The product keeps its existing strings and transport; the diagnostic uses its
+/// own strings and only ever reads the media preview.
+#[derive(Clone, Copy)]
+pub struct RailIdentity {
+    pub class: PCWSTR,
+    pub title: PCWSTR,
+    pub allow_media_transport: bool,
+}
+
 const TIMER_ID: usize = 1;
 const CAPTURE_DELAY_MS: u64 = 2600;
 const CAPTURE_TRACE_FILE: &str = "rail-window-timing.txt";
@@ -108,7 +117,7 @@ pub fn mark_process_start() {
 }
 
 /// Creates, updates or removes the rail in step with the saved setting.
-pub fn apply_settings(main: HWND, shell: &Arc<Shell>) {
+pub fn apply_settings(main: HWND, shell: &Arc<Shell>, identity: RailIdentity) {
     let enabled = shell.current_settings().rail_enabled;
     let exists = RAIL.with(|state| state.borrow().is_some());
     if !enabled {
@@ -118,7 +127,7 @@ pub fn apply_settings(main: HWND, shell: &Arc<Shell>) {
         return;
     }
     if !exists {
-        match RailRuntime::create(main, Arc::clone(shell)) {
+        match RailRuntime::create(main, Arc::clone(shell), identity) {
             Ok(runtime) => RAIL.with(|state| *state.borrow_mut() = Some(runtime)),
             Err(error) => eprintln!("Norlith Cleaner rail: {error}"),
         }
@@ -347,6 +356,7 @@ struct RailRuntime {
     hwnd: HWND,
     main: HWND,
     shell: Arc<Shell>,
+    identity: RailIdentity,
     layout: RailLayout,
     work: RectF,
     dpi: f32,
@@ -524,14 +534,18 @@ fn reduced_motion() -> bool {
 }
 
 impl RailRuntime {
-    fn create(main: HWND, shell: Arc<Shell>) -> Result<RailRuntime, String> {
+    fn create(
+        main: HWND,
+        shell: Arc<Shell>,
+        identity: RailIdentity,
+    ) -> Result<RailRuntime, String> {
         if !CLASS_READY.load(Ordering::SeqCst) {
             let module = unsafe { GetModuleHandleW(None) }
                 .map_err(|error| format!("the rail module could not be loaded: {error}"))?;
             let class = WNDCLASSW {
                 lpfnWndProc: Some(rail_window_proc),
                 hInstance: HINSTANCE(module.0),
-                lpszClassName: RAIL_CLASS,
+                lpszClassName: identity.class,
                 ..Default::default()
             };
             if unsafe { RegisterClassW(&class) } == 0 {
@@ -550,8 +564,8 @@ impl RailRuntime {
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP,
-                RAIL_CLASS,
-                RAIL_TITLE,
+                identity.class,
+                identity.title,
                 WS_POPUP,
                 layout.window.left as i32,
                 layout.window.top as i32,
@@ -595,6 +609,7 @@ impl RailRuntime {
             hwnd,
             main,
             shell,
+            identity,
             layout,
             work,
             dpi,
@@ -1206,7 +1221,11 @@ impl RailRuntime {
                     }
                 } else if self.panel == RailPanel::Music {
                     let area = self.layout.music_rect();
-                    if area.contains(rx, ry) && ry >= area.top + 170.0 && ry <= area.top + 204.0 {
+                    if self.identity.allow_media_transport
+                        && area.contains(rx, ry)
+                        && ry >= area.top + 170.0
+                        && ry <= area.top + 204.0
+                    {
                         let cx = area.centre_x();
                         if (rx - (cx - 49.5)).abs() <= 16.0 {
                             self.media.previous();

@@ -335,15 +335,20 @@ impl Shell {
     /// A short tooltip for the notification-area icon, from the last reading.
     pub fn tray_tooltip(&self) -> String {
         let memory = self.memory.lock().unwrap();
+        let name = if self.diagnostic {
+            "Norlith Cleaner Diagnostic"
+        } else {
+            "Norlith Cleaner"
+        };
         if let Some(snapshot) = memory.snapshot {
             format!(
-                "Norlith Cleaner — {} in use of {} at {}",
+                "{name} — {} in use of {} at {}",
                 MemoryDisplay::format_bytes(snapshot.used_physical_bytes()),
                 MemoryDisplay::format_bytes(snapshot.total_physical_bytes),
                 crate::clock::local_hhmm()
             )
         } else {
-            "Norlith Cleaner".to_string()
+            name.to_string()
         }
     }
 

@@ -6,9 +6,9 @@
 //! instance guard. They are removed at compile time by the `diagnostic` feature, which
 //! is built with the default features off so `norlith-platform` leaves them out too.
 //!
-//! First slice: `--self-check <folder>` renders the three real pages offscreen through
-//! the shared drawing path and writes `summary.txt`. Live desktop surfaces and the
-//! rail are not part of this slice.
+//! A normal launch opens the live main window and the hidden rail under diagnostic
+//! identities, so the CI probe can exercise the real desktop surfaces. The existing
+//! `--self-check <folder>` renders the three pages offscreen and is unchanged.
 
 #![windows_subsystem = "windows"]
 
@@ -30,12 +30,16 @@ const _: () = assert!(
 );
 
 mod clock;
+mod host;
 mod media;
 mod paint;
+mod rail;
 mod rail_paint;
 mod render;
+mod sampler;
 mod state;
 mod theme;
+mod tray;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -47,11 +51,33 @@ use norlith_core::settings::{
     CleanerSettings, SettingsLoadResult, SettingsStore, SettingsStoreError,
 };
 use norlith_platform::memory::WindowsMemorySnapshotProvider;
+use windows::core::w;
 
+use crate::host::{HostIdentity, HostOptions};
+use crate::rail::RailIdentity;
 use crate::state::{AutoStart, Capabilities, Page, Shell};
+use crate::tray::TrayIdentity;
 
 const SELF_CHECK_WIDTH: u32 = 760;
 const SELF_CHECK_HEIGHT: u32 = 620;
+
+const DIAGNOSTIC_IDENTITY: HostIdentity = HostIdentity {
+    name: "Norlith Cleaner Diagnostic",
+    main_class: w!("NorlithCleanerDiagnosticMainWindow"),
+    main_title: w!("Norlith Cleaner Diagnostic"),
+    rail: RailIdentity {
+        class: w!("NorlithCleanerDiagnosticRailWindow"),
+        title: w!("Norlith Cleaner Diagnostic Rail"),
+        allow_media_transport: false,
+    },
+    tray: TrayIdentity {
+        class: w!("NorlithCleanerDiagnostic.TrayWindow"),
+        title: w!("Norlith Cleaner Diagnostic notification area"),
+        menu_open: w!("Open Norlith Cleaner Diagnostic"),
+        menu_clean: w!("Clean now"),
+        menu_exit: w!("Exit"),
+    },
+};
 
 /// Settings held for this process only. Nothing is read from or written to disk.
 struct InMemorySettingsStore {
@@ -193,10 +219,17 @@ fn run_self_check(folder: &Path) -> u8 {
 
 fn run() -> u8 {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    match named_folder(&arguments, "--self-check") {
-        Some(folder) => run_self_check(&folder),
-        None => 2,
+    if let Some(folder) = named_folder(&arguments, "--self-check") {
+        return run_self_check(&folder);
     }
+    if !arguments.is_empty() {
+        return 2;
+    }
+    host::run(
+        diagnostic_shell(),
+        DIAGNOSTIC_IDENTITY,
+        HostOptions::default(),
+    )
 }
 
 fn main() -> ExitCode {
