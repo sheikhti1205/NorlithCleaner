@@ -286,4 +286,99 @@ mod tests {
         assert!(motion.is_settled(now), "spring did not settle");
         assert_eq!(motion.thumb(), 1.0);
     }
+
+    #[test]
+    fn pinned_time_frames_cover_every_named_shell_transition() {
+        // (channel, from, to, duration_ms) mirror the host motion calls.
+        let transitions: [(&'static str, f32, f32, u32); 10] = [
+            (PAGE, 0.0, 1.0, DURATION_QUICK),
+            (SIDEBAR, 0.0, 1.0, DURATION_STANDARD),
+            (SIDEBAR, 1.0, 0.0, DURATION_STANDARD),
+            (SEARCH, 0.0, 1.0, DURATION_QUICK),
+            (SEARCH, 1.0, 0.0, DURATION_FAST),
+            (DIALOG, 0.0, 1.0, DURATION_EMPHASIZED),
+            (DIALOG, 1.0, 0.0, DURATION_FAST),
+            (CHART, 0.0, 1.0, DURATION_EMPHASIZED),
+            (ALERT, 0.0, 1.0, DURATION_STANDARD),
+            (THEME, 0.0, 1.0, DURATION_STANDARD),
+        ];
+        for (name, from, to, duration_ms) in transitions {
+            let start_ms = 1_000u64;
+            let mid_ms = start_ms + u64::from(duration_ms) / 2;
+            let end_ms = start_ms + u64::from(duration_ms);
+            let label = format!("{name} {from}->{to}");
+
+            let mut motion = MotionState::new(false);
+            motion.set(name, from);
+            motion.retarget(name, to, start_ms, duration_ms, Easing::Standard);
+            let start = motion.sample(name, start_ms).unwrap();
+            let mid = motion.sample(name, mid_ms).unwrap();
+            let settled = motion.sample(name, end_ms).unwrap();
+            assert!((start - from).abs() < 1e-6, "{label} start frame {start}");
+            let span = to - from;
+            let fraction = (mid - from) / span;
+            assert!(
+                fraction > 0.0 && fraction < 1.0,
+                "{label} mid frame {mid} is not between {from} and {to}"
+            );
+            assert!((mid - settled).abs() > 1e-3, "{label} mid frame equals settled");
+            assert!((settled - to).abs() < 1e-6, "{label} settled frame {settled}");
+            assert!(!motion.is_settled(mid_ms), "{label} still animating at mid");
+            assert!(motion.is_settled(end_ms), "{label} settled at end");
+
+            let mut reduced = MotionState::new(true);
+            reduced.set(name, from);
+            reduced.retarget(name, to, start_ms, duration_ms, Easing::Standard);
+            for now in [0u64, start_ms, mid_ms, end_ms] {
+                assert_eq!(reduced.sample(name, now), Some(to), "{label} reduced frame at {now}");
+            }
+            assert!(reduced.is_settled(0), "{label} reduced must be settled");
+        }
+    }
+
+    #[test]
+    fn rail_preview_reveal_is_pinned_and_reduced_motion_snaps() {
+        let mut motion = MotionState::new(false);
+        motion.set(RAIL_PREVIEW, 0.0);
+        motion.retarget(RAIL_PREVIEW, 1.0, 2_000, DURATION_QUICK, Easing::Standard);
+        let mid_ms = 2_000 + u64::from(DURATION_QUICK) / 2;
+        let mid = motion.sample(RAIL_PREVIEW, mid_ms).unwrap();
+        assert!(mid > 0.0 && mid < 1.0, "rail preview mid frame {mid}");
+        assert!(!motion.is_settled(mid_ms));
+        let end_ms = 2_000 + u64::from(DURATION_QUICK);
+        assert_eq!(motion.sample(RAIL_PREVIEW, end_ms), Some(1.0));
+        assert!(motion.is_settled(end_ms));
+
+        let mut reduced = MotionState::new(true);
+        reduced.retarget(RAIL_PREVIEW, 1.0, 2_000, DURATION_QUICK, Easing::Standard);
+        assert_eq!(reduced.sample(RAIL_PREVIEW, 2_000), Some(1.0));
+    }
+
+    #[test]
+    fn switch_toggle_frames_advance_and_reduced_motion_snaps_to_target() {
+        let mut reduced = MotionState::new(true);
+        reduced.set_thumb(false, 0);
+        assert_eq!(reduced.thumb(), 0.0);
+        reduced.set_thumb(true, 0);
+        assert_eq!(reduced.thumb(), 1.0);
+        assert!(reduced.is_settled(0));
+
+        let mut motion = MotionState::new(false);
+        motion.set_thumb(false, 0);
+        assert_eq!(motion.thumb(), 0.0);
+        motion.set_thumb(true, 0);
+        for now in [16u64, 32, 48, 64] {
+            motion.tick(now);
+        }
+        let mid = motion.thumb();
+        assert!(mid > 0.0 && mid < 1.0, "switch thumb mid frame {mid}");
+        assert!(!motion.is_settled(64));
+        let mut now = 64u64;
+        while now < 5_000 && !motion.is_settled(now) {
+            now += 16;
+            motion.tick(now);
+        }
+        assert!(motion.is_settled(now), "switch toggle did not settle");
+        assert_eq!(motion.thumb(), 1.0);
+    }
 }

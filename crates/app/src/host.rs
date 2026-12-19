@@ -976,16 +976,20 @@ impl App {
 
     fn ensure_timer(&mut self) {
         let now = self.now_ms();
-        if self.motion.is_settled(now) {
-            if self.timer_on {
+        match motion_timer_action(self.motion.is_settled(now), self.timer_on) {
+            MotionTimerAction::Stop => {
                 unsafe {
                     let _ = KillTimer(Some(self.window), MOTION_TIMER_ID);
                 }
                 self.timer_on = false;
             }
-        } else if !self.timer_on {
-            let id = unsafe { SetTimer(Some(self.window), MOTION_TIMER_ID, MOTION_FRAME_MS, None) };
-            self.timer_on = id != 0;
+            MotionTimerAction::Start => {
+                let id = unsafe {
+                    SetTimer(Some(self.window), MOTION_TIMER_ID, MOTION_FRAME_MS, None)
+                };
+                self.timer_on = id != 0;
+            }
+            MotionTimerAction::Keep => {}
         }
     }
 
@@ -1031,14 +1035,20 @@ impl App {
         let now = self.now_ms();
         self.motion.tick(now);
         let settled = self.motion.is_settled(now);
-        if settled && self.timer_on {
-            unsafe {
-                let _ = KillTimer(Some(self.window), MOTION_TIMER_ID);
+        match motion_timer_action(settled, self.timer_on) {
+            MotionTimerAction::Stop => {
+                unsafe {
+                    let _ = KillTimer(Some(self.window), MOTION_TIMER_ID);
+                }
+                self.timer_on = false;
             }
-            self.timer_on = false;
-        } else if !settled && !self.timer_on {
-            let id = unsafe { SetTimer(Some(self.window), MOTION_TIMER_ID, MOTION_FRAME_MS, None) };
-            self.timer_on = id != 0;
+            MotionTimerAction::Start => {
+                let id = unsafe {
+                    SetTimer(Some(self.window), MOTION_TIMER_ID, MOTION_FRAME_MS, None)
+                };
+                self.timer_on = id != 0;
+            }
+            MotionTimerAction::Keep => {}
         }
         self.shell.set_motion_reduced(self.motion.reduced());
         invalidate(self.window);
@@ -2098,6 +2108,24 @@ fn clamp_alpha(value: f32) -> f32 {
 
 fn channel_alpha(motion: &MotionState, name: &'static str, now: u64) -> f32 {
     clamp_alpha(motion.sample(name, now).unwrap_or(1.0))
+}
+
+/// What the host should do with the motion frame timer for a given state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MotionTimerAction {
+    Keep,
+    Stop,
+    Start,
+}
+
+/// The motion timer runs only while a channel is unsettled: it starts once
+/// when motion begins, stops at settle, and stays off on every idle paint.
+fn motion_timer_action(settled: bool, timer_on: bool) -> MotionTimerAction {
+    match (settled, timer_on) {
+        (true, true) => MotionTimerAction::Stop,
+        (false, false) => MotionTimerAction::Start,
+        _ => MotionTimerAction::Keep,
+    }
 }
 
 /// Samples every motion channel the host paint path consumes, once per frame.
@@ -3461,6 +3489,42 @@ mod tests {
         assert_eq!(sidebar_layer_alpha(Some(1.0), true), 0.0);
         assert_eq!(sidebar_layer_alpha(Some(2.0), false), 1.0);
         assert_eq!(sidebar_layer_alpha(Some(-1.0), true), 1.0);
+    }
+
+    #[test]
+    fn motion_timer_stops_at_settle_and_stays_off_while_idle() {
+        assert_eq!(motion_timer_action(true, true), MotionTimerAction::Stop);
+        assert_eq!(motion_timer_action(true, false), MotionTimerAction::Keep);
+        assert_eq!(motion_timer_action(false, false), MotionTimerAction::Start);
+        assert_eq!(motion_timer_action(false, true), MotionTimerAction::Keep);
+
+        // After a transition settles, repeated idle frames leave the timer off.
+        let mut motion = MotionState::new(false);
+        motion.set(motion::PAGE, 0.0);
+        motion.retarget(
+            motion::PAGE,
+            1.0,
+            motion::DURATION_QUICK.into(),
+            motion::DURATION_QUICK,
+            Easing::Standard,
+        );
+        assert_eq!(
+            motion_timer_action(motion.is_settled(0), false),
+            MotionTimerAction::Start
+        );
+        let settled_at = u64::from(motion::DURATION_QUICK);
+        assert_eq!(
+            motion_timer_action(motion.is_settled(settled_at), true),
+            MotionTimerAction::Stop
+        );
+        for now in [settled_at, settled_at + 16, settled_at + 1_000] {
+            assert!(motion.is_settled(now));
+            assert_eq!(
+                motion_timer_action(motion.is_settled(now), false),
+                MotionTimerAction::Keep,
+                "idle frame at {now} must not restart the motion timer"
+            );
+        }
     }
 
     #[test]

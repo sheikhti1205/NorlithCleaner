@@ -117,8 +117,8 @@ pub fn light() -> Tokens {
         border_strong: color(0xcfd7e1),
         ink: color(0x161c24),
         muted: color(0x5e6875),
-        faint: color(0x63707f),
-        accent: color(0x2f6fed),
+        faint: color(0x5f6b79),
+        accent: color(0x2a65df),
         accent_soft: color(0xeaf1ff),
         on_accent: card,
         track: color(0xe6ebf1),
@@ -126,10 +126,10 @@ pub fn light() -> Tokens {
         chart_teal: color(0x16ad8e),
         chart_mauve: color(0x8c7bb3),
         chart_slate: color(0x93a3b8),
-        mint: color(0x0e9f78),
-        amber: color(0xb7791f),
+        mint: color(0x0a7c5f),
+        amber: color(0x956317),
         amber_soft: color(0xfbf3e3),
-        rose: color(0xc84c61),
+        rose: color(0xb83e53),
         success_soft: color(0xe8f7f1),
         danger_soft: color(0xfcecef),
         veil: with_alpha(color(0x0b1017), 0.42),
@@ -137,7 +137,7 @@ pub fn light() -> Tokens {
         tooltip_ink: card,
         toast_bg: color(0x1d2633),
         toast_ink: card,
-        focus_ring: color(0x2f6fed),
+        focus_ring: color(0x2a65df),
         scrollbar: color(0xc1cad6),
     }
 }
@@ -314,5 +314,91 @@ mod tests {
         assert!((contrast_ratio(white, black) - 21.0).abs() < 0.01);
         assert!((contrast_ratio(white, black) - contrast_ratio(black, white)).abs() < 1e-6);
         assert!((contrast_ratio(white, white) - 1.0).abs() < 1e-6);
+    }
+
+    fn themes() -> [(&'static str, Tokens); 3] {
+        [("light", light()), ("dark", dark()), ("amoled", amoled())]
+    }
+
+    /// Contrast check whose failure names the theme, the pair and the ratio.
+    fn assert_pair(theme: &str, pair: &str, fg: D2D1_COLOR_F, bg: D2D1_COLOR_F, min: f32) {
+        let ratio = contrast_ratio(fg, bg);
+        assert!(ratio >= min, "{theme} {pair} contrast {ratio:.2} is below {min:.1}");
+    }
+
+    #[test]
+    fn body_muted_and_faint_text_meet_wcag_aa_on_every_surface() {
+        for (theme, t) in themes() {
+            for (surface_name, surface) in [
+                ("bg", t.bg),
+                ("sidebar", t.sidebar),
+                ("card", t.card),
+                ("card_alt", t.card_alt),
+                ("card_hover", t.card_hover),
+                ("sidebar_active", t.sidebar_active),
+            ] {
+                let ink = format!("ink/{surface_name}");
+                assert_pair(theme, &ink, t.ink, surface, 4.5);
+                let muted = format!("muted/{surface_name}");
+                assert_pair(theme, &muted, t.muted, surface, 4.5);
+                let faint = format!("faint/{surface_name}");
+                assert_pair(theme, &faint, t.faint, surface, 4.5);
+            }
+        }
+    }
+
+    #[test]
+    fn chip_labels_meet_wcag_aa_on_their_soft_fills() {
+        for (theme, t) in themes() {
+            assert_pair(theme, "accent/accent_soft", t.accent, t.accent_soft, 4.5);
+            assert_pair(theme, "mint/success_soft", t.mint, t.success_soft, 4.5);
+            assert_pair(theme, "amber/amber_soft", t.amber, t.amber_soft, 4.5);
+            assert_pair(theme, "rose/danger_soft", t.rose, t.danger_soft, 4.5);
+            assert_pair(theme, "muted/card_alt", t.muted, t.card_alt, 4.5);
+            assert_pair(theme, "on_accent/accent", t.on_accent, t.accent, 4.5);
+            assert_pair(theme, "on_accent/rose", t.on_accent, t.rose, 4.5);
+        }
+    }
+
+    #[test]
+    fn dialog_tooltip_and_toast_surfaces_meet_wcag_aa() {
+        for (theme, t) in themes() {
+            assert_pair(theme, "tooltip_ink/tooltip_bg", t.tooltip_ink, t.tooltip_bg, 4.5);
+            assert_pair(theme, "toast_ink/toast_bg", t.toast_ink, t.toast_bg, 4.5);
+            assert_pair(theme, "ink/dialog_card", t.ink, t.card, 4.5);
+            assert_pair(theme, "muted/dialog_card_alt", t.muted, t.card_alt, 4.5);
+            assert_pair(theme, "ink/dialog_card_alt", t.ink, t.card_alt, 4.5);
+        }
+    }
+
+    #[test]
+    fn semantic_and_chart_accents_meet_non_text_contrast_on_cards() {
+        for (theme, t) in themes() {
+            let accents = [
+                ("accent", t.accent),
+                ("mint", t.mint),
+                ("amber", t.amber),
+                ("rose", t.rose),
+            ];
+            for (name, accent) in accents {
+                let pair = format!("{name}/card");
+                assert_pair(theme, &pair, accent, t.card, 3.0);
+            }
+        }
+    }
+
+    #[test]
+    fn borders_are_distinct_and_focus_ring_meets_non_text_contrast() {
+        for (theme, t) in themes() {
+            // Subtle card outlines only need to separate surfaces; the focus ring
+            // is the essential interactive indicator and meets WCAG 1.4.11.
+            assert_pair(theme, "border/card", t.border, t.card, 1.2);
+            assert_pair(theme, "border/bg", t.border, t.bg, 1.15);
+            assert_pair(theme, "border_strong/card", t.border_strong, t.card, 1.4);
+            assert_pair(theme, "border_strong/bg", t.border_strong, t.bg, 1.3);
+            assert_pair(theme, "focus_ring/card", t.focus_ring, t.card, 3.0);
+            assert_pair(theme, "focus_ring/bg", t.focus_ring, t.bg, 3.0);
+            assert_pair(theme, "focus_ring/sidebar", t.focus_ring, t.sidebar, 3.0);
+        }
     }
 }
