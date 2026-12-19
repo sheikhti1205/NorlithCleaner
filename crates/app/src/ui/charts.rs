@@ -865,10 +865,7 @@ pub fn wrap_lines(value: &str, max_chars: usize, max_lines: usize) -> Vec<String
     if max_chars == 0 || max_lines == 0 {
         return Vec::new();
     }
-    let mut words: Vec<String> = value
-        .split_whitespace()
-        .map(ToString::to_string)
-        .collect();
+    let mut words: Vec<String> = value.split_whitespace().map(ToString::to_string).collect();
     if words.is_empty() {
         return Vec::new();
     }

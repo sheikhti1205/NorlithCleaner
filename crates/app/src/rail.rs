@@ -704,6 +704,7 @@ impl RailRuntime {
         if next == self.layout {
             return;
         }
+        self.panel = RailPanel::None;
         self.layout = next;
         unsafe {
             let _ = SetWindowPos(

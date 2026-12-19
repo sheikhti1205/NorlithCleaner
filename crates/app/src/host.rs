@@ -1095,8 +1095,9 @@ impl App {
             | PageCommand::CycleRailEdge
             | PageCommand::SetRailSize(_)
             | PageCommand::CycleRailSize => {
+                // The shell posts WM_APP_SETTINGS_CHANGED on success; the main
+                // message loop applies the rail change once from that owner.
                 self.shell.apply_page_command(command);
-                rail::apply_settings(self.window, &self.shell, self.rail_identity);
             }
             PageCommand::SetTheme(_)
             | PageCommand::SetSystemDarkAmoled(_)
@@ -2375,17 +2376,14 @@ impl App {
             }
             SearchAction::ToggleRail => {
                 self.shell.toggle_rail_enabled();
-                rail::apply_settings(self.window, &self.shell, self.rail_identity);
                 invalidate(self.window);
             }
             SearchAction::SetRailEdgeLeft => {
                 self.shell.set_rail_edge(RailEdge::Left);
-                rail::apply_settings(self.window, &self.shell, self.rail_identity);
                 invalidate(self.window);
             }
             SearchAction::SetRailEdgeRight => {
                 self.shell.set_rail_edge(RailEdge::Right);
-                rail::apply_settings(self.window, &self.shell, self.rail_identity);
                 invalidate(self.window);
             }
             SearchAction::RefreshMemory => {

@@ -384,6 +384,7 @@ impl RailLayout {
             RailEdge::Right => bounds.left - CARD_GAP_DIP - CARD_WIDTH_DIP,
             RailEdge::Left => bounds.right() + CARD_GAP_DIP,
         };
+        let left = left.clamp(0.0, (self.work_width_rail - CARD_WIDTH_DIP).max(0.0));
         RectF::new(left, top, CARD_WIDTH_DIP, height)
     }
 
@@ -398,6 +399,7 @@ impl RailLayout {
             RailEdge::Right => self.music_disc.left - gap - MUSIC_WIDTH_DIP,
             RailEdge::Left => self.music_disc.right() + gap,
         };
+        let left = left.clamp(0.0, (self.work_width_rail - MUSIC_WIDTH_DIP).max(0.0));
         RectF::new(left, top, MUSIC_WIDTH_DIP, height)
     }
 
@@ -412,6 +414,7 @@ impl RailLayout {
             RailEdge::Right => self.settings_disc.left - gap - SHEET_WIDTH_DIP,
             RailEdge::Left => self.settings_disc.right() + gap,
         };
+        let left = left.clamp(0.0, (self.work_width_rail - SHEET_WIDTH_DIP).max(0.0));
         RectF::new(left, top, SHEET_WIDTH_DIP, height)
     }
 
