@@ -776,20 +776,6 @@ impl A11yProvider {
     }
 }
 
-/// Writes one diagnostic line to stderr and the shared trace file.
-pub(crate) fn trace_wm_getobject(message: &str) {
-    use std::io::Write;
-    let path = std::env::temp_dir().join("norlith-a11y-trace.log");
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = writeln!(file, "{message}");
-    }
-    eprintln!("{message}");
-}
-
 /// True when `WM_GETOBJECT` asks for the UI Automation root provider.
 ///
 /// UI Automation sends `UiaRootObjectId` in the low 32 bits of `lParam`; the
@@ -807,16 +793,10 @@ fn is_root_object_request(lparam: LPARAM) -> bool {
 /// values received with `WM_GETOBJECT`.
 pub unsafe fn prepare_wm_getobject(
     hwnd: HWND,
-    wparam: WPARAM,
     lparam: LPARAM,
     provider: &A11yProvider,
 ) -> Option<IRawElementProviderSimple> {
-    let root_match = is_root_object_request(lparam);
-    trace_wm_getobject(&format!(
-        "handle_wm_getobject lparam={:#x} wparam={:#x} root={root_match}",
-        lparam.0, wparam.0
-    ));
-    if !root_match {
+    if !is_root_object_request(lparam) {
         return None;
     }
     provider.set_hwnd(hwnd);
@@ -838,9 +818,7 @@ pub unsafe fn return_raw_element_provider(
 ) -> LRESULT {
     // SAFETY: `provider` is a live COM interface for the duration of the call;
     // UIA holds its own reference through the returned provider.
-    let result = unsafe { UiaReturnRawElementProvider(hwnd, wparam, lparam, provider) };
-    trace_wm_getobject(&format!("UiaReturnRawElementProvider -> {:#x}", result.0));
-    result
+    unsafe { UiaReturnRawElementProvider(hwnd, wparam, lparam, provider) }
 }
 
 struct NodeProvider {
@@ -1004,7 +982,6 @@ fn variant_rect(bounds: A11yBounds) -> VARIANT {
 #[allow(non_snake_case)]
 impl IRawElementProviderSimple_Impl for NodeProvider_Impl {
     fn ProviderOptions(&self) -> windows::core::Result<ProviderOptions> {
-        trace_wm_getobject("ProviderOptions called");
         Ok(ProviderOptions_ServerSideProvider)
     }
 
@@ -1086,21 +1063,15 @@ impl IRawElementProviderSimple_Impl for NodeProvider_Impl {
     }
 
     fn HostRawElementProvider(&self) -> windows::core::Result<IRawElementProviderSimple> {
-        let is_root = self.node == self.tree_guard().root;
-        let result = if is_root {
-            let raw = *self.hwnd_raw.lock().unwrap_or_else(|err| err.into_inner());
-            match raw {
-                Some(raw) => unsafe { UiaHostProviderFromHwnd(HWND(raw as *mut c_void)) },
-                None => Err(Error::empty()),
-            }
+        let raw = if self.node == self.tree_guard().root {
+            *self.hwnd_raw.lock().unwrap_or_else(|err| err.into_inner())
         } else {
-            Err(Error::empty())
+            None
         };
-        trace_wm_getobject(&format!(
-            "HostRawElementProvider root={is_root} ok={}",
-            result.is_ok()
-        ));
-        result
+        match raw {
+            Some(raw) => unsafe { UiaHostProviderFromHwnd(HWND(raw as *mut c_void)) },
+            None => Err(Error::empty()),
+        }
     }
 }
 

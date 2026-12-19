@@ -1234,11 +1234,6 @@ fn check_uia_exposure(window: isize, client: &UiaClient) -> u32 {
         "uia: root name={root_name:?} class={root_class:?}; {} descendants, first {ids:?}",
         all.len()
     );
-    if let Ok(text) = std::fs::read_to_string(std::env::temp_dir().join("norlith-a11y-trace.log")) {
-        for line in text.lines() {
-            println!("a11y trace: {line}");
-        }
-    }
     let by_id: BTreeMap<String, IUIAutomationElement> = all.into_iter().collect();
     const NAV: [(&str, &str); 9] = [
         ("nav-overview", "Overview"),

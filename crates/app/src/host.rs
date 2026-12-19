@@ -2314,20 +2314,14 @@ unsafe extern "system" fn window_proc(
                 let borrowed = state.borrow();
                 borrowed.as_ref().and_then(|app| {
                     app.sync_a11y();
-                    unsafe { a11y::prepare_wm_getobject(hwnd, wparam, lparam, &app.a11y) }
+                    unsafe { a11y::prepare_wm_getobject(hwnd, lparam, &app.a11y) }
                 })
             });
             match prepared {
                 Some(provider) => unsafe {
                     a11y::return_raw_element_provider(hwnd, wparam, lparam, &provider)
                 },
-                None => {
-                    a11y::trace_wm_getobject(&format!(
-                        "wm_getobject fallback lparam={:#x} wparam={:#x}",
-                        lparam.0, wparam.0
-                    ));
-                    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
-                }
+                None => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
             }
         }
         WM_SIZE => {
