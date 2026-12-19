@@ -935,3 +935,240 @@ fn main() -> ExitCode {
     let code = run();
     ExitCode::from(code)
 }
+
+#[cfg(test)]
+mod motion_frame_tests {
+    use super::*;
+    use crate::ui::motion::{self, MotionState};
+    use norlith_core::motion::Easing;
+
+    const FRAME_DURATION_MS: u64 = 180;
+
+    fn frame(
+        shell: &Arc<Shell>,
+        folder: &Path,
+        name: &str,
+        channel: &'static str,
+        from: f32,
+        to: f32,
+        at_ms: u64,
+        reduced: bool,
+        options: impl FnOnce() -> render::CaptureOptions,
+    ) -> Vec<u8> {
+        let mut motion = MotionState::new(reduced);
+        motion.set(channel, from);
+        motion.retarget(
+            channel,
+            to,
+            0,
+            FRAME_DURATION_MS as u32,
+            Easing::Standard,
+        );
+        let mut options = options();
+        options.motion = Some(motion);
+        options.now_ms = at_ms;
+        let path = folder.join(format!("{name}.png"));
+        render::capture_page_with_options(
+            shell,
+            &path,
+            SELF_CHECK_WIDTH,
+            SELF_CHECK_HEIGHT,
+            options,
+        )
+        .expect("the motion frame should render");
+        std::fs::read(&path).expect("the motion frame should be written")
+    }
+
+    fn assert_motion_frames(
+        shell: &Arc<Shell>,
+        folder: &Path,
+        label: &str,
+        channel: &'static str,
+        from: f32,
+        to: f32,
+        options: impl Fn() -> render::CaptureOptions,
+    ) {
+        let start = frame(
+            shell,
+            folder,
+            &format!("{label}-start"),
+            channel,
+            from,
+            to,
+            0,
+            false,
+            &options,
+        );
+        let mid = frame(
+            shell,
+            folder,
+            &format!("{label}-mid"),
+            channel,
+            from,
+            to,
+            FRAME_DURATION_MS / 2,
+            false,
+            &options,
+        );
+        let settled = frame(
+            shell,
+            folder,
+            &format!("{label}-settled"),
+            channel,
+            from,
+            to,
+            FRAME_DURATION_MS,
+            false,
+            &options,
+        );
+        let reduced = frame(
+            shell,
+            folder,
+            &format!("{label}-reduced"),
+            channel,
+            from,
+            to,
+            FRAME_DURATION_MS / 2,
+            true,
+            &options,
+        );
+        assert_ne!(start, settled, "{label} start frame equals settled");
+        assert_ne!(mid, settled, "{label} mid frame equals settled");
+        assert_eq!(reduced, settled, "{label} reduced frame differs from settled");
+    }
+
+    #[test]
+    fn pinned_time_rendered_frames_differ_and_reduced_motion_matches_settled() {
+        let root = std::env::temp_dir().join(format!("norlith-motion-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("the motion folder should be created");
+        let bundle = capture_bundle();
+        let telemetry = || Some(bundle.clone());
+
+        let shell = capture_shell(&root, CleanerSettings::default_settings());
+        shell.navigate(Page::Overview);
+        assert_motion_frames(
+            &shell,
+            &root,
+            "page-switch",
+            motion::PAGE,
+            0.0,
+            1.0,
+            || render::CaptureOptions {
+                telemetry: telemetry(),
+                ..render::CaptureOptions::default()
+            },
+        );
+        assert_motion_frames(
+            &shell,
+            &root,
+            "theme-switch",
+            motion::THEME,
+            0.0,
+            1.0,
+            || render::CaptureOptions {
+                theme: Some(AppTheme::Light),
+                telemetry: telemetry(),
+                ..render::CaptureOptions::default()
+            },
+        );
+
+        shell.set_sidebar_collapsed(true);
+        assert_motion_frames(
+            &shell,
+            &root,
+            "sidebar-collapse",
+            motion::SIDEBAR,
+            1.0,
+            0.0,
+            || render::CaptureOptions {
+                telemetry: telemetry(),
+                ..render::CaptureOptions::default()
+            },
+        );
+        shell.set_sidebar_collapsed(false);
+
+        shell.open_search();
+        assert_motion_frames(
+            &shell,
+            &root,
+            "search-open",
+            motion::SEARCH,
+            0.0,
+            1.0,
+            || render::CaptureOptions {
+                telemetry: telemetry(),
+                ..render::CaptureOptions::default()
+            },
+        );
+        shell.close_search();
+
+        shell.navigate(Page::Activity);
+        assert_motion_frames(
+            &shell,
+            &root,
+            "dialog-open",
+            motion::DIALOG,
+            0.0,
+            1.0,
+            || render::CaptureOptions {
+                dialog: Some(Dialog::export(
+                    "Export report?",
+                    "Choose a local file with the Windows Save dialog. Nothing is uploaded.",
+                    [
+                        "Range: Today".to_string(),
+                        "Format: CSV".to_string(),
+                        "Local cleanup runs and stored history samples are exported.".to_string(),
+                    ],
+                )),
+                telemetry: telemetry(),
+                ..render::CaptureOptions::default()
+            },
+        );
+
+        shell.navigate(Page::Cpu);
+        assert_motion_frames(
+            &shell,
+            &root,
+            "chart-reveal",
+            motion::CHART,
+            0.0,
+            1.0,
+            || render::CaptureOptions {
+                telemetry: telemetry(),
+                ..render::CaptureOptions::default()
+            },
+        );
+
+        let mut rail_settings = CleanerSettings::default_settings();
+        rail_settings.rail_enabled = true;
+        let rail_shell = capture_shell(&root, rail_settings);
+        rail_shell.navigate(Page::Settings);
+        let viewport = crate::ui::content_viewport(&crate::ui::shell_layout(
+            SELF_CHECK_WIDTH as f32,
+            SELF_CHECK_HEIGHT as f32,
+            false,
+        ));
+        let settings_layout = pages::settings::layout_with_schedule(
+            pages::page_content_width(viewport),
+            false,
+            None,
+        );
+        let rail_scroll = (settings_layout.rail_preview.top - 70.0).max(0.0);
+        assert_motion_frames(
+            &rail_shell,
+            &root,
+            "rail-preview",
+            motion::RAIL_PREVIEW,
+            0.0,
+            1.0,
+            || render::CaptureOptions {
+                telemetry: telemetry(),
+                scroll_offset: Some(rail_scroll),
+                ..render::CaptureOptions::default()
+            },
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

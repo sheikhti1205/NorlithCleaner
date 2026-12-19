@@ -190,12 +190,12 @@ struct OpenDialog {
 
 /// One sampled frame of the motion channels the paint path consumes.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct MotionAlphas {
-    page: f32,
-    sidebar: f32,
-    search: f32,
-    dialog: f32,
-    theme: f32,
+pub(crate) struct MotionAlphas {
+    pub(crate) page: f32,
+    pub(crate) sidebar: f32,
+    pub(crate) search: f32,
+    pub(crate) dialog: f32,
+    pub(crate) theme: f32,
 }
 
 /// What a sampled alpha means for a paint layer.
@@ -2131,7 +2131,11 @@ fn motion_timer_action(settled: bool, timer_on: bool) -> MotionTimerAction {
 }
 
 /// Samples every motion channel the host paint path consumes, once per frame.
-fn motion_alphas(motion: &MotionState, now: u64, sidebar_collapsed: bool) -> MotionAlphas {
+pub(crate) fn motion_alphas(
+    motion: &MotionState,
+    now: u64,
+    sidebar_collapsed: bool,
+) -> MotionAlphas {
     MotionAlphas {
         page: channel_alpha(motion, motion::PAGE, now),
         sidebar: sidebar_layer_alpha(motion.sample(motion::SIDEBAR, now), sidebar_collapsed),
@@ -2171,7 +2175,7 @@ fn alpha_draw(alpha: f32) -> AlphaDraw {
 
 /// Paints `draw` through one opacity layer when the sampled channel is partial,
 /// skips it when the alpha has faded out, and paints directly when opaque.
-fn paint_with_alpha(
+pub(crate) fn paint_with_alpha(
     target: &ID2D1RenderTarget,
     bounds: D2D_RECT_F,
     alpha: f32,

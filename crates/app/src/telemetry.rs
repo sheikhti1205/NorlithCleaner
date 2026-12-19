@@ -2052,6 +2052,57 @@ mod tests {
     }
 
     #[test]
+    fn runner_telemetry_sources_report_per_source_counts() {
+        let mut sampler = crate::sampler::Sampler::new();
+        let _ = sampler.sample();
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        let mut collector = TelemetryCollector::new();
+        let bundle = collector.collect(&mut sampler);
+
+        let mut total = 0usize;
+        for page in TelemetryPage::ALL {
+            let metrics = bundle.page(page);
+            let mut live = 0usize;
+            let mut unavailable = 0usize;
+            let mut estimate = 0usize;
+            let mut preview = 0usize;
+            let mut history = 0usize;
+            for (_id, entry) in metrics.metrics.iter() {
+                match entry.provenance() {
+                    Provenance::Live => live += 1,
+                    Provenance::Unavailable => unavailable += 1,
+                    Provenance::Estimate => estimate += 1,
+                    Provenance::Preview => preview += 1,
+                    Provenance::History => history += 1,
+                }
+            }
+            println!(
+                "telemetry: source={} metrics={} live={} unavailable={} estimate={} preview={} history={}",
+                page.id(),
+                metrics.metrics.len(),
+                live,
+                unavailable,
+                estimate,
+                preview,
+                history
+            );
+            assert!(!metrics.metrics.is_empty(), "{} has no metrics", page.id());
+            assert_eq!(preview, 0, "{} invented preview data", page.id());
+            assert_eq!(history, 0, "{} reported stored history as live", page.id());
+            assert_eq!(live + unavailable + estimate, metrics.metrics.len());
+            total += metrics.metrics.len();
+        }
+        assert!(total >= 30, "runner telemetry exposed only {total} metrics");
+        assert!(bundle.metric(TelemetryPage::Cpu, ids::CPU_TOTAL).is_some());
+        assert!(bundle
+            .metric(TelemetryPage::Memory, ids::MEMORY_TOTAL)
+            .is_some());
+        assert!(bundle
+            .metric(TelemetryPage::Storage, ids::DISK_ACTIVITY)
+            .is_some());
+    }
+
+    #[test]
     fn live_bundle_carries_live_provenance_and_timestamp() {
         let snapshot = sample_snapshot(100);
         let mut collector = TelemetryCollector::new();

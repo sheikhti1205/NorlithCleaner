@@ -190,6 +190,10 @@ pub struct CaptureOptions {
     pub focused: Option<FocusId>,
     /// Replaces the page view state.
     pub view: Option<PageViewState>,
+    /// Frozen motion state for pinned-time frames; `None` renders settled.
+    pub motion: Option<MotionState>,
+    /// Paint time in milliseconds paired with `motion`.
+    pub now_ms: u64,
 }
 
 /// Draws one dashboard page through the shared shell paint path. `theme`
@@ -224,6 +228,8 @@ pub fn capture_page_with_options(
         dialog,
         focused,
         view,
+        motion: motion_override,
+        now_ms: override_now_ms,
     } = options;
     let width_f = width as f32;
     let height_f = height as f32;
@@ -253,8 +259,14 @@ pub fn capture_page_with_options(
     });
     let history = HistoryStore::new_in_memory();
     let view = view.unwrap_or_default();
-    let mut motion = MotionState::new(true);
-    motion.snap_all(0);
+    let (motion, now_ms) = match motion_override {
+        Some(motion) => (motion, override_now_ms),
+        None => {
+            let mut motion = MotionState::new(true);
+            motion.snap_all(0);
+            (motion, 0)
+        }
+    };
     let override_scroll = scroll_offset.is_some();
     let stored_offset = scroll_offset.unwrap_or_else(|| shell.scroll_offset(page));
     let measure_context = PageContext {
@@ -270,7 +282,7 @@ pub fn capture_page_with_options(
         content_width: pages::page_content_width(viewport),
         scroll_offset: stored_offset,
         motion: &motion,
-        now_ms: 0,
+        now_ms,
         hover: None,
         mouse: None,
         focused: None,
@@ -322,31 +334,42 @@ pub fn capture_page_with_options(
             content_width: pages::page_content_width(viewport),
             scroll_offset: frame.scroll.offset,
             motion: &motion,
-            now_ms: 0,
+            now_ms,
             hover: None,
             mouse: None,
             focused: None,
             view: &view,
         };
-        let draw_result: Result<(), String> = (|| {
-            let canvas = Canvas::new(base, &write, &tokens)
-                .map_err(|error| format!("The dashboard brushes could not be created: {error}"))?;
-            ui::paint_shell(&canvas, &layout, &frame)
-                .map_err(|error| format!("The shell could not be painted: {error}"))?;
-            let _page_output = pages::draw(&canvas, &layout, &context);
-            ui::paint_scrollbar(&canvas, &layout, &frame);
-            if search_open {
-                ui::paint_search_overlay(&canvas, &layout, &frame)
-                    .map_err(|error| format!("The search overlay could not be painted: {error}"))?;
-            }
-            if let Some(dialog) = dialog.as_ref() {
-                ui::paint_dialog_overlay(&canvas, &layout, dialog, focused, None)
-                    .map_err(|error| format!("The dialog could not be painted: {error}"))?;
-            }
-            Ok(())
+        let bounds = ui::window_bounds(&layout);
+        let alphas = crate::host::motion_alphas(&motion, now_ms, shell.sidebar_collapsed());
+        let draw_result: windows::core::Result<()> = (|| {
+            let canvas = Canvas::new(base, &write, &tokens)?;
+            crate::host::paint_with_alpha(base, bounds, alphas.theme, || {
+                crate::host::paint_with_alpha(base, bounds, alphas.sidebar, || {
+                    ui::paint_shell(&canvas, &layout, &frame)
+                })?;
+                crate::host::paint_with_alpha(base, bounds, alphas.page, || {
+                    let _page_output = pages::draw(&canvas, &layout, &context);
+                    ui::paint_scrollbar(&canvas, &layout, &frame);
+                    Ok(())
+                })?;
+                if search_open {
+                    crate::host::paint_with_alpha(base, bounds, alphas.search, || {
+                        ui::paint_search_overlay(&canvas, &layout, &frame)
+                    })?;
+                }
+                if let Some(dialog) = dialog.as_ref() {
+                    crate::host::paint_with_alpha(base, bounds, alphas.dialog, || {
+                        ui::paint_dialog_overlay(&canvas, &layout, dialog, focused, None)
+                    })?;
+                }
+                Ok(())
+            })
         })();
         let end_result = target.EndDraw(None, None);
-        draw_result?;
+        if let Err(error) = draw_result {
+            return Err(format!("The shell could not be painted: {error}"));
+        }
         end_result.map_err(|error| format!("The page could not be drawn: {error}"))?;
     }
 
