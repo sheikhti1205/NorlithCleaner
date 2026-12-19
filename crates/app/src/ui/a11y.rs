@@ -21,7 +21,8 @@ use windows::Win32::System::Variant::{
     VT_I4, VT_R8,
 };
 use windows::Win32::UI::Accessibility::{
-    ExpandCollapseState, ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded,
+    AutomationIdentifierType_Property, ControlType_Property_GUID, ExpandCollapseState,
+    ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded,
     ExpandCollapseState_LeafNode, IExpandCollapseProvider, IExpandCollapseProvider_Impl,
     IInvokeProvider, IInvokeProvider_Impl, IRawElementProviderFragment,
     IRawElementProviderFragmentRoot, IRawElementProviderFragmentRoot_Impl,
@@ -44,8 +45,9 @@ use windows::Win32::UI::Accessibility::{
     UIA_SelectionItemIsSelectedPropertyId, UIA_SelectionItemPatternId, UIA_SliderControlTypeId,
     UIA_StatusBarControlTypeId, UIA_TabControlTypeId, UIA_TabItemControlTypeId,
     UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId,
-    UIA_ValueValuePropertyId, UIA_WindowControlTypeId, UiaAppendRuntimeId, UiaRect,
-    UiaReturnRawElementProvider, UiaRootObjectId, UIA_PATTERN_ID, UIA_PROPERTY_ID,
+    UIA_ValueValuePropertyId, UIA_WindowControlTypeId, UiaAppendRuntimeId,
+    UiaHostProviderFromHwnd, UiaLookupId, UiaRect, UiaReturnRawElementProvider, UiaRootObjectId,
+    UIA_PATTERN_ID, UIA_PROPERTY_ID,
 };
 
 /// A UI Automation control type for an accessibility element.
@@ -679,6 +681,7 @@ pub struct PendingAction {
 pub struct A11yProvider {
     tree: Arc<Mutex<A11yTree>>,
     pending: Arc<Mutex<VecDeque<PendingAction>>>,
+    hwnd_raw: Arc<Mutex<Option<usize>>>,
 }
 
 /// Creates a provider sharing `tree` with the caller.
@@ -688,9 +691,18 @@ pub fn provider_for(tree: Arc<Mutex<A11yTree>>) -> A11yProvider {
 
 impl A11yProvider {
     pub fn new(tree: Arc<Mutex<A11yTree>>) -> Self {
+        // Force UI Automation to initialize before the first WM_GETOBJECT so
+        // an STA window does not take a nested UIA request mid-return.
+        let _ = unsafe {
+            UiaLookupId(
+                AutomationIdentifierType_Property,
+                &ControlType_Property_GUID,
+            )
+        };
         Self {
             tree,
             pending: Arc::new(Mutex::new(VecDeque::new())),
+            hwnd_raw: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -749,10 +761,16 @@ impl A11yProvider {
         self.tree.lock().unwrap_or_else(|err| err.into_inner()).root
     }
 
+    fn set_hwnd(&self, hwnd: HWND) {
+        let mut slot = self.hwnd_raw.lock().unwrap_or_else(|err| err.into_inner());
+        *slot = Some(hwnd.0 as usize);
+    }
+
     fn node_provider(&self, node: usize) -> NodeProvider {
         NodeProvider {
             tree: Arc::clone(&self.tree),
             pending: Arc::clone(&self.pending),
+            hwnd_raw: Arc::clone(&self.hwnd_raw),
             node,
         }
     }
@@ -787,12 +805,12 @@ fn is_root_object_request(lparam: LPARAM) -> bool {
 ///
 /// `hwnd` must be a valid window handle and `wparam`/`lparam` must be the
 /// values received with `WM_GETOBJECT`.
-pub unsafe fn handle_wm_getobject(
+pub unsafe fn prepare_wm_getobject(
     hwnd: HWND,
     wparam: WPARAM,
     lparam: LPARAM,
     provider: &A11yProvider,
-) -> Option<LRESULT> {
+) -> Option<IRawElementProviderSimple> {
     let root_match = is_root_object_request(lparam);
     trace_wm_getobject(&format!(
         "handle_wm_getobject lparam={:#x} wparam={:#x} root={root_match}",
@@ -801,21 +819,34 @@ pub unsafe fn handle_wm_getobject(
     if !root_match {
         return None;
     }
+    provider.set_hwnd(hwnd);
     let root_provider = provider.node_provider(provider.root_index());
-    let simple: IRawElementProviderSimple = root_provider.into();
-    // SAFETY: `simple` is a live COM interface for the duration of the call;
+    Some(root_provider.into())
+}
+
+/// Answers `WM_GETOBJECT` with this tree's root provider.
+///
+/// # Safety
+///
+/// `hwnd` must be a valid window handle and `wparam`/`lparam` must be the
+/// values received with `WM_GETOBJECT`.
+pub unsafe fn return_raw_element_provider(
+    hwnd: HWND,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    provider: &IRawElementProviderSimple,
+) -> LRESULT {
+    // SAFETY: `provider` is a live COM interface for the duration of the call;
     // UIA holds its own reference through the returned provider.
-    let result = unsafe { UiaReturnRawElementProvider(hwnd, wparam, lparam, &simple) };
-    trace_wm_getobject(&format!(
-        "UiaReturnRawElementProvider -> {:#x}",
-        result.0
-    ));
-    Some(result)
+    let result = unsafe { UiaReturnRawElementProvider(hwnd, wparam, lparam, provider) };
+    trace_wm_getobject(&format!("UiaReturnRawElementProvider -> {:#x}", result.0));
+    result
 }
 
 struct NodeProvider {
     tree: Arc<Mutex<A11yTree>>,
     pending: Arc<Mutex<VecDeque<PendingAction>>>,
+    hwnd_raw: Arc<Mutex<Option<usize>>>,
     node: usize,
 }
 
@@ -835,6 +866,7 @@ impl NodeProvider {
         Self {
             tree: Arc::clone(&self.tree),
             pending: Arc::clone(&self.pending),
+            hwnd_raw: Arc::clone(&self.hwnd_raw),
             node: self.node,
         }
     }
@@ -867,6 +899,7 @@ impl NodeProvider {
         Some(NodeProvider {
             tree: Arc::clone(&self.tree),
             pending: Arc::clone(&self.pending),
+            hwnd_raw: Arc::clone(&self.hwnd_raw),
             node: index,
         })
     }
@@ -971,6 +1004,7 @@ fn variant_rect(bounds: A11yBounds) -> VARIANT {
 #[allow(non_snake_case)]
 impl IRawElementProviderSimple_Impl for NodeProvider_Impl {
     fn ProviderOptions(&self) -> windows::core::Result<ProviderOptions> {
+        trace_wm_getobject("ProviderOptions called");
         Ok(ProviderOptions_ServerSideProvider)
     }
 
@@ -1052,7 +1086,21 @@ impl IRawElementProviderSimple_Impl for NodeProvider_Impl {
     }
 
     fn HostRawElementProvider(&self) -> windows::core::Result<IRawElementProviderSimple> {
-        Err(Error::empty())
+        let is_root = self.node == self.tree_guard().root;
+        let result = if is_root {
+            let raw = *self.hwnd_raw.lock().unwrap_or_else(|err| err.into_inner());
+            match raw {
+                Some(raw) => unsafe { UiaHostProviderFromHwnd(HWND(raw as *mut c_void)) },
+                None => Err(Error::empty()),
+            }
+        } else {
+            Err(Error::empty())
+        };
+        trace_wm_getobject(&format!(
+            "HostRawElementProvider root={is_root} ok={}",
+            result.is_ok()
+        ));
+        result
     }
 }
 

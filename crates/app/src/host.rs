@@ -2310,15 +2310,17 @@ unsafe extern "system" fn window_proc(
 ) -> LRESULT {
     match message {
         WM_GETOBJECT => {
-            let result = APP.with(|state| {
+            let prepared = APP.with(|state| {
                 let borrowed = state.borrow();
                 borrowed.as_ref().and_then(|app| {
                     app.sync_a11y();
-                    unsafe { a11y::handle_wm_getobject(hwnd, wparam, lparam, &app.a11y) }
+                    unsafe { a11y::prepare_wm_getobject(hwnd, wparam, lparam, &app.a11y) }
                 })
             });
-            match result {
-                Some(result) => result,
+            match prepared {
+                Some(provider) => unsafe {
+                    a11y::return_raw_element_provider(hwnd, wparam, lparam, &provider)
+                },
                 None => {
                     a11y::trace_wm_getobject(&format!(
                         "wm_getobject fallback lparam={:#x} wparam={:#x}",
