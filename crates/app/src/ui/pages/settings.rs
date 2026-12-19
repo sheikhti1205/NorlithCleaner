@@ -14,6 +14,7 @@ use crate::state::{
 };
 use crate::ui::charts;
 use crate::ui::focus::FocusId;
+use crate::ui::motion;
 use crate::ui::tokens::{
     RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL,
 };
@@ -138,12 +139,31 @@ fn rail_preview_heading_text(edge: RailEdge, rail_size_dip: u32) -> String {
     format!("Rail preview — {edge_label} edge, {rail_size_dip} DIP")
 }
 
-fn rail_preview_note_text(rail_enabled: bool) -> String {
-    if rail_enabled {
+fn rail_preview_note_text(rail_enabled: bool, suppressed: bool) -> String {
+    if suppressed {
+        "Preview only - suppressed while quiet mode or fullscreen is active.".to_string()
+    } else if rail_enabled {
         "Preview only. Changes apply when saved to the live rail.".to_string()
     } else {
         "Edge rail is currently off. Preview only; changes apply when saved.".to_string()
     }
+}
+
+/// Shifts the preview slab and rings toward its frame edge while the reveal
+/// channel runs from 0 to 1. At 0 the slab sits at the frame edge, at 1 it is
+/// fully settled in its real gap, so reduced motion lands directly on settled.
+fn rail_preview_reveal_shift(
+    frame: D2D_RECT_F,
+    edge: RailEdge,
+    geometry: &RailPreviewGeometry,
+    reveal: f32,
+) -> f32 {
+    let reveal = reveal.clamp(0.0, 1.0);
+    let gap = match edge {
+        RailEdge::Left => geometry.slab.left - frame.left,
+        RailEdge::Right => frame.right - geometry.slab.right,
+    };
+    gap.max(0.0) * (1.0 - reveal)
 }
 
 /// One label, detail line and switch row.
@@ -878,28 +898,50 @@ fn draw_rail_preview(
     );
 
     let frame = screen_rect(context.viewport, layout.rail_preview, context.scroll_offset);
+    let suppressed = context.shell.quiet_for_rail() || crate::rail::fullscreen_suppressed();
     if width(frame) > 0.0 && height(frame) > 0.0 {
         canvas.fill_round(frame, RADIUS_SMALL, brush_ref(&canvas.brushes.card_alt));
         canvas.stroke_round(frame, RADIUS_SMALL, brush_ref(&canvas.brushes.border), 1.0);
-        let geometry = rail_preview_geometry(frame, rail_size_dip, edge);
+        let reveal = context
+            .motion
+            .sample(motion::RAIL_PREVIEW, context.now_ms)
+            .unwrap_or(1.0);
+        let mut geometry = rail_preview_geometry(frame, rail_size_dip, edge);
+        let shift = rail_preview_reveal_shift(frame, edge, &geometry, reveal);
+        let direction = match edge {
+            RailEdge::Left => -1.0,
+            RailEdge::Right => 1.0,
+        };
+        let dx = direction * shift;
+        geometry.slab.left += dx;
+        geometry.slab.right += dx;
+        for centre in &mut geometry.ring_centres {
+            centre.0 += dx;
+        }
         if width(geometry.slab) > 0.0 && height(geometry.slab) > 0.0 {
-            canvas.fill_round(
-                geometry.slab,
-                geometry.corner_radius,
-                brush_ref(&canvas.brushes.accent_soft),
-            );
+            let slab_brush = if suppressed {
+                brush_ref(&canvas.brushes.border)
+            } else {
+                brush_ref(&canvas.brushes.accent_soft)
+            };
+            canvas.fill_round(geometry.slab, geometry.corner_radius, slab_brush);
             canvas.stroke_round(
                 geometry.slab,
                 geometry.corner_radius,
                 brush_ref(&canvas.brushes.border_strong),
                 1.0,
             );
+            let ring_brush = if suppressed {
+                brush_ref(&canvas.brushes.muted)
+            } else {
+                brush_ref(&canvas.brushes.accent)
+            };
             for (cx, cy) in geometry.ring_centres {
                 canvas.stroke_circle(
                     cx,
                     cy,
                     geometry.ring_radius,
-                    brush_ref(&canvas.brushes.accent),
+                    ring_brush,
                     geometry.ring_stroke,
                 );
             }
@@ -911,11 +953,11 @@ fn draw_rail_preview(
         layout.rail_preview_note,
         context.scroll_offset,
     );
-    let note = rail_preview_note_text(rail_enabled);
+    let note = rail_preview_note_text(rail_enabled, suppressed);
     canvas.text_caption(
         &charts::fit_text(&note, width(note_bounds), TYPE_CAPTION),
         note_bounds,
-        brush_ref(if rail_enabled {
+        brush_ref(if rail_enabled && !suppressed {
             &canvas.brushes.muted
         } else {
             &canvas.brushes.amber
@@ -1490,13 +1532,35 @@ mod tests {
         assert!(right.contains("Rail preview"));
         assert!(right.contains("right edge"));
         assert!(right.contains("68 DIP"));
-        let enabled = rail_preview_note_text(true);
+        let enabled = rail_preview_note_text(true, false);
         assert!(enabled.contains("Preview"));
-        let disabled = rail_preview_note_text(false);
+        let disabled = rail_preview_note_text(false, false);
         assert!(disabled.contains("Preview"));
         assert!(disabled.to_ascii_lowercase().contains("off"));
-        for text in [left, right, enabled, disabled] {
+        let suppressed = rail_preview_note_text(true, true);
+        assert!(suppressed.contains("Preview"));
+        assert!(suppressed.to_ascii_lowercase().contains("suppressed"));
+        for text in [left, right, enabled, disabled, suppressed] {
             assert!(!text.contains("Live"));
+        }
+    }
+
+    #[test]
+    fn rail_preview_reveal_shift_lands_on_real_gap_and_never_leaves_frame() {
+        let frame = rect(0.0, 0.0, 360.0, 140.0);
+        for edge in [RailEdge::Left, RailEdge::Right] {
+            let geometry = rail_preview_geometry(frame, 34, edge);
+            let settled = rail_preview_reveal_shift(frame, edge, &geometry, 1.0);
+            assert!(settled.abs() < 1e-4);
+            let start = rail_preview_reveal_shift(frame, edge, &geometry, 0.0);
+            let gap = match edge {
+                RailEdge::Left => geometry.slab.left - frame.left,
+                RailEdge::Right => frame.right - geometry.slab.right,
+            };
+            assert!(start > 0.0);
+            assert!((start - gap).abs() < 1e-4);
+            let clamped = rail_preview_reveal_shift(frame, edge, &geometry, 2.0);
+            assert!(clamped.abs() < 1e-4);
         }
     }
 

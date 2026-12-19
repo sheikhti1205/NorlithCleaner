@@ -698,12 +698,22 @@ impl Shell {
 
     /// Preview rows for an explicit operation list, labelled Estimate or Unavailable.
     pub fn cleanup_preview_for(&self, operations: &[MemoryOperation]) -> Vec<CleanupPreviewRow> {
-        let snapshot = match self.memory.lock().unwrap().snapshot {
+        let mut snapshot = match self.memory.lock().unwrap().snapshot {
             Some(memory) => CleanupPreviewSnapshot::new()
                 .with_available_physical_bytes(memory.available_physical_bytes)
                 .with_total_physical_bytes(memory.total_physical_bytes),
             None => CleanupPreviewSnapshot::new(),
         };
+        #[cfg(feature = "product")]
+        if !self.diagnostic {
+            for operation in operations {
+                let measured =
+                    norlith_platform::memory::reclaim_candidate_bytes(*operation);
+                if let Some(bytes) = measured {
+                    snapshot = snapshot.with_candidate(*operation, bytes);
+                }
+            }
+        }
         norlith_core::cleanup_plan::preview_rows(operations, &snapshot)
     }
 

@@ -41,6 +41,8 @@ use windows::Win32::System::Memory::SetSystemFileCacheSize;
 use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 #[cfg(feature = "product")]
+use windows::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
+#[cfg(feature = "product")]
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_INFORMATION, PROCESS_SET_QUOTA,
 };
@@ -78,6 +80,12 @@ extern "system" {
         system_information_class: i32,
         system_information: *const c_void,
         system_information_length: i32,
+    ) -> i32;
+    fn NtQuerySystemInformation(
+        system_information_class: i32,
+        system_information: *mut c_void,
+        system_information_length: u32,
+        return_length: *mut u32,
     ) -> i32;
 }
 
@@ -120,6 +128,66 @@ struct SystemFileCacheInformation64 {
     peak_size_including_transition_in_pages: usize,
     transition_re_purpose_count: u32,
     flags: u32,
+}
+
+/// Reads memory figures through `GlobalMemoryStatusEx`.
+///
+/// Reflects the system memory lists needed to estimate what each operation can
+/// release from the current snapshot. Every value is an estimate measured now;
+/// an operation Windows exposes no list size for returns `None` and stays
+/// `Unavailable` in preview rows.
+#[cfg(feature = "product")]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct SystemMemoryListInformation {
+    zero_page_count: usize,
+    free_page_count: usize,
+    modified_page_count: usize,
+    modified_no_write_page_count: usize,
+    bad_page_count: usize,
+    page_count_by_priority: [usize; 8],
+    repurposed_pages_by_priority: [usize; 8],
+    modified_page_count_page_file: usize,
+}
+
+#[cfg(feature = "product")]
+fn system_page_size() -> Option<u64> {
+    let mut info = unsafe { std::mem::zeroed::<SYSTEM_INFO>() };
+    unsafe { GetSystemInfo(&mut info) };
+    (info.dwPageSize > 0).then_some(info.dwPageSize as u64)
+}
+
+#[cfg(feature = "product")]
+fn query_memory_list() -> Option<SystemMemoryListInformation> {
+    let mut info = SystemMemoryListInformation::default();
+    let status = unsafe {
+        NtQuerySystemInformation(
+            SYSTEM_MEMORY_LIST_INFORMATION,
+            &mut info as *mut SystemMemoryListInformation as *mut c_void,
+            size_of::<SystemMemoryListInformation>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    (status >= 0).then_some(info)
+}
+
+/// Estimates the bytes the named operation can reclaim from the current memory
+/// lists, or `None` when Windows exposes no real measurement for it.
+#[cfg(feature = "product")]
+pub fn reclaim_candidate_bytes(operation: MemoryOperation) -> Option<u64> {
+    let page_size = system_page_size()?;
+    let info = query_memory_list()?;
+    let pages = match operation {
+        MemoryOperation::LowPriorityStandbyList => info.page_count_by_priority[0],
+        MemoryOperation::StandbyList => info.page_count_by_priority.iter().sum(),
+        MemoryOperation::ModifiedPageList => info.modified_page_count,
+        MemoryOperation::WorkingSets
+        | MemoryOperation::CombinedPageList
+        | MemoryOperation::RegistryCache
+        | MemoryOperation::ModifiedFileCache
+        | MemoryOperation::SystemFileCache => return None,
+    };
+    Some((pages as u64).saturating_mul(page_size))
 }
 
 /// Reads memory figures through `GlobalMemoryStatusEx`.

@@ -276,6 +276,7 @@ struct App {
     history_dirty: bool,
     history_flush_in_flight: Arc<AtomicBool>,
     history_flush_thread: Option<JoinHandle<()>>,
+    rail_preview_key: Option<(norlith_core::settings::AppTheme, RailEdge, u32, bool, bool)>,
 }
 
 impl App {
@@ -820,6 +821,7 @@ impl App {
 
     fn paint(&mut self) {
         self.drain_a11y_actions();
+        self.sync_rail_preview_motion();
         self.sync_a11y();
         let layout = self.layout;
         let page = self.shell.current_page();
@@ -958,6 +960,32 @@ impl App {
             let id = unsafe { SetTimer(Some(self.window), MOTION_TIMER_ID, MOTION_FRAME_MS, None) };
             self.timer_on = id != 0;
         }
+    }
+
+    /// Retargets the Settings rail preview reveal whenever an input it draws
+    /// changes, so theme, edge, size, enable and quiet state all animate through
+    /// one shared channel. Reduced motion lands directly on the settled value.
+    fn sync_rail_preview_motion(&mut self) {
+        let settings = self.shell.current_settings();
+        let key = (
+            settings.theme,
+            settings.rail_edge,
+            settings.rail_size_dip,
+            settings.rail_enabled,
+            self.shell.quiet_for_rail(),
+        );
+        if let Some(previous) = self.rail_preview_key {
+            if previous != key {
+                self.motion.set(motion::RAIL_PREVIEW, 0.0);
+                self.start_motion(
+                    motion::RAIL_PREVIEW,
+                    1.0,
+                    motion::DURATION_QUICK,
+                    Easing::Standard,
+                );
+            }
+        }
+        self.rail_preview_key = Some(key);
     }
 
     fn start_motion(&mut self, name: &'static str, to: f32, duration_ms: u32, easing: Easing) {
@@ -2816,6 +2844,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             history_dirty,
             history_flush_in_flight: Arc::new(AtomicBool::new(false)),
             history_flush_thread: None,
+            rail_preview_key: None,
         };
         app.evaluate_live_alerts();
         if run_schedules_at_startup {
