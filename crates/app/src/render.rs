@@ -340,9 +340,8 @@ pub fn capture_page_with_options(
                     .map_err(|error| format!("The search overlay could not be painted: {error}"))?;
             }
             if let Some(dialog) = dialog.as_ref() {
-                ui::paint_dialog_overlay(&canvas, &layout, dialog, focused, None).map_err(
-                    |error| format!("The dialog could not be painted: {error}"),
-                )?;
+                ui::paint_dialog_overlay(&canvas, &layout, dialog, focused, None)
+                    .map_err(|error| format!("The dialog could not be painted: {error}"))?;
             }
             Ok(())
         })();

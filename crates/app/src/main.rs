@@ -42,6 +42,7 @@ use norlith_core::settings::{
 use norlith_core::startup::is_supported_windows_build;
 use norlith_platform::diagnostics::windows_version;
 use norlith_platform::memory::WindowsMemorySnapshotProvider;
+use norlith_platform::power::PowerSnapshot;
 use norlith_platform::settings_location;
 use norlith_platform::single_instance::{SingleInstanceGuard, DEFAULT_NAME as INSTANCE_NAME};
 
@@ -59,7 +60,7 @@ use crate::host::{HostIdentity, HostOptions, TrayReport, WM_APP_BRING_TO_FRONT};
 use crate::rail::RailIdentity;
 use crate::sampler::telemetry::{
     DriveKind, DriveSample, MachineSnapshot, MemorySnapshot as TelemetryMemorySnapshot,
-    PowerSnapshot, StorageSnapshot, TelemetryBundle, TelemetryCollector,
+    StorageSnapshot, TelemetryBundle, TelemetryCollector,
 };
 use crate::state::{AutoStart, Capabilities, Page, Shell};
 use crate::tray::TrayIdentity;
@@ -371,8 +372,7 @@ impl MemoryOperationExecutor for CaptureExecutor {
 
 fn capture_shell(folder: &Path, settings: CleanerSettings) -> Arc<Shell> {
     let settings_path = folder.join(".capture-state").join("settings.json");
-    let snapshots: Arc<dyn MemorySnapshotProvider> =
-        Arc::new(WindowsMemorySnapshotProvider::new());
+    let snapshots: Arc<dyn MemorySnapshotProvider> = Arc::new(WindowsMemorySnapshotProvider::new());
     Shell::with_capabilities(Capabilities {
         settings_path,
         store: Box::new(CaptureSettingsStore::new(settings)),
@@ -587,10 +587,7 @@ fn run_self_check(
         capture(shell, folder, name, None, &mut summary, &mut failures);
     }
 
-    for (theme_name, theme) in [
-        ("dark", AppTheme::Dark),
-        ("amoled", AppTheme::Amoled),
-    ] {
+    for (theme_name, theme) in [("dark", AppTheme::Dark), ("amoled", AppTheme::Amoled)] {
         for (name, page) in [
             ("overview", Page::Overview),
             ("cpu", Page::Cpu),
