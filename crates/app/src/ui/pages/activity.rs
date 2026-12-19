@@ -8,11 +8,13 @@ use crate::activity_store::ActivityRecord;
 use crate::state::PageCommand;
 use crate::ui::charts;
 use crate::ui::focus::FocusId;
-use crate::ui::icons::Icon;
+use crate::ui::icons::{self, Icon};
 use crate::ui::tokens::{
     RADIUS_CONTROL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL,
 };
-use crate::ui::widgets::{brush_ref, rect, segment_rect, width, ButtonKind, Canvas, ChipTone};
+use crate::ui::widgets::{
+    brush_ref, height, rect, segment_rect, width, ButtonKind, Canvas, ChipTone,
+};
 
 use super::{
     add_hit, clip_rect, command_hit, draw_card_title, draw_command_button_icon, draw_message,

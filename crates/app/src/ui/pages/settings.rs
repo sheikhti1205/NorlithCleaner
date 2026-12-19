@@ -27,9 +27,9 @@ use crate::ui::widgets::{
 
 use super::{
     add_hit, alert_detail, alert_summary, clip_rect, command_hit, draw_card_title,
-    draw_command_button_icon, draw_page_heading, page_header_layout, paint_button_feedback,
-    paint_icon_button_feedback, screen_rect, with_card_entrance, Action, HitRegion, PageContext,
-    PageOutput, BOTTOM_PADDING, SECTION_GAP,
+    draw_command_button_icon, draw_page_heading, page_header_layout, paint_icon_button_feedback,
+    screen_rect, with_card_entrance, Action, HitRegion, PageContext, PageOutput, BOTTOM_PADDING,
+    SECTION_GAP,
 };
 
 const THEMES: [AppTheme; 4] = [

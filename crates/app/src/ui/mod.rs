@@ -1,4 +1,4 @@
-//! Shared dashboard shell: page registry, measured layout, scroll containers
+﻿//! Shared dashboard shell: page registry, measured layout, scroll containers
 //! and the drawing for the sidebar, topbar, search frame and placeholder pages.
 //!
 //! One layout model feeds painting and hit testing. Page modules and the host
@@ -24,10 +24,10 @@ use windows::Win32::Graphics::DirectWrite::{
 
 use crate::state::Page;
 use crate::ui::focus::FocusId;
-use crate::ui::icons::{self, Icon};
+use crate::ui::icons::{draw as draw_icon, Icon};
 use crate::ui::tokens::{
-    RADIUS_CHIP, RADIUS_CONTROL, RADIUS_DIALOG, SIDEBAR_COLLAPSED, SIDEBAR_EXPANDED, SPACE_1,
-    SPACE_2, SPACE_3, SPACE_4, SPACE_5, SPACE_6, TOPBAR_HEIGHT, TYPE_BODY, TYPE_CAPTION,
+    RADIUS_CHIP, RADIUS_CONTROL, RADIUS_DIALOG, RADIUS_SMALL, SIDEBAR_COLLAPSED, SIDEBAR_EXPANDED,
+    SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5, SPACE_6, TOPBAR_HEIGHT, TYPE_BODY, TYPE_CAPTION,
     TYPE_HEADING, TYPE_MICRO, TYPE_SECTION, TYPE_SMALL,
 };
 use crate::ui::widgets::{
@@ -762,7 +762,7 @@ fn paint_sidebar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> R
                 icon_left + icon_size,
                 bounds.top + (height(bounds) + icon_size) / 2.0,
             );
-            icons::draw(
+            draw_icon(
                 canvas,
                 icons::for_page(entry.page),
                 icon_bounds,
@@ -840,7 +840,7 @@ fn paint_brand(
         bounds.top + (height(bounds) + mark_size) / 2.0,
     );
     canvas.fill_round(mark, RADIUS_CHIP, brush_ref(&canvas.brushes.accent));
-    icons::draw(
+    draw_icon(
         canvas,
         Icon::Brand,
         inset(mark, 6.0, 6.0),
@@ -898,7 +898,7 @@ fn paint_topbar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> Re
         layout.topbar.left + SPACE_5 + title_icon_size,
         layout.topbar.top + (height(layout.topbar) + title_icon_size) / 2.0,
     );
-    icons::draw(
+    draw_icon(
         canvas,
         icons::for_page(frame.page),
         title_icon,
@@ -941,7 +941,7 @@ fn paint_topbar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> Re
             search.left + (width(search) + icon_size) / 2.0,
             search.top + (height(search) + icon_size) / 2.0,
         );
-        icons::draw(
+        draw_icon(
             canvas,
             Icon::Search,
             icon_bounds,
@@ -1657,3 +1657,4 @@ mod tests {
         );
     }
 }
+

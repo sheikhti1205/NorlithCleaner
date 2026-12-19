@@ -9,10 +9,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use norlith_core::rail::{
-    Machine, Phase, PointerInput, RailLayout, RailPanel, RectF, FRAME_MS, NEAR_EDGE_DIP,
-    POLL_FAR_MS, POLL_NEAR_MS,
+    Machine, Phase, PointerInput, RailLayout, RailPanel, RailVariant, RectF, FRAME_MS,
+    NEAR_EDGE_DIP, POLL_FAR_MS, POLL_NEAR_MS,
 };
-use norlith_core::settings::{AppTheme, RailEdge, RailVariant};
+use norlith_core::settings::{AppTheme, RailEdge};
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;

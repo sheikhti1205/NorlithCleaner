@@ -35,7 +35,7 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::motion::{self, MotionState};
 use crate::ui::tokens::{
     Tokens, RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
-    TYPE_HEADING, TYPE_SMALL,
+    TYPE_HEADING, TYPE_SECTION, TYPE_SMALL,
 };
 use crate::ui::widgets::{
     brush_ref, clamp01, contains, height, inset, rect, segment_rect, width, ButtonKind,
