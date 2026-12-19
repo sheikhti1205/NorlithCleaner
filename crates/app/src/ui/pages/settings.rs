@@ -1580,8 +1580,22 @@ fn draw_update_latency_row(
     let cy = field.top + height(field) * 0.5;
     let chevron = if open { -1.0 } else { 1.0 };
     let muted = brush_ref(&canvas.brushes.muted);
-    canvas.line(cx - 4.0, cy - 2.0 * chevron, cx, cy + 2.0 * chevron, 1.5, muted);
-    canvas.line(cx, cy + 2.0 * chevron, cx + 4.0, cy - 2.0 * chevron, 1.5, muted);
+    canvas.line(
+        cx - 4.0,
+        cy - 2.0 * chevron,
+        cx,
+        cy + 2.0 * chevron,
+        1.5,
+        muted,
+    );
+    canvas.line(
+        cx,
+        cy + 2.0 * chevron,
+        cx + 4.0,
+        cy - 2.0 * chevron,
+        1.5,
+        muted,
+    );
     if context.focused == Some(UPDATE_LATENCY_FOCUS) {
         canvas.focus_ring(field, RADIUS_CONTROL);
     }
