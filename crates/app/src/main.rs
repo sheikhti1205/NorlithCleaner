@@ -67,6 +67,7 @@ use crate::state::{AutoStart, Capabilities, Page, Shell};
 use crate::tray::TrayIdentity;
 use crate::ui::dialogs::Dialog;
 use crate::ui::pages;
+use crate::ui::tokens::{MIN_CLIENT_HEIGHT_DIP, MIN_CLIENT_WIDTH_DIP};
 
 const PRODUCT_IDENTITY: HostIdentity = HostIdentity {
     name: "Norlith Cleaner",
@@ -668,6 +669,27 @@ fn run_self_check(
                 &mut failures,
             );
         }
+    }
+
+    shell.navigate(Page::Overview);
+    for (name, width, height) in [
+        (
+            "overview-min-window",
+            MIN_CLIENT_WIDTH_DIP as u32,
+            MIN_CLIENT_HEIGHT_DIP as u32,
+        ),
+        ("overview-wide-window", 1280, 800),
+    ] {
+        capture_with(
+            shell,
+            folder,
+            name,
+            width,
+            height,
+            render::CaptureOptions::default(),
+            &mut summary,
+            &mut failures,
+        );
     }
 
     let previous_collapsed = shell.sidebar_collapsed();

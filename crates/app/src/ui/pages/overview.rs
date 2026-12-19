@@ -5,14 +5,14 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use crate::alerts::AlertStatus;
 use crate::sampler::telemetry::{ids, MetricEntry};
-use crate::state::PageCommand;
+use crate::state::{Page, PageCommand};
 use crate::ui::charts::{self, ChartInput, SeriesColor};
 use crate::ui::tokens::{SPACE_1, SPACE_2, SPACE_3, TYPE_CAPTION};
 use crate::ui::widgets::{brush_ref, height, inset, rect, width, Canvas};
 
 use super::{
     add_hit, alert_detail, alert_summary, chart_controls_layout, control_hits, draw_chart_card,
-    draw_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
+    draw_nav_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
     page_header_layout, process_action_buttons, process_table_layout_with_actions, screen_rect,
     series_for_metric, Action, ChartControlsLayout, GridLayout, HitRegion, PageContext, PageOutput,
     ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP,
@@ -20,6 +20,7 @@ use super::{
 };
 
 const SUMMARY_CARDS: usize = 4;
+const CARD_PAGES: [Page; SUMMARY_CARDS] = [Page::Cpu, Page::Memory, Page::Gpu, Page::Storage];
 
 /// Measured content-space geometry of the Overview page.
 #[derive(Clone, Debug, PartialEq)]
@@ -159,6 +160,9 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         context.scroll_offset,
         &measured.controls,
     );
+    for (target, bounds) in CARD_PAGES.into_iter().zip(measured.summary.cards.iter()) {
+        add_hit(&mut hits, context, *bounds, Action::Navigate(target), None);
+    }
     let status = context.shell.alert_status();
     let has_unacknowledged = status.active.iter().any(|alert| !alert.acknowledged);
     if has_unacknowledged {
@@ -207,7 +211,8 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     ];
     let mut card_index = 0usize;
     for ((title, entry), bounds) in cards.into_iter().zip(measured.summary.cards.iter()) {
-        draw_metric_card_entrance(
+        let target = CARD_PAGES[card_index];
+        draw_nav_metric_card_entrance(
             canvas,
             context,
             card_index,
@@ -215,6 +220,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             title,
             entry,
             None,
+            Action::Navigate(target),
         );
         card_index += 1;
     }

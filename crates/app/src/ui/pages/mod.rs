@@ -1823,11 +1823,12 @@ fn draw_metric_card_text(
     value_text: &str,
     entry: &MetricEntry,
     detail: Option<&str>,
+    hovered: bool,
 ) {
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return;
     }
-    canvas.card(bounds);
+    canvas.card_state(bounds, hovered);
     let inner = inset(bounds, SPACE_4, SPACE_3);
     if width(inner) <= 0.0 || height(inner) <= 0.0 {
         return;
@@ -1884,7 +1885,7 @@ pub fn draw_metric_card(
     detail: Option<&str>,
 ) {
     let value_text = entry.value.display_value();
-    draw_metric_card_text(canvas, bounds, title, &value_text, entry, detail);
+    draw_metric_card_text(canvas, bounds, title, &value_text, entry, detail, false);
 }
 
 /// Per-card entrance progress with a capped 26 ms stagger over 320 ms.
@@ -1929,7 +1930,38 @@ pub fn draw_metric_card_entrance(
     );
     let value_text = tweened_metric_text(context, entry);
     let _ = crate::host::paint_with_alpha(canvas.target, shifted, progress, || {
-        draw_metric_card_text(canvas, shifted, title, &value_text, entry, detail);
+        draw_metric_card_text(canvas, shifted, title, &value_text, entry, detail, false);
+        Ok(())
+    });
+}
+
+/// Draws one staggered summary card that navigates when activated, including
+/// the shared hover surface while the pointer is over it.
+pub fn draw_nav_metric_card_entrance(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    index: usize,
+    bounds: D2D_RECT_F,
+    title: &str,
+    entry: &MetricEntry,
+    detail: Option<&str>,
+    action: Action,
+) {
+    let progress = card_entrance(context, index);
+    if progress <= 0.001 || width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let rise = (1.0 - progress) * 4.0;
+    let shifted = rect(
+        bounds.left,
+        bounds.top + rise,
+        bounds.right,
+        bounds.bottom + rise,
+    );
+    let value_text = tweened_metric_text(context, entry);
+    let hovered = context.hover == Some(action);
+    let _ = crate::host::paint_with_alpha(canvas.target, shifted, progress, || {
+        draw_metric_card_text(canvas, shifted, title, &value_text, entry, detail, hovered);
         Ok(())
     });
 }
@@ -3611,6 +3643,54 @@ mod tests {
             );
         }
         shell.set_preview_data(false);
+    }
+
+    #[test]
+    fn overview_summary_cards_navigate_to_monitor_pages() {
+        let shell = layout_shell();
+        shell.set_preview_data(false);
+        let telemetry = layout_telemetry();
+        let tokens =
+            crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
+        let layout = crate::ui::shell_layout(760.0, 620.0, false);
+        let viewport = crate::ui::content_viewport(&layout);
+        let mut motion = MotionState::new(true);
+        motion.snap_all(0);
+        let history = crate::history_store::HistoryStore::new_in_memory();
+        let view = PageViewState::default();
+        let context = PageContext {
+            page: Page::Overview,
+            shell: &shell,
+            telemetry: &telemetry,
+            previous_telemetry: None,
+            value_tween: 1.0,
+            history: &history,
+            tokens: &tokens,
+            layout: &layout,
+            viewport,
+            viewport_width: width(viewport),
+            viewport_height: height(viewport),
+            content_width: page_content_width(viewport),
+            scroll_offset: 0.0,
+            motion: &motion,
+            now_ms: 0,
+            hover: None,
+            mouse: None,
+            pressed_action: None,
+            focused: None,
+            view: &view,
+        };
+        let measured = overview::layout(&context);
+        let targets = [Page::Cpu, Page::Memory, Page::Gpu, Page::Storage];
+        for (target, bounds) in targets.into_iter().zip(measured.summary.cards.iter()) {
+            let screen = screen_rect(viewport, *bounds, 0.0);
+            let x = (screen.left + screen.right) * 0.5;
+            let y = (screen.top + screen.bottom) * 0.5;
+            assert_eq!(
+                hit_test(&context, x, y),
+                Some(Action::Navigate(target))
+            );
+        }
     }
 
     #[test]

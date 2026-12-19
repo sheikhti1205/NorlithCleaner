@@ -36,6 +36,10 @@ pub const SIDEBAR_EXPANDED: f32 = 190.0;
 pub const SIDEBAR_COLLAPSED: f32 = 58.0;
 pub const TOPBAR_HEIGHT: f32 = 56.0;
 pub const PAGE_PADDING: f32 = 24.0;
+/// Smallest supported client area: keeps the sidebar entries and a readable
+/// page column visible while the main window is resized.
+pub const MIN_CLIENT_WIDTH_DIP: f32 = 680.0;
+pub const MIN_CLIENT_HEIGHT_DIP: f32 = 560.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {

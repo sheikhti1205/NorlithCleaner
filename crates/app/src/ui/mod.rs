@@ -26,9 +26,9 @@ use crate::state::Page;
 use crate::ui::focus::FocusId;
 use crate::ui::icons::{draw as draw_icon, Icon};
 use crate::ui::tokens::{
-    RADIUS_CHIP, RADIUS_CONTROL, RADIUS_DIALOG, RADIUS_SMALL, SIDEBAR_COLLAPSED, SIDEBAR_EXPANDED,
-    SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5, SPACE_6, TOPBAR_HEIGHT, TYPE_BODY, TYPE_CAPTION,
-    TYPE_HEADING, TYPE_MICRO, TYPE_SECTION, TYPE_SMALL,
+    MIN_CLIENT_HEIGHT_DIP, MIN_CLIENT_WIDTH_DIP, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_DIALOG,
+    RADIUS_SMALL, SIDEBAR_COLLAPSED, SIDEBAR_EXPANDED, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5,
+    SPACE_6, TOPBAR_HEIGHT, TYPE_BODY, TYPE_CAPTION, TYPE_MICRO, TYPE_SECTION, TYPE_SMALL,
 };
 use crate::ui::widgets::{
     brush_ref, contains, expand, height, inset, rect, width, Canvas, ScrollbarGeometry, TextAlign,
@@ -889,6 +889,12 @@ fn paint_brand(
     Ok(())
 }
 
+/// Short section label shown in the topbar so page titles are not repeated in
+/// both the topbar and the page heading.
+pub fn topbar_label(page: Page) -> &'static str {
+    page_entry(page).group.label()
+}
+
 fn paint_topbar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> Result<()> {
     if width(layout.topbar) <= 0.0 || height(layout.topbar) <= 0.0 {
         return Ok(());
@@ -902,35 +908,21 @@ fn paint_topbar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> Re
     );
     canvas.fill_rect(underline, brush_ref(&canvas.brushes.border));
 
-    let title_icon_size = 18.0_f32.min(height(layout.topbar));
-    let title_icon = rect(
-        layout.topbar.left + SPACE_5,
-        layout.topbar.top + (height(layout.topbar) - title_icon_size) / 2.0,
-        layout.topbar.left + SPACE_5 + title_icon_size,
-        layout.topbar.top + (height(layout.topbar) + title_icon_size) / 2.0,
-    );
-    draw_icon(
-        canvas,
-        icons::for_page(frame.page),
-        title_icon,
-        brush_ref(&canvas.brushes.accent),
-        1.8,
-    );
     let title_right = (layout.search_button.left - SPACE_4).max(layout.topbar.left);
     let title_bounds = rect(
-        title_icon.right + SPACE_2,
+        layout.topbar.left + SPACE_5,
         layout.topbar.top,
         title_right,
         layout.topbar.bottom,
     );
     canvas.text(
-        frame.page.title(),
+        topbar_label(frame.page),
         title_bounds,
-        TYPE_HEADING,
+        TYPE_BODY,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
         TextAlign::Leading,
         true,
-        brush_ref(&canvas.brushes.ink),
+        brush_ref(&canvas.brushes.accent),
     )?;
 
     let search = layout.search_button;
@@ -1444,27 +1436,48 @@ mod tests {
     }
 
     #[test]
+    fn topbar_labels_show_sections_without_repeating_page_titles() {
+        for entry in PAGE_REGISTRY.iter() {
+            let label = topbar_label(entry.page);
+            assert_eq!(label, entry.group.label());
+            assert_ne!(label, entry.page.title());
+        }
+        assert_eq!(topbar_label(Page::Overview), "Monitor");
+        assert_eq!(topbar_label(Page::Settings), "App");
+    }
+
+    #[test]
     fn sidebar_rows_stay_inside_the_sidebar_and_do_not_overlap() {
-        for collapsed in [false, true] {
-            let layout = shell_layout(760.0, 620.0, collapsed);
-            let geometry = sidebar_geometry(&layout);
-            let mut previous_bottom = geometry.brand.bottom;
-            for entry in PAGE_REGISTRY.iter() {
-                let item = geometry.items[entry.page.index()];
-                assert!(item.left >= layout.sidebar.left);
-                assert!(item.right <= layout.sidebar.right);
-                assert!(item.top >= previous_bottom);
-                previous_bottom = item.bottom;
+        for (surface_width, surface_height) in [
+            (MIN_CLIENT_WIDTH_DIP, MIN_CLIENT_HEIGHT_DIP),
+            (760.0, 620.0),
+        ] {
+            for collapsed in [false, true] {
+                let layout = shell_layout(surface_width, surface_height, collapsed);
+                let geometry = sidebar_geometry(&layout);
+                let mut previous_bottom = geometry.brand.bottom;
+                for entry in PAGE_REGISTRY.iter() {
+                    let item = geometry.items[entry.page.index()];
+                    assert!(item.left >= layout.sidebar.left);
+                    assert!(item.right <= layout.sidebar.right);
+                    assert!(item.top >= previous_bottom);
+                    previous_bottom = item.bottom;
+                }
+                assert!(previous_bottom <= layout.height);
+                let first = geometry.items[0];
+                assert_eq!(
+                    sidebar_hit(&layout, first.left + 4.0, first.top + 4.0),
+                    Some(Page::Overview)
+                );
+                let last = geometry.items[Page::Settings.index()];
+                assert_eq!(
+                    sidebar_hit(&layout, last.left + 4.0, last.top + 4.0),
+                    Some(Page::Settings)
+                );
+                let brand = layout.brand_button;
+                assert!(brand_hit(&layout, brand.left + 1.0, brand.top + 1.0));
+                assert!(!brand_hit(&layout, layout.width, layout.height));
             }
-            assert!(previous_bottom <= layout.height);
-            let first = geometry.items[0];
-            assert_eq!(
-                sidebar_hit(&layout, first.left + 4.0, first.top + 4.0),
-                Some(Page::Overview)
-            );
-            let brand = layout.brand_button;
-            assert!(brand_hit(&layout, brand.left + 1.0, brand.top + 1.0));
-            assert!(!brand_hit(&layout, layout.width, layout.height));
         }
     }
 

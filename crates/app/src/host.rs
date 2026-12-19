@@ -57,12 +57,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
     IsChild, IsIconic, IsWindowVisible, KillTimer, LoadCursorW, LoadIconW, PostMessageW,
     PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, TranslateMessage, WindowFromPoint, IDC_ARROW, IDI_APPLICATION, MSG,
-    SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_EX_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
-    WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE,
-    WM_TIMER, WNDCLASSW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    SystemParametersInfoW, TranslateMessage, WindowFromPoint, IDC_ARROW, IDI_APPLICATION,
+    MINMAXINFO, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW,
+    SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
+    WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSW,
+    WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_THICKFRAME,
 };
 
 #[cfg(feature = "product")]
@@ -162,6 +163,17 @@ const INITIAL_CLIENT_WIDTH_DIP: f32 = 1024.0;
 const INITIAL_CLIENT_HEIGHT_DIP: f32 = 700.0;
 /// Alpha at or below this value skips painting that motion layer.
 const MOTION_ALPHA_EPSILON: f32 = 0.001;
+
+/// Standard resizable main-window frame: caption, system menu, minimise,
+/// maximise and a drag-resizable border.
+fn main_window_style() -> WINDOW_STYLE {
+    WS_OVERLAPPED
+        | WS_CAPTION
+        | WS_SYSMENU
+        | WS_MINIMIZEBOX
+        | WS_MAXIMIZEBOX
+        | WS_THICKFRAME
+}
 
 /// The window classes, titles and tray strings one executable uses.
 ///
@@ -3676,6 +3688,26 @@ unsafe extern "system" fn window_proc(
                 None => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
             }
         }
+        WM_GETMINMAXINFO => {
+            let info = lparam.0 as *mut MINMAXINFO;
+            if !info.is_null() {
+                let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+                let scale = dpi as f32 / 96.0;
+                let style = main_window_style();
+                let mut outer = RECT {
+                    left: 0,
+                    top: 0,
+                    right: (crate::ui::tokens::MIN_CLIENT_WIDTH_DIP * scale).round() as i32,
+                    bottom: (crate::ui::tokens::MIN_CLIENT_HEIGHT_DIP * scale).round() as i32,
+                };
+                let _ = unsafe { AdjustWindowRectExForDpi(&mut outer, style.0, 0, 0, dpi) };
+                unsafe {
+                    (*info).ptMinTrackSize.x = (outer.right - outer.left).max(1);
+                    (*info).ptMinTrackSize.y = (outer.bottom - outer.top).max(1);
+                }
+            }
+            LRESULT(0)
+        }
         WM_SIZE => {
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
@@ -4042,7 +4074,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
     let work_height_dip = work_height / dpi_scale;
     let client_width_dip = INITIAL_CLIENT_WIDTH_DIP.min((work_width_dip - 24.0).max(320.0));
     let client_height_dip = INITIAL_CLIENT_HEIGHT_DIP.min((work_height_dip - 24.0).max(240.0));
-    let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    let style = main_window_style();
     let mut outer = RECT {
         left: 0,
         top: 0,
@@ -4329,6 +4361,16 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn main_window_style_is_resizable_and_maximizable() {
+        let style = main_window_style();
+        assert_ne!(style.0 & WS_THICKFRAME.0, 0);
+        assert_ne!(style.0 & WS_MAXIMIZEBOX.0, 0);
+        assert_ne!(style.0 & WS_MINIMIZEBOX.0, 0);
+        assert_ne!(style.0 & WS_SYSMENU.0, 0);
+        assert_ne!(style.0 & WS_CAPTION.0, 0);
+    }
 
     #[test]
     fn base_focus_order_keeps_shell_order_and_appends_page_controls() {

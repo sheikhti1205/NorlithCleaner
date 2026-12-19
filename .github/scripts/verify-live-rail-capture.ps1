@@ -138,6 +138,9 @@ if ($text -notmatch '(?m)^phase: open=true closing=false hidden=false window-rec
 if ($text -notmatch '(?m)^last-draw=ok[ \t]*\r?$') {
     throw 'The rail capture did not report a successful last draw.'
 }
+if ($text -notmatch '(?m)^live-resize: original=\d+ alternate=\d+ visible=true/true/true rect-ok=true/true/true width-changed=true width-restored=true draw=ok[ \t]*\r?$') {
+    throw 'The rail capture did not prove a live resize kept the rail visible and restored its width.'
+}
 
 $window = [regex]::Match($text, '(?m)^rail-window=rail-window\.png colours=(\d+) bytes=(\d+)\s*$')
 if (-not $window.Success) {

@@ -387,6 +387,7 @@ struct RailRuntime {
     reported_error: bool,
     last_draw: String,
     capture: Option<Capture>,
+    resize_probe: Option<String>,
     settings_key: (u32, RailEdge, RailVariant, AppTheme),
 }
 
@@ -628,6 +629,7 @@ impl RailRuntime {
             reported_error: false,
             last_draw: "none".to_string(),
             capture: None,
+            resize_probe: None,
             settings_key: settings_key(&settings),
         };
         unsafe {
@@ -794,6 +796,10 @@ impl RailRuntime {
             ));
             line.push_str(&format!("last-draw={}\n", self.last_draw));
             line.push_str(&format!("driver={}\n", self.composed.driver));
+            if let Some(probe) = &self.resize_probe {
+                line.push_str(probe);
+                line.push('\n');
+            }
             let (area_left, area_top, area_width, area_height) = self.slab_screen_rect();
             let sx = (self.work.left + (self.layout.slab.left + 34.0) * self.layout.scale) as i32;
             let sy = (self.work.top + (self.layout.slab.top + 30.0) * self.layout.scale) as i32;
@@ -871,6 +877,52 @@ impl RailRuntime {
                 "tick enter at/after due late={late}ms timer={timer_ms}ms"
             ));
         }
+    }
+
+    /// Exercises a live rail-size change through the same layout and redraw
+    /// path the Settings slider uses, restores the original size, and records
+    /// whether the open window stayed visible and changed width both ways.
+    fn probe_live_resize(&mut self) {
+        use norlith_core::settings::{RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP};
+
+        let original = self.shell.current_settings().rail_size_dip;
+        let alternate = if original == RAIL_SIZE_MIN_DIP {
+            RAIL_SIZE_MAX_DIP
+        } else {
+            RAIL_SIZE_MIN_DIP
+        };
+        let visible_before = unsafe { IsWindowVisible(self.hwnd).as_bool() };
+        let mut rect_before = RECT::default();
+        let rect_before_ok = unsafe { GetWindowRect(self.hwnd, &mut rect_before).is_ok() };
+        let layout_before = self.layout.window;
+
+        self.shell.set_rail_size(alternate);
+        self.refresh_layout();
+        self.redraw_now();
+        let visible_after = unsafe { IsWindowVisible(self.hwnd).as_bool() };
+        let mut rect_after = RECT::default();
+        let rect_after_ok = unsafe { GetWindowRect(self.hwnd, &mut rect_after).is_ok() };
+        let layout_after = self.layout.window;
+
+        self.shell.set_rail_size(original);
+        self.refresh_layout();
+        self.redraw_now();
+        let visible_restored = unsafe { IsWindowVisible(self.hwnd).as_bool() };
+        let mut rect_restored = RECT::default();
+        let rect_restored_ok = unsafe { GetWindowRect(self.hwnd, &mut rect_restored).is_ok() };
+        let layout_restored = self.layout.window;
+
+        let width_before = rect_before.right - rect_before.left;
+        let width_after = rect_after.right - rect_after.left;
+        let width_restored = rect_restored.right - rect_restored.left;
+        let changed = (layout_after.width - layout_before.width).abs() > 0.01
+            && width_after != width_before;
+        let restored = (layout_restored.width - layout_before.width).abs() <= 0.01
+            && width_restored == width_before;
+        self.resize_probe = Some(format!(
+            "live-resize: original={original} alternate={alternate} visible={visible_before}/{visible_after}/{visible_restored} rect-ok={rect_before_ok}/{rect_after_ok}/{rect_restored_ok} width-changed={changed} width-restored={restored} draw={}",
+            self.last_draw
+        ));
     }
 
     fn redraw_now(&mut self) {
@@ -1093,6 +1145,7 @@ impl RailRuntime {
         }
         if stage == 0 {
             self.redraw_now();
+            self.probe_live_resize();
             if let Some(capture) = self.capture.as_mut() {
                 capture.stage = 1;
                 capture.drawn_at = Some(Instant::now());
