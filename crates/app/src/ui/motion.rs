@@ -129,11 +129,36 @@ struct ControlSpring {
     spring: Spring,
 }
 
+/// One keyed Fast fade for transient overlays such as chart hover.
+struct ControlFade {
+    key: &'static str,
+    from: f32,
+    to: f32,
+    start_ms: u64,
+    duration_ms: u32,
+    easing: Easing,
+}
+
+impl ControlFade {
+    fn sample(&self, now_ms: u64) -> f32 {
+        if self.duration_ms == 0 || now_ms <= self.start_ms {
+            return self.from;
+        }
+        let progress = ((now_ms - self.start_ms) as f32 / self.duration_ms as f32).clamp(0.0, 1.0);
+        self.from + (self.to - self.from) * self.easing.sample(progress)
+    }
+
+    fn is_settled(&self, now_ms: u64) -> bool {
+        self.duration_ms == 0 || now_ms >= self.start_ms.saturating_add(u64::from(self.duration_ms))
+    }
+}
+
 /// All animation state the shell owns. Time is passed in so captures can pin it.
 pub struct MotionState {
     reduced: bool,
     timeline: Timeline,
     controls: RefCell<Vec<ControlSpring>>,
+    fades: RefCell<Vec<ControlFade>>,
     thumb: Spring,
     pill: Spring,
     check: Spring,
@@ -146,6 +171,7 @@ impl MotionState {
             reduced,
             timeline: Timeline::new(),
             controls: RefCell::new(Vec::new()),
+            fades: RefCell::new(Vec::new()),
             thumb: Spring::with_default(0.0),
             pill: Spring::with_default(0.0),
             check: Spring::with_default(0.0),
@@ -264,32 +290,61 @@ impl MotionState {
         }
     }
 
-    /// Like [`Self::control_spring`] but a newly seen key starts at zero and
-    /// animates toward its target, for transient overlays such as chart hover.
-    pub fn control_spring_enter(&self, key: &'static str, target: f32, now_ms: u64) -> f32 {
+    /// Current value for one keyed Fast fade. A new key starts at zero unless
+    /// its target is zero; changing target retargets from the sampled value.
+    pub fn control_fade(
+        &self,
+        key: &'static str,
+        target: f32,
+        now_ms: u64,
+        duration_ms: u32,
+        easing: Easing,
+    ) -> f32 {
         let target = if target.is_finite() { target } else { 0.0 };
-        let _ = now_ms;
-        let mut controls = self.controls.borrow_mut();
+        let mut fades = self.fades.borrow_mut();
         if self.reduced {
-            if let Some(entry) = controls.iter_mut().find(|entry| entry.key == key) {
-                entry.spring.snap(target);
+            if let Some(fade) = fades.iter_mut().find(|fade| fade.key == key) {
+                fade.from = target;
+                fade.to = target;
+                fade.start_ms = now_ms;
+                fade.duration_ms = 0;
             } else {
-                controls.push(ControlSpring {
+                fades.push(ControlFade {
                     key,
-                    spring: Spring::with_default(target),
+                    from: target,
+                    to: target,
+                    start_ms: now_ms,
+                    duration_ms: 0,
+                    easing,
                 });
             }
             return target;
         }
-        if let Some(entry) = controls.iter_mut().find(|entry| entry.key == key) {
-            entry.spring.set_target(target);
-            entry.spring.value()
+        if let Some(fade) = fades.iter_mut().find(|fade| fade.key == key) {
+            if (fade.to - target).abs() > f32::EPSILON {
+                let current = fade.sample(now_ms);
+                fade.from = current;
+                fade.to = target;
+                fade.start_ms = now_ms;
+                fade.duration_ms = duration_ms;
+                fade.easing = easing;
+            }
+            fade.sample(now_ms)
         } else {
-            let mut spring = Spring::with_default(0.0);
-            spring.set_target(target);
-            let value = spring.value();
-            controls.push(ControlSpring { key, spring });
-            value
+            let from = 0.0;
+            fades.push(ControlFade {
+                key,
+                from,
+                to: target,
+                start_ms: now_ms,
+                duration_ms,
+                easing,
+            });
+            if (target - from).abs() <= f32::EPSILON {
+                target
+            } else {
+                from
+            }
         }
     }
 
@@ -299,6 +354,7 @@ impl MotionState {
                 || (self.thumb.is_settled()
                     && self.pill.is_settled()
                     && self.check.is_settled()
+                    && self.fades.borrow().iter().all(|fade| fade.is_settled(now_ms))
                     && self
                         .controls
                         .borrow()
@@ -370,6 +426,11 @@ impl MotionState {
         for entry in self.controls.borrow_mut().iter_mut() {
             let target = entry.spring.target();
             entry.spring.snap(target);
+        }
+        for fade in self.fades.borrow_mut().iter_mut() {
+            fade.from = fade.to;
+            fade.start_ms = now_ms;
+            fade.duration_ms = 0;
         }
     }
 
@@ -604,19 +665,26 @@ mod tests {
     }
 
     #[test]
-    fn hover_enter_spring_starts_at_zero_and_reduced_motion_snaps() {
+    fn hover_fade_starts_at_zero_and_reduced_motion_snaps() {
         let mut motion = MotionState::new(false);
-        assert_eq!(motion.control_spring_enter("chart-hover", 1.0, 0), 0.0);
-        let mut now = 16u64;
-        while now < 5_000 && !motion.is_settled(now) {
-            motion.tick(now);
-            now += 16;
-        }
-        assert!(motion.is_settled(now));
-        assert!((motion.control_spring_enter("chart-hover", 1.0, now) - 1.0).abs() < 1e-3);
+        assert_eq!(
+            motion.control_fade("chart-hover", 1.0, 0, 90, Easing::Decelerate),
+            0.0
+        );
+        assert!(!motion.is_settled(0));
+        let mid = motion.control_fade("chart-hover", 1.0, 45, 90, Easing::Decelerate);
+        assert!(mid > 0.0 && mid < 1.0, "hover mid frame {mid}");
+        assert_eq!(
+            motion.control_fade("chart-hover", 1.0, 90, 90, Easing::Decelerate),
+            1.0
+        );
+        assert!(motion.is_settled(90));
 
         let reduced = MotionState::new(true);
-        assert_eq!(reduced.control_spring_enter("chart-hover", 1.0, 0), 1.0);
+        assert_eq!(
+            reduced.control_fade("chart-hover", 1.0, 0, 90, Easing::Decelerate),
+            1.0
+        );
         assert!(reduced.is_settled(0));
     }
 }

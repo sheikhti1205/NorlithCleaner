@@ -1328,12 +1328,7 @@ impl App {
         self.cleanup_was_running = running;
         if running {
             self.motion.set(motion::BUSY, 0.0);
-            self.start_motion(
-                motion::BUSY,
-                1.0,
-                motion::DURATION_QUICK,
-                Easing::Standard,
-            );
+            self.start_motion(motion::BUSY, 1.0, motion::DURATION_QUICK, Easing::Standard);
         } else {
             self.motion.set(motion::BUSY, 0.0);
             if self.shell.last_run().is_some() {
@@ -2381,10 +2376,7 @@ fn a11y_page_for_node(id: &str) -> Option<Page> {
 fn alert_motion_key(status: &AlertStatus) -> String {
     let mut key = format!(
         "{}:{}:{}:{}",
-        status.enabled,
-        status.quiet.manual,
-        status.quiet.window_active,
-        status.quiet.active
+        status.enabled, status.quiet.manual, status.quiet.window_active, status.quiet.active
     );
     for alert in &status.active {
         key.push_str(&format!(

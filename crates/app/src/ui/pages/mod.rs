@@ -18,6 +18,7 @@ pub mod settings;
 pub mod storage;
 
 use norlith_core::metrics::{MetricId, MetricUnit, Provenance, Range, Series, SeriesPoint};
+use norlith_core::motion::Easing;
 use norlith_core::preview::PreviewSpec;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
@@ -28,7 +29,7 @@ use crate::sampler::telemetry::{CoreReading, MetricEntry, ProcessReading, Teleme
 use crate::state::{Page, PageCommand, Shell};
 use crate::ui::charts::{self, ChartInput, ChartMotion, ChartPresentation};
 use crate::ui::focus::FocusId;
-use crate::ui::motion::MotionState;
+use crate::ui::motion::{self, MotionState};
 use crate::ui::tokens::{
     Tokens, RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
     TYPE_HEADING, TYPE_SMALL,
@@ -1251,7 +1252,18 @@ pub fn draw_chart_card(
     input: &ChartInput<'_>,
 ) {
     draw_chart_controls(canvas, context, controls);
-    let chart_bounds = screen_rect(context.viewport, chart_world, context.scroll_offset);
+    let progress = card_entrance(context, 4);
+    if progress <= 0.001 {
+        return;
+    }
+    let rise = (1.0 - progress) * 4.0;
+    let raw_bounds = screen_rect(context.viewport, chart_world, context.scroll_offset);
+    let chart_bounds = rect(
+        raw_bounds.left,
+        raw_bounds.top + rise,
+        raw_bounds.right,
+        raw_bounds.bottom + rise,
+    );
     let motion = ChartMotion::from_state(context.motion, context.now_ms, input.presentation);
     let hover = context.mouse.and_then(|(x, y)| {
         let show_legend = input.series.len() > 1
@@ -1271,17 +1283,24 @@ pub fn draw_chart_card(
         .map(FocusId::as_str)
         .unwrap_or("chart-hover");
     let target = if hover.is_some() { 1.0 } else { 0.0 };
-    let hover_alpha = context
-        .motion
-        .control_spring_enter(key, target, context.now_ms);
-    charts::draw_chart_with_hover(
-        canvas,
-        chart_bounds,
-        input,
-        motion,
-        hover.as_ref(),
-        hover_alpha,
+    let hover_alpha = context.motion.control_fade(
+        key,
+        target,
+        context.now_ms,
+        motion::DURATION_FAST,
+        Easing::Decelerate,
     );
+    let _ = crate::host::paint_with_alpha(canvas.target, chart_bounds, progress, || {
+        charts::draw_chart_with_hover(
+            canvas,
+            chart_bounds,
+            input,
+            motion,
+            hover.as_ref(),
+            hover_alpha,
+        );
+        Ok(())
+    });
 }
 
 /// Compact label and tone for the alert status card.

@@ -101,7 +101,12 @@ fn draw_compact_alert(canvas: &Canvas<'_>, context: &PageContext<'_>, status: &A
             .unwrap_or(1.0),
     );
     let rise = (1.0 - progress) * 4.0;
-    let bounds = rect(bounds.left, bounds.top + rise, bounds.right, bounds.bottom + rise);
+    let bounds = rect(
+        bounds.left,
+        bounds.top + rise,
+        bounds.right,
+        bounds.bottom + rise,
+    );
     let action = Action::Command(PageCommand::AcknowledgeAlerts);
     let clickable = status.active.iter().any(|alert| !alert.acknowledged);
     let hovered = clickable && context.hover == Some(action);

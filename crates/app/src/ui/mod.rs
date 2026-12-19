@@ -634,7 +634,9 @@ fn sidebar_label_alpha(expansion: f32) -> f32 {
     } else {
         0.0
     };
-    ((expansion - 0.35) / 0.55).clamp(0.0, 1.0)
+    // Labels fade over roughly the last 90 ms of the 200 ms width transition,
+    // matching the Fast label token while the width itself uses Standard.
+    ((expansion - 0.55) / 0.45).clamp(0.0, 1.0)
 }
 
 fn paint_sidebar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> Result<()> {

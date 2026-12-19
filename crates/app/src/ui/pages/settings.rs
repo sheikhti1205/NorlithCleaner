@@ -1253,9 +1253,7 @@ fn draw_toggle_row(
     let focused = enabled && context.focused == Some(focus);
     let key = focus.as_str();
     let target = if on { 1.0 } else { 0.0 };
-    let thumb = context
-        .motion
-        .control_spring(key, target, context.now_ms);
+    let thumb = context.motion.control_spring(key, target, context.now_ms);
     canvas.toggle(toggle_bounds, on, thumb, focused);
 }
 

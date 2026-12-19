@@ -369,7 +369,11 @@ fn draw_controls(
                 .unwrap_or(1.0),
         );
         if progress > 0.0 {
-            let card = screen_rect(context.viewport, layout.controls_card, context.scroll_offset);
+            let card = screen_rect(
+                context.viewport,
+                layout.controls_card,
+                context.scroll_offset,
+            );
             let left = card.left + SPACE_4;
             let right = (card.right - SPACE_4).max(left);
             let top = (card.bottom - 10.0).max(card.top);
