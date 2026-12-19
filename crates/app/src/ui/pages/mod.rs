@@ -2579,7 +2579,12 @@ mod tests {
             (Provenance::Preview, false, "Preview", ChipTone::Warning),
             (Provenance::Estimate, false, "Estimate", ChipTone::Accent),
             (Provenance::History, false, "History", ChipTone::Neutral),
-            (Provenance::Unavailable, false, "Unavailable", ChipTone::Danger),
+            (
+                Provenance::Unavailable,
+                false,
+                "Unavailable",
+                ChipTone::Danger,
+            ),
         ];
         for (provenance, stale, label, tone) in expected {
             assert_eq!(metric_badge(&make(provenance, stale)), (label, tone));
