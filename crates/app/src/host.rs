@@ -119,7 +119,9 @@ fn open_screen_clip() -> std::result::Result<(), String> {
     if code > 32 {
         Ok(())
     } else {
-        Err(format!("Screen snipping could not be opened (ShellExecute returned {code})."))
+        Err(format!(
+            "Screen snipping could not be opened (ShellExecute returned {code})."
+        ))
     }
 }
 

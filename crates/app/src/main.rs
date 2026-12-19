@@ -165,52 +165,51 @@ fn run_rail_render(folder: &Path) -> u8 {
     let mut media = crate::media::Media::new();
     let _ = media.refresh();
     let music = media.info().clone();
-    let scene =
-        |light: bool, variant: RailVariant, elapsed_ms: u64, panel: RailPanel| rail_paint::Scene {
-            light,
-            variant,
-            elapsed_ms,
-            panel,
-            values: readings.values,
-            cards: readings.cards.clone(),
-            music: music.clone(),
-        };
+    let scene = |theme, variant, elapsed_ms, panel| rail_paint::Scene {
+        theme,
+        variant,
+        elapsed_ms,
+        panel,
+        values: readings.values,
+        cards: readings.cards.clone(),
+        music: music.clone(),
+    };
     let work = RectF::new(0.0, 0.0, 1280.0, 720.0);
     let cases = [
         (
             "rail-68-dark",
             RailLayout::compute(work, 96.0, 68, RailEdge::Right),
-            scene(false, RailVariant::Balloon, u64::MAX, RailPanel::Card(0)),
+            scene(AppTheme::Dark, RailVariant::Balloon, u64::MAX, RailPanel::Card(0)),
         ),
         (
             "rail-51-dark",
             RailLayout::compute(work, 96.0, 51, RailEdge::Right),
-            scene(false, RailVariant::Balloon, u64::MAX, RailPanel::Music),
+            scene(AppTheme::Dark, RailVariant::Balloon, u64::MAX, RailPanel::Music),
         ),
         (
             "rail-51-light",
             RailLayout::compute(work, 96.0, 51, RailEdge::Left),
-            scene(true, RailVariant::Fade, u64::MAX, RailPanel::Sheet),
+            scene(AppTheme::Light, RailVariant::Fade, u64::MAX, RailPanel::Sheet),
         ),
         (
             "rail-balloon-260",
             RailLayout::compute(work, 96.0, 68, RailEdge::Right),
-            scene(false, RailVariant::Balloon, 260, RailPanel::None),
+            scene(AppTheme::Dark, RailVariant::Balloon, 260, RailPanel::None),
         ),
         (
             "rail-balloon-540",
             RailLayout::compute(work, 96.0, 68, RailEdge::Right),
-            scene(false, RailVariant::Balloon, 540, RailPanel::None),
+            scene(AppTheme::Dark, RailVariant::Balloon, 540, RailPanel::None),
         ),
         (
             "rail-slide-110",
             RailLayout::compute(work, 96.0, 51, RailEdge::Right),
-            scene(false, RailVariant::Slide, 110, RailPanel::None),
+            scene(AppTheme::Dark, RailVariant::Slide, 110, RailPanel::None),
         ),
         (
             "rail-glow-140",
             RailLayout::compute(work, 96.0, 51, RailEdge::Left),
-            scene(true, RailVariant::GlowOnly, 140, RailPanel::None),
+            scene(AppTheme::Light, RailVariant::GlowOnly, 140, RailPanel::None),
         ),
     ];
 

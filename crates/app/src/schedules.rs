@@ -1234,4 +1234,21 @@ mod tests {
             other => panic!("unexpected outcome: {other:?}"),
         }
     }
+
+    #[test]
+    fn empty_schedules_never_evaluate_or_launch_removed_work() {
+        let settings = CleanerSettings::default_settings();
+        assert!(settings.schedules.is_empty());
+        let mut runtime = ScheduleRuntime::new(&settings);
+        assert!(runtime.evaluate(0, 1_000, Some(100.0), true).is_empty());
+        assert_eq!(
+            runtime.launch_plan("schedule-1", 1_000, true, Some(100.0)),
+            Err(ScheduleError::UnknownSchedule("schedule-1".to_string()))
+        );
+        let outcome = ScheduledRunOutcome::from_summary("schedule-1", 2_000, sample_summary());
+        assert_eq!(
+            runtime.record_run(&outcome),
+            Err(ScheduleError::UnknownSchedule("schedule-1".to_string()))
+        );
+    }
 }

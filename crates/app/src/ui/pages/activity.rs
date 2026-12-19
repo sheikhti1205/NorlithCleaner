@@ -415,16 +415,7 @@ fn signed_bytes(change: i64) -> String {
 }
 
 fn format_time_ms(ms: u64) -> String {
-    let seconds = (ms / 1000) as i64;
-    let year_month = charts::format_time_label(seconds, Range::Month);
-    let month_day = charts::format_time_label(seconds, Range::Week);
-    let time = charts::format_time_label(seconds, Range::Live);
-    let year = year_month.get(0..4).unwrap_or("0000");
-    if month_day.len() == 5 {
-        format!("{year}-{month_day} {time} UTC")
-    } else {
-        format!("{year_month} {time} UTC")
-    }
+    crate::clock::local_timestamp_ms(ms)
 }
 
 fn trigger_label(trigger: ScheduleTrigger) -> String {
@@ -993,7 +984,10 @@ mod tests {
     }
 
     #[test]
-    fn unix_time_zero_formats_as_full_utc_timestamp() {
-        assert_eq!(format_time_ms(0), "1970-01-01 00:00:00 UTC");
+    fn unix_time_formats_as_local_timestamp_without_utc_suffix() {
+        let text = format_time_ms(1_797_689_258_087);
+        assert_eq!(text, crate::clock::local_timestamp_ms(1_797_689_258_087));
+        assert_eq!(text.len(), 19);
+        assert!(!text.contains("UTC"));
     }
 }
