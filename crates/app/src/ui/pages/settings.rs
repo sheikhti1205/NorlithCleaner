@@ -3,8 +3,9 @@
 
 use norlith_core::operations::{MemoryOperation, MemoryOperationCatalog};
 use norlith_core::rail::{
-    EDGE_GAP_DIP, FIRST_RING_DIP, RING_COUNT, RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP,
-    SLAB_CORNER_DIP, SLAB_HEIGHT_DIP, SLAB_WIDTH_DIP,
+    DISC_DIAMETER_DIP, DISC_GAP_DIP, DISC_GAP_SLAB_DIP, EDGE_GAP_DIP, FIRST_RING_DIP, RING_COUNT,
+    RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP, SLAB_CORNER_DIP, SLAB_HEIGHT_DIP,
+    SLAB_WIDTH_DIP,
 };
 use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 use norlith_core::settings::{AppTheme, RailEdge, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP};
@@ -119,16 +120,19 @@ const SEGMENT_ROW_HEIGHT: f32 = 64.0;
 const ADJUST_ROW_HEIGHT: f32 = 48.0;
 const RAIL_SIZE_ROW_HEIGHT: f32 = 78.0;
 const BUTTON_HEIGHT: f32 = 36.0;
-const RAIL_PREVIEW_HEIGHT: f32 = 156.0;
+const RAIL_PREVIEW_HEIGHT: f32 = 260.0;
 
 /// Content-space shape preview of the edge rail at one size and side.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RailPreviewGeometry {
     slab: D2D_RECT_F,
+    music_disc: D2D_RECT_F,
+    settings_disc: D2D_RECT_F,
     corner_radius: f32,
     ring_centres: [(f32, f32); RING_COUNT],
     ring_radius: f32,
     ring_stroke: f32,
+    disc_radius: f32,
 }
 
 fn rail_preview_geometry(
@@ -137,33 +141,55 @@ fn rail_preview_geometry(
     edge: RailEdge,
 ) -> RailPreviewGeometry {
     let size = rail_size_dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP);
-    let fraction =
-        (size - RAIL_SIZE_MIN_DIP) as f32 / (RAIL_SIZE_MAX_DIP - RAIL_SIZE_MIN_DIP).max(1) as f32;
+    let rail_scale = size as f32 / SLAB_WIDTH_DIP;
     let frame_height = height(frame).max(0.0);
     let frame_width = width(frame).max(0.0);
-    let slab_height = (frame_height - 24.0).clamp(40.0, 160.0);
-    let slab_width = (14.0 + fraction * 28.0)
-        .min((frame_height * 0.34).max(12.0))
-        .min((frame_width * 0.25).max(12.0));
-    let gap = 20.0_f32.min((frame_width * 0.12).max(8.0));
-    let top = frame.top + (frame_height - slab_height) * 0.5;
+    let stack_dip = SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP + DISC_GAP_DIP + DISC_DIAMETER_DIP * 2.0;
+    let base_scale = ((frame_height - 16.0).max(40.0)) / stack_dip;
+    let scale = base_scale * rail_scale;
+    let slab_width = SLAB_WIDTH_DIP * scale;
+    let slab_height = SLAB_HEIGHT_DIP * scale;
+    let gap = (EDGE_GAP_DIP * scale).clamp(6.0, 18.0).min(frame_width * 0.2);
+    let stack_height = stack_dip * scale;
+    let top = frame.top + ((frame_height - stack_height) * 0.5).max(0.0);
     let left = match edge {
         RailEdge::Left => frame.left + gap,
         RailEdge::Right => frame.right - gap - slab_width,
     };
     let slab = rect(left, top, left + slab_width, top + slab_height);
-    let ring_radius = (slab_width * 0.25).clamp(4.0, 9.5);
-    let ring_stroke = (ring_radius * 0.30).clamp(1.2, 2.4);
     let center_x = slab.left + slab_width * 0.5;
-    let first_center = slab.top + slab_height * 0.18;
-    let pitch = slab_height * 0.165;
-    let ring_centres = std::array::from_fn(|index| (center_x, first_center + pitch * index as f32));
+    let ring_radius = RING_RADIUS_DIP * scale;
+    let ring_stroke = (RING_STROKE_DIP * scale).max(1.1);
+    let ring_centres = std::array::from_fn(|index| {
+        (
+            center_x,
+            slab.top + (FIRST_RING_DIP + RING_PITCH_DIP * index as f32) * scale,
+        )
+    });
+    let disc_radius = DISC_DIAMETER_DIP * 0.5 * scale;
+    let music_top = slab.bottom + DISC_GAP_SLAB_DIP * scale;
+    let music_disc = rect(
+        center_x - disc_radius,
+        music_top,
+        center_x + disc_radius,
+        music_top + disc_radius * 2.0,
+    );
+    let settings_top = music_top + DISC_DIAMETER_DIP * scale + DISC_GAP_DIP * scale;
+    let settings_disc = rect(
+        center_x - disc_radius,
+        settings_top,
+        center_x + disc_radius,
+        settings_top + disc_radius * 2.0,
+    );
     RailPreviewGeometry {
         slab,
-        corner_radius: (slab_width * 0.40).clamp(5.0, 18.0),
+        music_disc,
+        settings_disc,
+        corner_radius: SLAB_CORNER_DIP * scale,
         ring_centres,
         ring_radius,
         ring_stroke,
+        disc_radius,
     }
 }
 
@@ -1509,8 +1535,17 @@ fn draw_rail_preview(
             RailEdge::Right => 1.0,
         };
         let dx = direction * shift;
-        geometry.slab.left += dx;
-        geometry.slab.right += dx;
+        let shift_rect = |bounds: D2D_RECT_F| {
+            rect(
+                bounds.left + dx,
+                bounds.top,
+                bounds.right + dx,
+                bounds.bottom,
+            )
+        };
+        geometry.slab = shift_rect(geometry.slab);
+        geometry.music_disc = shift_rect(geometry.music_disc);
+        geometry.settings_disc = shift_rect(geometry.settings_disc);
         for centre in &mut geometry.ring_centres {
             centre.0 += dx;
         }
@@ -1551,31 +1586,39 @@ fn draw_rail_preview(
                     geometry.ring_stroke,
                 );
             }
-            let control_size = (geometry.slab.right - geometry.slab.left) * 0.34;
-            if control_size >= 5.0 {
-                let centre_x = geometry.slab.left + width(geometry.slab) * 0.5;
-                let bottom = geometry.slab.bottom;
-                let slab_height = height(geometry.slab);
-                let settings_icon = rect(
-                    centre_x - control_size * 0.5,
-                    bottom - slab_height * 0.11 - control_size * 0.5,
-                    centre_x + control_size * 0.5,
-                    bottom - slab_height * 0.11 + control_size * 0.5,
+            let disc_brush = if suppressed {
+                brush_ref(&canvas.brushes.border)
+            } else {
+                brush_ref(&canvas.brushes.card)
+            };
+            let icon_size = (geometry.disc_radius * 1.15).max(6.0);
+            let disc_icon = |center: D2D_RECT_F, icon: Icon| {
+                let cx = center.left + width(center) * 0.5;
+                let cy = center.top + height(center) * 0.5;
+                canvas.fill_circle(cx, cy, geometry.disc_radius, disc_brush);
+                canvas.stroke_circle(
+                    cx,
+                    cy,
+                    geometry.disc_radius,
+                    brush_ref(&canvas.brushes.border_strong),
+                    1.0,
                 );
-                let music_icon = rect(
-                    centre_x - control_size * 0.5,
-                    bottom - slab_height * 0.24 - control_size * 0.5,
-                    centre_x + control_size * 0.5,
-                    bottom - slab_height * 0.24 + control_size * 0.5,
+                let icon_bounds = rect(
+                    cx - icon_size * 0.5,
+                    cy - icon_size * 0.5,
+                    cx + icon_size * 0.5,
+                    cy + icon_size * 0.5,
                 );
-                let control_brush = if suppressed {
-                    brush_ref(&canvas.brushes.muted)
-                } else {
-                    brush_ref(&canvas.brushes.ink)
-                };
-                icons::draw(canvas, Icon::Music, music_icon, control_brush, 1.5);
-                icons::draw(canvas, Icon::Settings, settings_icon, control_brush, 1.5);
-            }
+                icons::draw(
+                    canvas,
+                    icon,
+                    icon_bounds,
+                    brush_ref(&canvas.brushes.ink),
+                    1.5,
+                );
+            };
+            disc_icon(geometry.music_disc, Icon::Music);
+            disc_icon(geometry.settings_disc, Icon::Settings);
         }
     }
 
@@ -2695,8 +2738,8 @@ mod tests {
             let preview = layout.rail_preview;
             assert!(preview.left >= 0.0);
             assert!(preview.right <= page_width + 1e-3);
-            assert!(height(preview) >= 120.0);
-            assert!(height(preview) <= 160.0);
+            assert!(height(preview) >= 220.0);
+            assert!(height(preview) <= 280.0);
             assert!(layout.rail_preview_heading.bottom <= preview.top);
             assert!(preview.bottom <= layout.rail_preview_note.top);
             assert!(layout.rail_preview_note.bottom <= layout.rail_card.bottom);
@@ -2707,25 +2750,29 @@ mod tests {
     }
 
     #[test]
-    fn rail_preview_geometry_uses_comfortable_scale_and_saved_edge() {
-        let frame = rect(16.0, 100.0, 776.0, 240.0);
+    fn rail_preview_geometry_matches_approved_proportions_and_saved_edge() {
+        let frame = rect(16.0, 100.0, 776.0, 400.0);
         let left = rail_preview_geometry(frame, 51, RailEdge::Left);
         let right = rail_preview_geometry(frame, 51, RailEdge::Right);
         let small = rail_preview_geometry(frame, 34, RailEdge::Left);
         let large = rail_preview_geometry(frame, 68, RailEdge::Left);
         assert!(width(small.slab) < width(left.slab));
         assert!(width(left.slab) < width(large.slab));
-        assert!(width(left.slab) >= 18.0);
-        assert!(height(left.slab) >= 100.0);
+        let ratio = height(left.slab) / width(left.slab);
+        assert!((ratio - SLAB_HEIGHT_DIP / SLAB_WIDTH_DIP).abs() < 0.05);
+        let disc_ratio =
+            width(left.music_disc) / width(left.slab) - DISC_DIAMETER_DIP / SLAB_WIDTH_DIP;
+        assert!(disc_ratio.abs() < 0.02);
+        assert!(left.music_disc.top > left.slab.bottom);
+        assert!(left.settings_disc.top > left.music_disc.bottom);
+        let expected_music_left =
+            left.slab.left + (width(left.slab) - width(left.music_disc)) * 0.5;
+        assert!((left.music_disc.left - expected_music_left).abs() < 1e-3);
         assert!(left.slab.left >= frame.left);
-        assert!(left.slab.right <= frame.right);
-        assert!(right.slab.left >= frame.left);
         assert!(right.slab.right <= frame.right);
-        assert!((frame.left + 20.0 - left.slab.left).abs() < 1e-3);
-        assert!((frame.right - 20.0 - right.slab.right).abs() < 1e-3);
         assert!((left.slab.top - right.slab.top).abs() < 1e-3);
         assert!(left.slab.top >= frame.top);
-        assert!(left.slab.bottom <= frame.bottom);
+        assert!(left.settings_disc.bottom <= frame.bottom);
         for (cx, cy) in left.ring_centres {
             assert!(cx > left.slab.left && cx < left.slab.right);
             assert!(cy > left.slab.top && cy < left.slab.bottom);

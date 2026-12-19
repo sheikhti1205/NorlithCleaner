@@ -12,7 +12,7 @@ use norlith_core::rail::{
     Machine, Phase, PointerInput, RailLayout, RailPanel, RailVariant, RectF, FRAME_MS,
     NEAR_EDGE_DIP, POLL_FAR_MS, POLL_NEAR_MS,
 };
-use norlith_core::settings::{AppTheme, RailEdge};
+use norlith_core::settings::{AppTheme, CleanerSettings, RailEdge};
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
@@ -138,6 +138,11 @@ pub fn apply_settings(main: HWND, shell: &Arc<Shell>, identity: RailIdentity) {
             runtime.redraw_now();
         }
     });
+}
+
+fn settings_key(settings: &CleanerSettings) -> (u32, RailEdge, RailVariant, AppTheme) {
+    let resolved = theme::resolved_theme(settings, theme::system_is_light());
+    (settings.rail_size_dip, settings.rail_edge, settings.rail_variant, resolved)
 }
 
 /// Drives the real edge activation for CI: parks the pointer on the activator,
@@ -618,12 +623,7 @@ impl RailRuntime {
             reported_error: false,
             last_draw: "none".to_string(),
             capture: None,
-            settings_key: (
-                settings.rail_size_dip,
-                settings.rail_edge,
-                settings.rail_variant,
-                settings.theme,
-            ),
+            settings_key: settings_key(&settings),
         };
         unsafe {
             SetTimer(Some(hwnd), TIMER_ID, POLL_FAR_MS as u32, None);
@@ -635,12 +635,7 @@ impl RailRuntime {
 
     fn sync_settings(&mut self) {
         let settings = self.shell.current_settings();
-        let key = (
-            settings.rail_size_dip,
-            settings.rail_edge,
-            settings.rail_variant,
-            settings.theme,
-        );
+        let key = settings_key(&settings);
         if key == self.settings_key {
             return;
         }
@@ -890,7 +885,8 @@ impl RailRuntime {
 
     fn draw(&mut self, now: u64) {
         let settings = self.shell.current_settings();
-        let light = theme::is_light(&settings);
+        let system_light = theme::system_is_light();
+        let resolved = theme::resolved_theme(&settings, system_light);
         let elapsed = if crate::ui::motion::system_reduced_motion() {
             u64::MAX
         } else {
@@ -900,7 +896,7 @@ impl RailRuntime {
                 .unwrap_or(u64::MAX)
         };
         let scene = Scene {
-            light,
+            theme: resolved,
             variant: settings.rail_variant,
             elapsed_ms: elapsed,
             panel: self.panel,

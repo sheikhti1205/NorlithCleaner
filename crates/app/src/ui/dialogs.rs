@@ -10,6 +10,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use norlith_core::motion::Easing;
 
 use crate::ui::focus::{FocusId, FocusState, OverlayKind};
+use crate::ui::icons::Icon;
 use crate::ui::motion::{self, MotionState};
 use crate::ui::tokens::{
     RADIUS_CONTROL, RADIUS_DIALOG, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5,
@@ -408,6 +409,11 @@ pub fn paint(
         } else {
             ButtonKind::Primary
         };
+        let icon = if dialog.destructive {
+            Icon::Alert
+        } else {
+            Icon::Check
+        };
         let focused_now = focused == Some(DIALOG_CONFIRM_ID);
         let target = if focused_now || hovered == Some(DialogHit::Confirm) {
             1.0
@@ -428,7 +434,16 @@ pub fn paint(
         } else {
             ButtonVisual::Hover
         };
-        canvas.button_feedback(bounds, label, kind, hover_visual, weight, 0.0, focused_now);
+        canvas.button_feedback_icon(
+            bounds,
+            icon,
+            label,
+            kind,
+            hover_visual,
+            weight,
+            0.0,
+            focused_now,
+        );
     }
     if let (true, Some(label)) = (dialog.has_cancel(), dialog.cancel_label.as_deref()) {
         let bounds = measured.cancel_button;
@@ -452,8 +467,9 @@ pub fn paint(
         } else {
             ButtonVisual::Hover
         };
-        canvas.button_feedback(
+        canvas.button_feedback_icon(
             bounds,
+            Icon::Cross,
             label,
             ButtonKind::Secondary,
             hover_visual,

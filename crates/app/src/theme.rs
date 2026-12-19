@@ -30,12 +30,41 @@ pub fn system_is_light() -> bool {
     status == ERROR_SUCCESS && data != 0
 }
 
+/// Resolves the saved theme to the concrete appearance on screen right now.
+pub fn resolved_theme(settings: &CleanerSettings, system_light: bool) -> AppTheme {
+    match settings.theme {
+        AppTheme::System if system_light => AppTheme::Light,
+        AppTheme::System if settings.system_dark_amoled => AppTheme::Amoled,
+        AppTheme::System => AppTheme::Dark,
+        theme => theme,
+    }
+}
+
 /// Whether the chosen theme resolves to light right now.
 pub fn is_light(settings: &CleanerSettings) -> bool {
-    match settings.theme {
-        AppTheme::Light => true,
-        AppTheme::Dark | AppTheme::Amoled => false,
-        AppTheme::System => system_is_light(),
+    matches!(resolved_theme(settings, system_is_light()), AppTheme::Light)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_theme_resolves_light_dark_and_chosen_amoled() {
+        let mut settings = CleanerSettings::default();
+        settings.theme = AppTheme::System;
+        settings.system_dark_amoled = false;
+        assert_eq!(resolved_theme(&settings, true), AppTheme::Light);
+        assert_eq!(resolved_theme(&settings, false), AppTheme::Dark);
+        settings.system_dark_amoled = true;
+        assert_eq!(resolved_theme(&settings, true), AppTheme::Light);
+        assert_eq!(resolved_theme(&settings, false), AppTheme::Amoled);
+        settings.theme = AppTheme::Dark;
+        assert_eq!(resolved_theme(&settings, true), AppTheme::Dark);
+        settings.theme = AppTheme::Light;
+        assert_eq!(resolved_theme(&settings, false), AppTheme::Light);
+        settings.theme = AppTheme::Amoled;
+        assert_eq!(resolved_theme(&settings, true), AppTheme::Amoled);
     }
 }
 

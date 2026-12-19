@@ -1429,6 +1429,10 @@ fn build_storage_summary(
     (total, used, free, utilization)
 }
 
+fn battery_health_percent(full_mwh: f64, design_mwh: f64) -> f32 {
+    (full_mwh / design_mwh * 100.0).clamp(0.0, 100.0)
+}
+
 fn build_battery(
     power: &PowerSnapshot,
     estimate: BatteryEstimate,
@@ -1581,7 +1585,7 @@ fn build_battery(
         match (power.full_charge_capacity_mwh, power.design_capacity_mwh) {
             (Some(full), Some(design)) if full > 0.0 && design > 0.0 => factory.live(
                 ids::BATTERY_HEALTH,
-                (full / design * 100.0).clamp(0.0, 100.0),
+                battery_health_percent(full, design),
                 MetricUnit::Percent,
             ),
             (_, None) => factory.unavailable(
@@ -2066,6 +2070,13 @@ mod tests {
                 error: None,
             },
         }
+    }
+
+    #[test]
+    fn battery_health_reports_worn_capacity_below_full_health() {
+        assert!((battery_health_percent(42_000.0, 60_000.0) - 70.0).abs() < 1e-4);
+        assert_eq!(battery_health_percent(66_000.0, 60_000.0), 100.0);
+        assert_eq!(battery_health_percent(0.0, 60_000.0), 0.0);
     }
 
     #[test]

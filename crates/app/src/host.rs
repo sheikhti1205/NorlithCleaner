@@ -102,18 +102,26 @@ extern "system" {
 
 /// Opens the Windows screen-snipping overlay from this elevated process so
 /// Print Screen still reaches a usable capture flow while the window is focused.
-fn open_screen_clip() {
+fn open_screen_clip() -> std::result::Result<(), String> {
     let verb: Vec<u16> = "open\0".encode_utf16().collect();
     let uri: Vec<u16> = "ms-screenclip:\0".encode_utf16().collect();
-    unsafe {
-        let _ = ShellExecuteW(
+    let result = unsafe {
+        ShellExecuteW(
             None,
             PCWSTR::from_raw(verb.as_ptr()),
             PCWSTR::from_raw(uri.as_ptr()),
             PCWSTR::null(),
             PCWSTR::null(),
             SW_SHOWNORMAL,
-        );
+        )
+    };
+    if result.0 > 32 {
+        Ok(())
+    } else {
+        Err(format!(
+            "Screen snipping could not be opened (ShellExecute returned {}).",
+            result.0
+        ))
     }
 }
 
@@ -295,6 +303,7 @@ struct App {
     layout: ShellLayout,
     exit_requested: bool,
     dragging_scrollbar: bool,
+    dragging_rail_size: bool,
     rail_identity: RailIdentity,
     focus: FocusState,
     motion: MotionState,
@@ -925,6 +934,7 @@ impl App {
             PageCommand::EditSchedule(index) => {
                 self.shell.set_schedule_selection(index);
                 self.navigate(Page::Settings);
+                self.reveal_settings_schedule();
                 return;
             }
             PageCommand::ClearActivity => {
@@ -1507,9 +1517,56 @@ impl App {
         }
     }
 
+    fn point_in_rail_size_slider(&self, x: f32, y: f32) -> bool {
+        if self.shell.current_page() != Page::Settings {
+            return false;
+        }
+        let viewport = ui::content_viewport(&self.layout);
+        let content_width = pages::page_content_width(viewport);
+        let selected = self.shell.selected_schedule();
+        let measured = pages::settings::layout_with_schedule(
+            content_width,
+            selected.is_some(),
+            selected.map(|schedule| schedule.trigger),
+        );
+        let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+        let scroll = ui::widgets::clamp_scroll_offset(
+            self.shell.scroll_offset(Page::Settings),
+            measured.content_height,
+            viewport_height,
+        );
+        let slider = pages::screen_rect(viewport, measured.rail_size_row.slider, scroll);
+        ui::widgets::contains(slider, x, y)
+    }
+
+    fn rail_size_slider_target(&self, x: f32, y: f32) -> Option<u32> {
+        if !self.point_in_rail_size_slider(x, y) {
+            return None;
+        }
+        let region = self.page_hit_region(x, y)?;
+        match region.action {
+            pages::Action::Command(PageCommand::SetRailSize(size)) => Some(size),
+            _ => None,
+        }
+    }
+
+    fn drag_rail_size_to(&mut self, x: f32, y: f32) {
+        if !self.dragging_rail_size {
+            return;
+        }
+        let Some(size) = self.rail_size_slider_target(x, y) else {
+            return;
+        };
+        if self.shell.current_settings().rail_size_dip == size {
+            return;
+        }
+        self.activate_page_action(pages::Action::Command(PageCommand::SetRailSize(size)));
+    }
+
     fn release_drag(&mut self) {
-        if self.dragging_scrollbar {
+        if self.dragging_scrollbar || self.dragging_rail_size {
             self.dragging_scrollbar = false;
+            self.dragging_rail_size = false;
             unsafe {
                 let _ = ReleaseCapture();
             }
@@ -2048,6 +2105,23 @@ impl App {
         invalidate(self.window);
     }
 
+    fn reveal_settings_schedule(&mut self) {
+        let viewport = ui::content_viewport(&self.layout);
+        let content_width = pages::page_content_width(viewport);
+        let selected = self.shell.selected_schedule();
+        let measured = pages::settings::layout_with_schedule(
+            content_width,
+            selected.is_some(),
+            selected.map(|schedule| schedule.trigger),
+        );
+        let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+        let target = (measured.schedule_card.top - SETTINGS_ROW_SCROLL_MARGIN).max(0.0);
+        let offset =
+            ui::widgets::clamp_scroll_offset(target, measured.content_height, viewport_height);
+        self.shell.set_scroll_offset(Page::Settings, offset);
+        invalidate(self.window);
+    }
+
     fn insert_search_text(&mut self, text: &str) {
         let filtered: String = text
             .chars()
@@ -2263,7 +2337,11 @@ impl App {
 
     fn key_down(&mut self, key: u16, ctrl: bool, shift: bool) {
         if key == VK_SNAPSHOT.0 {
-            open_screen_clip();
+            if let Err(error) = open_screen_clip() {
+                self.shell.set_status(error);
+                self.sync_a11y();
+                invalidate(self.window);
+            }
             return;
         }
         if self.dialog.is_some() {
@@ -2452,6 +2530,12 @@ impl App {
                     self.sync_focus();
                 }
             }
+            if self.point_in_rail_size_slider(x, y) {
+                self.dragging_rail_size = true;
+                unsafe {
+                    let _ = SetCapture(self.window);
+                }
+            }
             self.activate_page_action(region.action);
         }
     }
@@ -2463,6 +2547,8 @@ impl App {
         self.mouse = Some((x, y));
         if self.dragging_scrollbar {
             self.drag_scrollbar_to(y);
+        } else if self.dragging_rail_size {
+            self.drag_rail_size_to(x, y);
         }
         let previous = self.hover;
         let mut next = HoverState::default();
@@ -3164,6 +3250,7 @@ unsafe extern "system" fn window_proc(
                         invalidate(app.window);
                     }
                     app.dragging_scrollbar = false;
+                    app.dragging_rail_size = false;
                 }
             });
             LRESULT(0)
@@ -3631,6 +3718,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             layout,
             exit_requested: false,
             dragging_scrollbar: false,
+            dragging_rail_size: false,
             rail_identity: identity.rail,
             focus,
             motion: motion_state,

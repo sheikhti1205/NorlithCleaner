@@ -99,11 +99,8 @@ pub fn read_power() -> PowerSnapshot {
 
     let rate_watts = interpret_rate_watts(battery_state.Rate);
     let static_info = query_battery_information();
-    let full_charge_capacity_mwh = if battery_state.MaxCapacity > 0 {
-        Some(battery_state.MaxCapacity as f64)
-    } else {
-        static_info.full_charged_capacity_mwh
-    };
+    let (full_charge_capacity_mwh, design_capacity_mwh) =
+        choose_battery_capacities(battery_state.MaxCapacity, &static_info);
 
     PowerSnapshot {
         ac_online,
@@ -113,7 +110,7 @@ pub fn read_power() -> PowerSnapshot {
         rate_watts,
         remaining_seconds,
         full_charge_capacity_mwh,
-        design_capacity_mwh: static_info.designed_capacity_mwh,
+        design_capacity_mwh,
         cycle_count: static_info.cycle_count,
         error: None,
     }
@@ -251,12 +248,37 @@ unsafe fn query_battery_device(handle: windows::Win32::Foundation::HANDLE) -> Ba
     {
         return BatteryStaticInfo::default();
     }
+    interpret_battery_information(&battery)
+}
+
+fn choose_battery_capacities(
+    max_capacity: u32,
+    static_info: &BatteryStaticInfo,
+) -> (Option<f64>, Option<f64>) {
+    // MaxCapacity is the battery's capacity when new, so it is a design
+    // fallback only when the battery device did not report DesignedCapacity.
+    let design_capacity = static_info
+        .designed_capacity_mwh
+        .or_else(|| (max_capacity > 0).then_some(f64::from(max_capacity)));
+    (static_info.full_charged_capacity_mwh, design_capacity)
+}
+
+fn interpret_battery_information(battery: &BATTERY_INFORMATION) -> BatteryStaticInfo {
+    let cycle_count = (battery.CycleCount > 0).then_some(f64::from(battery.CycleCount));
+    // Relative-capacity batteries report in firmware-specific units, not mWh.
+    if battery.Capabilities & windows::Win32::System::Power::BATTERY_CAPACITY_RELATIVE != 0 {
+        return BatteryStaticInfo {
+            designed_capacity_mwh: None,
+            full_charged_capacity_mwh: None,
+            cycle_count,
+        };
+    }
     BatteryStaticInfo {
         designed_capacity_mwh: (battery.DesignedCapacity > 0)
             .then_some(f64::from(battery.DesignedCapacity)),
         full_charged_capacity_mwh: (battery.FullChargedCapacity > 0)
             .then_some(f64::from(battery.FullChargedCapacity)),
-        cycle_count: (battery.CycleCount > 0).then_some(f64::from(battery.CycleCount)),
+        cycle_count,
     }
 }
 
@@ -289,7 +311,9 @@ fn interpret_percent(raw: u8) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::{
-        interpret_ac_line, interpret_battery_flag, interpret_percent, interpret_rate_watts,
+        choose_battery_capacities, interpret_ac_line, interpret_battery_flag,
+        interpret_battery_information, interpret_percent, interpret_rate_watts,
+        BatteryStaticInfo,
     };
 
     #[test]
@@ -324,5 +348,55 @@ mod tests {
         assert_eq!(interpret_rate_watts(0), None);
         assert_eq!(interpret_rate_watts(u32::MAX), None);
         assert_eq!(interpret_rate_watts(900_000), None);
+    }
+
+    #[test]
+    fn battery_information_keeps_real_capacities_and_rejects_relative_units() {
+        let absolute = windows::Win32::System::Power::BATTERY_INFORMATION {
+            DesignedCapacity: 60_000,
+            FullChargedCapacity: 48_000,
+            CycleCount: 120,
+            ..Default::default()
+        };
+        let info = interpret_battery_information(&absolute);
+        assert_eq!(info.designed_capacity_mwh, Some(60_000.0));
+        assert_eq!(info.full_charged_capacity_mwh, Some(48_000.0));
+        assert_eq!(info.cycle_count, Some(120.0));
+
+        let relative = windows::Win32::System::Power::BATTERY_INFORMATION {
+            Capabilities: windows::Win32::System::Power::BATTERY_CAPACITY_RELATIVE,
+            DesignedCapacity: 100,
+            FullChargedCapacity: 80,
+            CycleCount: 12,
+            ..Default::default()
+        };
+        let info = interpret_battery_information(&relative);
+        assert_eq!(info.designed_capacity_mwh, None);
+        assert_eq!(info.full_charged_capacity_mwh, None);
+        assert_eq!(info.cycle_count, Some(12.0));
+    }
+
+    #[test]
+    fn battery_capacities_prefer_device_full_charge_and_fall_back_for_design() {
+        let device = BatteryStaticInfo {
+            designed_capacity_mwh: Some(60_000.0),
+            full_charged_capacity_mwh: Some(42_000.0),
+            cycle_count: Some(300.0),
+        };
+        let (full, design) = choose_battery_capacities(50_000, &device);
+        assert_eq!(full, Some(42_000.0));
+        assert_eq!(design, Some(60_000.0));
+
+        let fallback = BatteryStaticInfo {
+            designed_capacity_mwh: None,
+            full_charged_capacity_mwh: Some(42_000.0),
+            cycle_count: None,
+        };
+        let (full, design) = choose_battery_capacities(50_000, &fallback);
+        assert_eq!(full, Some(42_000.0));
+        assert_eq!(design, Some(50_000.0));
+
+        let relative = BatteryStaticInfo::default();
+        assert_eq!(choose_battery_capacities(0, &relative), (None, None));
     }
 }

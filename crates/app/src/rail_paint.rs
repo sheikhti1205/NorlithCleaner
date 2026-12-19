@@ -11,7 +11,7 @@ use norlith_core::rail::{
     RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP, SLAB_CORNER_DIP, SLAB_HEIGHT_DIP,
     SLAB_WIDTH_DIP,
 };
-use norlith_core::settings::RailEdge;
+use norlith_core::settings::{AppTheme, RailEdge};
 
 use crate::media::MediaInfo;
 
@@ -56,7 +56,7 @@ pub struct CardMetric {
 /// What the rail shows at one instant.
 #[allow(dead_code)]
 pub struct Scene {
-    pub light: bool,
+    pub theme: AppTheme,
     pub variant: RailVariant,
     /// Milliseconds since the opening began; `u64::MAX` means settled.
     pub elapsed_ms: u64,
@@ -151,6 +151,14 @@ impl Timings {
 }
 
 impl RailPalette {
+    fn for_theme(theme: AppTheme) -> RailPalette {
+        match theme {
+            AppTheme::Light => RailPalette::new(true),
+            AppTheme::Amoled => RailPalette::new(false).amoled(),
+            AppTheme::Dark | AppTheme::System => RailPalette::new(false),
+        }
+    }
+
     fn new(light: bool) -> RailPalette {
         if light {
             RailPalette {
@@ -193,6 +201,15 @@ impl RailPalette {
                 time_tab: color(0x1e, 0xd7, 0x60, 1.0),
             }
         }
+    }
+
+    fn amoled(mut self) -> RailPalette {
+        self.island = color(0x00, 0x00, 0x00, 1.0);
+        self.face = color(0x00, 0x00, 0x00, 1.0);
+        self.panel = color(0x04, 0x06, 0x09, 1.0);
+        self.music_card = color(0x07, 0x09, 0x0c, 1.0);
+        self.face_line = color(0xff, 0xff, 0xff, 0.05);
+        self
     }
 
     fn faded(&self, opacity: f32) -> RailPalette {
@@ -1678,7 +1695,7 @@ pub fn draw_scene(
     layout: &RailLayout,
     scene: &Scene,
 ) -> Result<()> {
-    let palette = RailPalette::new(scene.light);
+    let palette = RailPalette::for_theme(scene.theme);
     let style = stroke_style(factory)?;
     let base = work_transform(layout);
     let settled_scene = scene.elapsed_ms == u64::MAX;
@@ -1915,5 +1932,26 @@ pub fn panel_bounds(layout: &RailLayout, panel: RailPanel) -> Option<RectF> {
         RailPanel::Card(ring) => Some(layout.card_rect(ring)),
         RailPanel::Music => Some(layout.music_rect()),
         RailPanel::Sheet => Some(layout.sheet_rect()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rail_palette_distinguishes_light_dark_and_amoled() {
+        let light = RailPalette::for_theme(AppTheme::Light);
+        let dark = RailPalette::for_theme(AppTheme::Dark);
+        let system_dark = RailPalette::for_theme(AppTheme::System);
+        let amoled = RailPalette::for_theme(AppTheme::Amoled);
+
+        assert!(light.island.r > 0.9);
+        assert!(dark.island.r < 0.01);
+        assert!(dark.face.r > amoled.face.r);
+        assert_eq!(amoled.face.r, 0.0);
+        assert!(dark.panel.r > amoled.panel.r);
+        assert!(dark.music_card.r > amoled.music_card.r);
+        assert_eq!(system_dark.face.r, dark.face.r);
     }
 }

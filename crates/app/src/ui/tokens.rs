@@ -175,12 +175,7 @@ pub fn for_settings(
     settings: &norlith_core::settings::CleanerSettings,
     system_light: bool,
 ) -> Tokens {
-    let theme =
-        if settings.theme == AppTheme::System && !system_light && settings.system_dark_amoled {
-            AppTheme::Amoled
-        } else {
-            settings.theme
-        };
+    let theme = crate::theme::resolved_theme(settings, system_light);
     for_theme(theme, system_light)
 }
 
