@@ -74,8 +74,8 @@ impl AuditLog {
     pub fn open_default() -> Self {
         #[cfg(feature = "product")]
         {
-            let path = norlith_platform::settings_location::default_path()
-                .with_file_name(FILE_NAME);
+            let path =
+                norlith_platform::settings_location::default_path().with_file_name(FILE_NAME);
             Self { path: Some(path) }
         }
         #[cfg(not(feature = "product"))]
@@ -169,9 +169,8 @@ fn append_line(path: &Path, line: &str) -> Result<(), String> {
         if metadata.len() > 0 && next_size > MAX_AUDIT_BYTES {
             let old = rotated_path(path);
             let _ = std::fs::remove_file(&old);
-            std::fs::rename(path, &old).map_err(|error| {
-                format!("The process audit file could not be rotated: {error}")
-            })?;
+            std::fs::rename(path, &old)
+                .map_err(|error| format!("The process audit file could not be rotated: {error}"))?;
         }
     }
     let mut file = OpenOptions::new()

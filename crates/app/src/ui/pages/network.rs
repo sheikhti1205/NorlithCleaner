@@ -4,7 +4,7 @@
 use norlith_core::metrics::MetricUnit;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
-use crate::sampler::telemetry::{ids, MetricEntry, NetworkSection};
+use crate::sampler::telemetry::{MetricEntry, NetworkSection};
 use crate::ui::tokens::SPACE_3;
 use crate::ui::widgets::Canvas;
 

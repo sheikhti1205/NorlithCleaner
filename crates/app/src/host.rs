@@ -211,7 +211,10 @@ enum DialogAction {
     StartCleanup,
     ClearActivity,
     ClearHistory,
-    Export { range: Range, json: bool },
+    Export {
+        range: Range,
+        json: bool,
+    },
     AcknowledgeAlerts,
     #[cfg(feature = "product")]
     Process,
@@ -224,7 +227,10 @@ enum DialogEffect {
     StartCleanup,
     ClearActivity,
     ClearHistory,
-    Export { range: Range, json: bool },
+    Export {
+        range: Range,
+        json: bool,
+    },
     AcknowledgeAlerts,
     #[cfg(feature = "product")]
     Process,
@@ -3017,7 +3023,7 @@ fn now_unix_ms() -> u64 {
 }
 
 #[cfg(feature = "product")]
-fn windows_directory() -> Result<String, String> {
+fn windows_directory() -> std::result::Result<String, String> {
     match std::env::var("WINDIR") {
         Ok(value) if !value.trim().is_empty() => Ok(value),
         _ => Err("The Windows directory is not available from WINDIR.".to_string()),
@@ -3025,7 +3031,7 @@ fn windows_directory() -> Result<String, String> {
 }
 
 #[cfg(feature = "product")]
-fn shell_process_id() -> Result<u32, String> {
+fn shell_process_id() -> std::result::Result<u32, String> {
     let shell_window = unsafe { GetShellWindow() };
     if shell_window.is_invalid() {
         return Err(
@@ -3034,8 +3040,7 @@ fn shell_process_id() -> Result<u32, String> {
         );
     }
     let mut pid = 0u32;
-    let thread_id =
-        unsafe { GetWindowThreadProcessId(shell_window, Some(&mut pid as *mut u32)) };
+    let thread_id = unsafe { GetWindowThreadProcessId(shell_window, Some(&mut pid as *mut u32)) };
     if thread_id == 0 || pid == 0 {
         return Err(format!(
             "Could not determine the desktop shell process id (thread id {thread_id}, process id {pid})."
@@ -3048,7 +3053,7 @@ fn shell_process_id() -> Result<u32, String> {
 fn classify_process_request(
     action: HostProcessAction,
     facts: &norlith_platform::process::ProcessFacts,
-) -> Result<(), String> {
+) -> std::result::Result<(), String> {
     let app_pid = std::process::id();
     let app_facts = norlith_platform::process::query_process_facts(app_pid)
         .map_err(|error| format!("Could not determine Norlith Cleaner's session: {error}"))?;

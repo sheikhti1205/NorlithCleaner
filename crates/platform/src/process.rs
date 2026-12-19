@@ -34,11 +34,12 @@ use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::SystemInformation::GetWindowsDirectoryW;
 use windows::Win32::System::Threading::{
     CreateProcessWithTokenW, GetCurrentProcessId, GetProcessInformation, GetProcessTimes,
-    IsProcessCritical, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, TerminateProcess,
-    WaitForSingleObject, CREATE_NEW_PROCESS_GROUP, CREATE_UNICODE_ENVIRONMENT, LOGON_WITH_PROFILE,
-    PROCESS_INFORMATION, PROCESS_NAME_WIN32, PROCESS_PROTECTION_LEVEL_INFORMATION,
-    PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-    PROCESS_TERMINATE, PROTECTION_LEVEL_NONE, ProcessProtectionLevelInfo, STARTUPINFOW,
+    IsProcessCritical, OpenProcess, OpenProcessToken, ProcessProtectionLevelInfo,
+    QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject, CREATE_NEW_PROCESS_GROUP,
+    CREATE_UNICODE_ENVIRONMENT, LOGON_WITH_PROFILE, PROCESS_INFORMATION, PROCESS_NAME_WIN32,
+    PROCESS_PROTECTION_LEVEL_INFORMATION, PROCESS_QUERY_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    PROTECTION_LEVEL_NONE, STARTUPINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
 
@@ -183,9 +184,7 @@ pub fn query_process_facts(pid: u32) -> Result<ProcessFacts, String> {
             size_of::<PROCESS_PROTECTION_LEVEL_INFORMATION>() as u32,
         )
     }
-    .map_err(|error| {
-        format!("Could not query the protection level for process {pid}: {error}")
-    })?;
+    .map_err(|error| format!("Could not query the protection level for process {pid}: {error}"))?;
 
     Ok(ProcessFacts {
         pid,
@@ -384,8 +383,12 @@ pub fn stop_process(facts: &ProcessFacts) -> Result<(), String> {
     }
 
     let access = PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
-    let process = unsafe { OpenProcess(access, false, facts.pid) }
-        .map_err(|error| format!("Could not open process {} for termination: {error}", facts.pid))?;
+    let process = unsafe { OpenProcess(access, false, facts.pid) }.map_err(|error| {
+        format!(
+            "Could not open process {} for termination: {error}",
+            facts.pid
+        )
+    })?;
     let process = OwnedHandle::new(process).ok_or_else(|| {
         format!(
             "OpenProcess returned an invalid handle for process {}",
@@ -641,9 +644,8 @@ fn creation_time_matches(expected: u64, actual: u64) -> bool {
 
 /// Validates and normalizes a path that is about to be launched.
 fn normalize_existing_executable(path: &str) -> Result<String, String> {
-    let normalized = normalize_windows_path(path).ok_or_else(|| {
-        format!("Executable path is missing, relative, UNC or ambiguous: {path}")
-    })?;
+    let normalized = normalize_windows_path(path)
+        .ok_or_else(|| format!("Executable path is missing, relative, UNC or ambiguous: {path}"))?;
     if !Path::new(&normalized).is_file() {
         return Err(format!("Executable path does not exist as a file: {path}"));
     }
@@ -672,11 +674,7 @@ fn normalize_windows_path_inner(raw: &str, allow_root: bool) -> Option<String> {
     }
     let replaced = raw.replace('/', "\\");
     let bytes = replaced.as_bytes();
-    if bytes.len() < 3
-        || !bytes[0].is_ascii_alphabetic()
-        || bytes[1] != b':'
-        || bytes[2] != b'\\'
-    {
+    if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' || bytes[2] != b'\\' {
         return None;
     }
 
@@ -793,10 +791,7 @@ mod tests {
         }
 
         fn path_string(&self, relative: &str) -> String {
-            self.root
-                .join(relative)
-                .to_string_lossy()
-                .into_owned()
+            self.root.join(relative).to_string_lossy().into_owned()
         }
 
         fn create_file(&self, relative: &str) -> String {
@@ -988,8 +983,13 @@ mod tests {
     fn classification_refuses_unusable_windows_directory() {
         let target = ordinary(r"C:\Apps\sample.exe");
         for windows_dir in ["", r"Windows", r"\Windows", r"\\server\share\Windows"] {
-            let result =
-                classify_policy(ProcessAction::Stop, &target, APP_PID, APP_SESSION, windows_dir);
+            let result = classify_policy(
+                ProcessAction::Stop,
+                &target,
+                APP_PID,
+                APP_SESSION,
+                windows_dir,
+            );
             assert!(
                 result.is_err(),
                 "windows_dir should be refused: {windows_dir}"
@@ -1012,10 +1012,7 @@ mod tests {
             Some(r"C:\Windows\explorer.exe".to_owned())
         );
         assert_eq!(normalize_windows_path(r"C:\"), None);
-        assert_eq!(
-            normalize_windows_directory(r"C:\"),
-            Some(r"C:\".to_owned())
-        );
+        assert_eq!(normalize_windows_directory(r"C:\"), Some(r"C:\".to_owned()));
         assert_eq!(
             normalize_windows_directory(r"C:\Windows\"),
             Some(r"C:\Windows".to_owned())

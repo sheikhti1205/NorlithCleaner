@@ -210,7 +210,7 @@ fn query_battery_information() -> BatteryStaticInfo {
 }
 
 unsafe fn query_battery_device(handle: windows::Win32::Foundation::HANDLE) -> BatteryStaticInfo {
-    let mut timeout = 0u32;
+    let timeout = 0u32;
     let mut tag = 0u32;
     let mut returned = 0u32;
     if DeviceIoControl(

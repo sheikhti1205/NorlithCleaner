@@ -2089,12 +2089,7 @@ pub fn process_table_layout_with_actions(width: f32, y: f32, rows: usize) -> Pro
     process_table_layout_for(width, y, rows, true)
 }
 
-fn process_table_layout_for(
-    width: f32,
-    y: f32,
-    rows: usize,
-    actions: bool,
-) -> ProcessTableLayout {
+fn process_table_layout_for(width: f32, y: f32, rows: usize, actions: bool) -> ProcessTableLayout {
     let width = width.max(0.0);
     let inner_left = SPACE_4;
     let inner_right = (width - SPACE_4).max(inner_left);
@@ -2186,12 +2181,11 @@ pub fn process_action_buttons(
         ("Stop", PageCommand::StopProcess(pid)),
         ("Restart", PageCommand::RestartProcess(pid)),
     ];
-    let specs: &[(&'static str, PageCommand)] =
-        if entry.name.eq_ignore_ascii_case("explorer.exe") {
-            &single[..]
-        } else {
-            &pair[..]
-        };
+    let specs: &[(&'static str, PageCommand)] = if entry.name.eq_ignore_ascii_case("explorer.exe") {
+        &single[..]
+    } else {
+        &pair[..]
+    };
     let gap = SPACE_1;
     let mut widths = [0.0_f32; 2];
     let mut natural_total = 0.0_f32;
@@ -2210,9 +2204,7 @@ pub fn process_action_buttons(
     let total_width = natural_total * scale;
     let left = (row_bounds.right - total_width).max(row_bounds.left);
     let desired_top = match action_mode {
-        ProcessActionMode::Stacked => {
-            row_bounds.bottom - SPACE_1 - PROCESS_ACTION_BUTTON_HEIGHT
-        }
+        ProcessActionMode::Stacked => row_bounds.bottom - SPACE_1 - PROCESS_ACTION_BUTTON_HEIGHT,
         _ => row_bounds.top + (height(row_bounds) - PROCESS_ACTION_BUTTON_HEIGHT) * 0.5,
     };
     let top = desired_top.clamp(row_bounds.top, row_bounds.bottom);
@@ -2384,8 +2376,8 @@ fn draw_process_table_body(
         brush_ref(&canvas.brushes.muted),
     );
     if layout.action_mode == ProcessActionMode::Inline {
-        let action_left = (header_bounds.right - PROCESS_ACTION_COLUMN_WIDTH)
-            .max(header_bounds.left);
+        let action_left =
+            (header_bounds.right - PROCESS_ACTION_COLUMN_WIDTH).max(header_bounds.left);
         let action_header = rect(
             action_left,
             header_bounds.top,
