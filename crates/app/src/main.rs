@@ -771,6 +771,7 @@ fn run_self_check(
             SELF_CHECK_HEIGHT,
             render::CaptureOptions {
                 view: Some(view),
+                scroll_offset: Some(220.0),
                 ..render::CaptureOptions::default()
             },
             &mut summary,
@@ -822,6 +823,7 @@ fn run_self_check(
         render::CaptureOptions {
             telemetry: Some(bundle.clone()),
             view: Some(insufficient_view),
+            scroll_offset: Some(220.0),
             ..render::CaptureOptions::default()
         },
         &mut summary,
