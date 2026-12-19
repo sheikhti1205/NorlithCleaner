@@ -65,11 +65,11 @@ pub const PROCESS_EMPTY_HEIGHT: f32 = 44.0;
 /// Compact process action button height in DIPs.
 pub const PROCESS_ACTION_BUTTON_HEIGHT: f32 = 24.0;
 /// Trailing action column reserved in wide Overview process tables.
-pub const PROCESS_ACTION_COLUMN_WIDTH: f32 = 132.0;
+pub const PROCESS_ACTION_COLUMN_WIDTH: f32 = 168.0;
 /// Row height used when process actions stack below the row text.
 pub const PROCESS_ACTION_STACKED_ROW_HEIGHT: f32 = 58.0;
 /// Inner table width below which Overview process actions stack.
-pub const PROCESS_ACTION_INLINE_MIN_WIDTH: f32 = 420.0;
+pub const PROCESS_ACTION_INLINE_MIN_WIDTH: f32 = 470.0;
 
 /// Per-core card measurements.
 pub const CORE_CARD_HEIGHT: f32 = 78.0;
@@ -2161,7 +2161,7 @@ pub fn process_row_text_bounds(
 }
 
 fn action_button_width(label: &str) -> f32 {
-    (label.chars().count() as f32 * 7.2 + 16.0).clamp(44.0, PROCESS_ACTION_COLUMN_WIDTH)
+    (label.chars().count() as f32 * 8.6 + 24.0).clamp(56.0, PROCESS_ACTION_COLUMN_WIDTH)
 }
 
 /// Compact action buttons for a unique-PID process row; grouped rows get none.

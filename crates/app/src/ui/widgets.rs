@@ -421,6 +421,19 @@ impl<'a> Canvas<'a> {
         );
     }
 
+    /// Caption text vertically centred inside its bounds.
+    pub fn text_caption_centered(&self, value: &str, bounds: D2D_RECT_F, brush: &ID2D1Brush) {
+        let _ = self.text(
+            value,
+            bounds,
+            TYPE_CAPTION,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Leading,
+            true,
+            brush,
+        );
+    }
+
     pub fn text_micro(&self, value: &str, bounds: D2D_RECT_F, brush: &ID2D1Brush) {
         let _ = self.text(
             value,

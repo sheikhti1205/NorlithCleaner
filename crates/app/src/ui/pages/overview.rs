@@ -139,8 +139,8 @@ fn draw_compact_alert(canvas: &Canvas<'_>, context: &PageContext<'_>, status: &A
         }
         let detail_left = (chip_bounds.right + SPACE_2).min(inner.right);
         if inner.right > detail_left {
-            let detail_bounds = rect(detail_left, inner.top, inner.right, inner.bottom);
-            canvas.text_caption(
+            let detail_bounds = rect(detail_left, chip_top, inner.right, chip_top + chip_height);
+            canvas.text_caption_centered(
                 &charts::fit_text(&detail, width(detail_bounds), TYPE_CAPTION),
                 detail_bounds,
                 brush_ref(&canvas.brushes.muted),

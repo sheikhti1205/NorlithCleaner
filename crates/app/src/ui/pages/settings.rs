@@ -39,6 +39,19 @@ const THEMES: [AppTheme; 4] = [
     AppTheme::Amoled,
     AppTheme::System,
 ];
+
+/// Plain-language guide shown in the About card, including the search shortcut.
+pub const ABOUT_GUIDE_LINES: [&str; 9] = [
+    "Overview, CPU, Memory, GPU, Storage, Battery and Network monitor this PC live.",
+    "Search: click the magnifier or press Ctrl+K to find pages, settings and actions.",
+    "Cleanup: choose operations and presets; manual and scheduled runs appear in Activity.",
+    "Schedules: memory-level or time-based, saved only while the schedule exists.",
+    "Processes: Overview Stop and Restart protect Windows and protected processes.",
+    "Explorer can be restarted from its row; every process action is logged locally.",
+    "Rail: Settings controls edge, size and theme with a live preview.",
+    "Local only: settings, history, activity, usage and logs stay on this PC.",
+    "Nothing is uploaded; cloud sync and automatic updates are not built.",
+];
 const THEME_LABELS: [&str; 4] = ["Light", "Dark", "AMOLED", "System"];
 const EDGE_LABELS: [&str; 2] = ["Left", "Right"];
 const PROTECTED_LABELS: [&str; 3] = [
@@ -324,8 +337,7 @@ pub struct SettingsLayout {
     pub about_title: D2D_RECT_F,
     pub about_version: D2D_RECT_F,
     pub about_note: D2D_RECT_F,
-    pub about_stub_updates: D2D_RECT_F,
-    pub about_stub_cloud: D2D_RECT_F,
+    pub about_lines: Vec<D2D_RECT_F>,
     pub content_height: f32,
 }
 
@@ -721,9 +733,13 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
     let about_title = rect(inner_left, y + 16.0, inner_right, y + 38.0);
     let about_version = rect(inner_left, y + 44.0, inner_right, y + 62.0);
     let about_note = rect(inner_left, y + 66.0, inner_right, y + 82.0);
-    let about_stub_updates = rect(inner_left, y + 88.0, inner_right, y + 104.0);
-    let about_stub_cloud = rect(inner_left, y + 108.0, inner_right, y + 124.0);
-    let about_card = rect(0.0, y, width, y + 138.0);
+    let mut line_y = y + 88.0;
+    let mut about_lines = Vec::with_capacity(ABOUT_GUIDE_LINES.len());
+    for _ in ABOUT_GUIDE_LINES {
+        about_lines.push(rect(inner_left, line_y, inner_right, line_y + 16.0));
+        line_y += 18.0;
+    }
+    let about_card = rect(0.0, y, width, line_y + 10.0);
     let content_height = about_card.bottom + BOTTOM_PADDING;
 
     SettingsLayout {
@@ -791,8 +807,7 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
         about_title,
         about_version,
         about_note,
-        about_stub_updates,
-        about_stub_cloud,
+        about_lines,
         content_height,
     }
 }
@@ -2552,18 +2567,12 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
                 note_bounds,
                 brush_ref(&canvas.brushes.muted),
             );
-            for (bounds, text) in [
-                (
-                    measured.about_stub_updates,
-                    "Automatic updates: Not built yet.",
-                ),
-                (measured.about_stub_cloud, "Cloud sync: Not built yet."),
-            ] {
-                let stub_bounds = screen_rect(context.viewport, bounds, context.scroll_offset);
+            for (bounds, text) in measured.about_lines.iter().zip(ABOUT_GUIDE_LINES) {
+                let line_bounds = screen_rect(context.viewport, *bounds, context.scroll_offset);
                 canvas.text_caption(
-                    &charts::fit_text(text, width(stub_bounds), TYPE_CAPTION),
-                    stub_bounds,
-                    brush_ref(&canvas.brushes.amber),
+                    &charts::fit_text(text, width(line_bounds), TYPE_CAPTION),
+                    line_bounds,
+                    brush_ref(&canvas.brushes.muted),
                 );
             }
         },

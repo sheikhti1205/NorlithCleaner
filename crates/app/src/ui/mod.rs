@@ -959,27 +959,6 @@ fn paint_topbar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> Re
             brush_ref(&canvas.brushes.ink),
             1.9,
         );
-        let hint_width = 50.0_f32;
-        let hint_height = 24.0_f32.min(height(layout.topbar));
-        if search.left - SPACE_3 - hint_width > title_bounds.right - 12.0
-            || search.left - SPACE_3 - hint_width > layout.topbar.left + 190.0
-        {
-            let hint = rect(
-                search.left - SPACE_3 - hint_width,
-                search.top + (height(search) - hint_height) / 2.0,
-                search.left - SPACE_3,
-                search.top + (height(search) + hint_height) / 2.0,
-            );
-            canvas.fill_round(hint, RADIUS_SMALL, brush_ref(&canvas.brushes.card_alt));
-            canvas.stroke_round(hint, RADIUS_SMALL, brush_ref(&canvas.brushes.border), 1.0);
-            canvas.text_centered(
-                "Ctrl K",
-                hint,
-                TYPE_MICRO,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                brush_ref(&canvas.brushes.muted),
-            );
-        }
     }
     Ok(())
 }
