@@ -1545,10 +1545,7 @@ fn primary_physical_disk<'a>(
         .or_else(|| disks.first())
 }
 
-fn volume_usage_for_disk(
-    letters: &[String],
-    drives: &[DriveSample],
-) -> (Option<u64>, Option<u64>) {
+fn volume_usage_for_disk(letters: &[String], drives: &[DriveSample]) -> (Option<u64>, Option<u64>) {
     let mut used = 0u64;
     let mut free = 0u64;
     let mut have_used = false;
@@ -1850,11 +1847,9 @@ fn build_network(snapshot: &MachineSnapshot, factory: &EntryFactory) -> NetworkS
         ),
     };
     let sent_total = match (error, totals) {
-        (Some(reason), _) => factory.unavailable(
-            ids::NETWORK_SENT_TOTAL,
-            MetricUnit::Bytes,
-            reason.clone(),
-        ),
+        (Some(reason), _) => {
+            factory.unavailable(ids::NETWORK_SENT_TOTAL, MetricUnit::Bytes, reason.clone())
+        }
         (None, Some((_, sent))) => {
             factory.live(ids::NETWORK_SENT_TOTAL, sent as f64, MetricUnit::Bytes)
         }
@@ -2548,6 +2543,9 @@ mod tests {
                     error: None,
                 }]),
                 drives_error: None,
+                physical_disks: None,
+                volume_disks: None,
+                physical_disks_error: None,
             },
             network: NetworkSnapshot {
                 adapters: Some(vec![

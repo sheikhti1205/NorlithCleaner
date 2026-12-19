@@ -14,21 +14,21 @@ use windows::Win32::Foundation::{
     GENERIC_READ, HANDLE,
 };
 use windows::Win32::Storage::FileSystem::{
-    BusTypeAta, BusTypeNvme, BusTypeSata, BusTypeScsi, BusTypeUsb, CreateFileW,
-    FILE_ATTRIBUTE_NORMAL, FILE_READ_ATTRIBUTES, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    GetDriveTypeW, GetLogicalDrives, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, OPEN_EXISTING,
+    BusTypeAta, BusTypeNvme, BusTypeSata, BusTypeScsi, BusTypeUsb, CreateFileW, GetDriveTypeW,
+    GetLogicalDrives, FILE_ATTRIBUTE_NORMAL, FILE_READ_ATTRIBUTES, FILE_SHARE_MODE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, OPEN_EXISTING,
     STORAGE_BUS_TYPE,
 };
-use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
-    DISK_EXTENT, GET_LENGTH_INFORMATION, IOCTL_DISK_GET_LENGTH_INFO,
-    IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_PREDICT_FAILURE, IOCTL_STORAGE_QUERY_PROPERTY,
-    NVMeDataTypeLogPage, PropertyStandardQuery, ProtocolTypeNvme, STORAGE_DEVICE_DESCRIPTOR,
-    STORAGE_DEVICE_NUMBER, STORAGE_PREDICT_FAILURE, STORAGE_PROPERTY_QUERY,
-    STORAGE_PROTOCOL_DATA_DESCRIPTOR, STORAGE_PROTOCOL_SPECIFIC_DATA, StorageDeviceProperty,
-    StorageDeviceProtocolSpecificProperty, VOLUME_DISK_EXTENTS,
+    NVMeDataTypeLogPage, PropertyStandardQuery, ProtocolTypeNvme, StorageDeviceProperty,
+    StorageDeviceProtocolSpecificProperty, DISK_EXTENT, GET_LENGTH_INFORMATION,
+    IOCTL_DISK_GET_LENGTH_INFO, IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_PREDICT_FAILURE,
+    IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER,
+    STORAGE_PREDICT_FAILURE, STORAGE_PROPERTY_QUERY, STORAGE_PROTOCOL_DATA_DESCRIPTOR,
+    STORAGE_PROTOCOL_SPECIFIC_DATA, VOLUME_DISK_EXTENTS,
 };
 use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE};
+use windows::Win32::System::IO::DeviceIoControl;
 
 /// One logical volume mapped onto a physical disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,9 +94,7 @@ pub fn read_storage_disks() -> StorageDiskSnapshot {
                 consecutive_missing = 0;
                 disks.push(read_physical_disk(disk_number, handle.raw()));
             }
-            Err(code)
-                if code == ERROR_FILE_NOT_FOUND.0 || code == ERROR_PATH_NOT_FOUND.0 =>
-            {
+            Err(code) if code == ERROR_FILE_NOT_FOUND.0 || code == ERROR_PATH_NOT_FOUND.0 => {
                 consecutive_missing += 1;
                 if consecutive_missing >= MISSING_DISK_LIMIT {
                     break;
@@ -319,17 +317,12 @@ fn read_volume_mappings(errors: &mut Vec<String>) -> Vec<VolumeDiskMapping> {
     mappings
 }
 
-fn query_volume_mappings(
-    letter: char,
-    handle: HANDLE,
-) -> Result<Vec<VolumeDiskMapping>, String> {
+fn query_volume_mappings(letter: char, handle: HANDLE) -> Result<Vec<VolumeDiskMapping>, String> {
     let extents = query_disk_extents(handle);
     let device = query_device_number(handle);
 
     let mappings = match (&extents, &device) {
-        (Ok(disks), device) => {
-            build_volume_mappings(letter, disks, device.as_ref().ok().copied())
-        }
+        (Ok(disks), device) => build_volume_mappings(letter, disks, device.as_ref().ok().copied()),
         (Err(_), Ok(device)) => build_volume_mappings(letter, &[], Some(*device)),
         (Err(extents_error), Err(device_error)) => {
             return Err(format!(
@@ -379,10 +372,7 @@ fn build_volume_mappings(
 
 fn query_disk_extents(handle: HANDLE) -> Result<Vec<u32>, String> {
     let extents_offset = offset_of!(VOLUME_DISK_EXTENTS, Extents);
-    let mut output = vec![
-        0u8;
-        extents_offset + MAX_VOLUME_EXTENTS * size_of::<DISK_EXTENT>()
-    ];
+    let mut output = vec![0u8; extents_offset + MAX_VOLUME_EXTENTS * size_of::<DISK_EXTENT>()];
     let returned = device_io_control(
         handle,
         IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS,
@@ -446,18 +436,13 @@ fn parse_volume_disk_extents(bytes: &[u8]) -> Result<Vec<u32>, String> {
 
 fn query_device_number(handle: HANDLE) -> Result<DeviceNumberInfo, String> {
     let mut output = vec![0u8; size_of::<STORAGE_DEVICE_NUMBER>()];
-    let returned = device_io_control(
-        handle,
-        IOCTL_STORAGE_GET_DEVICE_NUMBER,
-        None,
-        &mut output,
-    )
-    .map_err(|code| {
-        format!(
-            "IOCTL_STORAGE_GET_DEVICE_NUMBER failed: {}",
-            describe_win32(code)
-        )
-    })?;
+    let returned = device_io_control(handle, IOCTL_STORAGE_GET_DEVICE_NUMBER, None, &mut output)
+        .map_err(|code| {
+            format!(
+                "IOCTL_STORAGE_GET_DEVICE_NUMBER failed: {}",
+                describe_win32(code)
+            )
+        })?;
     let returned = returned.min(output.len());
     parse_device_number(&output[..returned])
 }
@@ -552,8 +537,11 @@ fn parse_device_descriptor(bytes: &[u8]) -> Result<DeviceDescriptor, String> {
     let vendor_offset = read_u32_le(bytes, offset_of!(STORAGE_DEVICE_DESCRIPTOR, VendorIdOffset))
         .ok_or_else(|| "device descriptor was missing the vendor id offset".to_string())?
         as usize;
-    let product_offset = read_u32_le(bytes, offset_of!(STORAGE_DEVICE_DESCRIPTOR, ProductIdOffset))
-        .ok_or_else(|| "device descriptor was missing the product id offset".to_string())?
+    let product_offset = read_u32_le(
+        bytes,
+        offset_of!(STORAGE_DEVICE_DESCRIPTOR, ProductIdOffset),
+    )
+    .ok_or_else(|| "device descriptor was missing the product id offset".to_string())?
         as usize;
     let bus_type = read_u32_le(bytes, offset_of!(STORAGE_DEVICE_DESCRIPTOR, BusType))
         .ok_or_else(|| "device descriptor was missing the bus type".to_string())?
@@ -701,8 +689,7 @@ fn health_from_failure_prediction(
     }
 }
 
-const PROTOCOL_QUERY_HEADER_LEN: usize =
-    offset_of!(STORAGE_PROPERTY_QUERY, AdditionalParameters);
+const PROTOCOL_QUERY_HEADER_LEN: usize = offset_of!(STORAGE_PROPERTY_QUERY, AdditionalParameters);
 
 fn query_nvme_health_log(handle: HANDLE) -> Result<NvmeHealthLog, String> {
     let mut input = vec![
@@ -746,7 +733,8 @@ fn query_nvme_health_log(handle: HANDLE) -> Result<NvmeHealthLog, String> {
 
     let mut output = vec![
         0u8;
-        size_of::<STORAGE_PROTOCOL_DATA_DESCRIPTOR>() + NVME_HEALTH_LOG_REQUEST_LENGTH as usize
+        size_of::<STORAGE_PROTOCOL_DATA_DESCRIPTOR>()
+            + NVME_HEALTH_LOG_REQUEST_LENGTH as usize
     ];
     let returned = device_io_control(
         handle,
@@ -901,15 +889,19 @@ mod tests {
         STORAGE_PROTOCOL_SPECIFIC_DATA, VOLUME_DISK_EXTENTS,
     };
 
-    fn descriptor_bytes(
-        vendor: Option<&str>,
-        product: Option<&str>,
-        bus_type: u32,
-    ) -> Vec<u8> {
+    fn descriptor_bytes(vendor: Option<&str>, product: Option<&str>, bus_type: u32) -> Vec<u8> {
         let mut bytes = vec![0u8; 128];
         let size = bytes.len() as u32;
-        write_u32_le(&mut bytes, offset_of!(STORAGE_DEVICE_DESCRIPTOR, Version), 1);
-        write_u32_le(&mut bytes, offset_of!(STORAGE_DEVICE_DESCRIPTOR, Size), size);
+        write_u32_le(
+            &mut bytes,
+            offset_of!(STORAGE_DEVICE_DESCRIPTOR, Version),
+            1,
+        );
+        write_u32_le(
+            &mut bytes,
+            offset_of!(STORAGE_DEVICE_DESCRIPTOR, Size),
+            size,
+        );
         write_u32_le(
             &mut bytes,
             offset_of!(STORAGE_DEVICE_DESCRIPTOR, BusType),
@@ -919,8 +911,14 @@ mod tests {
         let mut cursor =
             offset_of!(STORAGE_DEVICE_DESCRIPTOR, RawPropertiesLength) + size_of::<u32>();
         for (field, text) in [
-            (offset_of!(STORAGE_DEVICE_DESCRIPTOR, VendorIdOffset), vendor),
-            (offset_of!(STORAGE_DEVICE_DESCRIPTOR, ProductIdOffset), product),
+            (
+                offset_of!(STORAGE_DEVICE_DESCRIPTOR, VendorIdOffset),
+                vendor,
+            ),
+            (
+                offset_of!(STORAGE_DEVICE_DESCRIPTOR, ProductIdOffset),
+                product,
+            ),
         ] {
             if let Some(text) = text {
                 write_u32_le(&mut bytes, field, cursor as u32);
@@ -958,11 +956,18 @@ mod tests {
     }
 
     fn health_response(log: &[u8], data_offset: u32, data_length: u32) -> Vec<u8> {
-        let mut bytes =
-            vec![0u8; size_of::<STORAGE_PROTOCOL_DATA_DESCRIPTOR>() + 512];
+        let mut bytes = vec![0u8; size_of::<STORAGE_PROTOCOL_DATA_DESCRIPTOR>() + 512];
         let total_len = bytes.len() as u32;
-        write_u32_le(&mut bytes, offset_of!(STORAGE_PROTOCOL_DATA_DESCRIPTOR, Version), 1);
-        write_u32_le(&mut bytes, offset_of!(STORAGE_PROTOCOL_DATA_DESCRIPTOR, Size), total_len);
+        write_u32_le(
+            &mut bytes,
+            offset_of!(STORAGE_PROTOCOL_DATA_DESCRIPTOR, Version),
+            1,
+        );
+        write_u32_le(
+            &mut bytes,
+            offset_of!(STORAGE_PROTOCOL_DATA_DESCRIPTOR, Size),
+            total_len,
+        );
         let protocol_base = offset_of!(STORAGE_PROTOCOL_DATA_DESCRIPTOR, ProtocolSpecificData);
         write_u32_le(
             &mut bytes,
@@ -1020,8 +1025,11 @@ mod tests {
         assert!(parse_device_descriptor(&bytes).is_err());
 
         let mut bytes = descriptor_bytes(Some("Vendor"), None, 17);
-        let start = read_u32_le(&bytes, offset_of!(STORAGE_DEVICE_DESCRIPTOR, VendorIdOffset))
-            .unwrap() as usize;
+        let start = read_u32_le(
+            &bytes,
+            offset_of!(STORAGE_DEVICE_DESCRIPTOR, VendorIdOffset),
+        )
+        .unwrap() as usize;
         for byte in &mut bytes[start..] {
             *byte = b'X';
         }
@@ -1091,18 +1099,13 @@ mod tests {
         assert!(parse_nvme_health_response(&health_response(&log, 16, 512)).is_err());
         assert!(parse_nvme_health_response(&health_response(&log, 40, 4)).is_err());
         assert!(parse_nvme_health_response(&response[..80]).is_err());
-        assert!(
-            parse_nvme_health_response(&health_response(&log, u32::MAX, 512)).is_err()
-        );
+        assert!(parse_nvme_health_response(&health_response(&log, u32::MAX, 512)).is_err());
     }
 
     #[test]
     fn protocol_query_layout_matches_windows_contract() {
         assert_eq!(PROTOCOL_QUERY_HEADER_LEN, 8);
-        assert_eq!(
-            offset_of!(STORAGE_PROPERTY_QUERY, QueryType),
-            4
-        );
+        assert_eq!(offset_of!(STORAGE_PROPERTY_QUERY, QueryType), 4);
         assert_eq!(
             offset_of!(STORAGE_PROTOCOL_DATA_DESCRIPTOR, ProtocolSpecificData),
             8
@@ -1115,7 +1118,10 @@ mod tests {
 
     #[test]
     fn volume_disk_extents_parse_and_reject_malformed() {
-        assert_eq!(parse_volume_disk_extents(&extents_bytes(&[0])).unwrap(), vec![0]);
+        assert_eq!(
+            parse_volume_disk_extents(&extents_bytes(&[0])).unwrap(),
+            vec![0]
+        );
         assert_eq!(
             parse_volume_disk_extents(&extents_bytes(&[0, 1])).unwrap(),
             vec![0, 1]
@@ -1133,9 +1139,8 @@ mod tests {
         assert!(parse_volume_disk_extents(&huge_count).is_err());
 
         let truncated = extents_bytes(&[0, 1]);
-        let cut = offset_of!(VOLUME_DISK_EXTENTS, Extents)
-            + size_of::<DISK_EXTENT>()
-            + size_of::<u32>();
+        let cut =
+            offset_of!(VOLUME_DISK_EXTENTS, Extents) + size_of::<DISK_EXTENT>() + size_of::<u32>();
         assert!(parse_volume_disk_extents(&truncated[..cut]).is_err());
     }
 

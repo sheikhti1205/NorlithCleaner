@@ -53,9 +53,7 @@ pub fn layout_for(width: f32, adapter_count: usize) -> NetworkLayout {
 
 fn rate_text(rate: Option<f64>) -> String {
     match rate {
-        Some(value) if value.is_finite() => {
-            MetricUnit::BytesPerSecond.format_value(value.max(0.0))
-        }
+        Some(value) if value.is_finite() => MetricUnit::BytesPerSecond.format_value(value.max(0.0)),
         _ => "Waiting for sample".to_string(),
     }
 }
@@ -121,7 +119,10 @@ pub fn adapter_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
 
 /// Measures the Network page from the active telemetry bundle.
 pub fn layout(context: &PageContext<'_>) -> NetworkLayout {
-    layout_for(context.content_width, context.telemetry.network.adapters.len())
+    layout_for(
+        context.content_width,
+        context.telemetry.network.adapters.len(),
+    )
 }
 
 /// Interactive regions returned by the Network page.

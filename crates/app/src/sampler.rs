@@ -1238,8 +1238,8 @@ fn gpu_memory_snapshot() -> Result<(f32, u64, u64), String> {
             break;
         }
     }
-    let adapter = adapter
-        .ok_or_else(|| "No hardware graphics adapter could be opened.".to_string())?;
+    let adapter =
+        adapter.ok_or_else(|| "No hardware graphics adapter could be opened.".to_string())?;
     let adapter: IDXGIAdapter3 = adapter
         .cast()
         .map_err(|error| format!("The adapter memory information is not available: {error}"))?;

@@ -172,11 +172,9 @@ fn draw_page(
         | Page::Storage
         | Page::Battery
         | Page::Network
-        | Page::Activity => {
-            draw_placeholder(
-                target, write, page, right, &ink, &secondary, &panel, &border,
-            )?
-        }
+        | Page::Activity => draw_placeholder(
+            target, write, page, right, &ink, &secondary, &panel, &border,
+        )?,
     }
 
     let status = shell.status_text();

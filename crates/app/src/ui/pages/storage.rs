@@ -216,11 +216,7 @@ pub fn health_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
             });
             rows.push(BarListRow {
                 label: format!("Disk {} SMART temperature", disk.disk_number),
-                value: tweened_entry_text(
-                    context,
-                    &disk.smart_temperature,
-                    previous_temperature,
-                ),
+                value: tweened_entry_text(context, &disk.smart_temperature, previous_temperature),
                 fraction: 0.0,
             });
         }
