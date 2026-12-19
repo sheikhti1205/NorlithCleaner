@@ -1009,7 +1009,7 @@ impl RailRuntime {
         let scale = self.layout.scale.max(0.01);
         let pointer_y = (point.y as f32 - self.work.top) / scale;
         let desired_top = pointer_y - self.drag_grab_offset;
-        let fit = self.work_height_rail - STACK_HEIGHT_DIP;
+        let fit = self.layout.work_height_rail - STACK_HEIGHT_DIP;
         let percent = if fit > 0.0 {
             (((desired_top / fit) * 100.0).round() as i32).clamp(0, 100) as u8
         } else {
