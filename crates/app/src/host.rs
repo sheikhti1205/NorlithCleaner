@@ -81,7 +81,7 @@ use crate::ui::a11y::{self, A11yAction, A11yBounds, A11yNode, A11yRole, A11yTree
 use crate::ui::dialogs::{self, Dialog, DialogChoice, DialogCloseReason, DialogHit, DialogKind};
 use crate::ui::focus::{FocusId, FocusState, OverlayKind};
 use crate::ui::motion::{self, MotionFrame, MotionState};
-use crate::ui::pages::{self, PageContext, PageViewState};
+use crate::ui::pages::{self, Action, PageContext, PageViewState};
 use crate::ui::search::{self, SearchAction, SearchIndex, SearchItem, SearchModel, SettingsRow};
 use crate::ui::tokens::Tokens;
 use crate::ui::widgets::Canvas;
