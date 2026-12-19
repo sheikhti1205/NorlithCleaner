@@ -2346,7 +2346,7 @@ mod tests {
         for (page, len) in [
             (Page::Cleanup, 10),
             (Page::Activity, 5),
-            (Page::Settings, 26),
+            (Page::Settings, 50),
         ] {
             assert_eq!(focus_order(page).len(), len);
             assert_eq!(surface(page), PageSurface::Rich);

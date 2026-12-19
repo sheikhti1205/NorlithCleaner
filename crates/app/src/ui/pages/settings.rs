@@ -501,12 +501,7 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
         schedule_y += 20.0;
         schedule_name_field = Some(rect(inner_left, schedule_y, inner_right, schedule_y + 34.0));
         schedule_y += 38.0;
-        schedule_validation = Some(rect(
-            inner_left,
-            schedule_y,
-            inner_right,
-            schedule_y + 16.0,
-        ));
+        schedule_validation = Some(rect(inner_left, schedule_y, inner_right, schedule_y + 16.0));
         schedule_y += 22.0;
         schedule_trigger_row = Some(segment_row(schedule_y, inner_left, inner_right));
         schedule_y += SEGMENT_ROW_HEIGHT;
