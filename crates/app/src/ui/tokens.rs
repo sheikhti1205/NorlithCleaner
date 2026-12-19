@@ -98,6 +98,12 @@ pub fn blend(from: Tokens, to: Tokens, progress: f32) -> Tokens {
     } else {
         1.0
     };
+    if t <= 0.0 {
+        return from;
+    }
+    if t >= 1.0 {
+        return to;
+    }
     let mix = |a, b| mix_color(a, b, t);
     Tokens {
         bg: mix(from.bg, to.bg),
