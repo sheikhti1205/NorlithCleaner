@@ -133,9 +133,17 @@ pub fn apply_settings(main: HWND, shell: &Arc<Shell>, identity: RailIdentity) {
         return;
     }
     RAIL.with(|state| {
-        if let Some(runtime) = state.borrow_mut().as_mut() {
+        // Take the runtime out while layout/redraw dispatch window messages so
+        // a reentrant WM_NCHITTEST or settings message cannot borrow the state
+        // again while this call still owns it.
+        let taken = state.borrow_mut().take();
+        if let Some(mut runtime) = taken {
             runtime.refresh_layout();
             runtime.redraw_now();
+            let mut slot = state.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(runtime);
+            }
         }
     });
 }
@@ -388,7 +396,21 @@ struct RailRuntime {
     last_draw: String,
     capture: Option<Capture>,
     resize_probe: Option<String>,
+    resize_state: Option<ResizeProbeState>,
     settings_key: (u32, RailEdge, RailVariant, AppTheme),
+}
+
+struct ResizeProbeState {
+    original: u32,
+    alternate: u32,
+    before_visible: bool,
+    before_rect_ok: bool,
+    before_width: i32,
+    before_layout_width: f32,
+    after_visible: bool,
+    after_rect_ok: bool,
+    after_width: i32,
+    after_layout_width: f32,
 }
 
 struct Capture {
@@ -630,6 +652,7 @@ impl RailRuntime {
             last_draw: "none".to_string(),
             capture: None,
             resize_probe: None,
+            resize_state: None,
             settings_key: settings_key(&settings),
         };
         unsafe {
@@ -879,10 +902,20 @@ impl RailRuntime {
         }
     }
 
-    /// Exercises a live rail-size change through the same layout and redraw
-    /// path the Settings slider uses, restores the original size, and records
-    /// whether the open window stayed visible and changed width both ways.
-    fn probe_live_resize(&mut self) {
+    /// Captures the rail window's visible flag, rect validity, physical width
+    /// and layout width for the resize probe.
+    fn resize_snapshot(&self) -> (bool, bool, i32, f32) {
+        let visible = unsafe { IsWindowVisible(self.hwnd).as_bool() };
+        let mut rect = RECT::default();
+        let rect_ok = unsafe { GetWindowRect(self.hwnd, &mut rect).is_ok() };
+        let width = rect.right - rect.left;
+        (visible, rect_ok, width, self.layout.window.width)
+    }
+
+    /// Records the current rail geometry and requests an alternate size through
+    /// the real Settings path. The posted settings message is handled by the
+    /// main loop after this timer tick returns the runtime to the rail cell.
+    fn begin_live_resize_probe(&mut self) {
         use norlith_core::settings::{RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP};
 
         let original = self.shell.current_settings().rail_size_dip;
@@ -891,36 +924,63 @@ impl RailRuntime {
         } else {
             RAIL_SIZE_MIN_DIP
         };
-        let visible_before = unsafe { IsWindowVisible(self.hwnd).as_bool() };
-        let mut rect_before = RECT::default();
-        let rect_before_ok = unsafe { GetWindowRect(self.hwnd, &mut rect_before).is_ok() };
-        let layout_before = self.layout.window;
-
+        let (visible, rect_ok, width, layout_width) = self.resize_snapshot();
+        self.resize_state = Some(ResizeProbeState {
+            original,
+            alternate,
+            before_visible: visible,
+            before_rect_ok: rect_ok,
+            before_width: width,
+            before_layout_width: layout_width,
+            after_visible: false,
+            after_rect_ok: false,
+            after_width: 0,
+            after_layout_width: 0.0,
+        });
         self.shell.set_rail_size(alternate);
-        self.refresh_layout();
-        self.redraw_now();
-        let visible_after = unsafe { IsWindowVisible(self.hwnd).as_bool() };
-        let mut rect_after = RECT::default();
-        let rect_after_ok = unsafe { GetWindowRect(self.hwnd, &mut rect_after).is_ok() };
-        let layout_after = self.layout.window;
+    }
 
-        self.shell.set_rail_size(original);
-        self.refresh_layout();
-        self.redraw_now();
-        let visible_restored = unsafe { IsWindowVisible(self.hwnd).as_bool() };
-        let mut rect_restored = RECT::default();
-        let rect_restored_ok = unsafe { GetWindowRect(self.hwnd, &mut rect_restored).is_ok() };
-        let layout_restored = self.layout.window;
+    /// Records geometry after the alternate size has been applied and requests
+    /// the original size through the same asynchronous path.
+    fn finish_live_resize_after(&mut self) {
+        let (visible, rect_ok, width, layout_width) = self.resize_snapshot();
+        let original = if let Some(state) = self.resize_state.as_mut() {
+            state.after_visible = visible;
+            state.after_rect_ok = rect_ok;
+            state.after_width = width;
+            state.after_layout_width = layout_width;
+            Some(state.original)
+        } else {
+            None
+        };
+        if let Some(original) = original {
+            self.shell.set_rail_size(original);
+        }
+    }
 
-        let width_before = rect_before.right - rect_before.left;
-        let width_after = rect_after.right - rect_after.left;
-        let width_restored = rect_restored.right - rect_restored.left;
-        let changed =
-            (layout_after.width - layout_before.width).abs() > 0.01 && width_after != width_before;
-        let restored = (layout_restored.width - layout_before.width).abs() <= 0.01
-            && width_restored == width_before;
+    /// Records the final restored geometry and composes the report line.
+    fn complete_live_resize_probe(&mut self) {
+        let Some(state) = self.resize_state.take() else {
+            return;
+        };
+        let (visible_restored, rect_ok_restored, width_restored, layout_restored) =
+            self.resize_snapshot();
+        let changed = (state.after_layout_width - state.before_layout_width).abs() > 0.01
+            && state.after_width != state.before_width;
+        let restored = (layout_restored - state.before_layout_width).abs() <= 0.01
+            && width_restored == state.before_width;
         self.resize_probe = Some(format!(
-            "live-resize: original={original} alternate={alternate} visible={visible_before}/{visible_after}/{visible_restored} rect-ok={rect_before_ok}/{rect_after_ok}/{rect_restored_ok} width-changed={changed} width-restored={restored} draw={}",
+            "live-resize: original={} alternate={} visible={}/{}/{} rect-ok={}/{}/{} width-changed={} width-restored={} draw={}",
+            state.original,
+            state.alternate,
+            state.before_visible,
+            state.after_visible,
+            visible_restored,
+            state.before_rect_ok,
+            state.after_rect_ok,
+            rect_ok_restored,
+            changed,
+            restored,
             self.last_draw
         ));
     }
@@ -1145,14 +1205,31 @@ impl RailRuntime {
         }
         if stage == 0 {
             self.redraw_now();
-            self.probe_live_resize();
+            self.begin_live_resize_probe();
             if let Some(capture) = self.capture.as_mut() {
                 capture.stage = 1;
                 capture.drawn_at = Some(Instant::now());
-                capture.due = Instant::now() + Duration::from_millis(150);
-                capture.mark("stage0 scheduled next in 150ms");
+                capture.due = Instant::now() + Duration::from_millis(180);
+                capture.mark("stage0 live resize requested; next in 180ms");
             }
             return;
+        }
+        if stage == 1 {
+            self.finish_live_resize_after();
+            if let Some(capture) = self.capture.as_mut() {
+                capture.stage = 2;
+                capture.drawn_at = Some(Instant::now());
+                capture.due = Instant::now() + Duration::from_millis(180);
+                capture.mark("stage1 restore requested; next in 180ms");
+            }
+            return;
+        }
+        if stage == 2 {
+            self.complete_live_resize_probe();
+            if let Some(capture) = self.capture.as_mut() {
+                capture.stage = 3;
+                capture.drawn_at = Some(Instant::now());
+            }
         }
         // If the composed surface is not on screen yet (DWM can lag, and a
         // display wake can drop the committed frame), draw the settled frame
