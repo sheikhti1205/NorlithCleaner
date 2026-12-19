@@ -548,16 +548,17 @@ mod tests {
         let mut motion = MotionState::new(false);
         motion.set(PAGE, 0.0);
         motion.retarget(PAGE, 1.0, 0, DURATION_EMPHASIZED, Easing::Decelerate);
-        let mid = DURATION_EMPHASIZED - 1;
+        let duration = u64::from(DURATION_EMPHASIZED);
+        let mid = duration - 1;
         assert!(!motion.is_settled(mid));
         let mid_value = motion.sample(PAGE, mid).unwrap();
-        let settled_value = motion.sample(PAGE, DURATION_EMPHASIZED).unwrap();
+        let settled_value = motion.sample(PAGE, duration).unwrap();
         assert!((settled_value - 1.0).abs() < 1e-6);
         assert!(
             (mid_value - settled_value).abs() > 1e-3,
             "unsettled sample {mid_value} already equals settled {settled_value}"
         );
-        assert!(motion.is_settled(DURATION_EMPHASIZED));
+        assert!(motion.is_settled(duration));
     }
 
     #[test]
