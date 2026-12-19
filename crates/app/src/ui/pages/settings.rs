@@ -2602,7 +2602,7 @@ mod tests {
         );
         assert!(low.schedule_time_row.is_none());
         assert!(low.schedule_value_row.is_some());
-        assert!(low.content_height > sign_in.content_height);
+        assert!(low.schedule_help.is_some());
     }
 
     #[test]
