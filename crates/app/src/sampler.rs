@@ -202,7 +202,30 @@ impl Sampler {
                 let _ = PdhCollectQueryData(query);
             }
         }
+        sampler.prime_network();
         sampler
+    }
+
+    fn prime_network(&mut self) {
+        let snapshot = norlith_platform::network::read_network();
+        if snapshot.error.is_some() {
+            return;
+        }
+        for adapter in snapshot.adapters {
+            if norlith_platform::network::is_aggregate_adapter(&adapter) {
+                continue;
+            }
+            self.network_baselines.insert(
+                adapter.id,
+                NetworkCounterBaseline {
+                    in_octets: adapter.in_octets,
+                    out_octets: adapter.out_octets,
+                    received_total: 0,
+                    sent_total: 0,
+                },
+            );
+        }
+        self.network_sample_at = Some(Instant::now());
     }
 
     fn refresh_cpu(&mut self) -> CpuRefresh {
