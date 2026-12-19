@@ -41,16 +41,22 @@ const THEMES: [AppTheme; 4] = [
 ];
 
 /// Plain-language guide shown in the About card, including the search shortcut.
-pub const ABOUT_GUIDE_LINES: [&str; 9] = [
-    "Overview, CPU, Memory, GPU, Storage, Battery and Network monitor this PC live.",
-    "Search: click the magnifier or press Ctrl+K to find pages, settings and actions.",
-    "Cleanup: choose operations and presets; manual and scheduled runs appear in Activity.",
-    "Schedules: memory-level or time-based, saved only while the schedule exists.",
-    "Processes: Overview Stop and Restart protect Windows and protected processes.",
-    "Explorer can be restarted from its row; every process action is logged locally.",
-    "Rail: Settings controls edge, size and theme with a live preview.",
-    "Local only: settings, history, activity, usage and logs stay on this PC.",
-    "Nothing is uploaded; cloud sync and automatic updates are not built.",
+pub const ABOUT_GUIDE_LINES: [&str; 15] = [
+    "Monitor CPU, memory, GPU, storage, battery and network.",
+    "Search: click the magnifier or press Ctrl+K.",
+    "Search finds pages, settings and actions.",
+    "Cleanup: choose operations and presets.",
+    "Manual and scheduled runs appear in Activity.",
+    "Schedules: memory-level or time-based triggers.",
+    "A schedule is saved only while it exists.",
+    "Processes: Overview Stop/Restart blocks Windows",
+    "and protected processes; Explorer can restart.",
+    "Every process action is logged locally.",
+    "Rail: Settings controls edge, size and theme.",
+    "The preview matches the open rail.",
+    "Local only: settings, history, activity, usage",
+    "and process logs stay on this PC.",
+    "Nothing is uploaded; cloud sync/updates are not built.",
 ];
 const THEME_LABELS: [&str; 4] = ["Light", "Dark", "AMOLED", "System"];
 const EDGE_LABELS: [&str; 2] = ["Left", "Right"];
