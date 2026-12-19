@@ -543,7 +543,7 @@ pub const ACTIVITY_FOCUS: [FocusEntry; 5] = [
     },
 ];
 
-pub const SETTINGS_FOCUS: [FocusEntry; 53] = [
+pub const SETTINGS_FOCUS: [FocusEntry; 54] = [
     FocusEntry {
         focus: FocusId::new("settings-theme"),
         page: Page::Settings,
@@ -585,6 +585,12 @@ pub const SETTINGS_FOCUS: [FocusEntry; 53] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::CycleRailSize),
         label: "Rail size",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-update-latency"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleUpdateLatencyMenu),
+        label: "Update latency",
     },
     FocusEntry {
         focus: FocusId::new("settings-alerts-enabled"),
@@ -3464,7 +3470,7 @@ mod tests {
             (Page::Network, 0),
             (Page::Cleanup, 10),
             (Page::Activity, 5),
-            (Page::Settings, 53),
+            (Page::Settings, 54),
         ] {
             assert_eq!(focus_order(page).len(), len);
             assert_eq!(surface(page), PageSurface::Rich);
