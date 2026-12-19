@@ -2206,11 +2206,7 @@ fn draw_process_table_body(
         canvas,
         Icon::Activity,
         title_bounds,
-        &charts::fit_text(
-            title,
-            width(title_bounds).saturating_sub(26.0).max(0.0),
-            TYPE_SECTION,
-        ),
+        &charts::fit_text(title, (width(title_bounds) - 26.0).max(0.0), TYPE_SECTION),
     );
     let header_bounds = screen_rect(
         context.viewport,
@@ -2469,11 +2465,7 @@ fn draw_bar_list_card_body(
         canvas,
         Icon::Sliders,
         title_bounds,
-        &charts::fit_text(
-            title,
-            width(title_bounds).saturating_sub(26.0).max(0.0),
-            TYPE_SECTION,
-        ),
+        &charts::fit_text(title, (width(title_bounds) - 26.0).max(0.0), TYPE_SECTION),
     );
     if rows.is_empty() {
         let message_bounds = layout

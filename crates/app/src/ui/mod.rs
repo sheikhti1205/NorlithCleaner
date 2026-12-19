@@ -1,4 +1,4 @@
-﻿//! Shared dashboard shell: page registry, measured layout, scroll containers
+//! Shared dashboard shell: page registry, measured layout, scroll containers
 //! and the drawing for the sidebar, topbar, search frame and placeholder pages.
 //!
 //! One layout model feeds painting and hit testing. Page modules and the host
@@ -1657,4 +1657,3 @@ mod tests {
         );
     }
 }
-
