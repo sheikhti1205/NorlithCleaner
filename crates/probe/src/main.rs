@@ -1234,6 +1234,13 @@ fn check_uia_exposure(window: isize, client: &UiaClient) -> u32 {
         "uia: root name={root_name:?} class={root_class:?}; {} descendants, first {ids:?}",
         all.len()
     );
+    if let Ok(text) =
+        std::fs::read_to_string(std::env::temp_dir().join("norlith-a11y-trace.log"))
+    {
+        for line in text.lines() {
+            println!("a11y trace: {line}");
+        }
+    }
     let by_id: BTreeMap<String, IUIAutomationElement> = all.into_iter().collect();
     const NAV: [(&str, &str); 9] = [
         ("nav-overview", "Overview"),
@@ -1360,9 +1367,7 @@ fn check_uia_actions(window: isize, client: &UiaClient) -> u32 {
     } else if let Some(input) = wait_for_id(client, "search-input", Duration::from_secs(3)) {
         let name = element_name(&input).unwrap_or_default();
         let control_type = unsafe { input.CurrentControlType() }.ok();
-        if name == "Search"
-            && control_type.map(|value| value.0) == Some(UIA_EditControlTypeId.0)
-        {
+        if name == "Search" && control_type.map(|value| value.0) == Some(UIA_EditControlTypeId.0) {
             println!("uia: search opened with search-input as an Edit named Search");
         } else {
             eprintln!(

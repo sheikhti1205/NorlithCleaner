@@ -758,6 +758,20 @@ impl A11yProvider {
     }
 }
 
+/// Writes one diagnostic line to stderr and the shared trace file.
+pub(crate) fn trace_wm_getobject(message: &str) {
+    use std::io::Write;
+    let path = std::env::temp_dir().join("norlith-a11y-trace.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{message}");
+    }
+    eprintln!("{message}");
+}
+
 /// True when `WM_GETOBJECT` asks for the UI Automation root provider.
 ///
 /// UI Automation sends `UiaRootObjectId` in the low 32 bits of `lParam`; the
@@ -779,7 +793,12 @@ pub unsafe fn handle_wm_getobject(
     lparam: LPARAM,
     provider: &A11yProvider,
 ) -> Option<LRESULT> {
-    if !is_root_object_request(lparam) {
+    let root_match = is_root_object_request(lparam);
+    trace_wm_getobject(&format!(
+        "handle_wm_getobject lparam={:#x} wparam={:#x} root={root_match}",
+        lparam.0, wparam.0
+    ));
+    if !root_match {
         return None;
     }
     let root_provider = provider.node_provider(provider.root_index());
@@ -787,6 +806,10 @@ pub unsafe fn handle_wm_getobject(
     // SAFETY: `simple` is a live COM interface for the duration of the call;
     // UIA holds its own reference through the returned provider.
     let result = unsafe { UiaReturnRawElementProvider(hwnd, wparam, lparam, &simple) };
+    trace_wm_getobject(&format!(
+        "UiaReturnRawElementProvider -> {:#x}",
+        result.0
+    ));
     Some(result)
 }
 

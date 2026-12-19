@@ -2319,7 +2319,13 @@ unsafe extern "system" fn window_proc(
             });
             match result {
                 Some(result) => result,
-                None => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+                None => {
+                    a11y::trace_wm_getobject(&format!(
+                        "wm_getobject fallback lparam={:#x} wparam={:#x}",
+                        lparam.0, wparam.0
+                    ));
+                    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+                }
             }
         }
         WM_SIZE => {
