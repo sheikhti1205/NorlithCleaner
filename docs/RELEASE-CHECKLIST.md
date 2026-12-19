@@ -103,8 +103,8 @@ not a result.
 - [ ] The settings page says settings are saved locally on this PC, and the settings file
       still shows the selection by name rather than by number.
 - [ ] Edge rail turns the rail on and off, Rail side switches Left and Right, and Rail size
-      adjusts 34-68 DIP. The labelled rail preview shows the chosen side and size and applies
-      to the live rail only after saving.
+      adjusts 34-68 DIP. The labelled rail preview shows the chosen side and size; rail
+      changes apply immediately to the live rail.
 - [ ] Health alerts adjusts the memory, disk, battery low and battery health thresholds and
       the cooldown; Tray notifications defaults off; Quiet mode suppresses tray balloons;
       Quiet hours cycles through its daily presets.

@@ -19,6 +19,7 @@ use norlith_core::metrics::{MetricUnit, Provenance, Range};
 use norlith_core::motion::Easing;
 use norlith_core::settings::RailEdge;
 use windows::core::{Result, PCWSTR};
+use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Foundation::{HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_UNKNOWN, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
@@ -78,7 +79,7 @@ use crate::tray::{
 use crate::ui::a11y::{self, A11yAction, A11yBounds, A11yNode, A11yRole, A11yTree, PendingAction};
 use crate::ui::dialogs::{self, Dialog, DialogChoice, DialogCloseReason, DialogHit, DialogKind};
 use crate::ui::focus::{FocusId, FocusState, OverlayKind};
-use crate::ui::motion::{self, MotionState};
+use crate::ui::motion::{self, MotionFrame, MotionState};
 use crate::ui::pages::{self, PageContext, PageViewState};
 use crate::ui::search::{self, SearchAction, SearchIndex, SearchItem, SearchModel, SettingsRow};
 use crate::ui::tokens::Tokens;
@@ -96,13 +97,17 @@ extern "system" {
     ) -> i32;
 }
 
-/// The message a later launch posts to bring the first window forward.
+/// Brings the first window forward when a later launch asks for it.
 pub const WM_APP_BRING_TO_FRONT: u32 = WM_APP + 20;
+/// Probe query for paint counters and motion state. Selectors live in the probe.
+const WM_APP_PROBE_STATS: u32 = WM_APP + 21;
 
 /// Timer id used for the short-lived motion animation ticks.
 const MOTION_TIMER_ID: usize = 1;
 /// Frame interval while a motion channel has not settled.
 const MOTION_FRAME_MS: u32 = 16;
+/// One-time first-show fade and rise duration.
+const WINDOW_SHOW_DURATION_MS: u32 = 300;
 /// Slow timer id for telemetry refresh and local history recording.
 const TELEMETRY_TIMER_ID: usize = 2;
 /// Telemetry refresh cadence while the window is visible. This is a low-rate
@@ -188,6 +193,17 @@ struct OpenDialog {
     action: DialogAction,
 }
 
+/// The last live search overlay frame kept while its exit animation paints.
+struct SearchCloseSnapshot {
+    query: String,
+    results: Vec<SearchItem>,
+    selection: usize,
+    hovered_result: Option<usize>,
+    field_focused: bool,
+    close_focused: bool,
+    close_hovered: bool,
+}
+
 /// One sampled frame of the motion channels the paint path consumes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct MotionAlphas {
@@ -261,10 +277,13 @@ struct App {
     motion: MotionState,
     a11y: a11y::A11yProvider,
     timer_on: bool,
+    window_shown: bool,
     started: Instant,
     search_index: SearchIndex,
     search_caret: usize,
     dialog: Option<OpenDialog>,
+    closing_dialog: Option<Dialog>,
+    closing_search: Option<SearchCloseSnapshot>,
     hover: HoverState,
     mouse: Option<(f32, f32)>,
     sampler: Sampler,
@@ -277,7 +296,11 @@ struct App {
     history_dirty: bool,
     history_flush_in_flight: Arc<AtomicBool>,
     history_flush_thread: Option<JoinHandle<()>>,
-    rail_preview_key: Option<(norlith_core::settings::AppTheme, RailEdge, u32, bool, bool)>,
+    rail_preview_key: Option<(norlith_core::settings::AppTheme, RailEdge, u32, bool)>,
+    paint_count: usize,
+    telemetry_paint_count: usize,
+    animation_paint_count: usize,
+    telemetry_paint_pending: bool,
 }
 
 impl App {
@@ -592,6 +615,7 @@ impl App {
         self.telemetry = bundle;
         self.evaluate_live_alerts();
         if paint {
+            self.telemetry_paint_pending = true;
             invalidate(self.window);
         }
     }
@@ -816,7 +840,7 @@ impl App {
                 self.start_motion(
                     motion::THEME,
                     1.0,
-                    motion::DURATION_STANDARD,
+                    motion::DURATION_BLEND,
                     Easing::Standard,
                 );
             }
@@ -855,7 +879,26 @@ impl App {
     fn paint(&mut self) {
         self.drain_a11y_actions();
         self.sync_rail_preview_motion();
+        if !self.window_shown && unsafe { IsWindowVisible(self.window).as_bool() } {
+            self.window_shown = true;
+            self.motion.set(motion::WINDOW, 0.0);
+            self.start_motion(
+                motion::WINDOW,
+                1.0,
+                WINDOW_SHOW_DURATION_MS,
+                Easing::Decelerate,
+            );
+        }
         self.sync_a11y();
+        let now = self.now_ms();
+        self.paint_count = self.paint_count.saturating_add(1);
+        if self.telemetry_paint_pending {
+            self.telemetry_paint_count = self.telemetry_paint_count.saturating_add(1);
+            self.telemetry_paint_pending = false;
+        }
+        if self.timer_on || !self.motion.is_settled(now) {
+            self.animation_paint_count = self.animation_paint_count.saturating_add(1);
+        }
         let layout = self.layout;
         let page = self.shell.current_page();
         let query = self.shell.search_query();
@@ -865,6 +908,13 @@ impl App {
         } else {
             Vec::new()
         };
+        let motion_frame = self.motion.sample_frame(now);
+        if search_open || motion_frame.search <= MOTION_ALPHA_EPSILON {
+            self.closing_search = None;
+        }
+        if self.dialog.is_some() || motion_frame.dialog <= MOTION_ALPHA_EPSILON {
+            self.closing_dialog = None;
+        }
         let viewport = ui::content_viewport(&layout);
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let system_light = theme::system_is_light();
@@ -909,42 +959,91 @@ impl App {
             search_close_hovered: self.hover.search_close,
         };
 
+        let alphas = motion_alphas_from_frame(&motion_frame, layout.sidebar_collapsed);
+        let window_alpha = clamp_alpha(motion_frame.window);
+        let page_alpha = clamp_alpha(motion_frame.page);
+        let window_offset = (1.0 - window_alpha) * motion::WINDOW_RISE_DIP;
+        let page_slide = (1.0 - page_alpha) * motion::PAGE_RISE_DIP;
+        let bounds = ui::window_bounds(&layout);
+        let target: &ID2D1RenderTarget = &self.target;
         unsafe {
             self.target.BeginDraw();
         }
-        let now = self.now_ms();
-        let alphas = motion_alphas(&self.motion, now, layout.sidebar_collapsed);
-        let bounds = ui::window_bounds(&layout);
-        let target: &ID2D1RenderTarget = &self.target;
-        let paint_result: Result<()> = paint_with_alpha(target, bounds, alphas.theme, || {
-            let canvas = Canvas::new(target, &self.write, &tokens)?;
-            paint_with_alpha(target, bounds, alphas.sidebar, || {
-                ui::paint_shell(&canvas, &layout, &frame)
-            })?;
-            let context = self.page_context(page, &tokens, &layout, viewport, frame.scroll.offset);
-            paint_with_alpha(target, bounds, alphas.page, || {
-                let _page_output = pages::draw(&canvas, &layout, &context);
-                ui::paint_scrollbar(&canvas, &layout, &frame);
+        if window_offset > MOTION_ALPHA_EPSILON {
+            let matrix = Matrix3x2 {
+                m11: 1.0,
+                m12: 0.0,
+                m21: 0.0,
+                m22: 1.0,
+                m31: 0.0,
+                m32: window_offset,
+            };
+            unsafe {
+                target.SetTransform(&matrix);
+            }
+        }
+        let paint_result: Result<()> = paint_with_alpha(
+            target,
+            bounds,
+            alphas.theme * window_alpha,
+            || {
+                let canvas = Canvas::new(target, &self.write, &tokens)?;
+                paint_with_alpha(target, bounds, alphas.sidebar, || {
+                    ui::paint_shell(&canvas, &layout, &frame)
+                })?;
+                let context = self.page_context(
+                    page,
+                    &tokens,
+                    &layout,
+                    viewport,
+                    frame.scroll.offset - page_slide,
+                );
+                paint_with_alpha(target, bounds, alphas.page, || {
+                    let _page_output = pages::draw(&canvas, &layout, &context);
+                    ui::paint_scrollbar(&canvas, &layout, &frame);
+                    Ok(())
+                })?;
+                if search_open {
+                    paint_with_alpha(target, bounds, alphas.search, || {
+                        ui::paint_search_overlay(&canvas, &layout, &frame)
+                    })?;
+                } else if let Some(snapshot) = &self.closing_search {
+                    let mut close_frame = ShellFrame::for_page(page, frame.scroll);
+                    close_frame.search_open = true;
+                    close_frame.search_query = snapshot.query.as_str();
+                    close_frame.search_results = snapshot.results.as_slice();
+                    close_frame.search_selection = snapshot.selection;
+                    close_frame.hovered_result = snapshot.hovered_result;
+                    close_frame.search_field_focused = snapshot.field_focused;
+                    close_frame.search_close_focused = snapshot.close_focused;
+                    close_frame.search_close_hovered = snapshot.close_hovered;
+                    paint_with_alpha(target, bounds, alphas.search, || {
+                        ui::paint_search_overlay(&canvas, &layout, &close_frame)
+                    })?;
+                }
+                if let Some(open) = &self.dialog {
+                    paint_with_alpha(target, bounds, alphas.dialog, || {
+                        ui::paint_dialog_overlay(
+                            &canvas,
+                            &layout,
+                            &open.dialog,
+                            active,
+                            self.hover.dialog,
+                        )
+                    })?;
+                } else if let Some(dialog) = &self.closing_dialog {
+                    paint_with_alpha(target, bounds, alphas.dialog, || {
+                        ui::paint_dialog_overlay(&canvas, &layout, dialog, None, None)
+                    })?;
+                }
                 Ok(())
-            })?;
-            if search_open {
-                paint_with_alpha(target, bounds, alphas.search, || {
-                    ui::paint_search_overlay(&canvas, &layout, &frame)
-                })?;
+            },
+        );
+        if window_offset > MOTION_ALPHA_EPSILON {
+            unsafe {
+                target.SetTransform(&Matrix3x2::identity());
             }
-            if let Some(open) = &self.dialog {
-                paint_with_alpha(target, bounds, alphas.dialog, || {
-                    ui::paint_dialog_overlay(
-                        &canvas,
-                        &layout,
-                        &open.dialog,
-                        active,
-                        self.hover.dialog,
-                    )
-                })?;
-            }
-            Ok(())
-        });
+        }
         let _ = paint_result;
         let _ = unsafe { self.target.EndDraw(None, None) };
     }
@@ -1008,7 +1107,6 @@ impl App {
             settings.rail_edge,
             settings.rail_size_dip,
             settings.rail_enabled,
-            self.shell.quiet_for_rail(),
         );
         if let Some(previous) = self.rail_preview_key {
             if previous != key {
@@ -1162,7 +1260,7 @@ impl App {
         self.start_motion(
             motion::PAGE,
             1.0,
-            motion::DURATION_QUICK,
+            motion::DURATION_EMPHASIZED,
             Easing::Decelerate,
         );
         invalidate(self.window);
@@ -1200,12 +1298,12 @@ impl App {
         self.focus.focus(search::SEARCH_INPUT_ID);
         self.sync_focus();
         self.hover = HoverState::default();
-        self.motion.set(motion::SEARCH, 0.0);
+        self.closing_search = None;
         self.start_motion(
             motion::SEARCH,
             1.0,
-            motion::DURATION_QUICK,
-            Easing::Decelerate,
+            motion::DURATION_STANDARD,
+            Easing::Standard,
         );
         self.sync_a11y();
         invalidate(self.window);
@@ -1215,6 +1313,17 @@ impl App {
         if !self.shell.search_open() {
             return;
         }
+        let query = self.shell.search_query();
+        let results = self.search_index.filter(&query);
+        self.closing_search = Some(SearchCloseSnapshot {
+            query,
+            results,
+            selection: self.shell.search_selection(),
+            hovered_result: self.hover.result,
+            field_focused: self.focus.active() == Some(search::SEARCH_INPUT_ID),
+            close_focused: self.focus.active() == Some(search::SEARCH_CLOSE_ID),
+            close_hovered: self.hover.search_close,
+        });
         self.shell.close_search();
         self.search_caret = 0;
         let _ = self.focus.close_overlay_of(OverlayKind::Search);
@@ -1225,8 +1334,8 @@ impl App {
         self.start_motion(
             motion::SEARCH,
             0.0,
-            motion::DURATION_FAST,
-            Easing::Decelerate,
+            motion::DURATION_STANDARD,
+            Easing::Accelerate,
         );
         self.sync_a11y();
         invalidate(self.window);
@@ -1247,12 +1356,13 @@ impl App {
             return;
         }
         self.dialog = Some(OpenDialog { dialog, action });
+        self.closing_dialog = None;
         self.hover = HoverState::default();
         self.sync_focus();
         self.start_motion(
             motion::DIALOG,
             1.0,
-            motion::DURATION_EMPHASIZED,
+            motion::DURATION_STANDARD,
             Easing::Standard,
         );
         self.sync_a11y();
@@ -1286,11 +1396,12 @@ impl App {
         let page = self.shell.current_page();
         let _ = dialogs::restore_focus(&mut self.focus, base_focus_order(page));
         self.sync_focus();
+        self.closing_dialog = Some(open.dialog);
         self.start_motion(
             motion::DIALOG,
             0.0,
-            motion::DURATION_FAST,
-            Easing::Decelerate,
+            motion::DURATION_STANDARD,
+            Easing::Accelerate,
         );
         match effect {
             DialogEffect::None => {}
@@ -1419,7 +1530,7 @@ impl App {
                 self.start_motion(
                     motion::THEME,
                     1.0,
-                    motion::DURATION_STANDARD,
+                    motion::DURATION_BLEND,
                     Easing::Standard,
                 );
                 invalidate(self.window);
@@ -2100,16 +2211,12 @@ fn a11y_page_for_node(id: &str) -> Option<Page> {
 }
 
 /// Clamps a motion channel value into a paint opacity.
-fn clamp_alpha(value: f32) -> f32 {
+pub(crate) fn clamp_alpha(value: f32) -> f32 {
     if value.is_finite() {
         ui::widgets::clamp01(value)
     } else {
         1.0
     }
-}
-
-fn channel_alpha(motion: &MotionState, name: &'static str, now: u64) -> f32 {
-    clamp_alpha(motion.sample(name, now).unwrap_or(1.0))
 }
 
 /// What the host should do with the motion frame timer for a given state.
@@ -2130,19 +2237,28 @@ fn motion_timer_action(settled: bool, timer_on: bool) -> MotionTimerAction {
     }
 }
 
+/// Builds paint-layer alphas from one sampled frame.
+pub(crate) fn motion_alphas_from_frame(
+    frame: &MotionFrame,
+    sidebar_collapsed: bool,
+) -> MotionAlphas {
+    MotionAlphas {
+        page: clamp_alpha(frame.page),
+        sidebar: sidebar_layer_alpha(frame.sidebar, sidebar_collapsed),
+        search: clamp_alpha(frame.search),
+        dialog: clamp_alpha(frame.dialog),
+        theme: clamp_alpha(frame.theme),
+    }
+}
+
 /// Samples every motion channel the host paint path consumes, once per frame.
 pub(crate) fn motion_alphas(
     motion: &MotionState,
     now: u64,
     sidebar_collapsed: bool,
 ) -> MotionAlphas {
-    MotionAlphas {
-        page: channel_alpha(motion, motion::PAGE, now),
-        sidebar: sidebar_layer_alpha(motion.sample(motion::SIDEBAR, now), sidebar_collapsed),
-        search: channel_alpha(motion, motion::SEARCH, now),
-        dialog: channel_alpha(motion, motion::DIALOG, now),
-        theme: channel_alpha(motion, motion::THEME, now),
-    }
+    let frame = motion.sample_frame(now);
+    motion_alphas_from_frame(&frame, sidebar_collapsed)
 }
 
 /// The sidebar channel is expansion progress: 1 when expanded and 0 when
@@ -2767,6 +2883,27 @@ unsafe extern "system" fn window_proc(
             });
             LRESULT(0)
         }
+        WM_APP_PROBE_STATS => {
+            let value = APP.with(|state| {
+                let borrowed = state.borrow();
+                let Some(app) = borrowed.as_ref() else {
+                    return 0usize;
+                };
+                match wparam.0 {
+                    0 => app.paint_count,
+                    1 => app.telemetry_paint_count,
+                    2 => app.animation_paint_count,
+                    3 => {
+                        let now = app.now_ms();
+                        let timer = if app.timer_on { 1usize } else { 0 };
+                        let settled = if app.motion.is_settled(now) { 2 } else { 0 };
+                        timer | settled
+                    }
+                    _ => 0,
+                }
+            });
+            LRESULT(value as isize)
+        }
         WM_APP_TRAY_CLEAN => {
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
@@ -3076,10 +3213,13 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             motion: MotionState::new(reduced),
             a11y,
             timer_on: false,
+            window_shown: false,
             started: Instant::now(),
             search_index,
             search_caret: 0,
             dialog: None,
+            closing_dialog: None,
+            closing_search: None,
             hover: HoverState::default(),
             mouse: None,
             sampler,
@@ -3093,6 +3233,10 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             history_flush_in_flight: Arc::new(AtomicBool::new(false)),
             history_flush_thread: None,
             rail_preview_key: None,
+            paint_count: 0,
+            telemetry_paint_count: 0,
+            animation_paint_count: 0,
+            telemetry_paint_pending: false,
         };
         app.evaluate_live_alerts();
         if run_schedules_at_startup {

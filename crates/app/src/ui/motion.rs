@@ -12,10 +12,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub const DURATION_INSTANT: u32 = 0;
 pub const DURATION_FAST: u32 = 90;
 pub const DURATION_QUICK: u32 = 140;
+/// Palette blend between themes, measured in milliseconds.
+pub const DURATION_BLEND: u32 = 180;
 pub const DURATION_STANDARD: u32 = 200;
 pub const DURATION_EMPHASIZED: u32 = 320;
 
+/// Window first-show rise in DIPs.
+pub const WINDOW_RISE_DIP: f32 = 6.0;
+/// Page transition slide in DIPs.
+pub const PAGE_RISE_DIP: f32 = 8.0;
+
 /// Channel names the shell animates.
+pub const WINDOW: &str = "window";
 pub const PAGE: &str = "page";
 pub const SIDEBAR: &str = "sidebar";
 pub const SEARCH: &str = "search";
@@ -42,6 +50,72 @@ pub fn system_reduced_motion() -> bool {
         )
     };
     query.is_ok() && enabled == 0
+}
+
+/// One sampled frame of every motion channel and spring.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MotionFrame {
+    pub window: f32,
+    pub page: f32,
+    /// Sidebar expansion progress, `None` when no collapse has run yet.
+    pub sidebar: Option<f32>,
+    pub search: f32,
+    pub cards: f32,
+    pub chart: f32,
+    pub bar: f32,
+    pub theme: f32,
+    pub dialog: f32,
+    pub toast: f32,
+    pub alert: f32,
+    pub result: f32,
+    pub busy: f32,
+    pub rail_preview: f32,
+    pub thumb: f32,
+    pub pill: f32,
+    pub check: f32,
+}
+
+impl MotionFrame {
+    /// All entrance channels settled and all springs at rest.
+    pub const SETTLED: Self = Self {
+        window: 1.0,
+        page: 1.0,
+        sidebar: None,
+        search: 1.0,
+        cards: 1.0,
+        chart: 1.0,
+        bar: 1.0,
+        theme: 1.0,
+        dialog: 1.0,
+        toast: 1.0,
+        alert: 1.0,
+        result: 1.0,
+        busy: 1.0,
+        rail_preview: 1.0,
+        thumb: 0.0,
+        pill: 0.0,
+        check: 0.0,
+    };
+
+    pub fn channel(&self, name: &str) -> f32 {
+        match name {
+            WINDOW => self.window,
+            PAGE => self.page,
+            SIDEBAR => self.sidebar.unwrap_or(1.0),
+            SEARCH => self.search,
+            CARDS => self.cards,
+            CHART => self.chart,
+            BAR => self.bar,
+            THEME => self.theme,
+            DIALOG => self.dialog,
+            TOAST => self.toast,
+            ALERT => self.alert,
+            RESULT => self.result,
+            BUSY => self.busy,
+            RAIL_PREVIEW => self.rail_preview,
+            _ => 1.0,
+        }
+    }
 }
 
 /// All animation state the shell owns. Time is passed in so captures can pin it.
@@ -123,6 +197,30 @@ impl MotionState {
             .sample_with_reduced(name, self.reduced, now_ms)
     }
 
+    /// Samples every channel and spring once for a paint frame.
+    pub fn sample_frame(&self, now_ms: u64) -> MotionFrame {
+        let channel = |name: &str| self.sample(name, now_ms).unwrap_or(1.0);
+        MotionFrame {
+            window: channel(WINDOW),
+            page: channel(PAGE),
+            sidebar: self.sample(SIDEBAR, now_ms),
+            search: channel(SEARCH),
+            cards: channel(CARDS),
+            chart: channel(CHART),
+            bar: channel(BAR),
+            theme: channel(THEME),
+            dialog: channel(DIALOG),
+            toast: channel(TOAST),
+            alert: channel(ALERT),
+            result: channel(RESULT),
+            busy: channel(BUSY),
+            rail_preview: channel(RAIL_PREVIEW),
+            thumb: self.thumb(),
+            pill: self.pill(),
+            check: self.check(),
+        }
+    }
+
     pub fn is_settled(&self, now_ms: u64) -> bool {
         self.timeline.all_settled_with_reduced(self.reduced, now_ms)
             && (self.reduced
@@ -157,6 +255,7 @@ impl MotionState {
     pub fn snap_all(&mut self, now_ms: u64) {
         let _ = now_ms;
         for name in [
+            WINDOW,
             PAGE,
             SIDEBAR,
             SEARCH,
@@ -290,17 +389,18 @@ mod tests {
     #[test]
     fn pinned_time_frames_cover_every_named_shell_transition() {
         // (channel, from, to, duration_ms) mirror the host motion calls.
-        let transitions: [(&'static str, f32, f32, u32); 10] = [
-            (PAGE, 0.0, 1.0, DURATION_QUICK),
+        let transitions: [(&'static str, f32, f32, u32); 11] = [
+            (WINDOW, 0.0, 1.0, DURATION_EMPHASIZED),
+            (PAGE, 0.0, 1.0, DURATION_EMPHASIZED),
             (SIDEBAR, 0.0, 1.0, DURATION_STANDARD),
             (SIDEBAR, 1.0, 0.0, DURATION_STANDARD),
-            (SEARCH, 0.0, 1.0, DURATION_QUICK),
-            (SEARCH, 1.0, 0.0, DURATION_FAST),
-            (DIALOG, 0.0, 1.0, DURATION_EMPHASIZED),
-            (DIALOG, 1.0, 0.0, DURATION_FAST),
+            (SEARCH, 0.0, 1.0, DURATION_STANDARD),
+            (SEARCH, 1.0, 0.0, DURATION_STANDARD),
+            (DIALOG, 0.0, 1.0, DURATION_STANDARD),
+            (DIALOG, 1.0, 0.0, DURATION_STANDARD),
             (CHART, 0.0, 1.0, DURATION_EMPHASIZED),
             (ALERT, 0.0, 1.0, DURATION_STANDARD),
-            (THEME, 0.0, 1.0, DURATION_STANDARD),
+            (THEME, 0.0, 1.0, DURATION_BLEND),
         ];
         for (name, from, to, duration_ms) in transitions {
             let start_ms = 1_000u64;

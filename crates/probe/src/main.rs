@@ -947,7 +947,7 @@ fn check_window(executable: &str) -> u32 {
             problems += 1;
         }
         if matches!(process.try_wait(), Ok(None)) {
-            problems += check_idle_footprint(&mut process);
+            problems += check_idle_footprint(&mut process, window);
         } else {
             eprintln!("window: the program exited before the idle footprint check");
             problems += 1;
@@ -1005,6 +1005,7 @@ const IDLE_MAX_COMMIT_GROWTH: i64 = 16 * 1024 * 1024;
 const IDLE_MAX_HANDLE_GROWTH: i64 = 64;
 const IDLE_MAX_THREAD_GROWTH: i64 = 8;
 const IDLE_MAX_CPU_MS: u64 = 1500;
+const WM_APP_PROBE_STATS: u32 = WM_APP + 21;
 const RPC_E_CHANGED_MODE: i32 = 0x8001_0106u32 as i32;
 
 struct ComProbeGuard {
@@ -2367,7 +2368,49 @@ fn child_exit_description(process: &mut std::process::Child) -> Option<String> {
     }
 }
 
-fn check_idle_footprint(process: &mut std::process::Child) -> u32 {
+struct IdleProbeCounters {
+    paints: usize,
+    telemetry_paints: usize,
+    animation_paints: usize,
+    timer_on: bool,
+    settled: bool,
+}
+
+fn window_probe_stat(window: isize, selector: usize) -> Option<usize> {
+    let mut answer = 0usize;
+    let answered = unsafe {
+        SendMessageTimeoutW(
+            window,
+            WM_APP_PROBE_STATS,
+            selector,
+            0,
+            0x0001 | 0x0002,
+            5000,
+            &mut answer,
+        )
+    };
+    if answered == 0 {
+        None
+    } else {
+        Some(answer)
+    }
+}
+
+fn read_idle_probe_counters(window: isize) -> Option<IdleProbeCounters> {
+    let paints = window_probe_stat(window, 0)?;
+    let telemetry_paints = window_probe_stat(window, 1)?;
+    let animation_paints = window_probe_stat(window, 2)?;
+    let state = window_probe_stat(window, 3)?;
+    Some(IdleProbeCounters {
+        paints,
+        telemetry_paints,
+        animation_paints,
+        timer_on: state & 1 != 0,
+        settled: state & 2 != 0,
+    })
+}
+
+fn check_idle_footprint(process: &mut std::process::Child, window: isize) -> u32 {
     std::thread::sleep(Duration::from_millis(1500));
     if let Some(exit) = child_exit_description(process) {
         eprintln!("window: program stopped before the idle sample ({exit})");
@@ -2375,6 +2418,10 @@ fn check_idle_footprint(process: &mut std::process::Child) -> u32 {
     }
     let Some(before) = sample_child_idle(process) else {
         eprintln!("window: the idle footprint baseline could not be sampled");
+        return 1;
+    };
+    let Some(before_probe) = read_idle_probe_counters(window) else {
+        eprintln!("window: the idle paint counters could not be sampled");
         return 1;
     };
     std::thread::sleep(Duration::from_millis(2000));
@@ -2386,7 +2433,19 @@ fn check_idle_footprint(process: &mut std::process::Child) -> u32 {
         eprintln!("window: the idle footprint could not be sampled after settling");
         return 1;
     };
+    let Some(after_probe) = read_idle_probe_counters(window) else {
+        eprintln!("window: the idle paint counters could not be sampled after settling");
+        return 1;
+    };
     let cpu_delta = after.cpu_ms.saturating_sub(before.cpu_ms);
+    let paint_delta = after_probe.paints.saturating_sub(before_probe.paints);
+    let telemetry_delta = after_probe
+        .telemetry_paints
+        .saturating_sub(before_probe.telemetry_paints);
+    let animation_delta = after_probe
+        .animation_paints
+        .saturating_sub(before_probe.animation_paints);
+    let non_telemetry_delta = paint_delta.saturating_sub(telemetry_delta);
     println!("window: idle pid={}", process.id());
     println!(
         "window: idle baseline working_set={} private_bytes={} commit_bytes={}",
@@ -2417,6 +2476,25 @@ fn check_idle_footprint(process: &mut std::process::Child) -> u32 {
         IDLE_MAX_CPU_MS
     );
     println!(
+        "window: idle paints baseline total={} telemetry={} animation={} timer_on={} settled={}",
+        before_probe.paints,
+        before_probe.telemetry_paints,
+        before_probe.animation_paints,
+        before_probe.timer_on,
+        before_probe.settled
+    );
+    println!(
+        "window: idle paints settled total={} telemetry={} animation={} timer_on={} settled={}",
+        after_probe.paints,
+        after_probe.telemetry_paints,
+        after_probe.animation_paints,
+        after_probe.timer_on,
+        after_probe.settled
+    );
+    println!(
+        "window: idle repaint_delta total={paint_delta} telemetry={telemetry_delta} animation={animation_delta} non_telemetry={non_telemetry_delta}"
+    );
+    println!(
         "window: idle private_bytes={} handles={} threads={} cpu_ms={}",
         after.private_bytes, after.handles, after.threads, cpu_delta
     );
@@ -2445,6 +2523,24 @@ fn check_idle_footprint(process: &mut std::process::Child) -> u32 {
     }
     if cpu_delta > IDLE_MAX_CPU_MS {
         eprintln!("window: idle CPU time grew by {cpu_delta} ms > {IDLE_MAX_CPU_MS} ms");
+        problems += 1;
+    }
+    if after_probe.timer_on {
+        eprintln!("window: idle motion timer was still active after settling");
+        problems += 1;
+    }
+    if !after_probe.settled {
+        eprintln!("window: idle motion channels were still unsettled after settling");
+        problems += 1;
+    }
+    if animation_delta > 0 {
+        eprintln!("window: idle animation repaints grew by {animation_delta} after settling");
+        problems += 1;
+    }
+    if non_telemetry_delta > 0 {
+        eprintln!(
+            "window: idle non-telemetry paints grew by {non_telemetry_delta} after settling"
+        );
         problems += 1;
     }
     problems

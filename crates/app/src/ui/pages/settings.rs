@@ -176,11 +176,11 @@ fn rail_preview_heading_text(edge: RailEdge, rail_size_dip: u32) -> String {
 
 fn rail_preview_note_text(rail_enabled: bool, suppressed: bool) -> String {
     if suppressed {
-        "Preview only - suppressed while quiet mode or fullscreen is active.".to_string()
+        "Preview only - suppressed while fullscreen is active.".to_string()
     } else if rail_enabled {
-        "Preview only. Changes apply when saved to the live rail.".to_string()
+        "Preview only. Rail changes apply immediately to the live rail.".to_string()
     } else {
-        "Edge rail is currently off. Preview only; changes apply when saved.".to_string()
+        "Edge rail is currently off. Preview only; changes apply immediately.".to_string()
     }
 }
 
@@ -1310,7 +1310,7 @@ fn draw_rail_preview(
     );
 
     let frame = screen_rect(context.viewport, layout.rail_preview, context.scroll_offset);
-    let suppressed = context.shell.quiet_for_rail() || crate::rail::fullscreen_suppressed();
+    let suppressed = crate::rail::fullscreen_suppressed();
     if width(frame) > 0.0 && height(frame) > 0.0 {
         canvas.fill_round(frame, RADIUS_SMALL, brush_ref(&canvas.brushes.card_alt));
         canvas.stroke_round(frame, RADIUS_SMALL, brush_ref(&canvas.brushes.border), 1.0);
@@ -1909,7 +1909,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         context.scroll_offset,
     );
     canvas.text_caption(
-        "Only real live readings trigger alerts; changes save immediately.",
+        "Only real live readings trigger alerts; settings save immediately.",
         subtitle,
         brush_ref(&canvas.brushes.muted),
     );
@@ -2384,12 +2384,16 @@ mod tests {
         assert!(right.contains("68 DIP"));
         let enabled = rail_preview_note_text(true, false);
         assert!(enabled.contains("Preview"));
+        assert!(enabled.contains("immediately"));
         let disabled = rail_preview_note_text(false, false);
         assert!(disabled.contains("Preview"));
+        assert!(disabled.contains("immediately"));
         assert!(disabled.to_ascii_lowercase().contains("off"));
         let suppressed = rail_preview_note_text(true, true);
         assert!(suppressed.contains("Preview"));
         assert!(suppressed.to_ascii_lowercase().contains("suppressed"));
+        assert!(suppressed.contains("fullscreen"));
+        assert!(!suppressed.contains("quiet"));
         for text in [left, right, enabled, disabled, suppressed] {
             assert!(!text.contains("Live"));
         }

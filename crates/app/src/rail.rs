@@ -2,7 +2,6 @@
 //! layered DirectComposition surface.
 
 use std::cell::RefCell;
-use std::ffi::c_void;
 use std::mem::size_of;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,7 +48,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetAncestor, GetClassNameW, GetCursorPos,
     GetWindowRect, IsWindowVisible, KillTimer, PostMessageW, RegisterClassW, SetCursorPos,
     SetTimer, SetWindowPos, ShowWindow, WindowFromPoint, GA_ROOT, SWP_NOACTIVATE, SWP_NOZORDER,
-    SW_HIDE, SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_CLOSE, WM_DISPLAYCHANGE,
+    SW_HIDE, SW_SHOWNOACTIVATE, WM_CLOSE, WM_DISPLAYCHANGE,
     WM_DPICHANGED, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_NCHITTEST, WM_RBUTTONDOWN, WM_SETTINGCHANGE,
     WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_POPUP,
@@ -520,19 +519,6 @@ fn left_button_down() -> bool {
     unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 }
 }
 
-fn reduced_motion() -> bool {
-    let mut enabled: i32 = 1;
-    let query = unsafe {
-        windows::Win32::UI::WindowsAndMessaging::SystemParametersInfoW(
-            windows::Win32::UI::WindowsAndMessaging::SPI_GETCLIENTAREAANIMATION,
-            0,
-            Some(&mut enabled as *mut i32 as *mut c_void),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-    };
-    query.is_ok() && enabled == 0
-}
-
 impl RailRuntime {
     fn create(
         main: HWND,
@@ -878,7 +864,7 @@ impl RailRuntime {
     fn draw(&mut self, now: u64) {
         let settings = self.shell.current_settings();
         let light = theme::is_light(&settings);
-        let elapsed = if reduced_motion() {
+        let elapsed = if crate::ui::motion::system_reduced_motion() {
             u64::MAX
         } else {
             self.machine
@@ -960,7 +946,7 @@ impl RailRuntime {
         let (rx, ry) = self.layout.from_screen(cx, cy);
         let in_zone = self.layout.activator.contains(cx, cy);
         let over_taskbar = over_taskbar(point);
-        let suppressed = fullscreen_suppressed() || self.shell.quiet_for_rail();
+        let suppressed = fullscreen_suppressed();
         let button_down = left_button_down();
 
         let next_panel = if self.layout.in_slab(rx, ry) {

@@ -32,6 +32,7 @@ use crate::sampler::telemetry::TelemetryBundle;
 use crate::state::Shell;
 use crate::ui::dialogs::Dialog;
 use crate::ui::focus::FocusId;
+use crate::ui::motion;
 use crate::ui::motion::MotionState;
 use crate::ui::pages::{self, PageContext, PageViewState};
 use crate::ui::search::SearchIndex;
@@ -321,6 +322,26 @@ pub fn capture_page_with_options(
 
         target.BeginDraw();
         let base: &ID2D1RenderTarget = &target;
+        let motion_frame = motion.sample_frame(now_ms);
+        let alphas =
+            crate::host::motion_alphas_from_frame(&motion_frame, shell.sidebar_collapsed());
+        let window_alpha = crate::host::clamp_alpha(motion_frame.window);
+        let page_alpha = crate::host::clamp_alpha(motion_frame.page);
+        let window_offset = (1.0 - window_alpha) * motion::WINDOW_RISE_DIP;
+        let page_slide = (1.0 - page_alpha) * motion::PAGE_RISE_DIP;
+        if window_offset > 0.0001 {
+            let matrix = windows::Foundation::Numerics::Matrix3x2 {
+                m11: 1.0,
+                m12: 0.0,
+                m21: 0.0,
+                m22: 1.0,
+                m31: 0.0,
+                m32: window_offset,
+            };
+            unsafe {
+                base.SetTransform(&matrix);
+            }
+        }
         let context = PageContext {
             page,
             shell,
@@ -332,7 +353,7 @@ pub fn capture_page_with_options(
             viewport_width,
             viewport_height,
             content_width: pages::page_content_width(viewport),
-            scroll_offset: frame.scroll.offset,
+            scroll_offset: frame.scroll.offset - page_slide,
             motion: &motion,
             now_ms,
             hover: None,
@@ -341,10 +362,9 @@ pub fn capture_page_with_options(
             view: &view,
         };
         let bounds = ui::window_bounds(&layout);
-        let alphas = crate::host::motion_alphas(&motion, now_ms, shell.sidebar_collapsed());
         let draw_result: windows::core::Result<()> = (|| {
             let canvas = Canvas::new(base, &write, &tokens)?;
-            crate::host::paint_with_alpha(base, bounds, alphas.theme, || {
+            crate::host::paint_with_alpha(base, bounds, alphas.theme * window_alpha, || {
                 crate::host::paint_with_alpha(base, bounds, alphas.sidebar, || {
                     ui::paint_shell(&canvas, &layout, &frame)
                 })?;
@@ -366,6 +386,11 @@ pub fn capture_page_with_options(
                 Ok(())
             })
         })();
+        if window_offset > 0.0001 {
+            unsafe {
+                base.SetTransform(&windows::Foundation::Numerics::Matrix3x2::identity());
+            }
+        }
         let end_result = target.EndDraw(None, None);
         if let Err(error) = draw_result {
             return Err(format!("The shell could not be painted: {error}"));

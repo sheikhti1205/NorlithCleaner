@@ -120,13 +120,6 @@ pub struct QuietState {
     pub active: bool,
 }
 
-impl QuietState {
-    /// Whether the rail suppression gate should hold quiet at this state.
-    pub fn quiet_for_rail(self) -> bool {
-        self.active
-    }
-}
-
 /// The shared quiet gate: manual quiet mode or the daily quiet window.
 ///
 /// Uses `HealthAlertSettings::is_quiet_at`, the same predicate the alert evaluator
@@ -142,11 +135,6 @@ pub fn quiet_state(settings: &HealthAlertSettings, local_minute_of_day: u16) -> 
         window_active,
         active,
     }
-}
-
-/// Quiet-mode gate shared with the rail suppression behavior.
-pub fn quiet_for_rail(settings: &HealthAlertSettings, local_minute_of_day: u16) -> bool {
-    quiet_state(settings, local_minute_of_day).active
 }
 
 /// Local minute of day (0..1440) from the Windows local clock.
@@ -279,10 +267,6 @@ impl AlertOutput {
 
     pub fn quiet(&self) -> QuietState {
         self.status.quiet
-    }
-
-    pub fn quiet_for_rail(&self) -> bool {
-        self.status.quiet.quiet_for_rail()
     }
 
     pub fn has_active(&self) -> bool {
@@ -487,11 +471,6 @@ impl AlertBridge {
         self.acknowledged = [false; 4];
         self.status.active.clear();
         cleared
-    }
-
-    /// Quiet-mode gate for the rail, sharing the evaluator's predicate.
-    pub fn quiet_for_rail(&self, settings: &HealthAlertSettings, local_minute_of_day: u16) -> bool {
-        quiet_for_rail(settings, local_minute_of_day)
     }
 }
 
@@ -702,7 +681,6 @@ mod tests {
         let output = bridge.evaluate_bundle(&settings(), &bundle, 0, 12 * 60);
         assert!(output.status.enabled);
         assert!(!output.status.quiet.active);
-        assert!(!output.quiet_for_rail());
 
         let kinds: Vec<AlertKind> = output.status.active.iter().map(|a| a.kind).collect();
         assert_eq!(kinds, AlertKind::ALL.to_vec());
@@ -992,15 +970,10 @@ mod tests {
         assert_eq!(output.status.active.len(), 1);
         assert!(output.status.quiet.manual);
         assert!(output.status.quiet.active);
-        assert!(output.quiet_for_rail());
         assert_eq!(output.events.len(), 1);
         assert!(!output.events[0].notify);
         assert!(output.notifications.is_empty());
-        assert!(quiet_for_rail(&manual, 12 * 60));
-        assert_eq!(
-            bridge.quiet_for_rail(&manual, 12 * 60),
-            manual.is_quiet_at(12 * 60)
-        );
+        assert_eq!(quiet_state(&manual, 12 * 60).active, manual.is_quiet_at(12 * 60));
 
         let mut windowed = settings();
         windowed.quiet_window = Some(QuietWindow {
@@ -1009,7 +982,7 @@ mod tests {
         });
         for minute in [0u16, 6 * 60, 12 * 60, 22 * 60, 23 * 60] {
             assert_eq!(
-                quiet_for_rail(&windowed, minute),
+                quiet_state(&windowed, minute).active,
                 windowed.is_quiet_at(minute)
             );
         }
@@ -1017,8 +990,8 @@ mod tests {
         assert!(overnight.window_active);
         assert!(overnight.active);
         assert!(!overnight.manual);
-        assert!(quiet_for_rail(&windowed, 23 * 60));
-        assert!(!quiet_for_rail(&windowed, 12 * 60));
+        assert!(quiet_state(&windowed, 23 * 60).active);
+        assert!(!quiet_state(&windowed, 12 * 60).active);
 
         let mut quiet_bridge = AlertBridge::new();
         let quieted = quiet_bridge.evaluate(&windowed, &input, 0, 23 * 60);
