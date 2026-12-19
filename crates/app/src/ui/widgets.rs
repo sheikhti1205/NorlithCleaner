@@ -707,35 +707,25 @@ pub fn button_colors(
         return (Some(tokens.track), tokens.faint, Some(tokens.border));
     }
     match (kind, visual) {
-        (ButtonKind::Primary, ButtonVisual::Pressed) => (
-            Some(tokens.accent_soft),
-            tokens.accent,
-            Some(tokens.accent),
-        ),
-        (ButtonKind::Primary, _) => (
-            Some(tokens.accent),
-            tokens.on_accent,
-            Some(tokens.accent),
-        ),
+        (ButtonKind::Primary, ButtonVisual::Pressed) => {
+            (Some(tokens.accent_soft), tokens.accent, Some(tokens.accent))
+        }
+        (ButtonKind::Primary, _) => (Some(tokens.accent), tokens.on_accent, Some(tokens.accent)),
         (ButtonKind::Secondary, ButtonVisual::Hover | ButtonVisual::Focused) => (
             Some(tokens.card_hover),
             tokens.ink,
             Some(tokens.border_strong),
         ),
-        (ButtonKind::Secondary, ButtonVisual::Pressed) => (
-            Some(tokens.card),
-            tokens.ink,
-            Some(tokens.border_strong),
-        ),
+        (ButtonKind::Secondary, ButtonVisual::Pressed) => {
+            (Some(tokens.card), tokens.ink, Some(tokens.border_strong))
+        }
         (ButtonKind::Secondary, _) => (Some(tokens.card_alt), tokens.ink, Some(tokens.border)),
         (ButtonKind::Ghost, ButtonVisual::Hover | ButtonVisual::Focused) => {
             (Some(tokens.card_hover), tokens.ink, None)
         }
-        (ButtonKind::Ghost, ButtonVisual::Pressed) => (
-            Some(tokens.card_alt),
-            tokens.ink,
-            Some(tokens.border),
-        ),
+        (ButtonKind::Ghost, ButtonVisual::Pressed) => {
+            (Some(tokens.card_alt), tokens.ink, Some(tokens.border))
+        }
         (ButtonKind::Ghost, _) => (None, tokens.ink, None),
         (ButtonKind::Danger, ButtonVisual::Hover) => (Some(tokens.rose), tokens.on_accent, None),
         (ButtonKind::Danger, _) => (Some(tokens.danger_soft), tokens.rose, Some(tokens.rose)),

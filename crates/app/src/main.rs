@@ -1177,6 +1177,76 @@ mod motion_frame_tests {
         );
         shell.set_preview_data(false);
 
+        let cleanup_shell = capture_shell(&root, CleanerSettings::default_settings());
+        cleanup_shell.navigate(Page::Cleanup);
+        let cleanup_options = render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            ..render::CaptureOptions::default()
+        };
+        assert_motion_frames(
+            &cleanup_shell,
+            &root,
+            "cleanup-cards",
+            motion::CARDS,
+            0.0,
+            1.0,
+            &cleanup_options,
+        );
+        cleanup_shell.capture_set_running(true);
+        assert_motion_frames(
+            &cleanup_shell,
+            &root,
+            "cleanup-busy",
+            motion::BUSY,
+            0.0,
+            1.0,
+            &cleanup_options,
+        );
+        cleanup_shell.capture_set_running(false);
+        cleanup_shell.capture_set_last_run(Some(capture_report()));
+        assert_motion_frames(
+            &cleanup_shell,
+            &root,
+            "cleanup-result",
+            motion::RESULT,
+            0.0,
+            1.0,
+            &cleanup_options,
+        );
+        assert_motion_frames(
+            &cleanup_shell,
+            &root,
+            "cleanup-number",
+            motion::NUMBER,
+            0.0,
+            1.0,
+            &cleanup_options,
+        );
+
+        let activity_shell = capture_shell(&root, CleanerSettings::default_settings());
+        activity_shell.navigate(Page::Activity);
+        assert_motion_frames(
+            &activity_shell,
+            &root,
+            "activity-cards",
+            motion::CARDS,
+            0.0,
+            1.0,
+            &cleanup_options,
+        );
+
+        let settings_shell = capture_shell(&root, CleanerSettings::default_settings());
+        settings_shell.navigate(Page::Settings);
+        assert_motion_frames(
+            &settings_shell,
+            &root,
+            "settings-cards",
+            motion::CARDS,
+            0.0,
+            1.0,
+            &cleanup_options,
+        );
+
         let mut rail_settings = CleanerSettings::default_settings();
         rail_settings.rail_enabled = true;
         let rail_shell = capture_shell(&root, rail_settings);

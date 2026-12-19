@@ -2093,17 +2093,9 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     );
 
     with_card_entrance(canvas, context, 4, measured.data_card, |canvas, context| {
-        let card = screen_rect(
-            context.viewport,
-            measured.data_card,
-            context.scroll_offset,
-        );
+        let card = screen_rect(context.viewport, measured.data_card, context.scroll_offset);
         canvas.card(card);
-        let title = screen_rect(
-            context.viewport,
-            measured.data_title,
-            context.scroll_offset,
-        );
+        let title = screen_rect(context.viewport, measured.data_title, context.scroll_offset);
         canvas.text_section("Data & maintenance", title, brush_ref(&canvas.brushes.ink));
         let subtitle = screen_rect(
             context.viewport,
@@ -2208,59 +2200,58 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         );
     });
 
-    with_card_entrance(canvas, context, 5, measured.about_card, |canvas, context| {
-        let card = screen_rect(
-            context.viewport,
-            measured.about_card,
-            context.scroll_offset,
-        );
-        canvas.card(card);
-        let title = screen_rect(
-            context.viewport,
-            measured.about_title,
-            context.scroll_offset,
-        );
-        canvas.text_section("About", title, brush_ref(&canvas.brushes.ink));
-        let version_bounds = screen_rect(
-            context.viewport,
-            measured.about_version,
-            context.scroll_offset,
-        );
-        canvas.text_small(
-            &format!("Norlith Cleaner version {}", env!("CARGO_PKG_VERSION")),
-            version_bounds,
-            brush_ref(&canvas.brushes.ink),
-        );
-        let note_bounds = screen_rect(
-            context.viewport,
-            measured.about_note,
-            context.scroll_offset,
-        );
-        let note = if context.shell.diagnostic {
-            "Diagnostic build: settings changes stay in memory."
-        } else {
-            "Settings are saved locally on this PC."
-        };
-        canvas.text_caption(
-            &charts::fit_text(note, width(note_bounds), TYPE_CAPTION),
-            note_bounds,
-            brush_ref(&canvas.brushes.muted),
-        );
-        for (bounds, text) in [
-            (
-                measured.about_stub_updates,
-                "Automatic updates: Not built yet.",
-            ),
-            (measured.about_stub_cloud, "Cloud sync: Not built yet."),
-        ] {
-            let stub_bounds = screen_rect(context.viewport, bounds, context.scroll_offset);
-            canvas.text_caption(
-                &charts::fit_text(text, width(stub_bounds), TYPE_CAPTION),
-                stub_bounds,
-                brush_ref(&canvas.brushes.amber),
+    with_card_entrance(
+        canvas,
+        context,
+        5,
+        measured.about_card,
+        |canvas, context| {
+            let card = screen_rect(context.viewport, measured.about_card, context.scroll_offset);
+            canvas.card(card);
+            let title = screen_rect(
+                context.viewport,
+                measured.about_title,
+                context.scroll_offset,
             );
-        }
-    });
+            canvas.text_section("About", title, brush_ref(&canvas.brushes.ink));
+            let version_bounds = screen_rect(
+                context.viewport,
+                measured.about_version,
+                context.scroll_offset,
+            );
+            canvas.text_small(
+                &format!("Norlith Cleaner version {}", env!("CARGO_PKG_VERSION")),
+                version_bounds,
+                brush_ref(&canvas.brushes.ink),
+            );
+            let note_bounds =
+                screen_rect(context.viewport, measured.about_note, context.scroll_offset);
+            let note = if context.shell.diagnostic {
+                "Diagnostic build: settings changes stay in memory."
+            } else {
+                "Settings are saved locally on this PC."
+            };
+            canvas.text_caption(
+                &charts::fit_text(note, width(note_bounds), TYPE_CAPTION),
+                note_bounds,
+                brush_ref(&canvas.brushes.muted),
+            );
+            for (bounds, text) in [
+                (
+                    measured.about_stub_updates,
+                    "Automatic updates: Not built yet.",
+                ),
+                (measured.about_stub_cloud, "Cloud sync: Not built yet."),
+            ] {
+                let stub_bounds = screen_rect(context.viewport, bounds, context.scroll_offset);
+                canvas.text_caption(
+                    &charts::fit_text(text, width(stub_bounds), TYPE_CAPTION),
+                    stub_bounds,
+                    brush_ref(&canvas.brushes.amber),
+                );
+            }
+        },
+    );
 
     PageOutput {
         content_height: measured.content_height,

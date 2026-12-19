@@ -522,18 +522,17 @@ fn draw_history(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activit
                 row_bounds.bottom + rise,
             );
             let _ = crate::host::paint_with_alpha(canvas.target, shifted, progress, || {
-                draw_history_row(canvas, context, record, shifted);
+                draw_history_row(canvas, record, shifted);
                 Ok(())
             });
         } else {
-            draw_history_row(canvas, context, record, row_bounds);
+            draw_history_row(canvas, record, row_bounds);
         }
     }
 }
 
 fn draw_history_row(
     canvas: &Canvas<'_>,
-    context: &PageContext<'_>,
     record: &ActivityRecord,
     row_bounds: D2D_RECT_F,
 ) {
@@ -793,7 +792,11 @@ fn draw_schedules(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activ
             canvas,
             context,
             screen_rect(context.viewport, trigger, context.scroll_offset),
-            &charts::fit_text(&trigger_text, (width(trigger) - SPACE_2).max(0.0), TYPE_SMALL),
+            &charts::fit_text(
+                &trigger_text,
+                (width(trigger) - SPACE_2).max(0.0),
+                TYPE_SMALL,
+            ),
             ButtonKind::Ghost,
             trigger_action,
             None,
@@ -824,12 +827,24 @@ fn draw_schedules(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activ
 pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let measured = layout(context);
     draw_page_heading(canvas, context);
-    with_card_entrance(canvas, context, 0, measured.history_card, |canvas, context| {
-        draw_history(canvas, context, &measured);
-    });
-    with_card_entrance(canvas, context, 1, measured.export_card, |canvas, context| {
-        draw_export(canvas, context, &measured);
-    });
+    with_card_entrance(
+        canvas,
+        context,
+        0,
+        measured.history_card,
+        |canvas, context| {
+            draw_history(canvas, context, &measured);
+        },
+    );
+    with_card_entrance(
+        canvas,
+        context,
+        1,
+        measured.export_card,
+        |canvas, context| {
+            draw_export(canvas, context, &measured);
+        },
+    );
     with_card_entrance(
         canvas,
         context,

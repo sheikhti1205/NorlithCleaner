@@ -1284,26 +1284,30 @@ pub fn draw_chart_card(
     });
     let hovered_axis = hover.is_some();
     let hovered_donut = input.presentation == ChartPresentation::Donut
-        && context.mouse.and_then(|(x, y)| {
-            let layout = charts::chart_layout(chart_bounds, false, false);
-            charts::donut_hit_test(input, layout.plot, x, y)
-        }).is_some();
+        && context
+            .mouse
+            .and_then(|(x, y)| {
+                let layout = charts::chart_layout(chart_bounds, false, false);
+                charts::donut_hit_test(input, layout.plot, x, y)
+            })
+            .is_some();
     let key = presentation_focus_id(context.page)
         .map(FocusId::as_str)
         .unwrap_or("chart-hover");
-    let target = if hovered_axis || hovered_donut { 1.0 } else { 0.0 };
+    let target = if hovered_axis || hovered_donut {
+        1.0
+    } else {
+        0.0
+    };
     let duration = if input.presentation == ChartPresentation::Donut {
         motion::DURATION_QUICK
     } else {
         motion::DURATION_FAST
     };
-    let hover_alpha = context.motion.control_fade(
-        key,
-        target,
-        context.now_ms,
-        duration,
-        Easing::Decelerate,
-    );
+    let hover_alpha =
+        context
+            .motion
+            .control_fade(key, target, context.now_ms, duration, Easing::Decelerate);
     let _ = crate::host::paint_with_alpha(canvas.target, chart_bounds, progress, || {
         charts::draw_chart_with_hover_at(
             canvas,
@@ -1467,9 +1471,7 @@ pub fn draw_command_button(
     enabled: bool,
 ) {
     let bounds = screen_rect(context.viewport, world, context.scroll_offset);
-    paint_button_feedback(
-        canvas, context, bounds, label, kind, action, focus, enabled,
-    );
+    paint_button_feedback(canvas, context, bounds, label, kind, action, focus, enabled);
 }
 
 /// Paints one page card through the shared stagger entrance, fading and rising
@@ -1487,12 +1489,7 @@ pub fn with_card_entrance(
     }
     let rise = (1.0 - progress) * 4.0;
     let bounds = screen_rect(context.viewport, world, context.scroll_offset);
-    let bounds = rect(
-        bounds.left,
-        bounds.top,
-        bounds.right,
-        bounds.bottom + rise,
-    );
+    let bounds = rect(bounds.left, bounds.top, bounds.right, bounds.bottom + rise);
     let shifted = PageContext {
         scroll_offset: context.scroll_offset - rise,
         ..*context
@@ -2567,15 +2564,12 @@ fn tween_factor(context: &PageContext<'_>) -> f32 {
     }
 }
 
-/// Blends a metric value between the previous telemetry entry and the current
-/// authoritative one; settled or incompatible entries return the latest value.
-pub fn tweened_entry_value(
-    context: &PageContext<'_>,
-    entry: &MetricEntry,
-    previous: Option<&MetricEntry>,
-) -> f64 {
-    let factor = tween_factor(context);
-    if factor >= 0.999 || !entry.is_available() || !entry.value.value.is_finite() {
+fn tween_entry_value(entry: &MetricEntry, previous: Option<&MetricEntry>, factor: f32) -> f64 {
+    if factor >= 0.999
+        || entry.value.unit == MetricUnit::Text
+        || !entry.is_available()
+        || !entry.value.value.is_finite()
+    {
         return entry.value.value;
     }
     let Some(previous) = previous else {
@@ -2589,6 +2583,16 @@ pub fn tweened_entry_value(
         return entry.value.value;
     }
     previous.value.value + (entry.value.value - previous.value.value) * f64::from(factor)
+}
+
+/// Blends a metric value between the previous telemetry entry and the current
+/// authoritative one; settled or incompatible entries return the latest value.
+pub fn tweened_entry_value(
+    context: &PageContext<'_>,
+    entry: &MetricEntry,
+    previous: Option<&MetricEntry>,
+) -> f64 {
+    tween_entry_value(entry, previous, tween_factor(context))
 }
 
 /// Formats a tweened metric value, keeping Unavailable explicit.
@@ -3091,6 +3095,33 @@ mod tests {
         assert_eq!(mid, expected_mid);
         let settled = tweened_metric_value_text(&current, Some(&previous), 1.0);
         assert_eq!(settled, current.value.display_value());
+    }
+
+    #[test]
+    fn row_meter_tween_blends_midpoint_and_keeps_unavailable_exact() {
+        let make = |id: &'static str, value: f64, unit: MetricUnit, provenance: Provenance| {
+            MetricEntry {
+                value: norlith_core::metrics::MetricValue::new(
+                    MetricId(id),
+                    value,
+                    unit,
+                    provenance,
+                ),
+                captured_at: 200,
+            }
+        };
+        let previous = make("gpu.engine.0", 20.0, MetricUnit::Percent, Provenance::Live);
+        let current = make("gpu.engine.0", 60.0, MetricUnit::Percent, Provenance::Live);
+        assert!((tween_entry_value(&current, Some(&previous), 0.5) - 40.0).abs() < 1e-9);
+        assert_eq!(tween_entry_value(&current, Some(&previous), 1.0), 60.0);
+        let missing = make("gpu.engine.0", 0.0, MetricUnit::Percent, Provenance::Unavailable);
+        assert_eq!(tween_entry_value(&current, Some(&missing), 0.5), 60.0);
+        let text_previous = make("label", 0.0, MetricUnit::Text, Provenance::Live);
+        let text_current = make("label", 0.0, MetricUnit::Text, Provenance::Live);
+        assert_eq!(
+            tween_entry_value(&text_current, Some(&text_previous), 0.0),
+            0.0
+        );
     }
 
     #[test]

@@ -1756,12 +1756,7 @@ pub fn draw_ring_chart(canvas: &Canvas<'_>, bounds: D2D_RECT_F, spec: &RingSpec<
 }
 
 /// Hit-tests the donut ring and legend at a client point.
-pub fn donut_hit_test(
-    input: &ChartInput<'_>,
-    bounds: D2D_RECT_F,
-    x: f32,
-    y: f32,
-) -> Option<usize> {
+pub fn donut_hit_test(input: &ChartInput<'_>, bounds: D2D_RECT_F, x: f32, y: f32) -> Option<usize> {
     let mut slices = Vec::new();
     for (index, series) in input.series.iter().enumerate() {
         if !series_drawable(series) {
@@ -1779,12 +1774,7 @@ pub fn donut_hit_test(
     donut_slice_at(&slices, bounds, x, y)
 }
 
-fn donut_slice_at(
-    slices: &[DonutSlice<'_>],
-    bounds: D2D_RECT_F,
-    x: f32,
-    y: f32,
-) -> Option<usize> {
+fn donut_slice_at(slices: &[DonutSlice<'_>], bounds: D2D_RECT_F, x: f32, y: f32) -> Option<usize> {
     if slices.is_empty() || !x.is_finite() || !y.is_finite() {
         return None;
     }
@@ -2817,6 +2807,52 @@ mod tests {
                 chart::Point::new(12.0, 0.0)
             ),
             None
+        );
+    }
+
+    #[test]
+    fn donut_hit_test_tracks_slices_legend_and_the_centre_hole() {
+        let slices = [
+            DonutSlice {
+                label: "Used",
+                value: 60.0,
+                color: SeriesColor::Blue,
+            },
+            DonutSlice {
+                label: "Free",
+                value: 40.0,
+                color: SeriesColor::Mint,
+            },
+        ];
+        let bounds = rect(0.0, 0.0, 320.0, 220.0);
+        let layout = donut_layout(bounds);
+        let midpoint = (layout.inner_radius + layout.outer_radius) * 0.5;
+        let angle = chart::TOP_ANGLE + std::f64::consts::TAU * 0.25;
+        let slice_x = layout.center.x + midpoint * angle.cos();
+        let slice_y = layout.center.y + midpoint * angle.sin();
+        assert_eq!(
+            donut_slice_at(&slices, bounds, slice_x as f32, slice_y as f32),
+            Some(0)
+        );
+        assert_eq!(
+            donut_slice_at(
+                &slices,
+                bounds,
+                layout.center.x as f32,
+                layout.center.y as f32
+            ),
+            None
+        );
+        let rows = stacked_slots(layout.legend, slices.len());
+        let row = rows[1];
+        assert_eq!(
+            donut_slice_at(
+                &slices,
+                bounds,
+                row.left + 8.0,
+                row.top + height(row) * 0.5
+            ),
+            Some(1)
         );
     }
 

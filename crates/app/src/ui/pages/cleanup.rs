@@ -771,9 +771,15 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let receipt = context.shell.latest_receipt();
     draw_page_heading(canvas, context);
 
-    with_card_entrance(canvas, context, 0, measured.controls_card, |canvas, context| {
-        draw_controls(canvas, context, &measured, &settings.operations);
-    });
+    with_card_entrance(
+        canvas,
+        context,
+        0,
+        measured.controls_card,
+        |canvas, context| {
+            draw_controls(canvas, context, &measured, &settings.operations);
+        },
+    );
     with_card_entrance(
         canvas,
         context,
