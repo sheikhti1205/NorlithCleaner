@@ -582,6 +582,25 @@ mod tests {
     }
 
     #[test]
+    fn value_tween_channel_blends_mid_and_snaps_when_reduced() {
+        let mut motion = MotionState::new(false);
+        motion.set(VALUE, 0.0);
+        motion.retarget(VALUE, 1.0, 0, DURATION_BLEND, Easing::Decelerate);
+        let mid_ms = u64::from(DURATION_BLEND / 2);
+        let mid = motion.sample(VALUE, mid_ms).unwrap();
+        assert!(mid > 0.0 && mid < 1.0, "value mid frame {mid}");
+        assert_eq!(
+            motion.sample(VALUE, u64::from(DURATION_BLEND)),
+            Some(1.0)
+        );
+
+        let mut reduced = MotionState::new(true);
+        reduced.retarget(VALUE, 1.0, 0, DURATION_BLEND, Easing::Decelerate);
+        assert_eq!(reduced.sample(VALUE, 0), Some(1.0));
+        assert!(reduced.is_settled(0));
+    }
+
+    #[test]
     fn switching_on_reduced_motion_snaps_in_flight_channels() {
         let mut motion = MotionState::new(false);
         motion.set(PAGE, 0.0);
@@ -609,7 +628,7 @@ mod tests {
     #[test]
     fn pinned_time_frames_cover_every_named_shell_transition() {
         // (channel, from, to, duration_ms, easing) mirror the host motion calls.
-        let transitions: [(&'static str, f32, f32, u32, Easing); 20] = [
+        let transitions: [(&'static str, f32, f32, u32, Easing); 19] = [
             (WINDOW, 0.0, 1.0, DURATION_WINDOW, Easing::Decelerate),
             (PAGE, 0.0, 1.0, DURATION_EMPHASIZED, Easing::Decelerate),
             (SIDEBAR, 0.0, 1.0, DURATION_STANDARD, Easing::Standard),
@@ -624,7 +643,6 @@ mod tests {
             (ALERT, 0.0, 1.0, DURATION_STANDARD, Easing::Standard),
             (RESULT, 0.0, 1.0, DURATION_STANDARD, Easing::Standard),
             (NUMBER, 0.0, 1.0, DURATION_EMPHASIZED, Easing::Decelerate),
-            (VALUE, 0.0, 1.0, DURATION_BLEND, Easing::Decelerate),
             (THEME, 0.0, 1.0, DURATION_BLEND, Easing::Standard),
             (TOAST, 0.0, 1.0, DURATION_STANDARD, Easing::Standard),
             (TOAST, 1.0, 0.0, DURATION_STANDARD, Easing::Accelerate),

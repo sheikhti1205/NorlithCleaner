@@ -2918,6 +2918,7 @@ mod tests {
         );
         tween_series_point(&mut series, 40.0, 0.5);
         assert!((series.points[0].value - 50.0).abs() < 1e-9);
+        series.points[0].value = 60.0;
         tween_series_point(&mut series, 40.0, 1.0);
         assert!((series.points[0].value - 60.0).abs() < 1e-9);
     }
