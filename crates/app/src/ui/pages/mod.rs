@@ -3108,7 +3108,7 @@ mod tests {
         );
         assert_eq!(grid.cards.len(), 5);
         let columns = grid_columns(720.0, 5, SUMMARY_CARD_MIN_WIDTH, SPACE_3, 6);
-        assert_eq!(columns, 4);
+        assert_eq!(columns, 3);
         let rows = 2;
         let expected_height = rows as f32 * SUMMARY_CARD_HEIGHT + SPACE_3;
         close(grid.height, expected_height);

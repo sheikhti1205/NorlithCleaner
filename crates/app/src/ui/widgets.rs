@@ -567,7 +567,13 @@ impl<'a> Canvas<'a> {
         self.paint_button(bounds, label, colors, focus_ring);
     }
 
-    pub fn icon_button(&self, bounds: D2D_RECT_F, icon: Icon, kind: ButtonKind, visual: ButtonVisual) {
+    pub fn icon_button(
+        &self,
+        bounds: D2D_RECT_F,
+        icon: Icon,
+        kind: ButtonKind,
+        visual: ButtonVisual,
+    ) {
         let colors = button_colors(self.tokens, kind, visual);
         if let Some(fill) = colors.0 {
             if let Some(brush) = self.resolve_button_brush(fill) {
