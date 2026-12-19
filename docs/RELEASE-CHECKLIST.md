@@ -40,7 +40,10 @@ not a result.
 - [ ] One elevation prompt. Not two, not one per operation.
 - [ ] On the standard account, the prompt appears and asks for an administrator. Cancelling it
       starts nothing at all: no window, no process left behind.
-- [ ] The window appears at a usable size with three sections: Overview, Cleanup, Settings.
+- [ ] The window appears at a usable size with a navigation sidebar of nine pages: Overview,
+      CPU, Memory, GPU & devices, Storage, Battery, Cleanup, Activity and Settings. The brand
+      button collapses and expands the sidebar, and the top bar Search button (or Ctrl+K) opens
+      search.
 - [ ] The same elevation prompt does not appear again when Clean runs.
 - [ ] The title bar and taskbar show the program's own icon, not a blank page.
 
@@ -50,40 +53,70 @@ not a result.
       installed, within rounding.
 - [ ] The figures match Task Manager's Performance tab within a few tens of megabytes.
       They are read at a different moment, so they will not be identical.
-- [ ] The refresh button updates the time shown under the figures.
-- [ ] Ctrl+R refreshes and Ctrl+Enter cleans, and both are disabled while a run is going.
-- [ ] Start a run, open another page, and come back before it finishes: the page says a run is
-      going, Clean and Refresh stay disabled, and the result appears when it ends.
-- [ ] Start a run, open another page, and stay there until it finishes: coming back shows the
-      fresh figures and the result of that run, not a page that looks like nothing ran.
+- [ ] F5 or Ctrl+R refreshes the live readings, and Ctrl+Enter starts a cleanup from Overview.
+- [ ] The Overview chart range and presentation controls change the chart, and Preview data
+      labels previewed figures as Preview data rather than Live.
+- [ ] The health alert card shows the current alert state, and Acknowledge alerts clears it.
+- [ ] The CPU, Memory, GPU & devices, Storage and Battery pages show their live figures and
+      charts, and say Unavailable where a source is missing rather than showing sample data.
+- [ ] Start a run, open another page, and come back to Cleanup before it finishes: Cleanup
+      says cleanup is running and Start cleanup stays unavailable until it ends.
+- [ ] Start a run, open another page, and stay there until it finishes: coming back to Cleanup
+      shows the fresh figures and the Last receipt of that run, and Activity lists the run.
 - [ ] Clean with only the low-priority standby list selected completes, and reports the
       change in available memory.
 
 ## Cleanup
 
 - [ ] Each operation shows its risk and what it costs to running programs.
-- [ ] The preset box says Conservative for the default selection, Advanced when all eight
-      are chosen, and Custom for anything in between.
+- [ ] The Cleanup preset segment says Conservative for the default selection, Advanced when
+      all eight are chosen, and Custom for anything in between; choosing a preset selects the
+      matching operations.
 - [ ] Deselecting everything leaves the previous selection in place and says so.
-- [ ] With the settings file made read-only, changing the selection puts the checkboxes back
+- [ ] With the settings file made read-only, changing the selection puts the toggles back
       to the selection still in use and says it could not be saved. Hard to force; check the
       screen and the file.
-- [ ] Restore recommended puts back the default selection, which is the Conservative one, and
-      saves it.
+- [ ] Choosing Conservative puts back the default selection, which is the Conservative one,
+      and saves it.
+- [ ] The Cleanup preview card lists each selected operation's estimate or says Unavailable,
+      and never labels the estimate Live.
+- [ ] Start cleanup asks for confirmation; Cancel, Escape, or clicking outside the dialog
+      cancels it and restores focus.
+- [ ] After a run, the Last receipt card lists the operations from that run and its result.
 - [ ] Running one risky operation (working sets) is noticed by other programs in the way the
       text says it will be. This is the point of the risk labels; check one of them.
 
+## Activity
+
+- [ ] Cleanup runs lists recorded runs with their source (manual or schedule), and Clear runs
+      asks for confirmation before removing them.
+- [ ] Export CSV and Export JSON open the Save dialog; Cancel writes nothing, a chosen path
+      writes the selected range locally, and nothing is uploaded.
+- [ ] Scheduled cleanup starts with no schedules, Add schedule creates a disabled one, and
+      Enable, Disable and Remove work on each row. An enabled schedule records its run in
+      Activity, and processes listed as protected are skipped by scheduled runs.
+
 ## Settings
 
-- [ ] The theme choice changes the window immediately and survives a restart.
-- [ ] The settings file path shown is where the file actually is, and opening it shows the
-      selection by name rather than by number.
+- [ ] The theme choice offers Light, Dark, AMOLED and System; System follows Windows, AMOLED
+      uses a true black canvas with dark cards, and the choice survives a restart.
+- [ ] The settings page says settings are saved locally on this PC, and the settings file
+      still shows the selection by name rather than by number.
+- [ ] Edge rail turns the rail on and off, Rail side switches Left and Right, and Rail size
+      adjusts 34-68 DIP. The labelled rail preview shows the chosen side and size and applies
+      to the live rail only after saving.
+- [ ] Health alerts adjusts the memory, disk, battery low and battery health thresholds and
+      the cooldown; Tray notifications defaults off; Quiet mode suppresses tray balloons;
+      Quiet hours cycles through its daily presets.
+- [ ] Data & maintenance lists the protected process names, Clear metric history asks for
+      confirmation, and the About card shows the build version with unbuilt items marked
+      Not built yet.
 - [ ] Start with Windows, turned on, creates a sign-in entry that points at this executable.
 - [ ] Sign out and back in on an administrator account: the program starts elevated with no
       prompt. This is the whole reason for the scheduled task instead of a Run entry.
 - [ ] Turning Start with Windows off removes the entry.
-- [ ] The state line says "Registered for this account", and says the entry would not start
-      this copy when it does not.
+- [ ] The Start with Windows line says "Registered to start when you sign in." and says the
+      entry would not start this copy when it does not.
 - [ ] Disable the sign-in entry in Task Scheduler, reopen Settings: the switch is off and the
       line says the entry does not start this copy. Turning it on replaces the entry.
 - [ ] Delete the sign-in entry in Task Scheduler, reopen Settings: the switch is off, and the

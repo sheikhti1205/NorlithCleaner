@@ -28,11 +28,15 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::SystemTime;
 
+use norlith_core::memory::MemorySnapshotProvider;
+use norlith_core::operations::{CleanupCoordinator, MemoryOperationExecutor};
 use norlith_core::rail::{RailLayout, RailPanel, RailVariant, RectF};
 use norlith_core::settings::{AppTheme, RailEdge};
 use norlith_core::startup::is_supported_windows_build;
 use norlith_platform::diagnostics::windows_version;
+use norlith_platform::memory::WindowsMemorySnapshotProvider;
 use norlith_platform::settings_location;
 use norlith_platform::single_instance::{SingleInstanceGuard, DEFAULT_NAME as INSTANCE_NAME};
 
@@ -45,6 +49,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, PostMessageW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND,
 };
 
+use crate::activity_store::system_time_to_unix_ms;
 use crate::host::{HostIdentity, HostOptions, TrayReport, WM_APP_BRING_TO_FRONT};
 use crate::rail::RailIdentity;
 use crate::state::{Page, Shell};
@@ -73,6 +78,57 @@ const SELF_CHECK_HEIGHT: u32 = 620;
 
 fn folder_from(arguments: &[String]) -> Option<PathBuf> {
     named_folder(arguments, "--self-check")
+}
+
+fn named_value(arguments: &[String], flag: &str) -> Option<String> {
+    arguments
+        .windows(2)
+        .find(|pair| pair[0] == flag && !pair[1].trim().is_empty())
+        .map(|pair| pair[1].clone())
+}
+
+/// Runs one named cleanup schedule headlessly for its Task Scheduler task.
+///
+/// This path never creates a window, rail or tray, and it does not use the single
+/// instance guard so a scheduled run still executes while the main window is open.
+/// It runs only the schedule's chosen operations with its protected process names
+/// and the global protected names, records the real report in Activity and updates
+/// the schedule's last-run time before returning.
+fn run_schedule_launch(schedule_id: &str) -> u8 {
+    let shell = Shell::new(settings_location::default_path());
+    let runtime = shell.schedule_runtime();
+    let now_unix_ms = system_time_to_unix_ms(SystemTime::now());
+    let due = match runtime.launch_plan(schedule_id, now_unix_ms, true, None) {
+        Ok(Some(due)) => due,
+        Ok(None) => return 0,
+        Err(error) => {
+            eprintln!("Norlith Cleaner schedule: {error}");
+            return 1;
+        }
+    };
+    let executor: Arc<dyn MemoryOperationExecutor> = Arc::new(due.executor());
+    let snapshots: Arc<dyn MemorySnapshotProvider> = Arc::new(WindowsMemorySnapshotProvider::new());
+    let coordinator = CleanupCoordinator::new(snapshots, executor);
+    let report = match coordinator.run(&due.plan.operations, None, None) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("Norlith Cleaner schedule: the cleanup could not run: {error}");
+            return 1;
+        }
+    };
+    let finished_unix_ms = system_time_to_unix_ms(SystemTime::now());
+    match shell.record_scheduled_report(
+        &report,
+        &due.plan.schedule_id,
+        &due.plan.schedule_name,
+        finished_unix_ms,
+    ) {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("Norlith Cleaner schedule: the run could not be saved: {error}");
+            1
+        }
+    }
 }
 
 fn named_folder(arguments: &[String], flag: &str) -> Option<PathBuf> {
@@ -190,6 +246,13 @@ fn run() -> u8 {
     }
 
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.iter().any(|argument| argument == "--run-schedule") {
+        let Some(schedule_id) = named_value(&arguments, "--run-schedule") else {
+            eprintln!("Norlith Cleaner schedule: --run-schedule needs a schedule id.");
+            return 2;
+        };
+        return run_schedule_launch(&schedule_id);
+    }
     if let Some(folder) = named_folder(&arguments, "--rail-render") {
         return run_rail_render(&folder);
     }

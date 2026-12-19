@@ -117,6 +117,15 @@ pub enum SearchAction {
     CopyDiagnostics,
     ImportLegacy,
     StartCleanup,
+    ClearActivity,
+    ClearHistory,
+    ExportCsv,
+    ExportJson,
+    ToggleAlertsEnabled,
+    ToggleTrayNotifications,
+    ToggleQuietMode,
+    AcknowledgeAlerts,
+    AddSchedule,
 }
 
 /// One immutable search result.
@@ -240,6 +249,69 @@ impl SearchIndex {
                     action: SearchAction::ImportLegacy,
                 });
             }
+            items.push(SearchItem {
+                title: "Clear activity runs",
+                subtitle: "Action - asks first",
+                group: "Actions",
+                keywords: "clear activity runs cleanup history delete remove",
+                action: SearchAction::ClearActivity,
+            });
+            items.push(SearchItem {
+                title: "Clear history",
+                subtitle: "Action - asks first",
+                group: "Actions",
+                keywords: "clear metric history rollups samples delete remove",
+                action: SearchAction::ClearHistory,
+            });
+            items.push(SearchItem {
+                title: "Export report as CSV",
+                subtitle: "Action - opens export dialog",
+                group: "Actions",
+                keywords: "export report activity history csv save file",
+                action: SearchAction::ExportCsv,
+            });
+            items.push(SearchItem {
+                title: "Export report as JSON",
+                subtitle: "Action - opens export dialog",
+                group: "Actions",
+                keywords: "export report activity history json save file",
+                action: SearchAction::ExportJson,
+            });
+            items.push(SearchItem {
+                title: "Toggle health alerts",
+                subtitle: "Action",
+                group: "Actions",
+                keywords: "health alerts thresholds memory disk battery enable disable",
+                action: SearchAction::ToggleAlertsEnabled,
+            });
+            items.push(SearchItem {
+                title: "Toggle tray notifications",
+                subtitle: "Action",
+                group: "Actions",
+                keywords: "tray notifications balloons alerts enable disable",
+                action: SearchAction::ToggleTrayNotifications,
+            });
+            items.push(SearchItem {
+                title: "Toggle quiet mode",
+                subtitle: "Action",
+                group: "Actions",
+                keywords: "quiet mode silence alerts notifications enable disable",
+                action: SearchAction::ToggleQuietMode,
+            });
+            items.push(SearchItem {
+                title: "Acknowledge alerts",
+                subtitle: "Action",
+                group: "Actions",
+                keywords: "acknowledge dismiss alerts health clear",
+                action: SearchAction::AcknowledgeAlerts,
+            });
+            items.push(SearchItem {
+                title: "Add cleanup schedule",
+                subtitle: "Action",
+                group: "Actions",
+                keywords: "add cleanup schedule interval sign-in low memory task automatic",
+                action: SearchAction::AddSchedule,
+            });
         }
         Self { items }
     }
@@ -457,16 +529,60 @@ mod tests {
             assert_ne!(item.action, SearchAction::ToggleAutoStart);
             assert_ne!(item.action, SearchAction::ToggleCloseToTray);
             assert_ne!(item.action, SearchAction::ToggleRail);
+            assert_ne!(item.action, SearchAction::ClearActivity);
+            assert_ne!(item.action, SearchAction::ClearHistory);
+            assert_ne!(item.action, SearchAction::ExportCsv);
+            assert_ne!(item.action, SearchAction::ExportJson);
+            assert_ne!(item.action, SearchAction::ToggleAlertsEnabled);
+            assert_ne!(item.action, SearchAction::ToggleTrayNotifications);
+            assert_ne!(item.action, SearchAction::ToggleQuietMode);
+            assert_ne!(item.action, SearchAction::AcknowledgeAlerts);
+            assert_ne!(item.action, SearchAction::AddSchedule);
         }
         let product = SearchIndex::build(false, true);
-        assert!(product
-            .items()
-            .iter()
-            .any(|item| item.action == SearchAction::StartCleanup));
-        assert!(product
-            .items()
-            .iter()
-            .any(|item| item.action == SearchAction::ImportLegacy));
+        for action in [
+            SearchAction::StartCleanup,
+            SearchAction::ImportLegacy,
+            SearchAction::ClearActivity,
+            SearchAction::ClearHistory,
+            SearchAction::ExportCsv,
+            SearchAction::ExportJson,
+            SearchAction::ToggleAlertsEnabled,
+            SearchAction::ToggleTrayNotifications,
+            SearchAction::ToggleQuietMode,
+            SearchAction::AcknowledgeAlerts,
+            SearchAction::AddSchedule,
+        ] {
+            assert!(product
+                .items()
+                .iter()
+                .any(|item| item.action == action));
+        }
+    }
+
+    #[test]
+    fn product_actions_are_filterable_without_displacing_existing_results() {
+        let index = SearchIndex::build(false, true);
+        assert_eq!(
+            index.selected_item("clear history", 0).map(|item| item.action),
+            Some(SearchAction::ClearHistory)
+        );
+        assert_eq!(
+            index.selected_item("export report json", 0).map(|item| item.action),
+            Some(SearchAction::ExportJson)
+        );
+        assert_eq!(
+            index.selected_item("quiet mode", 0).map(|item| item.action),
+            Some(SearchAction::ToggleQuietMode)
+        );
+        assert_eq!(
+            index.selected_item("start cleanup", 0).map(|item| item.action),
+            Some(SearchAction::StartCleanup)
+        );
+        assert_eq!(
+            index.selected_item("", 0).map(|item| item.action),
+            Some(SearchAction::Navigate(Page::Overview))
+        );
     }
 
     #[test]

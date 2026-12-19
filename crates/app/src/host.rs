@@ -13,9 +13,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
-use norlith_core::metrics::{MetricUnit, Provenance};
+use norlith_core::metrics::{MetricUnit, Provenance, Range};
 use norlith_core::motion::Easing;
 use norlith_core::settings::RailEdge;
 use windows::core::{Result, PCWSTR};
@@ -62,6 +62,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 
+use crate::alerts::{
+    deliver_notifications, local_minute_of_day, NotificationRequest, TrayBalloonNotifier,
+};
 use crate::history_store::HistoryStore;
 use crate::rail::{self, RailIdentity};
 use crate::sampler::telemetry::{TelemetryBundle, TelemetryCollector};
@@ -108,6 +111,8 @@ const TELEMETRY_TIMER_ID: usize = 2;
 const TELEMETRY_REFRESH_MS: u32 = 1000;
 /// Number of telemetry ticks between periodic history flushes (one minute).
 const HISTORY_FLUSH_TICKS: u32 = 60;
+/// Vertical breathing room kept around a Settings row targeted by search.
+const SETTINGS_ROW_SCROLL_MARGIN: f32 = 12.0;
 /// Initial client size in DIPs; clamped to the work area on creation.
 const INITIAL_CLIENT_WIDTH_DIP: f32 = 1024.0;
 const INITIAL_CLIENT_HEIGHT_DIP: f32 = 700.0;
@@ -162,6 +167,8 @@ enum DialogAction {
     StartCleanup,
     ClearActivity,
     ClearHistory,
+    Export { range: Range, json: bool },
+    AcknowledgeAlerts,
 }
 
 /// What closing a modal actually runs after its choice is resolved.
@@ -171,6 +178,8 @@ enum DialogEffect {
     StartCleanup,
     ClearActivity,
     ClearHistory,
+    Export { range: Range, json: bool },
+    AcknowledgeAlerts,
 }
 
 /// One open modal plus the action its confirm button runs.
@@ -562,7 +571,92 @@ impl App {
             self.history_dirty = true;
         }
         self.telemetry = bundle;
+        self.evaluate_live_alerts();
         invalidate(self.window);
+    }
+
+    fn deliver_alert_notifications(&self, requests: &[NotificationRequest]) {
+        if requests.is_empty() {
+            return;
+        }
+        let Some(tray) = self.tray.as_ref() else {
+            return;
+        };
+        let mut notifier = TrayBalloonNotifier::for_process(tray.hwnd());
+        let _ = deliver_notifications(&mut notifier, requests);
+    }
+
+    fn evaluate_live_alerts(&mut self) {
+        let now_ms = self.now_ms();
+        let output =
+            self.shell
+                .evaluate_alerts(&self.telemetry, now_ms, local_minute_of_day());
+        self.deliver_alert_notifications(&output.notifications);
+    }
+
+    fn acknowledge_alerts(&mut self) {
+        let requests = self.shell.acknowledge_all_alerts();
+        self.deliver_alert_notifications(&requests);
+        if requests.is_empty() {
+            self.shell
+                .set_status("No active alerts to acknowledge.");
+        } else {
+            self.shell.set_status("Alerts acknowledged.");
+        }
+        self.refresh_tooltip();
+    }
+
+    fn open_export_dialog(&mut self, range: Range, json: bool) {
+        let format = if json { "JSON" } else { "CSV" };
+        let dialog = Dialog::export(
+            "Export report?",
+            "Choose a local file with the Windows Save dialog. Nothing is uploaded.",
+            [
+                format!("Range: {}", range.name()),
+                format!("Format: {format}"),
+                "Only recorded cleanup runs are exported.".to_string(),
+            ],
+        );
+        self.open_dialog(dialog, DialogAction::Export { range, json });
+    }
+
+    fn live_memory_used_percent(&self) -> Option<f32> {
+        let state = self.shell.memory_snapshot();
+        if state.error.is_some() {
+            return None;
+        }
+        let snapshot = state.snapshot?;
+        if snapshot.total_physical_bytes == 0 {
+            return None;
+        }
+        let percent = snapshot.used_physical_bytes() as f32
+            / snapshot.total_physical_bytes as f32
+            * 100.0;
+        if percent.is_finite() {
+            Some(percent.clamp(0.0, 100.0))
+        } else {
+            None
+        }
+    }
+
+    fn run_schedule_tick(&mut self, sign_in: bool) {
+        self.shell.refresh_memory();
+        let now_ms = self.now_ms();
+        let unix_ms = crate::activity_store::system_time_to_unix_ms(SystemTime::now());
+        let memory_percent = self.live_memory_used_percent();
+        let due = self
+            .shell
+            .evaluate_schedules(now_ms, unix_ms, memory_percent, sign_in);
+        let mut started_any = false;
+        for due_schedule in due {
+            if self.shell.start_scheduled_cleanup(due_schedule) {
+                started_any = true;
+            }
+        }
+        if started_any {
+            self.refresh_tooltip();
+            invalidate(self.window);
+        }
     }
 
     fn flush_history_periodic(&mut self) {
@@ -668,6 +762,13 @@ impl App {
                 );
                 self.open_dialog(dialog, DialogAction::ClearHistory);
                 return;
+            }
+            PageCommand::Export { range, json } => {
+                self.open_export_dialog(range, json);
+                return;
+            }
+            PageCommand::AcknowledgeAlerts => {
+                self.acknowledge_alerts();
             }
             PageCommand::ToggleRailEnabled
             | PageCommand::SetRailEdge(_)
@@ -895,14 +996,14 @@ impl App {
         self.drain_a11y_actions();
         let visible =
             unsafe { IsWindowVisible(self.window).as_bool() && !IsIconic(self.window).as_bool() };
-        if !visible {
-            return;
+        if visible {
+            self.refresh_telemetry();
+            self.telemetry_ticks = self.telemetry_ticks.wrapping_add(1);
+            if self.telemetry_ticks % HISTORY_FLUSH_TICKS == 0 {
+                self.flush_history_periodic();
+            }
         }
-        self.refresh_telemetry();
-        self.telemetry_ticks = self.telemetry_ticks.wrapping_add(1);
-        if self.telemetry_ticks % HISTORY_FLUSH_TICKS == 0 {
-            self.flush_history_periodic();
-        }
+        self.run_schedule_tick(false);
     }
 
     fn refresh_system_settings(&mut self) {
@@ -1144,6 +1245,13 @@ impl App {
                 self.shell.set_status("Metric history cleared.");
                 self.refresh_tooltip();
             }
+            DialogEffect::Export { range, json } => {
+                let _ = self.shell.export_report(json, range);
+                self.refresh_tooltip();
+            }
+            DialogEffect::AcknowledgeAlerts => {
+                self.acknowledge_alerts();
+            }
         }
         self.sync_a11y();
         invalidate(self.window);
@@ -1297,20 +1405,82 @@ impl App {
                 );
                 self.open_dialog(dialog, DialogAction::StartCleanup);
             }
+            SearchAction::ClearActivity => {
+                self.apply_page_command(PageCommand::ClearActivity);
+            }
+            SearchAction::ClearHistory => {
+                self.apply_page_command(PageCommand::ClearHistory);
+            }
+            SearchAction::ExportCsv => {
+                let range = self.page_view.range(Page::Activity);
+                self.apply_page_command(PageCommand::Export { range, json: false });
+            }
+            SearchAction::ExportJson => {
+                let range = self.page_view.range(Page::Activity);
+                self.apply_page_command(PageCommand::Export { range, json: true });
+            }
+            SearchAction::ToggleAlertsEnabled => {
+                self.apply_page_command(PageCommand::ToggleAlertsEnabled);
+            }
+            SearchAction::ToggleTrayNotifications => {
+                self.apply_page_command(PageCommand::ToggleTrayNotifications);
+            }
+            SearchAction::ToggleQuietMode => {
+                self.apply_page_command(PageCommand::ToggleQuietMode);
+            }
+            SearchAction::AcknowledgeAlerts => self.open_acknowledge_alerts_dialog(),
+            SearchAction::AddSchedule => {
+                self.apply_page_command(PageCommand::AddSchedule);
+            }
         }
+    }
+
+    fn open_acknowledge_alerts_dialog(&mut self) {
+        let status = self.shell.alert_status();
+        let messages: Vec<String> = status
+            .active
+            .iter()
+            .filter(|alert| !alert.acknowledged)
+            .map(|alert| alert.message.clone())
+            .collect();
+        if messages.is_empty() {
+            self.shell
+                .set_status("No active alerts to acknowledge.");
+            self.sync_a11y();
+            invalidate(self.window);
+            return;
+        }
+        let dialog = Dialog::alert(
+            "Acknowledge health alerts?",
+            messages.join("\n"),
+        );
+        self.open_dialog(dialog, DialogAction::AcknowledgeAlerts);
     }
 
     fn open_settings_row(&mut self, row: SettingsRow) {
         self.navigate(Page::Settings);
-        self.shell
-            .set_focused_control(Some(row.target_id().to_string()));
-        let index = SettingsRow::ALL
-            .iter()
-            .position(|item| *item == row)
-            .unwrap_or(0);
-        self.shell
-            .set_scroll_offset(Page::Settings, index as f32 * 72.0);
-        self.sync_a11y();
+        let viewport = ui::content_viewport(&self.layout);
+        let content_width = pages::page_content_width(viewport);
+        let measured = pages::settings::layout_for(content_width);
+        let bounds = settings_row_bounds(&measured, row);
+        let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+        let current = self.shell.scroll_offset(Page::Settings);
+        let offset = settings_row_scroll_offset(
+            current,
+            bounds.top,
+            bounds.bottom,
+            viewport_height,
+            measured.content_height,
+        );
+        self.shell.set_scroll_offset(Page::Settings, offset);
+        let target = FocusId::new(row.target_id());
+        if self.focus.focus(target) {
+            self.sync_focus();
+        } else {
+            self.shell
+                .set_focused_control(Some(row.target_id().to_string()));
+            self.sync_a11y();
+        }
         invalidate(self.window);
     }
 
@@ -1405,10 +1575,9 @@ impl App {
             return;
         }
         if ctrl && key == VK_RETURN.0 {
-            self.shell.navigate(Page::Overview);
-            self.shell.start_cleanup();
-            self.refresh_tooltip();
-            invalidate(self.window);
+            if self.dialog.is_none() && !self.shell.search_open() {
+                self.apply_page_command(PageCommand::StartCleanup);
+            }
             return;
         }
         if ctrl && key == b'K' as u16 {
@@ -1611,6 +1780,20 @@ fn confirmation_only(kind: DialogKind, effect: DialogEffect) -> DialogEffect {
     }
 }
 
+fn export_only(kind: DialogKind, effect: DialogEffect) -> DialogEffect {
+    match kind {
+        DialogKind::Export => effect,
+        DialogKind::Confirmation | DialogKind::Receipt | DialogKind::Alert => DialogEffect::None,
+    }
+}
+
+fn alert_only(kind: DialogKind, effect: DialogEffect) -> DialogEffect {
+    match kind {
+        DialogKind::Alert => effect,
+        DialogKind::Confirmation | DialogKind::Receipt | DialogKind::Export => DialogEffect::None,
+    }
+}
+
 fn dialog_effect(choice: DialogChoice, action: DialogAction, kind: DialogKind) -> DialogEffect {
     match choice {
         DialogChoice::Confirm => match action {
@@ -1618,9 +1801,62 @@ fn dialog_effect(choice: DialogChoice, action: DialogAction, kind: DialogKind) -
             DialogAction::StartCleanup => confirmation_only(kind, DialogEffect::StartCleanup),
             DialogAction::ClearActivity => confirmation_only(kind, DialogEffect::ClearActivity),
             DialogAction::ClearHistory => confirmation_only(kind, DialogEffect::ClearHistory),
+            DialogAction::Export { range, json } => {
+                export_only(kind, DialogEffect::Export { range, json })
+            }
+            DialogAction::AcknowledgeAlerts => {
+                alert_only(kind, DialogEffect::AcknowledgeAlerts)
+            }
         },
         DialogChoice::Cancel | DialogChoice::Dismiss => DialogEffect::None,
     }
+}
+
+/// Content-space rectangle of one Settings row targeted by search.
+fn settings_row_bounds(
+    layout: &pages::settings::SettingsLayout,
+    row: SettingsRow,
+) -> D2D_RECT_F {
+    match row {
+        SettingsRow::Theme => layout.theme_row.control,
+        SettingsRow::StartWithWindows => layout.start_row.row,
+        SettingsRow::CloseToTray => layout.tray_row.row,
+        SettingsRow::Rail => layout.rail_enabled_row.row,
+        SettingsRow::RailEdge => layout.rail_edge_row.control,
+        SettingsRow::RailSize => layout.rail_size_row.row,
+        SettingsRow::ImportLegacy => layout.data_buttons[1],
+        SettingsRow::CopyDiagnostics => layout.data_buttons[2],
+    }
+}
+
+/// Scroll offset that reveals a Settings row while leaving it in place when already visible.
+fn settings_row_scroll_offset(
+    current: f32,
+    row_top: f32,
+    row_bottom: f32,
+    viewport_height: f32,
+    content_height: f32,
+) -> f32 {
+    let current = if current.is_finite() {
+        current.max(0.0)
+    } else {
+        0.0
+    };
+    let height = if viewport_height.is_finite() {
+        viewport_height.max(0.0)
+    } else {
+        0.0
+    };
+    let above = (row_top - SETTINGS_ROW_SCROLL_MARGIN).max(0.0);
+    let below = (row_bottom - height + SETTINGS_ROW_SCROLL_MARGIN).max(0.0);
+    let target = if row_top < current + SETTINGS_ROW_SCROLL_MARGIN {
+        above
+    } else if row_bottom > current + height - SETTINGS_ROW_SCROLL_MARGIN {
+        below
+    } else {
+        current
+    };
+    ui::widgets::clamp_scroll_offset(target, content_height, height)
 }
 
 /// Looks up the page route whose sidebar entry owns an accessibility node id.
@@ -2281,8 +2517,9 @@ unsafe extern "system" fn window_proc(
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
                     app.bring_to_front();
-                    app.navigate(Page::Overview);
-                    app.shell.start_cleanup();
+                    if app.dialog.is_none() {
+                        app.apply_page_command(PageCommand::StartCleanup);
+                    }
                     app.refresh_tooltip();
                     invalidate(hwnd);
                 }
@@ -2567,6 +2804,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
         unsafe { SetTimer(Some(window), TELEMETRY_TIMER_ID, TELEMETRY_REFRESH_MS, None) != 0 };
 
     let a11y = a11y::provider_for(Arc::new(Mutex::new(A11yTree::new())));
+    let run_schedules_at_startup = options.self_check.is_none();
     APP.with(|state| {
         let mut app = App {
             window,
@@ -2601,6 +2839,10 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             history_flush_in_flight: Arc::new(AtomicBool::new(false)),
             history_flush_thread: None,
         };
+        app.evaluate_live_alerts();
+        if run_schedules_at_startup {
+            app.run_schedule_tick(true);
+        }
         app.sync_a11y();
         *state.borrow_mut() = Some(app);
     });
@@ -3117,6 +3359,97 @@ mod tests {
                 DialogEffect::None
             );
         }
+    }
+
+    #[test]
+    fn dialog_effect_export_and_alert_actions_require_matching_dialog_kinds() {
+        let export = DialogAction::Export {
+            range: Range::Day,
+            json: true,
+        };
+        assert_eq!(
+            dialog_effect(DialogChoice::Confirm, export, DialogKind::Export),
+            DialogEffect::Export {
+                range: Range::Day,
+                json: true
+            }
+        );
+        for kind in [
+            DialogKind::Confirmation,
+            DialogKind::Receipt,
+            DialogKind::Alert,
+        ] {
+            assert_eq!(
+                dialog_effect(DialogChoice::Confirm, export, kind),
+                DialogEffect::None
+            );
+        }
+        assert_eq!(
+            dialog_effect(DialogChoice::Cancel, export, DialogKind::Export),
+            DialogEffect::None
+        );
+        assert_eq!(
+            dialog_effect(DialogChoice::Dismiss, export, DialogKind::Export),
+            DialogEffect::None
+        );
+
+        let acknowledge = DialogAction::AcknowledgeAlerts;
+        assert_eq!(
+            dialog_effect(DialogChoice::Confirm, acknowledge, DialogKind::Alert),
+            DialogEffect::AcknowledgeAlerts
+        );
+        for kind in [
+            DialogKind::Confirmation,
+            DialogKind::Receipt,
+            DialogKind::Export,
+        ] {
+            assert_eq!(
+                dialog_effect(DialogChoice::Confirm, acknowledge, kind),
+                DialogEffect::None
+            );
+        }
+        assert_eq!(
+            dialog_effect(DialogChoice::Cancel, acknowledge, DialogKind::Alert),
+            DialogEffect::None
+        );
+        assert_eq!(
+            dialog_effect(DialogChoice::Dismiss, acknowledge, DialogKind::Alert),
+            DialogEffect::None
+        );
+    }
+
+    #[test]
+    fn settings_row_bounds_follow_layout_order_for_narrow_and_wide_widths() {
+        for width in [360.0, 640.0, 1024.0] {
+            let layout = pages::settings::layout_for(width);
+            let mut previous_top = f32::NEG_INFINITY;
+            for row in SettingsRow::ALL {
+                let bounds = settings_row_bounds(&layout, row);
+                assert!(bounds.bottom > bounds.top);
+                assert!(bounds.top >= previous_top);
+                assert!(bounds.bottom <= layout.content_height);
+                previous_top = bounds.top;
+            }
+        }
+    }
+
+    #[test]
+    fn settings_row_scroll_offset_keeps_visible_rows_and_reveals_hidden_ones() {
+        assert_eq!(
+            settings_row_scroll_offset(0.0, 40.0, 80.0, 400.0, 1000.0),
+            0.0
+        );
+        assert_eq!(
+            settings_row_scroll_offset(100.0, 120.0, 160.0, 400.0, 1000.0),
+            100.0
+        );
+        let above = settings_row_scroll_offset(300.0, 40.0, 80.0, 400.0, 1000.0);
+        assert!(above < 100.0);
+        let below = settings_row_scroll_offset(0.0, 520.0, 560.0, 400.0, 1000.0);
+        assert_eq!(below, 172.0);
+        let clamped =
+            settings_row_scroll_offset(0.0, 950.0, 1020.0, 400.0, 1000.0);
+        assert_eq!(clamped, 600.0);
     }
 
     #[test]

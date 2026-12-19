@@ -271,6 +271,37 @@ impl ScheduleRuntime {
             .collect()
     }
 
+    /// Builds the run plan for one named schedule launched by its own Task Scheduler
+    /// task (`--run-schedule "<id>"`).
+    ///
+    /// The schedule must exist. Disabled, invalid, still-in-cooldown and not-yet-due
+    /// schedules return `Ok(None)` so the launch can exit quietly without cleaning.
+    /// Sign-in schedules are eligible only when `sign_in_launch` is true; interval
+    /// schedules apply their persisted interval and cooldown; low-memory schedules
+    /// require a live reading in `memory_used_percent`.
+    pub fn launch_plan(
+        &self,
+        schedule_id: &str,
+        unix_ms: u64,
+        sign_in_launch: bool,
+        memory_used_percent: Option<f32>,
+    ) -> Result<Option<DueSchedule>, ScheduleError> {
+        let schedule = self
+            .schedules
+            .iter()
+            .find(|schedule| schedule.id == schedule_id)
+            .ok_or_else(|| ScheduleError::UnknownSchedule(schedule_id.to_string()))?;
+        Ok(
+            due(schedule, unix_ms, sign_in_launch, memory_used_percent).map(|plan| {
+                let protected_process_names = self.effective_protected_names(&plan);
+                DueSchedule {
+                    plan,
+                    protected_process_names,
+                }
+            }),
+        )
+    }
+
     fn effective_protected_names(&self, plan: &RunPlan) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         for name in plan
@@ -983,6 +1014,74 @@ mod tests {
         assert_eq!(
             scheduler_availability().reason().is_none(),
             cfg!(feature = "product")
+        );
+    }
+
+    #[test]
+    fn launch_plan_targets_one_named_schedule_and_respects_eligibility() {
+        let mut sign_in = enabled_schedule(ScheduleTrigger::SignIn);
+        sign_in.id = "sign-in".to_string();
+        sign_in.protected_process_names = vec![" chrome.exe ".to_string()];
+
+        let mut interval = enabled_schedule(ScheduleTrigger::Interval { minutes: 15 });
+        interval.id = "interval".to_string();
+        interval.last_run_ms = Some(1_000);
+        interval.cooldown_minutes = 5;
+
+        let mut disabled = enabled_schedule(ScheduleTrigger::SignIn);
+        disabled.id = "disabled".to_string();
+        disabled.enabled = false;
+
+        let runtime = ScheduleRuntime::from_slices(
+            &[sign_in, interval, disabled],
+            &["explorer.exe".to_string(), "CHROME.EXE".to_string()],
+        );
+
+        assert_eq!(
+            runtime.launch_plan("missing", 1_000, true, None),
+            Err(ScheduleError::UnknownSchedule("missing".to_string()))
+        );
+        assert!(runtime
+            .launch_plan("disabled", 1_000, true, None)
+            .unwrap()
+            .is_none());
+        assert!(runtime
+            .launch_plan("sign-in", 1_000, false, None)
+            .unwrap()
+            .is_none());
+        let sign_in_due = runtime
+            .launch_plan("sign-in", 1_000, true, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(sign_in_due.plan.schedule_id, "sign-in");
+        assert_eq!(
+            sign_in_due.plan.operations,
+            vec![MemoryOperation::LowPriorityStandbyList]
+        );
+        assert_eq!(
+            sign_in_due.protected_process_names,
+            vec!["chrome.exe".to_string(), "explorer.exe".to_string()]
+        );
+        assert_eq!(
+            runtime
+                .launch_plan("sign-in", 1_000, true, None)
+                .unwrap()
+                .unwrap(),
+            sign_in_due
+        );
+
+        assert!(runtime
+            .launch_plan("interval", 1_000 + 15 * 60_000 - 1, false, None)
+            .unwrap()
+            .is_none());
+        let interval_due = runtime
+            .launch_plan("interval", 1_000 + 15 * 60_000, false, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(interval_due.plan.schedule_id, "interval");
+        assert_eq!(
+            interval_due.protected_process_names,
+            vec!["explorer.exe".to_string(), "CHROME.EXE".to_string()]
         );
     }
 

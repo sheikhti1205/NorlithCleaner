@@ -22,8 +22,9 @@ use norlith_core::memory::{MemoryDisplay, MemorySnapshot, MemorySnapshotProvider
 use norlith_core::metrics::Range;
 use norlith_core::operations::{
     CleanupCoordinator, CleanupPreset, CleanupPresetCatalog, CleanupReport, MemoryOperation,
-    MemoryOperationCatalog, MemoryOperationExecutor,
+    MemoryOperationCatalog,
 };
+use norlith_core::operations::MemoryOperationExecutor;
 use norlith_core::report::{ReportDocument, ReportRow};
 use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 #[cfg(feature = "product")]
@@ -58,6 +59,26 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+
+/// Whether a trigger is backed by a Task Scheduler task rather than the in-process
+/// low-memory monitor.
+#[cfg(feature = "product")]
+fn schedule_trigger_uses_task_scheduler(trigger: ScheduleTrigger) -> bool {
+    matches!(
+        trigger,
+        ScheduleTrigger::SignIn | ScheduleTrigger::Interval { .. }
+    )
+}
+
+/// The running executable and account used to register cleanup schedule tasks.
+#[cfg(feature = "product")]
+fn current_schedule_task_identity() -> Result<(String, String), String> {
+    let executable = std::env::current_exe()
+        .map_err(|_| "The path of the running program could not be determined.".to_string())?;
+    let user = norlith_platform::startup::current_user_name()
+        .ok_or_else(|| "The current account name could not be read.".to_string())?;
+    Ok((executable.to_string_lossy().to_string(), user))
+}
 
 /// Posted to the window when a cleanup run has finished.
 pub const WM_APP_CLEAN_DONE: u32 = WM_APP + 1;
@@ -855,51 +876,121 @@ impl Shell {
         }
     }
 
+    fn save_schedule_list(&self, schedules: Vec<CleanupSchedule>) -> Result<(), String> {
+        self.settings
+            .change(|settings| CleanerSettings {
+                schedules,
+                ..settings.clone()
+            })
+            .map_err(|error| error.to_string())?;
+        self.rebuild_schedule_runtime();
+        Ok(())
+    }
+
+    /// Applies the Task Scheduler side of a schedule transition. The diagnostic build
+    /// never touches Task Scheduler.
+    #[cfg(feature = "product")]
+    fn apply_schedule_task_transition(
+        &self,
+        previous: Option<&CleanupSchedule>,
+        next: Option<&CleanupSchedule>,
+    ) -> Result<(), String> {
+        if self.diagnostic {
+            return Ok(());
+        }
+        let previous_had_task = previous.is_some_and(|schedule| {
+            schedule.enabled && schedule_trigger_uses_task_scheduler(schedule.trigger)
+        });
+        let next_has_task = next.is_some_and(|schedule| {
+            schedule.enabled && schedule_trigger_uses_task_scheduler(schedule.trigger)
+        });
+        if let Some(next) = next {
+            if next_has_task {
+                let (executable, user) = current_schedule_task_identity()?;
+                crate::schedules::register_schedule_task(&executable, &user, next)
+                    .map_err(|error| error.to_string())?;
+                return Ok(());
+            }
+        }
+        if previous_had_task {
+            if let Some(previous) = previous {
+                let (_, user) = current_schedule_task_identity()?;
+                crate::schedules::unregister_schedule_task(&user, &previous.id)
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(feature = "product"))]
+    fn apply_schedule_task_transition(
+        &self,
+        _previous: Option<&CleanupSchedule>,
+        _next: Option<&CleanupSchedule>,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn restore_schedule_enabled(&self, id: &str, enabled: bool) -> Result<(), String> {
+        let current = self.settings.current();
+        let schedules = crate::schedules::set_schedule_enabled(&current.schedules, id, enabled)
+            .map_err(|error| error.to_string())?;
+        self.save_schedule_list(schedules)
+    }
+
     pub fn toggle_schedule_at(&self, index: usize) -> Result<(), String> {
         let current = self.settings.current();
-        let Some(schedule) = current.schedules.get(index) else {
+        let Some(schedule) = current.schedules.get(index).cloned() else {
             let message = "That schedule no longer exists.".to_string();
             self.set_status(message.clone());
             return Err(message);
         };
         let id = schedule.id.clone();
-        let schedules = match crate::schedules::toggle_schedule(&current.schedules, &id) {
-            Ok(schedules) => schedules,
-            Err(error) => {
-                let message = error.to_string();
-                self.set_status(format!("Schedule not changed: {message}"));
-                return Err(message);
-            }
-        };
-        match self.settings.change(|settings| CleanerSettings {
-            schedules,
-            ..settings.clone()
-        }) {
-            Ok(()) => {
-                self.rebuild_schedule_runtime();
-                let enabled = self
-                    .settings
-                    .current()
-                    .schedules
-                    .iter()
-                    .any(|schedule| schedule.id == id && schedule.enabled);
-                self.set_status(format!(
-                    "Schedule {}.",
-                    if enabled { "enabled" } else { "disabled" }
-                ));
-                Ok(())
-            }
-            Err(error) => {
-                let message = error.to_string();
-                self.set_status(format!("The schedule could not be saved: {message}"));
-                Err(message)
-            }
+        let target_enabled = !schedule.enabled;
+        let schedules =
+            match crate::schedules::set_schedule_enabled(&current.schedules, &id, target_enabled) {
+                Ok(schedules) => schedules,
+                Err(error) => {
+                    let message = error.to_string();
+                    self.set_status(format!("Schedule not changed: {message}"));
+                    return Err(message);
+                }
+            };
+        let updated = schedules
+            .iter()
+            .find(|candidate| candidate.id == id)
+            .cloned()
+            .unwrap_or_else(|| schedule.clone());
+        if let Err(message) = self.save_schedule_list(schedules) {
+            self.set_status(format!("The schedule could not be saved: {message}"));
+            return Err(message);
         }
+        if let Err(message) = self.apply_schedule_task_transition(Some(&schedule), Some(&updated))
+        {
+            let restore = self.restore_schedule_enabled(&id, schedule.enabled);
+            let text = match restore {
+                Ok(()) => format!(
+                    "Schedule could not be {}: {message}",
+                    if target_enabled { "enabled" } else { "disabled" }
+                ),
+                Err(error) => format!(
+                    "Schedule could not be {}: {message} The previous state could not be restored: {error}",
+                    if target_enabled { "enabled" } else { "disabled" }
+                ),
+            };
+            self.set_status(text.clone());
+            return Err(text);
+        }
+        self.set_status(format!(
+            "Schedule {}.",
+            if target_enabled { "enabled" } else { "disabled" }
+        ));
+        Ok(())
     }
 
     pub fn remove_schedule_at(&self, index: usize) -> Result<(), String> {
         let current = self.settings.current();
-        let Some(schedule) = current.schedules.get(index) else {
+        let Some(schedule) = current.schedules.get(index).cloned() else {
             let message = "That schedule no longer exists.".to_string();
             self.set_status(message.clone());
             return Err(message);
@@ -913,25 +1004,32 @@ impl Shell {
                 return Err(message);
             }
         };
-        match self.settings.change(|settings| CleanerSettings {
-            schedules,
-            ..settings.clone()
-        }) {
-            Ok(()) => {
-                self.rebuild_schedule_runtime();
-                self.set_status("Schedule removed.");
-                Ok(())
-            }
-            Err(error) => {
-                let message = error.to_string();
-                self.set_status(format!("The schedule could not be saved: {message}"));
-                Err(message)
-            }
+        if let Err(message) = self.save_schedule_list(schedules) {
+            self.set_status(format!("The schedule could not be saved: {message}"));
+            return Err(message);
         }
+        if let Err(message) = self.apply_schedule_task_transition(Some(&schedule), None) {
+            let restore = self.save_schedule_list(current.schedules.clone());
+            let text = match restore {
+                Ok(()) => format!("Schedule could not be removed: {message}"),
+                Err(error) => format!(
+                    "Schedule could not be removed: {message} The schedule could not be restored: {error}"
+                ),
+            };
+            self.set_status(text.clone());
+            return Err(text);
+        }
+        self.set_status("Schedule removed.");
+        Ok(())
     }
 
     pub fn cycle_schedule_trigger(&self, index: usize) -> Result<(), String> {
         let current = self.settings.current();
+        let Some(previous) = current.schedules.get(index).cloned() else {
+            let message = "That schedule no longer exists.".to_string();
+            self.set_status(message.clone());
+            return Err(message);
+        };
         let mut schedules = current.schedules.clone();
         let Some(schedule) = schedules.get_mut(index) else {
             let message = "That schedule no longer exists.".to_string();
@@ -950,21 +1048,26 @@ impl Shell {
             self.set_status(format!("Schedule not changed: {message}"));
             return Err(message);
         }
-        match self.settings.change(|settings| CleanerSettings {
-            schedules,
-            ..settings.clone()
-        }) {
-            Ok(()) => {
-                self.rebuild_schedule_runtime();
-                self.set_status("Schedule trigger changed.");
-                Ok(())
-            }
-            Err(error) => {
-                let message = error.to_string();
-                self.set_status(format!("The schedule could not be saved: {message}"));
-                Err(message)
-            }
+        let updated = schedule.clone();
+        if let Err(message) = self.save_schedule_list(schedules) {
+            self.set_status(format!("The schedule could not be saved: {message}"));
+            return Err(message);
         }
+        if let Err(message) =
+            self.apply_schedule_task_transition(Some(&previous), Some(&updated))
+        {
+            let restore = self.save_schedule_list(current.schedules.clone());
+            let text = match restore {
+                Ok(()) => format!("Schedule could not be changed: {message}"),
+                Err(error) => format!(
+                    "Schedule could not be changed: {message} The previous state could not be restored: {error}"
+                ),
+            };
+            self.set_status(text.clone());
+            return Err(text);
+        }
+        self.set_status("Schedule trigger changed.");
+        Ok(())
     }
 
     pub fn toggle_protected_process_name(&self, name: &str) {
@@ -1629,6 +1732,75 @@ impl Shell {
         if let Err(error) = started {
             self.running.store(false, Ordering::SeqCst);
             self.set_status(format!("The cleanup could not start: {error}"));
+        }
+    }
+
+    /// Runs one due scheduled cleanup without touching the main window.
+    ///
+    /// Returns `true` when the run started. A due schedule is skipped without
+    /// recording a run when a cleanup is already running, when the capability is
+    /// absent, or when the run cannot start. The report is recorded in Activity and
+    /// on the schedule only after a real cleanup report exists.
+    pub fn start_scheduled_cleanup(self: &Arc<Self>, due: DueSchedule) -> bool {
+        if self.diagnostic || self.cleanup_refusal.is_some() {
+            return false;
+        }
+        #[cfg(feature = "product")]
+        {
+            let schedule_id = due.plan.schedule_id.clone();
+            let schedule_name = due.plan.schedule_name.clone();
+            let operations = due.plan.operations.clone();
+            if operations.is_empty() {
+                return false;
+            }
+            if self.running.swap(true, Ordering::SeqCst) {
+                return false;
+            }
+            let executor: Arc<dyn MemoryOperationExecutor> = Arc::new(due.executor());
+            let coordinator =
+                Arc::new(CleanupCoordinator::new(Arc::clone(&self.snapshots), executor));
+            let shell = Arc::clone(self);
+            let started = std::thread::Builder::new()
+                .name("Norlith Cleaner scheduled cleanup".to_string())
+                .spawn(move || {
+                    let result = coordinator.run(&operations, None, None);
+                    match result {
+                        Ok(report) => {
+                            *shell.last_run.lock().unwrap() = Some(report.clone());
+                            {
+                                let mut memory = shell.memory.lock().unwrap();
+                                memory.snapshot = Some(report.after);
+                                memory.error = None;
+                            }
+                            let finished_unix_ms = crate::activity_store::system_time_to_unix_ms(
+                                std::time::SystemTime::now(),
+                            );
+                            let _ = shell.record_scheduled_report(
+                                &report,
+                                &schedule_id,
+                                &schedule_name,
+                                finished_unix_ms,
+                            );
+                            shell.set_status(summarize_report(&report));
+                        }
+                        Err(error) => {
+                            shell.set_status(format!("Scheduled cleanup did not run: {error}"));
+                        }
+                    }
+                    shell.running.store(false, Ordering::SeqCst);
+                    shell.post(WM_APP_CLEAN_DONE);
+                });
+            if let Err(error) = started {
+                self.running.store(false, Ordering::SeqCst);
+                self.set_status(format!("The scheduled cleanup could not start: {error}"));
+                return false;
+            }
+            true
+        }
+        #[cfg(not(feature = "product"))]
+        {
+            let _ = due;
+            false
         }
     }
 
