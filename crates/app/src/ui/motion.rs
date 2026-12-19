@@ -137,7 +137,7 @@ struct ControlSpring {
 
 /// One keyed Fast fade for transient overlays such as chart hover.
 struct ControlFade {
-    key: &'static str,
+    key: String,
     from: f32,
     to: f32,
     start_ms: u64,
@@ -307,17 +307,29 @@ impl MotionState {
         duration_ms: u32,
         easing: Easing,
     ) -> f32 {
+        self.control_fade_str(key, target, now_ms, duration_ms, easing)
+    }
+
+    /// Current value for one keyed Fast fade with a runtime key.
+    pub fn control_fade_str(
+        &self,
+        key: &str,
+        target: f32,
+        now_ms: u64,
+        duration_ms: u32,
+        easing: Easing,
+    ) -> f32 {
         let target = if target.is_finite() { target } else { 0.0 };
         let mut fades = self.fades.borrow_mut();
         if self.reduced {
-            if let Some(fade) = fades.iter_mut().find(|fade| fade.key == key) {
+            if let Some(fade) = fades.iter_mut().find(|fade| fade.key.as_str() == key) {
                 fade.from = target;
                 fade.to = target;
                 fade.start_ms = now_ms;
                 fade.duration_ms = 0;
             } else {
                 fades.push(ControlFade {
-                    key,
+                    key: key.to_string(),
                     from: target,
                     to: target,
                     start_ms: now_ms,
@@ -327,7 +339,7 @@ impl MotionState {
             }
             return target;
         }
-        if let Some(fade) = fades.iter_mut().find(|fade| fade.key == key) {
+        if let Some(fade) = fades.iter_mut().find(|fade| fade.key.as_str() == key) {
             if (fade.to - target).abs() > f32::EPSILON {
                 let current = fade.sample(now_ms);
                 fade.from = current;
@@ -341,7 +353,7 @@ impl MotionState {
             let from = 0.0;
             let settled = (target - from).abs() <= f32::EPSILON;
             fades.push(ControlFade {
-                key,
+                key: key.to_string(),
                 from,
                 to: target,
                 start_ms: now_ms,
@@ -361,7 +373,7 @@ impl MotionState {
         self.fades
             .borrow()
             .iter()
-            .find(|fade| fade.key == key)
+            .find(|fade| fade.key.as_str() == key)
             .map(|fade| fade.sample(now_ms))
     }
 
@@ -373,7 +385,7 @@ impl MotionState {
         } else {
             (0.0, 1.0, duration_ms)
         };
-        if let Some(fade) = fades.iter_mut().find(|fade| fade.key == key) {
+        if let Some(fade) = fades.iter_mut().find(|fade| fade.key.as_str() == key) {
             fade.from = from;
             fade.to = to;
             fade.start_ms = now_ms;
@@ -381,7 +393,7 @@ impl MotionState {
             fade.easing = easing;
         } else {
             fades.push(ControlFade {
-                key,
+                key: key.to_string(),
                 from,
                 to,
                 start_ms: now_ms,

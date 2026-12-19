@@ -4,7 +4,7 @@
 use norlith_core::metrics::MetricUnit;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
-use crate::sampler::telemetry::{ids, BatterySection, MetricEntry};
+use crate::sampler::telemetry::{ids, MetricEntry};
 use crate::ui::charts::{ChartInput, SeriesColor};
 use crate::ui::tokens::{SPACE_2, SPACE_3};
 use crate::ui::widgets::{rect, Canvas};
@@ -12,9 +12,9 @@ use crate::ui::widgets::{rect, Canvas};
 use super::{
     chart_controls_layout, composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
     draw_metric_card_entrance, draw_page_heading, grid_layout, metric_entry, page_header_layout,
-    row_value, screen_rect, series_for_metric, BarListRow, ChartControlsLayout, CompositionLayout,
-    GridLayout, HitRegion, PageContext, PageOutput, BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP,
-    SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    screen_rect, series_for_metric, tweened_entry_text, tweened_percent_fraction, BarListRow,
+    ChartControlsLayout, CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput,
+    BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -61,55 +61,60 @@ pub fn layout_for(width: f32, detail_count: usize) -> BatteryLayout {
     }
 }
 
-fn percent_fraction(entry: &MetricEntry) -> f32 {
-    if entry.is_available() {
-        (entry.value.value / 100.0).clamp(0.0, 1.0) as f32
-    } else {
-        0.0
-    }
-}
-
 /// Battery detail rows, naming unavailable and estimated fields honestly.
-pub fn detail_rows(battery: &BatterySection) -> Vec<BarListRow> {
+pub fn detail_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
+    let battery = &context.telemetry.battery;
+    let previous_battery = context.previous_telemetry.map(|bundle| &bundle.battery);
+    let prev = |pick: fn(&crate::sampler::telemetry::BatterySection) -> &MetricEntry| {
+        previous_battery.map(pick)
+    };
     vec![
         BarListRow {
             label: "Charge".to_string(),
-            value: row_value(&battery.percent),
-            fraction: percent_fraction(&battery.percent),
+            value: tweened_entry_text(context, &battery.percent, prev(|b| &b.percent)),
+            fraction: tweened_percent_fraction(context, &battery.percent, prev(|b| &b.percent)),
         },
         BarListRow {
             label: "Health".to_string(),
-            value: row_value(&battery.health),
-            fraction: percent_fraction(&battery.health),
+            value: tweened_entry_text(context, &battery.health, prev(|b| &b.health)),
+            fraction: tweened_percent_fraction(context, &battery.health, prev(|b| &b.health)),
         },
         BarListRow {
             label: "Remaining (estimate)".to_string(),
-            value: row_value(&battery.remaining),
+            value: tweened_entry_text(context, &battery.remaining, prev(|b| &b.remaining)),
             fraction: 0.0,
         },
         BarListRow {
             label: "Reported remaining".to_string(),
-            value: row_value(&battery.remaining_reported),
+            value: tweened_entry_text(
+                context,
+                &battery.remaining_reported,
+                prev(|b| &b.remaining_reported),
+            ),
             fraction: 0.0,
         },
         BarListRow {
             label: "Rate".to_string(),
-            value: row_value(&battery.rate),
+            value: tweened_entry_text(context, &battery.rate, prev(|b| &b.rate)),
             fraction: 0.0,
         },
         BarListRow {
             label: "Full charge".to_string(),
-            value: row_value(&battery.full_capacity),
+            value: tweened_entry_text(context, &battery.full_capacity, prev(|b| &b.full_capacity)),
             fraction: 0.0,
         },
         BarListRow {
             label: "Design capacity".to_string(),
-            value: row_value(&battery.design_capacity),
+            value: tweened_entry_text(
+                context,
+                &battery.design_capacity,
+                prev(|b| &b.design_capacity),
+            ),
             fraction: 0.0,
         },
         BarListRow {
             label: "Cycle count".to_string(),
-            value: row_value(&battery.cycle_count),
+            value: tweened_entry_text(context, &battery.cycle_count, prev(|b| &b.cycle_count)),
             fraction: 0.0,
         },
     ]
@@ -117,10 +122,7 @@ pub fn detail_rows(battery: &BatterySection) -> Vec<BarListRow> {
 
 /// Measures the Battery page from the active telemetry bundle.
 pub fn layout(context: &PageContext<'_>) -> BatteryLayout {
-    layout_for(
-        context.content_width,
-        detail_rows(&context.telemetry.battery).len(),
-    )
+    layout_for(context.content_width, detail_rows(context).len())
 }
 
 /// Interactive regions returned by the Battery page.
@@ -191,7 +193,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         &input,
     );
 
-    let rows = detail_rows(battery);
+    let rows = detail_rows(context);
     draw_bar_list_card(
         canvas,
         context,

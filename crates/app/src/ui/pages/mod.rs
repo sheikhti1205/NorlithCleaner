@@ -1282,25 +1282,37 @@ pub fn draw_chart_card(
         let layout = charts::chart_layout(chart_bounds, show_legend, show_axes);
         charts::hit_test(input, layout.plot, x, y)
     });
+    let hovered_axis = hover.is_some();
+    let hovered_donut = input.presentation == ChartPresentation::Donut
+        && context.mouse.and_then(|(x, y)| {
+            let layout = charts::chart_layout(chart_bounds, false, false);
+            charts::donut_hit_test(input, layout.plot, x, y)
+        }).is_some();
     let key = presentation_focus_id(context.page)
         .map(FocusId::as_str)
         .unwrap_or("chart-hover");
-    let target = if hover.is_some() { 1.0 } else { 0.0 };
+    let target = if hovered_axis || hovered_donut { 1.0 } else { 0.0 };
+    let duration = if input.presentation == ChartPresentation::Donut {
+        motion::DURATION_QUICK
+    } else {
+        motion::DURATION_FAST
+    };
     let hover_alpha = context.motion.control_fade(
         key,
         target,
         context.now_ms,
-        motion::DURATION_FAST,
+        duration,
         Easing::Decelerate,
     );
     let _ = crate::host::paint_with_alpha(canvas.target, chart_bounds, progress, || {
-        charts::draw_chart_with_hover(
+        charts::draw_chart_with_hover_at(
             canvas,
             chart_bounds,
             input,
             motion,
             hover.as_ref(),
             hover_alpha,
+            context.mouse,
         );
         Ok(())
     });
@@ -1406,6 +1418,43 @@ pub fn button_visual(
     }
 }
 
+/// Paints a button at screen bounds with Fast hover feedback.
+pub fn paint_button_feedback(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    bounds: D2D_RECT_F,
+    label: &str,
+    kind: ButtonKind,
+    action: Action,
+    focus: Option<FocusId>,
+    enabled: bool,
+) {
+    let visual = button_visual(context, action, focus, enabled);
+    if visual == ButtonVisual::Disabled {
+        canvas.button(bounds, label, kind, visual);
+        return;
+    }
+    let key = format!("button-hover:{action:?}");
+    let target = if matches!(visual, ButtonVisual::Hover | ButtonVisual::Focused) {
+        1.0
+    } else {
+        0.0
+    };
+    let weight = context.motion.control_fade_str(
+        &key,
+        target,
+        context.now_ms,
+        motion::DURATION_FAST,
+        Easing::Decelerate,
+    );
+    let blend_to = if visual == ButtonVisual::Focused {
+        ButtonVisual::Focused
+    } else {
+        ButtonVisual::Hover
+    };
+    canvas.button_blend(bounds, label, kind, blend_to, weight);
+}
+
 /// Paints a shared command button in content-space bounds.
 pub fn draw_command_button(
     canvas: &Canvas<'_>,
@@ -1418,8 +1467,40 @@ pub fn draw_command_button(
     enabled: bool,
 ) {
     let bounds = screen_rect(context.viewport, world, context.scroll_offset);
-    let visual = button_visual(context, action, focus, enabled);
-    canvas.button(bounds, label, kind, visual);
+    paint_button_feedback(
+        canvas, context, bounds, label, kind, action, focus, enabled,
+    );
+}
+
+/// Paints one page card through the shared stagger entrance, fading and rising
+/// the card and its contents together while hits stay at the settled layout.
+pub fn with_card_entrance(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    index: usize,
+    world: D2D_RECT_F,
+    draw: impl FnOnce(&Canvas<'_>, &PageContext<'_>),
+) {
+    let progress = card_entrance(context, index);
+    if progress <= 0.001 {
+        return;
+    }
+    let rise = (1.0 - progress) * 4.0;
+    let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+    let bounds = rect(
+        bounds.left,
+        bounds.top,
+        bounds.right,
+        bounds.bottom + rise,
+    );
+    let shifted = PageContext {
+        scroll_offset: context.scroll_offset - rise,
+        ..*context
+    };
+    let _ = crate::host::paint_with_alpha(canvas.target, bounds, progress, || {
+        draw(canvas, &shifted);
+        Ok(())
+    });
 }
 
 /// Summary card content: a metric entry plus an optional caller note.
@@ -2476,6 +2557,83 @@ pub fn row_value(entry: &MetricEntry) -> String {
     } else {
         "Unavailable".to_string()
     }
+}
+
+fn tween_factor(context: &PageContext<'_>) -> f32 {
+    if context.value_tween.is_finite() {
+        context.value_tween.clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
+}
+
+/// Blends a metric value between the previous telemetry entry and the current
+/// authoritative one; settled or incompatible entries return the latest value.
+pub fn tweened_entry_value(
+    context: &PageContext<'_>,
+    entry: &MetricEntry,
+    previous: Option<&MetricEntry>,
+) -> f64 {
+    let factor = tween_factor(context);
+    if factor >= 0.999 || !entry.is_available() || !entry.value.value.is_finite() {
+        return entry.value.value;
+    }
+    let Some(previous) = previous else {
+        return entry.value.value;
+    };
+    if !previous.is_available()
+        || !previous.value.value.is_finite()
+        || previous.value.provenance != entry.value.provenance
+        || previous.value.unit != entry.value.unit
+    {
+        return entry.value.value;
+    }
+    previous.value.value + (entry.value.value - previous.value.value) * f64::from(factor)
+}
+
+/// Formats a tweened metric value, keeping Unavailable explicit.
+pub fn tweened_entry_text(
+    context: &PageContext<'_>,
+    entry: &MetricEntry,
+    previous: Option<&MetricEntry>,
+) -> String {
+    if !entry.is_available() {
+        return "Unavailable".to_string();
+    }
+    let mut shown = entry.value.clone();
+    shown.value = tweened_entry_value(context, entry, previous);
+    shown.display_value()
+}
+
+/// Tweened ratio of `part` inside `whole`, or zero when unavailable.
+pub fn tweened_ratio_fraction(
+    context: &PageContext<'_>,
+    part: &MetricEntry,
+    whole: &MetricEntry,
+    previous_part: Option<&MetricEntry>,
+    previous_whole: Option<&MetricEntry>,
+) -> f32 {
+    if !part.is_available() || !whole.is_available() {
+        return 0.0;
+    }
+    let value = tweened_entry_value(context, part, previous_part);
+    let total = tweened_entry_value(context, whole, previous_whole);
+    if !value.is_finite() || !total.is_finite() || total <= 0.0 || value <= 0.0 {
+        return 0.0;
+    }
+    clamp01((value / total) as f32)
+}
+
+/// Tweened 0..=1 percent fraction for a 0..100 metric.
+pub fn tweened_percent_fraction(
+    context: &PageContext<'_>,
+    entry: &MetricEntry,
+    previous: Option<&MetricEntry>,
+) -> f32 {
+    if !entry.is_available() {
+        return 0.0;
+    }
+    clamp01((tweened_entry_value(context, entry, previous) / 100.0) as f32)
 }
 
 /// Formats an empty card message, naming the unavailable reason when present.

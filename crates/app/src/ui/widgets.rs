@@ -20,8 +20,8 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 
 use crate::ui::tokens::{
-    Tokens, RADIUS_CARD, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_SMALL, SPACE_2, SPACE_3, TYPE_BODY,
-    TYPE_CAPTION, TYPE_DISPLAY, TYPE_HEADING, TYPE_MICRO, TYPE_SECTION, TYPE_SMALL,
+    mix_color, Tokens, RADIUS_CARD, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_SMALL, SPACE_2, SPACE_3,
+    TYPE_BODY, TYPE_CAPTION, TYPE_DISPLAY, TYPE_HEADING, TYPE_MICRO, TYPE_SECTION, TYPE_SMALL,
 };
 
 /// Corner radius of the pill inside a segmented control, inset from its slot.
@@ -499,77 +499,69 @@ impl<'a> Canvas<'a> {
     }
 
     pub fn button(&self, bounds: D2D_RECT_F, label: &str, kind: ButtonKind, visual: ButtonVisual) {
-        let (fill, label_brush, stroke) = if visual == ButtonVisual::Disabled {
-            (
-                Some(brush_ref(&self.brushes.track)),
-                brush_ref(&self.brushes.faint),
-                Some(brush_ref(&self.brushes.border)),
-            )
+        let colors = button_colors(self.tokens, kind, visual);
+        self.paint_button(bounds, label, colors, visual == ButtonVisual::Focused);
+    }
+
+    /// Draws a button whose fill, text and stroke blend from Rest to `target`
+    /// across `progress` for Fast hover and press feedback.
+    pub fn button_blend(
+        &self,
+        bounds: D2D_RECT_F,
+        label: &str,
+        kind: ButtonKind,
+        target: ButtonVisual,
+        progress: f32,
+    ) {
+        let from = button_colors(self.tokens, kind, ButtonVisual::Rest);
+        let to = button_colors(self.tokens, kind, target);
+        let t = if progress.is_finite() {
+            progress.clamp(0.0, 1.0)
         } else {
-            match (kind, visual) {
-                (ButtonKind::Primary, ButtonVisual::Pressed) => (
-                    Some(brush_ref(&self.brushes.accent_soft)),
-                    brush_ref(&self.brushes.accent),
-                    Some(brush_ref(&self.brushes.accent)),
-                ),
-                (ButtonKind::Primary, _) => (
-                    Some(brush_ref(&self.brushes.accent)),
-                    brush_ref(&self.brushes.on_accent),
-                    Some(brush_ref(&self.brushes.accent)),
-                ),
-                (ButtonKind::Secondary, ButtonVisual::Hover | ButtonVisual::Focused) => (
-                    Some(brush_ref(&self.brushes.card_hover)),
-                    brush_ref(&self.brushes.ink),
-                    Some(brush_ref(&self.brushes.border_strong)),
-                ),
-                (ButtonKind::Secondary, ButtonVisual::Pressed) => (
-                    Some(brush_ref(&self.brushes.card)),
-                    brush_ref(&self.brushes.ink),
-                    Some(brush_ref(&self.brushes.border_strong)),
-                ),
-                (ButtonKind::Secondary, _) => (
-                    Some(brush_ref(&self.brushes.card_alt)),
-                    brush_ref(&self.brushes.ink),
-                    Some(brush_ref(&self.brushes.border)),
-                ),
-                (ButtonKind::Ghost, ButtonVisual::Hover | ButtonVisual::Focused) => (
-                    Some(brush_ref(&self.brushes.card_hover)),
-                    brush_ref(&self.brushes.ink),
-                    None,
-                ),
-                (ButtonKind::Ghost, ButtonVisual::Pressed) => (
-                    Some(brush_ref(&self.brushes.card_alt)),
-                    brush_ref(&self.brushes.ink),
-                    Some(brush_ref(&self.brushes.border)),
-                ),
-                (ButtonKind::Ghost, _) => (None, brush_ref(&self.brushes.ink), None),
-                (ButtonKind::Danger, ButtonVisual::Hover) => (
-                    Some(brush_ref(&self.brushes.rose)),
-                    brush_ref(&self.brushes.on_accent),
-                    None,
-                ),
-                (ButtonKind::Danger, _) => (
-                    Some(brush_ref(&self.brushes.danger_soft)),
-                    brush_ref(&self.brushes.rose),
-                    Some(brush_ref(&self.brushes.rose)),
-                ),
-            }
+            1.0
         };
-        if let Some(fill) = fill {
-            self.fill_round(bounds, RADIUS_CONTROL, fill);
-        }
-        if let Some(stroke) = stroke {
-            self.stroke_round(bounds, RADIUS_CONTROL, stroke, 1.0);
-        }
-        let label_bounds = inset(bounds, SPACE_3, 0.0);
-        self.text_centered(
-            label,
-            label_bounds,
-            TYPE_BODY,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            label_brush,
+        let mix_opt = |a: Option<D2D1_COLOR_F>, b: Option<D2D1_COLOR_F>| match (a, b) {
+            (Some(a), Some(b)) => Some(mix_color(a, b, t)),
+            (None, Some(b)) => Some(with_alpha_local(b, t)),
+            (Some(a), None) => Some(with_alpha_local(a, 1.0 - t)),
+            (None, None) => None,
+        };
+        let colors = (
+            mix_opt(from.0, to.0),
+            mix_color(from.1, to.1, t),
+            mix_opt(from.2, to.2),
         );
-        if visual == ButtonVisual::Focused {
+        self.paint_button(bounds, label, colors, target == ButtonVisual::Focused);
+    }
+
+    fn paint_button(
+        &self,
+        bounds: D2D_RECT_F,
+        label: &str,
+        colors: (Option<D2D1_COLOR_F>, D2D1_COLOR_F, Option<D2D1_COLOR_F>),
+        focus_ring: bool,
+    ) {
+        if let Some(fill) = colors.0 {
+            if let Ok(brush) = self.brush(fill) {
+                self.fill_round(bounds, RADIUS_CONTROL, brush_ref(&brush));
+            }
+        }
+        if let Some(stroke) = colors.2 {
+            if let Ok(brush) = self.brush(stroke) {
+                self.stroke_round(bounds, RADIUS_CONTROL, brush_ref(&brush), 1.0);
+            }
+        }
+        if let Ok(label_brush) = self.brush(colors.1) {
+            let label_bounds = inset(bounds, SPACE_3, 0.0);
+            self.text_centered(
+                label,
+                label_bounds,
+                TYPE_BODY,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                brush_ref(&label_brush),
+            );
+        }
+        if focus_ring {
             self.focus_ring(bounds, RADIUS_CONTROL);
         }
     }
@@ -695,6 +687,58 @@ impl<'a> Canvas<'a> {
     pub fn focus_ring(&self, bounds: D2D_RECT_F, radius: f32) {
         let ring = expand(bounds, 2.0);
         self.stroke_round(ring, radius + 2.0, &self.brushes.focus_ring, 2.0);
+    }
+}
+
+fn with_alpha_local(color: D2D1_COLOR_F, alpha: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        a: alpha.clamp(0.0, 1.0),
+        ..color
+    }
+}
+
+/// Fill, label and stroke colours for one button state.
+pub fn button_colors(
+    tokens: &Tokens,
+    kind: ButtonKind,
+    visual: ButtonVisual,
+) -> (Option<D2D1_COLOR_F>, D2D1_COLOR_F, Option<D2D1_COLOR_F>) {
+    if visual == ButtonVisual::Disabled {
+        return (Some(tokens.track), tokens.faint, Some(tokens.border));
+    }
+    match (kind, visual) {
+        (ButtonKind::Primary, ButtonVisual::Pressed) => (
+            Some(tokens.accent_soft),
+            tokens.accent,
+            Some(tokens.accent),
+        ),
+        (ButtonKind::Primary, _) => (
+            Some(tokens.accent),
+            tokens.on_accent,
+            Some(tokens.accent),
+        ),
+        (ButtonKind::Secondary, ButtonVisual::Hover | ButtonVisual::Focused) => (
+            Some(tokens.card_hover),
+            tokens.ink,
+            Some(tokens.border_strong),
+        ),
+        (ButtonKind::Secondary, ButtonVisual::Pressed) => (
+            Some(tokens.card),
+            tokens.ink,
+            Some(tokens.border_strong),
+        ),
+        (ButtonKind::Secondary, _) => (Some(tokens.card_alt), tokens.ink, Some(tokens.border)),
+        (ButtonKind::Ghost, ButtonVisual::Hover | ButtonVisual::Focused) => {
+            (Some(tokens.card_hover), tokens.ink, None)
+        }
+        (ButtonKind::Ghost, ButtonVisual::Pressed) => (
+            Some(tokens.card_alt),
+            tokens.ink,
+            Some(tokens.border),
+        ),
+        (ButtonKind::Ghost, _) => (None, tokens.ink, None),
+        (ButtonKind::Danger, ButtonVisual::Hover) => (Some(tokens.rose), tokens.on_accent, None),
+        (ButtonKind::Danger, _) => (Some(tokens.danger_soft), tokens.rose, Some(tokens.rose)),
     }
 }
 

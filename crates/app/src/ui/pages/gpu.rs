@@ -4,7 +4,7 @@
 use norlith_core::metrics::MetricUnit;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
-use crate::sampler::telemetry::{ids, GpuSection, MetricEntry};
+use crate::sampler::telemetry::{ids, MetricEntry};
 use crate::ui::charts::{ChartInput, SeriesColor};
 use crate::ui::tokens::{SPACE_2, SPACE_3};
 use crate::ui::widgets::{rect, Canvas};
@@ -12,10 +12,11 @@ use crate::ui::widgets::{rect, Canvas};
 use super::{
     chart_controls_layout, composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
     draw_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
-    page_header_layout, process_table_layout, row_value, screen_rect, series_for_metric,
-    unavailable_message, BarListRow, ChartControlsLayout, CompositionLayout, GridLayout, HitRegion,
-    PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING,
-    CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    page_header_layout, process_table_layout, screen_rect, series_for_metric, tweened_entry_text,
+    tweened_percent_fraction, unavailable_message, BarListRow, ChartControlsLayout,
+    CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis,
+    ProcessTableLayout, BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
+    SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -75,24 +76,25 @@ pub fn layout_for(width: f32, engine_count: usize, process_count: usize) -> GpuL
 }
 
 /// Engine utilization rows derived from the live GPU entries.
-pub fn engine_rows(gpu: &GpuSection) -> Vec<BarListRow> {
+pub fn engine_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
+    let gpu = &context.telemetry.gpu;
+    let previous_gpu = context.previous_telemetry.map(|bundle| &bundle.gpu);
     gpu.engines
         .iter()
-        .map(|engine| {
+        .enumerate()
+        .map(|(index, engine)| {
             let label = if engine.label.trim().is_empty() {
                 engine.key.clone()
             } else {
                 engine.label.clone()
             };
-            let fraction = if engine.utilization.is_available() {
-                (engine.utilization.value.value / 100.0).clamp(0.0, 1.0) as f32
-            } else {
-                0.0
-            };
+            let previous = previous_gpu
+                .and_then(|section| section.engines.get(index))
+                .map(|engine| &engine.utilization);
             BarListRow {
                 label,
-                value: row_value(&engine.utilization),
-                fraction,
+                value: tweened_entry_text(context, &engine.utilization, previous),
+                fraction: tweened_percent_fraction(context, &engine.utilization, previous),
             }
         })
         .collect()
@@ -189,7 +191,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         &input,
     );
 
-    let rows = engine_rows(gpu);
+    let rows = engine_rows(context);
     let engine_message = unavailable_message(
         gpu.engines_unavailable_reason.as_deref(),
         "No GPU engine readings.",

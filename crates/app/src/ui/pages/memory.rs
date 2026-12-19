@@ -4,7 +4,7 @@
 use norlith_core::metrics::MetricUnit;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
-use crate::sampler::telemetry::{ids, MemorySection, MetricEntry};
+use crate::sampler::telemetry::{ids, MetricEntry};
 use crate::ui::charts::{ChartInput, SeriesColor};
 use crate::ui::tokens::{SPACE_2, SPACE_3};
 use crate::ui::widgets::{rect, Canvas};
@@ -12,10 +12,11 @@ use crate::ui::widgets::{rect, Canvas};
 use super::{
     chart_controls_layout, composition_layout, control_hits, draw_chart_card,
     draw_composition_card, draw_metric_card_entrance, draw_page_heading, draw_process_table,
-    grid_layout, metric_entry, page_header_layout, process_table_layout, ratio_fraction,
-    screen_rect, series_for_metric, BarRowData, ChartControlsLayout, CompositionLayout, GridLayout,
-    HitRegion, PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING,
-    CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    grid_layout, metric_entry, page_header_layout, process_table_layout, screen_rect,
+    series_for_metric, tweened_entry_text, tweened_ratio_fraction, BarRowData, ChartControlsLayout,
+    CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis,
+    ProcessTableLayout, BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
+    SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -67,38 +68,84 @@ pub fn layout_for(width: f32, composition_rows: usize, process_count: usize) -> 
 }
 
 /// Composition rows derived from the live memory entries.
-pub fn composition_rows(memory: &MemorySection) -> Vec<BarRowData> {
+pub fn composition_rows(context: &PageContext<'_>) -> Vec<BarRowData> {
+    let memory = &context.telemetry.memory;
+    let previous_memory = context.previous_telemetry.map(|bundle| &bundle.memory);
+    let prev = |pick: fn(&crate::sampler::telemetry::MemorySection) -> &MetricEntry| {
+        previous_memory.map(pick)
+    };
     let total = &memory.total;
+    let previous_total = prev(|m| &m.total);
     vec![
         BarRowData {
             label: "In use",
-            value: memory.used.value.display_value(),
-            fraction: ratio_fraction(&memory.used, total),
+            value: tweened_entry_text(context, &memory.used, prev(|m| &m.used)),
+            fraction: tweened_ratio_fraction(
+                context,
+                &memory.used,
+                total,
+                prev(|m| &m.used),
+                previous_total,
+            ),
         },
         BarRowData {
             label: "Available",
-            value: memory.available.value.display_value(),
-            fraction: ratio_fraction(&memory.available, total),
+            value: tweened_entry_text(context, &memory.available, prev(|m| &m.available)),
+            fraction: tweened_ratio_fraction(
+                context,
+                &memory.available,
+                total,
+                prev(|m| &m.available),
+                previous_total,
+            ),
         },
         BarRowData {
             label: "Cached",
-            value: memory.cached.value.display_value(),
-            fraction: ratio_fraction(&memory.cached, total),
+            value: tweened_entry_text(context, &memory.cached, prev(|m| &m.cached)),
+            fraction: tweened_ratio_fraction(
+                context,
+                &memory.cached,
+                total,
+                prev(|m| &m.cached),
+                previous_total,
+            ),
         },
         BarRowData {
             label: "Kernel paged",
-            value: memory.kernel_paged.value.display_value(),
-            fraction: ratio_fraction(&memory.kernel_paged, total),
+            value: tweened_entry_text(context, &memory.kernel_paged, prev(|m| &m.kernel_paged)),
+            fraction: tweened_ratio_fraction(
+                context,
+                &memory.kernel_paged,
+                total,
+                prev(|m| &m.kernel_paged),
+                previous_total,
+            ),
         },
         BarRowData {
             label: "Kernel nonpaged",
-            value: memory.kernel_nonpaged.value.display_value(),
-            fraction: ratio_fraction(&memory.kernel_nonpaged, total),
+            value: tweened_entry_text(
+                context,
+                &memory.kernel_nonpaged,
+                prev(|m| &m.kernel_nonpaged),
+            ),
+            fraction: tweened_ratio_fraction(
+                context,
+                &memory.kernel_nonpaged,
+                total,
+                prev(|m| &m.kernel_nonpaged),
+                previous_total,
+            ),
         },
         BarRowData {
             label: "Committed",
-            value: memory.committed.value.display_value(),
-            fraction: ratio_fraction(&memory.committed, &memory.commit_limit),
+            value: tweened_entry_text(context, &memory.committed, prev(|m| &m.committed)),
+            fraction: tweened_ratio_fraction(
+                context,
+                &memory.committed,
+                &memory.commit_limit,
+                prev(|m| &m.committed),
+                prev(|m| &m.commit_limit),
+            ),
         },
     ]
 }
@@ -107,7 +154,7 @@ pub fn composition_rows(memory: &MemorySection) -> Vec<BarRowData> {
 pub fn layout(context: &PageContext<'_>) -> MemoryLayout {
     layout_for(
         context.content_width,
-        composition_rows(&context.telemetry.memory).len(),
+        composition_rows(context).len(),
         context.telemetry.memory.top_processes.len(),
     )
 }
@@ -179,7 +226,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         &input,
     );
 
-    let rows = composition_rows(&context.telemetry.memory);
+    let rows = composition_rows(context);
     draw_composition_card(
         canvas,
         context,

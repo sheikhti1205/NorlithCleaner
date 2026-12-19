@@ -82,7 +82,8 @@ pub fn color(hex: u32) -> D2D1_COLOR_F {
     }
 }
 
-fn mix_color(from: D2D1_COLOR_F, to: D2D1_COLOR_F, progress: f32) -> D2D1_COLOR_F {
+/// Mixes two colours channel by channel, clamped to `0..=1`.
+pub fn mix_color(from: D2D1_COLOR_F, to: D2D1_COLOR_F, progress: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: from.r + (to.r - from.r) * progress,
         g: from.g + (to.g - from.g) * progress,

@@ -23,9 +23,9 @@ use crate::ui::tokens::{
 use crate::ui::widgets::{brush_ref, height, rect, segment_rect, width, ButtonKind, Canvas};
 
 use super::{
-    add_hit, alert_detail, alert_summary, button_visual, clip_rect, command_hit,
-    draw_command_button, draw_page_heading, page_header_layout, screen_rect, Action, HitRegion,
-    PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
+    add_hit, alert_detail, alert_summary, clip_rect, command_hit, draw_command_button,
+    draw_page_heading, page_header_layout, paint_button_feedback, screen_rect, with_card_entrance,
+    Action, HitRegion, PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
 };
 
 const THEMES: [AppTheme; 4] = [
@@ -1281,18 +1281,26 @@ fn draw_adjust_row(
         brush_ref(&canvas.brushes.muted),
     );
     let minus_bounds = screen_rect(context.viewport, row.minus, context.scroll_offset);
-    canvas.button(
+    paint_button_feedback(
+        canvas,
+        context,
         minus_bounds,
         "-",
         ButtonKind::Ghost,
-        button_visual(context, minus_action, Some(minus_focus), true),
+        minus_action,
+        Some(minus_focus),
+        true,
     );
     let plus_bounds = screen_rect(context.viewport, row.plus, context.scroll_offset);
-    canvas.button(
+    paint_button_feedback(
+        canvas,
+        context,
         plus_bounds,
         "+",
         ButtonKind::Ghost,
-        button_visual(context, plus_action, Some(plus_focus), true),
+        plus_action,
+        Some(plus_focus),
+        true,
     );
 }
 
@@ -1787,426 +1795,472 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
 
     draw_alert_card(canvas, context, &measured);
 
-    let card = screen_rect(
-        context.viewport,
+    with_card_entrance(
+        canvas,
+        context,
+        0,
         measured.appearance_card,
-        context.scroll_offset,
-    );
-    canvas.card(card);
-    let title = screen_rect(
-        context.viewport,
-        measured.appearance_title,
-        context.scroll_offset,
-    );
-    canvas.text_section("Appearance", title, brush_ref(&canvas.brushes.ink));
-    let subtitle = screen_rect(
-        context.viewport,
-        measured.appearance_subtitle,
-        context.scroll_offset,
-    );
-    canvas.text_caption(
-        "Theme applies to the whole app.",
-        subtitle,
-        brush_ref(&canvas.brushes.muted),
-    );
-    let hovered_theme = THEMES
-        .iter()
-        .position(|theme| context.hover == Some(Action::Command(PageCommand::SetTheme(*theme))));
-    draw_segmented_row(
-        canvas,
-        context,
-        &measured.theme_row,
-        "Theme",
-        &THEME_LABELS,
-        theme_index(settings.theme),
-        hovered_theme,
-        THEME_FOCUS,
-    );
-    let start_enabled = start_with_windows_enabled(context);
-    let start_detail = if let Some(message) = context.shell.sign_in_message() {
-        message
-    } else if context.shell.sign_in_registered() {
-        "Registered to start when you sign in.".to_string()
-    } else {
-        "Not registered to start when you sign in.".to_string()
-    };
-    draw_toggle_row(
-        canvas,
-        context,
-        &measured.start_row,
-        "Start with Windows",
-        &start_detail,
-        context.shell.sign_in_registered(),
-        Action::Command(PageCommand::ToggleAutoStart),
-        START_FOCUS,
-        start_enabled,
-    );
-    draw_toggle_row(
-        canvas,
-        context,
-        &measured.tray_row,
-        "Close to tray",
-        "Closing the main window keeps the rail and tray running.",
-        settings.close_to_tray,
-        Action::Command(PageCommand::ToggleCloseToTray),
-        TRAY_FOCUS,
-        true,
-    );
-
-    let card = screen_rect(context.viewport, measured.rail_card, context.scroll_offset);
-    canvas.card(card);
-    let title = screen_rect(context.viewport, measured.rail_title, context.scroll_offset);
-    canvas.text_section("Edge rail", title, brush_ref(&canvas.brushes.ink));
-    let subtitle = screen_rect(
-        context.viewport,
-        measured.rail_subtitle,
-        context.scroll_offset,
-    );
-    canvas.text_caption(
-        "Placement and size for the floating rail.",
-        subtitle,
-        brush_ref(&canvas.brushes.muted),
-    );
-    draw_toggle_row(
-        canvas,
-        context,
-        &measured.rail_enabled_row,
-        "Edge rail",
-        "Show the floating rail at the selected screen edge.",
-        settings.rail_enabled,
-        Action::Command(PageCommand::ToggleRailEnabled),
-        RAIL_FOCUS,
-        true,
-    );
-    let hovered_edge = (0..2).find(|index| {
-        let edge = if *index == 0 {
-            RailEdge::Left
-        } else {
-            RailEdge::Right
-        };
-        context.hover == Some(Action::Command(PageCommand::SetRailEdge(edge)))
-    });
-    draw_segmented_row(
-        canvas,
-        context,
-        &measured.rail_edge_row,
-        "Rail side",
-        &EDGE_LABELS,
-        edge_index(settings.rail_edge),
-        hovered_edge,
-        RAIL_EDGE_FOCUS,
-    );
-    draw_adjust_row(
-        canvas,
-        context,
-        &measured.rail_size_row,
-        "Rail size",
-        &format!("{} DIP", settings.rail_size_dip),
-        Action::Command(PageCommand::SetRailSize(previous_rail_size(
-            settings.rail_size_dip,
-        ))),
-        Action::Command(PageCommand::SetRailSize(next_rail_size(
-            settings.rail_size_dip,
-        ))),
-        RAIL_SIZE_FOCUS,
-        RAIL_SIZE_FOCUS,
-    );
-    draw_rail_preview(
-        canvas,
-        context,
-        &measured,
-        settings.rail_enabled,
-        settings.rail_edge,
-        settings.rail_size_dip,
+        |canvas, context| {
+            let card = screen_rect(
+                context.viewport,
+                measured.appearance_card,
+                context.scroll_offset,
+            );
+            canvas.card(card);
+            let title = screen_rect(
+                context.viewport,
+                measured.appearance_title,
+                context.scroll_offset,
+            );
+            canvas.text_section("Appearance", title, brush_ref(&canvas.brushes.ink));
+            let subtitle = screen_rect(
+                context.viewport,
+                measured.appearance_subtitle,
+                context.scroll_offset,
+            );
+            canvas.text_caption(
+                "Theme applies to the whole app.",
+                subtitle,
+                brush_ref(&canvas.brushes.muted),
+            );
+            let hovered_theme = THEMES.iter().position(|theme| {
+                context.hover == Some(Action::Command(PageCommand::SetTheme(*theme)))
+            });
+            draw_segmented_row(
+                canvas,
+                context,
+                &measured.theme_row,
+                "Theme",
+                &THEME_LABELS,
+                theme_index(settings.theme),
+                hovered_theme,
+                THEME_FOCUS,
+            );
+            let start_enabled = start_with_windows_enabled(context);
+            let start_detail = if let Some(message) = context.shell.sign_in_message() {
+                message
+            } else if context.shell.sign_in_registered() {
+                "Registered to start when you sign in.".to_string()
+            } else {
+                "Not registered to start when you sign in.".to_string()
+            };
+            draw_toggle_row(
+                canvas,
+                context,
+                &measured.start_row,
+                "Start with Windows",
+                &start_detail,
+                context.shell.sign_in_registered(),
+                Action::Command(PageCommand::ToggleAutoStart),
+                START_FOCUS,
+                start_enabled,
+            );
+            draw_toggle_row(
+                canvas,
+                context,
+                &measured.tray_row,
+                "Close to tray",
+                "Closing the main window keeps the rail and tray running.",
+                settings.close_to_tray,
+                Action::Command(PageCommand::ToggleCloseToTray),
+                TRAY_FOCUS,
+                true,
+            );
+        },
     );
 
-    let card = screen_rect(
-        context.viewport,
-        measured.alerts_card,
-        context.scroll_offset,
-    );
-    canvas.card(card);
-    let title = screen_rect(
-        context.viewport,
-        measured.alerts_title,
-        context.scroll_offset,
-    );
-    canvas.text_section("Health alerts", title, brush_ref(&canvas.brushes.ink));
-    let subtitle = screen_rect(
-        context.viewport,
-        measured.alerts_subtitle,
-        context.scroll_offset,
-    );
-    canvas.text_caption(
-        "Only real live readings trigger alerts; settings save immediately.",
-        subtitle,
-        brush_ref(&canvas.brushes.muted),
-    );
-    draw_toggle_row(
-        canvas,
-        context,
-        &measured.alerts_enabled_row,
-        "Health alerts",
-        "Evaluate live readings against the thresholds below.",
-        health.enabled,
-        Action::Command(PageCommand::ToggleAlertsEnabled),
-        ALERTS_FOCUS,
-        true,
-    );
-    let threshold_specs: [(&str, f32, AlertField, FocusId, FocusId); 4] = [
-        (
-            "Memory used alert at",
-            health.memory_used_threshold_percent,
-            AlertField::MemoryUsed,
-            MEMORY_MINUS_FOCUS,
-            MEMORY_PLUS_FOCUS,
-        ),
-        (
-            "Disk free alert below",
-            health.disk_free_threshold_percent,
-            AlertField::DiskFree,
-            DISK_MINUS_FOCUS,
-            DISK_PLUS_FOCUS,
-        ),
-        (
-            "Battery low alert at",
-            health.battery_low_threshold_percent,
-            AlertField::BatteryLow,
-            BATTERY_LOW_MINUS_FOCUS,
-            BATTERY_LOW_PLUS_FOCUS,
-        ),
-        (
-            "Battery health alert below",
-            health.battery_health_threshold_percent,
-            AlertField::BatteryHealth,
-            BATTERY_HEALTH_MINUS_FOCUS,
-            BATTERY_HEALTH_PLUS_FOCUS,
-        ),
-    ];
-    for (row, (label, value, field, minus_focus, plus_focus)) in measured
-        .threshold_rows
-        .iter()
-        .zip(threshold_specs.into_iter())
-    {
-        draw_adjust_row(
-            canvas,
-            context,
-            row,
-            label,
-            &format!("{value:.0}%"),
-            Action::Command(PageCommand::AdjustAlertThreshold {
-                field,
-                delta_percent: -5,
-            }),
-            Action::Command(PageCommand::AdjustAlertThreshold {
-                field,
-                delta_percent: 5,
-            }),
-            minus_focus,
-            plus_focus,
+    with_card_entrance(canvas, context, 1, measured.rail_card, |canvas, context| {
+        let card = screen_rect(context.viewport, measured.rail_card, context.scroll_offset);
+        canvas.card(card);
+        let title = screen_rect(context.viewport, measured.rail_title, context.scroll_offset);
+        canvas.text_section("Edge rail", title, brush_ref(&canvas.brushes.ink));
+        let subtitle = screen_rect(
+            context.viewport,
+            measured.rail_subtitle,
+            context.scroll_offset,
         );
-    }
-    draw_adjust_row(
-        canvas,
-        context,
-        &measured.cooldown_row,
-        "Alert cooldown",
-        &format!("{} min", health.cooldown_minutes),
-        Action::Command(PageCommand::AdjustAlertCooldown(-5)),
-        Action::Command(PageCommand::AdjustAlertCooldown(5)),
-        COOLDOWN_MINUS_FOCUS,
-        COOLDOWN_PLUS_FOCUS,
-    );
-    draw_toggle_row(
-        canvas,
-        context,
-        &measured.tray_notify_row,
-        "Tray notifications",
-        "Show a tray balloon when a live alert fires.",
-        health.tray_notifications,
-        Action::Command(PageCommand::ToggleTrayNotifications),
-        TRAY_NOTIFY_FOCUS,
-        true,
-    );
-    draw_toggle_row(
-        canvas,
-        context,
-        &measured.quiet_mode_row,
-        "Quiet mode",
-        "Suppress tray notifications while quiet.",
-        health.quiet_mode_manual,
-        Action::Command(PageCommand::ToggleQuietMode),
-        QUIET_MODE_FOCUS,
-        true,
-    );
-    let hovered_quiet = (0..QUIET_WINDOW_PRESET_LABELS.len()).find(|index| {
-        context.hover
-            == Some(Action::Command(PageCommand::SetQuietWindowPreset(
-                *index as u8,
-            )))
-    });
-    draw_segmented_row(
-        canvas,
-        context,
-        &measured.quiet_hours_row,
-        "Quiet hours",
-        &QUIET_WINDOW_PRESET_LABELS,
-        quiet_window_index(health.quiet_window),
-        hovered_quiet,
-        QUIET_WINDOW_FOCUS,
-    );
-
-    draw_schedule_card(canvas, context, &measured);
-
-    let card = screen_rect(context.viewport, measured.data_card, context.scroll_offset);
-    canvas.card(card);
-    let title = screen_rect(context.viewport, measured.data_title, context.scroll_offset);
-    canvas.text_section("Data & maintenance", title, brush_ref(&canvas.brushes.ink));
-    let subtitle = screen_rect(
-        context.viewport,
-        measured.data_subtitle,
-        context.scroll_offset,
-    );
-    canvas.text_caption(
-        "Protect processes from scheduled cleanup and manage local data.",
-        subtitle,
-        brush_ref(&canvas.brushes.muted),
-    );
-    for (index, row) in measured.protected_rows.iter().enumerate() {
-        let candidate = PROTECTED_PROCESS_CANDIDATES[index];
-        let protected = settings
-            .protected_process_names
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case(candidate));
-        let focus = PROTECTED_FOCUS[index];
+        canvas.text_caption(
+            "Placement and size for the floating rail.",
+            subtitle,
+            brush_ref(&canvas.brushes.muted),
+        );
         draw_toggle_row(
             canvas,
             context,
-            row,
-            PROTECTED_LABELS[index],
-            "Never trimmed by scheduled runs.",
-            protected,
-            Action::Command(PageCommand::ToggleProtectedProcess(index)),
-            focus,
+            &measured.rail_enabled_row,
+            "Edge rail",
+            "Show the floating rail at the selected screen edge.",
+            settings.rail_enabled,
+            Action::Command(PageCommand::ToggleRailEnabled),
+            RAIL_FOCUS,
             true,
         );
-    }
-    let clear_history_enabled = !context.history.is_empty();
-    draw_command_button(
+        let hovered_edge = (0..2).find(|index| {
+            let edge = if *index == 0 {
+                RailEdge::Left
+            } else {
+                RailEdge::Right
+            };
+            context.hover == Some(Action::Command(PageCommand::SetRailEdge(edge)))
+        });
+        draw_segmented_row(
+            canvas,
+            context,
+            &measured.rail_edge_row,
+            "Rail side",
+            &EDGE_LABELS,
+            edge_index(settings.rail_edge),
+            hovered_edge,
+            RAIL_EDGE_FOCUS,
+        );
+        draw_adjust_row(
+            canvas,
+            context,
+            &measured.rail_size_row,
+            "Rail size",
+            &format!("{} DIP", settings.rail_size_dip),
+            Action::Command(PageCommand::SetRailSize(previous_rail_size(
+                settings.rail_size_dip,
+            ))),
+            Action::Command(PageCommand::SetRailSize(next_rail_size(
+                settings.rail_size_dip,
+            ))),
+            RAIL_SIZE_FOCUS,
+            RAIL_SIZE_FOCUS,
+        );
+        draw_rail_preview(
+            canvas,
+            context,
+            &measured,
+            settings.rail_enabled,
+            settings.rail_edge,
+            settings.rail_size_dip,
+        );
+    });
+
+    with_card_entrance(
         canvas,
         context,
-        measured.data_buttons[0],
-        "Clear metric history",
-        ButtonKind::Danger,
-        Action::Command(PageCommand::ClearHistory),
-        Some(CLEAR_HISTORY_FOCUS),
-        clear_history_enabled,
-    );
-    let import_ready = import_enabled(context);
-    draw_command_button(
-        canvas,
-        context,
-        measured.data_buttons[1],
-        "Import legacy selection",
-        ButtonKind::Secondary,
-        Action::Command(PageCommand::ImportLegacy),
-        Some(IMPORT_FOCUS),
-        import_ready,
-    );
-    draw_command_button(
-        canvas,
-        context,
-        measured.data_buttons[2],
-        "Copy diagnostics",
-        ButtonKind::Secondary,
-        Action::Command(PageCommand::CopyDiagnostics),
-        Some(COPY_FOCUS),
-        true,
-    );
-    let history_bounds = screen_rect(
-        context.viewport,
-        measured.history_note,
-        context.scroll_offset,
-    );
-    let metric_count = context.history.metric_names().len();
-    let history_text = if metric_count == 0 {
-        "Metric history is empty.".to_string()
-    } else if context.history.is_persistent() {
-        format!("Metric history: {metric_count} metrics stored locally.")
-    } else {
-        format!("Metric history: {metric_count} metrics in memory only (diagnostic).")
-    };
-    canvas.text_caption(
-        &charts::fit_text(&history_text, width(history_bounds), TYPE_CAPTION),
-        history_bounds,
-        brush_ref(&canvas.brushes.muted),
-    );
-    let import_bounds = screen_rect(
-        context.viewport,
-        measured.import_note,
-        context.scroll_offset,
-    );
-    let (import_text, import_warning) =
-        if let Some(reason) = context.shell.import_refusal.as_deref() {
-            (format!("Import unavailable: {reason}"), true)
-        } else if context.shell.import_preview.is_some() {
-            ("Legacy selection is ready to import.".to_string(), false)
-        } else {
-            ("No legacy selection was found.".to_string(), false)
-        };
-    canvas.text_caption(
-        &charts::fit_text(&import_text, width(import_bounds), TYPE_CAPTION),
-        import_bounds,
-        brush_ref(if import_warning {
-            &canvas.brushes.amber
-        } else {
-            &canvas.brushes.muted
-        }),
+        2,
+        measured.alerts_card,
+        |canvas, context| {
+            let card = screen_rect(
+                context.viewport,
+                measured.alerts_card,
+                context.scroll_offset,
+            );
+            canvas.card(card);
+            let title = screen_rect(
+                context.viewport,
+                measured.alerts_title,
+                context.scroll_offset,
+            );
+            canvas.text_section("Health alerts", title, brush_ref(&canvas.brushes.ink));
+            let subtitle = screen_rect(
+                context.viewport,
+                measured.alerts_subtitle,
+                context.scroll_offset,
+            );
+            canvas.text_caption(
+                "Only real live readings trigger alerts; settings save immediately.",
+                subtitle,
+                brush_ref(&canvas.brushes.muted),
+            );
+            draw_toggle_row(
+                canvas,
+                context,
+                &measured.alerts_enabled_row,
+                "Health alerts",
+                "Evaluate live readings against the thresholds below.",
+                health.enabled,
+                Action::Command(PageCommand::ToggleAlertsEnabled),
+                ALERTS_FOCUS,
+                true,
+            );
+            let threshold_specs: [(&str, f32, AlertField, FocusId, FocusId); 4] = [
+                (
+                    "Memory used alert at",
+                    health.memory_used_threshold_percent,
+                    AlertField::MemoryUsed,
+                    MEMORY_MINUS_FOCUS,
+                    MEMORY_PLUS_FOCUS,
+                ),
+                (
+                    "Disk free alert below",
+                    health.disk_free_threshold_percent,
+                    AlertField::DiskFree,
+                    DISK_MINUS_FOCUS,
+                    DISK_PLUS_FOCUS,
+                ),
+                (
+                    "Battery low alert at",
+                    health.battery_low_threshold_percent,
+                    AlertField::BatteryLow,
+                    BATTERY_LOW_MINUS_FOCUS,
+                    BATTERY_LOW_PLUS_FOCUS,
+                ),
+                (
+                    "Battery health alert below",
+                    health.battery_health_threshold_percent,
+                    AlertField::BatteryHealth,
+                    BATTERY_HEALTH_MINUS_FOCUS,
+                    BATTERY_HEALTH_PLUS_FOCUS,
+                ),
+            ];
+            for (row, (label, value, field, minus_focus, plus_focus)) in measured
+                .threshold_rows
+                .iter()
+                .zip(threshold_specs.into_iter())
+            {
+                draw_adjust_row(
+                    canvas,
+                    context,
+                    row,
+                    label,
+                    &format!("{value:.0}%"),
+                    Action::Command(PageCommand::AdjustAlertThreshold {
+                        field,
+                        delta_percent: -5,
+                    }),
+                    Action::Command(PageCommand::AdjustAlertThreshold {
+                        field,
+                        delta_percent: 5,
+                    }),
+                    minus_focus,
+                    plus_focus,
+                );
+            }
+            draw_adjust_row(
+                canvas,
+                context,
+                &measured.cooldown_row,
+                "Alert cooldown",
+                &format!("{} min", health.cooldown_minutes),
+                Action::Command(PageCommand::AdjustAlertCooldown(-5)),
+                Action::Command(PageCommand::AdjustAlertCooldown(5)),
+                COOLDOWN_MINUS_FOCUS,
+                COOLDOWN_PLUS_FOCUS,
+            );
+            draw_toggle_row(
+                canvas,
+                context,
+                &measured.tray_notify_row,
+                "Tray notifications",
+                "Show a tray balloon when a live alert fires.",
+                health.tray_notifications,
+                Action::Command(PageCommand::ToggleTrayNotifications),
+                TRAY_NOTIFY_FOCUS,
+                true,
+            );
+            draw_toggle_row(
+                canvas,
+                context,
+                &measured.quiet_mode_row,
+                "Quiet mode",
+                "Suppress tray notifications while quiet.",
+                health.quiet_mode_manual,
+                Action::Command(PageCommand::ToggleQuietMode),
+                QUIET_MODE_FOCUS,
+                true,
+            );
+            let hovered_quiet = (0..QUIET_WINDOW_PRESET_LABELS.len()).find(|index| {
+                context.hover
+                    == Some(Action::Command(PageCommand::SetQuietWindowPreset(
+                        *index as u8,
+                    )))
+            });
+            draw_segmented_row(
+                canvas,
+                context,
+                &measured.quiet_hours_row,
+                "Quiet hours",
+                &QUIET_WINDOW_PRESET_LABELS,
+                quiet_window_index(health.quiet_window),
+                hovered_quiet,
+                QUIET_WINDOW_FOCUS,
+            );
+        },
     );
 
-    let card = screen_rect(context.viewport, measured.about_card, context.scroll_offset);
-    canvas.card(card);
-    let title = screen_rect(
-        context.viewport,
-        measured.about_title,
-        context.scroll_offset,
+    with_card_entrance(
+        canvas,
+        context,
+        3,
+        measured.schedule_card,
+        |canvas, context| {
+            draw_schedule_card(canvas, context, &measured);
+        },
     );
-    canvas.text_section("About", title, brush_ref(&canvas.brushes.ink));
-    let version_bounds = screen_rect(
-        context.viewport,
-        measured.about_version,
-        context.scroll_offset,
-    );
-    canvas.text_small(
-        &format!("Norlith Cleaner version {}", env!("CARGO_PKG_VERSION")),
-        version_bounds,
-        brush_ref(&canvas.brushes.ink),
-    );
-    let note_bounds = screen_rect(context.viewport, measured.about_note, context.scroll_offset);
-    let note = if context.shell.diagnostic {
-        "Diagnostic build: settings changes stay in memory."
-    } else {
-        "Settings are saved locally on this PC."
-    };
-    canvas.text_caption(
-        &charts::fit_text(note, width(note_bounds), TYPE_CAPTION),
-        note_bounds,
-        brush_ref(&canvas.brushes.muted),
-    );
-    for (bounds, text) in [
-        (
-            measured.about_stub_updates,
-            "Automatic updates: Not built yet.",
-        ),
-        (measured.about_stub_cloud, "Cloud sync: Not built yet."),
-    ] {
-        let stub_bounds = screen_rect(context.viewport, bounds, context.scroll_offset);
-        canvas.text_caption(
-            &charts::fit_text(text, width(stub_bounds), TYPE_CAPTION),
-            stub_bounds,
-            brush_ref(&canvas.brushes.amber),
+
+    with_card_entrance(canvas, context, 4, measured.data_card, |canvas, context| {
+        let card = screen_rect(
+            context.viewport,
+            measured.data_card,
+            context.scroll_offset,
         );
-    }
+        canvas.card(card);
+        let title = screen_rect(
+            context.viewport,
+            measured.data_title,
+            context.scroll_offset,
+        );
+        canvas.text_section("Data & maintenance", title, brush_ref(&canvas.brushes.ink));
+        let subtitle = screen_rect(
+            context.viewport,
+            measured.data_subtitle,
+            context.scroll_offset,
+        );
+        canvas.text_caption(
+            "Protect processes from scheduled cleanup and manage local data.",
+            subtitle,
+            brush_ref(&canvas.brushes.muted),
+        );
+        for (index, row) in measured.protected_rows.iter().enumerate() {
+            let candidate = PROTECTED_PROCESS_CANDIDATES[index];
+            let protected = settings
+                .protected_process_names
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(candidate));
+            let focus = PROTECTED_FOCUS[index];
+            draw_toggle_row(
+                canvas,
+                context,
+                row,
+                PROTECTED_LABELS[index],
+                "Never trimmed by scheduled runs.",
+                protected,
+                Action::Command(PageCommand::ToggleProtectedProcess(index)),
+                focus,
+                true,
+            );
+        }
+        let clear_history_enabled = !context.history.is_empty();
+        draw_command_button(
+            canvas,
+            context,
+            measured.data_buttons[0],
+            "Clear metric history",
+            ButtonKind::Danger,
+            Action::Command(PageCommand::ClearHistory),
+            Some(CLEAR_HISTORY_FOCUS),
+            clear_history_enabled,
+        );
+        let import_ready = import_enabled(context);
+        draw_command_button(
+            canvas,
+            context,
+            measured.data_buttons[1],
+            "Import legacy selection",
+            ButtonKind::Secondary,
+            Action::Command(PageCommand::ImportLegacy),
+            Some(IMPORT_FOCUS),
+            import_ready,
+        );
+        draw_command_button(
+            canvas,
+            context,
+            measured.data_buttons[2],
+            "Copy diagnostics",
+            ButtonKind::Secondary,
+            Action::Command(PageCommand::CopyDiagnostics),
+            Some(COPY_FOCUS),
+            true,
+        );
+        let history_bounds = screen_rect(
+            context.viewport,
+            measured.history_note,
+            context.scroll_offset,
+        );
+        let metric_count = context.history.metric_names().len();
+        let history_text = if metric_count == 0 {
+            "Metric history is empty.".to_string()
+        } else if context.history.is_persistent() {
+            format!("Metric history: {metric_count} metrics stored locally.")
+        } else {
+            format!("Metric history: {metric_count} metrics in memory only (diagnostic).")
+        };
+        canvas.text_caption(
+            &charts::fit_text(&history_text, width(history_bounds), TYPE_CAPTION),
+            history_bounds,
+            brush_ref(&canvas.brushes.muted),
+        );
+        let import_bounds = screen_rect(
+            context.viewport,
+            measured.import_note,
+            context.scroll_offset,
+        );
+        let (import_text, import_warning) =
+            if let Some(reason) = context.shell.import_refusal.as_deref() {
+                (format!("Import unavailable: {reason}"), true)
+            } else if context.shell.import_preview.is_some() {
+                ("Legacy selection is ready to import.".to_string(), false)
+            } else {
+                ("No legacy selection was found.".to_string(), false)
+            };
+        canvas.text_caption(
+            &charts::fit_text(&import_text, width(import_bounds), TYPE_CAPTION),
+            import_bounds,
+            brush_ref(if import_warning {
+                &canvas.brushes.amber
+            } else {
+                &canvas.brushes.muted
+            }),
+        );
+    });
+
+    with_card_entrance(canvas, context, 5, measured.about_card, |canvas, context| {
+        let card = screen_rect(
+            context.viewport,
+            measured.about_card,
+            context.scroll_offset,
+        );
+        canvas.card(card);
+        let title = screen_rect(
+            context.viewport,
+            measured.about_title,
+            context.scroll_offset,
+        );
+        canvas.text_section("About", title, brush_ref(&canvas.brushes.ink));
+        let version_bounds = screen_rect(
+            context.viewport,
+            measured.about_version,
+            context.scroll_offset,
+        );
+        canvas.text_small(
+            &format!("Norlith Cleaner version {}", env!("CARGO_PKG_VERSION")),
+            version_bounds,
+            brush_ref(&canvas.brushes.ink),
+        );
+        let note_bounds = screen_rect(
+            context.viewport,
+            measured.about_note,
+            context.scroll_offset,
+        );
+        let note = if context.shell.diagnostic {
+            "Diagnostic build: settings changes stay in memory."
+        } else {
+            "Settings are saved locally on this PC."
+        };
+        canvas.text_caption(
+            &charts::fit_text(note, width(note_bounds), TYPE_CAPTION),
+            note_bounds,
+            brush_ref(&canvas.brushes.muted),
+        );
+        for (bounds, text) in [
+            (
+                measured.about_stub_updates,
+                "Automatic updates: Not built yet.",
+            ),
+            (measured.about_stub_cloud, "Cloud sync: Not built yet."),
+        ] {
+            let stub_bounds = screen_rect(context.viewport, bounds, context.scroll_offset);
+            canvas.text_caption(
+                &charts::fit_text(text, width(stub_bounds), TYPE_CAPTION),
+                stub_bounds,
+                brush_ref(&canvas.brushes.amber),
+            );
+        }
+    });
 
     PageOutput {
         content_height: measured.content_height,

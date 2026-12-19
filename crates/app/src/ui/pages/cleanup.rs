@@ -20,8 +20,8 @@ use crate::ui::widgets::{
 
 use super::{
     add_hit, clip_rect, command_hit, draw_command_button, draw_message, draw_page_heading,
-    page_header_layout, screen_rect, Action, HitRegion, PageContext, PageOutput, BOTTOM_PADDING,
-    SECTION_GAP,
+    page_header_layout, screen_rect, with_card_entrance, Action, HitRegion, PageContext,
+    PageOutput, BOTTOM_PADDING, SECTION_GAP,
 };
 
 const PRESET_LABELS: [&str; 3] = ["Conservative", "Advanced", "Custom"];
@@ -771,38 +771,64 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let receipt = context.shell.latest_receipt();
     draw_page_heading(canvas, context);
 
-    draw_controls(canvas, context, &measured, &settings.operations);
-    draw_operations(canvas, context, &measured, &settings.operations);
+    with_card_entrance(canvas, context, 0, measured.controls_card, |canvas, context| {
+        draw_controls(canvas, context, &measured, &settings.operations);
+    });
+    with_card_entrance(
+        canvas,
+        context,
+        1,
+        measured.operations_card,
+        |canvas, context| {
+            draw_operations(canvas, context, &measured, &settings.operations);
+        },
+    );
 
-    let preview_card = screen_rect(
-        context.viewport,
+    with_card_entrance(
+        canvas,
+        context,
+        2,
         measured.preview_card,
-        context.scroll_offset,
+        |canvas, context| {
+            let preview_card = screen_rect(
+                context.viewport,
+                measured.preview_card,
+                context.scroll_offset,
+            );
+            canvas.card(preview_card);
+            let preview_title = screen_rect(
+                context.viewport,
+                measured.preview_title,
+                context.scroll_offset,
+            );
+            canvas.text_section(
+                "Cleanup preview",
+                preview_title,
+                brush_ref(&canvas.brushes.ink),
+            );
+            let preview_subtitle = screen_rect(
+                context.viewport,
+                measured.preview_subtitle,
+                context.scroll_offset,
+            );
+            canvas.text_caption(
+                "Estimate uses the latest memory snapshot; unavailable estimates name the reason.",
+                preview_subtitle,
+                brush_ref(&canvas.brushes.muted),
+            );
+            draw_preview_rows(canvas, context, &measured, &preview);
+        },
     );
-    canvas.card(preview_card);
-    let preview_title = screen_rect(
-        context.viewport,
-        measured.preview_title,
-        context.scroll_offset,
-    );
-    canvas.text_section(
-        "Cleanup preview",
-        preview_title,
-        brush_ref(&canvas.brushes.ink),
-    );
-    let preview_subtitle = screen_rect(
-        context.viewport,
-        measured.preview_subtitle,
-        context.scroll_offset,
-    );
-    canvas.text_caption(
-        "Estimate uses the latest memory snapshot; unavailable estimates name the reason.",
-        preview_subtitle,
-        brush_ref(&canvas.brushes.muted),
-    );
-    draw_preview_rows(canvas, context, &measured, &preview);
 
-    draw_receipt(canvas, context, &measured, receipt.as_ref());
+    with_card_entrance(
+        canvas,
+        context,
+        3,
+        measured.receipt_card,
+        |canvas, context| {
+            draw_receipt(canvas, context, &measured, receipt.as_ref());
+        },
+    );
 
     PageOutput {
         content_height: measured.content_height,

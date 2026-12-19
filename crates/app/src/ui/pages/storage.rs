@@ -4,7 +4,7 @@
 use norlith_core::metrics::MetricUnit;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
-use crate::sampler::telemetry::{ids, MetricEntry, StorageSection};
+use crate::sampler::telemetry::{ids, MetricEntry};
 use crate::ui::charts::{ChartInput, SeriesColor};
 use crate::ui::tokens::{SPACE_2, SPACE_3};
 use crate::ui::widgets::{rect, Canvas};
@@ -12,9 +12,10 @@ use crate::ui::widgets::{rect, Canvas};
 use super::{
     chart_controls_layout, composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
     draw_metric_card_entrance, draw_page_heading, grid_layout, metric_entry, page_header_layout,
-    ratio_fraction, row_value, screen_rect, series_for_metric, unavailable_message, BarListRow,
-    ChartControlsLayout, CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput,
-    BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    screen_rect, series_for_metric, tweened_entry_text, tweened_percent_fraction,
+    tweened_ratio_fraction, unavailable_message, BarListRow, ChartControlsLayout, CompositionLayout,
+    GridLayout, HitRegion, PageContext, PageOutput, BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP,
+    SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -71,30 +72,45 @@ pub fn layout_for(width: f32, drive_count: usize) -> StorageLayout {
 }
 
 /// Per-drive utilization rows derived from the live storage entries.
-pub fn drive_rows(storage: &StorageSection) -> Vec<BarListRow> {
+pub fn drive_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
+    let storage = &context.telemetry.storage;
+    let previous_storage = context.previous_telemetry.map(|bundle| &bundle.storage);
     storage
         .drives
         .iter()
-        .map(|drive| {
-            let fraction = if drive.utilization.is_available() {
-                (drive.utilization.value.value / 100.0).clamp(0.0, 1.0) as f32
-            } else {
-                0.0
-            };
+        .enumerate()
+        .map(|(index, drive)| {
+            let previous = previous_storage.and_then(|section| {
+                section
+                    .drives
+                    .iter()
+                    .find(|item| item.letter == drive.letter)
+                    .or_else(|| section.drives.get(index))
+            });
+            let previous_utilization = previous.map(|item| &item.utilization);
             BarListRow {
                 label: format!("{} ({})", drive.letter, drive.kind.label()),
-                value: row_value(&drive.utilization),
-                fraction,
+                value: tweened_entry_text(context, &drive.utilization, previous_utilization),
+                fraction: tweened_percent_fraction(
+                    context,
+                    &drive.utilization,
+                    previous_utilization,
+                ),
             }
         })
         .collect()
 }
 
 /// Summary-drive capacity rows, empty when no drives are reported.
-pub fn capacity_rows(storage: &StorageSection) -> Vec<BarListRow> {
+pub fn capacity_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
+    let storage = &context.telemetry.storage;
     if storage.drives.is_empty() {
         return Vec::new();
     }
+    let previous_storage = context.previous_telemetry.map(|bundle| &bundle.storage);
+    let previous_total = previous_storage.map(|section| &section.total);
+    let previous_used = previous_storage.map(|section| &section.used);
+    let previous_free = previous_storage.map(|section| &section.free);
     let total_fraction = if storage.total.is_available() {
         1.0
     } else {
@@ -103,39 +119,57 @@ pub fn capacity_rows(storage: &StorageSection) -> Vec<BarListRow> {
     vec![
         BarListRow {
             label: "Total".to_string(),
-            value: row_value(&storage.total),
+            value: tweened_entry_text(context, &storage.total, previous_total),
             fraction: total_fraction,
         },
         BarListRow {
             label: "Used".to_string(),
-            value: row_value(&storage.used),
-            fraction: ratio_fraction(&storage.used, &storage.total),
+            value: tweened_entry_text(context, &storage.used, previous_used),
+            fraction: tweened_ratio_fraction(
+                context,
+                &storage.used,
+                &storage.total,
+                previous_used,
+                previous_total,
+            ),
         },
         BarListRow {
             label: "Free".to_string(),
-            value: row_value(&storage.free),
-            fraction: ratio_fraction(&storage.free, &storage.total),
+            value: tweened_entry_text(context, &storage.free, previous_free),
+            fraction: tweened_ratio_fraction(
+                context,
+                &storage.free,
+                &storage.total,
+                previous_free,
+                previous_total,
+            ),
         },
     ]
 }
 
 /// Per-drive SMART health and temperature rows, unavailable when unverified.
-pub fn health_rows(storage: &StorageSection) -> Vec<BarListRow> {
+pub fn health_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
+    let storage = &context.telemetry.storage;
+    let previous_storage = context.previous_telemetry.map(|bundle| &bundle.storage);
     let mut rows = Vec::with_capacity(storage.drives.len() * 2);
-    for drive in &storage.drives {
-        let health_fraction = if drive.smart_health.is_available() {
-            (drive.smart_health.value.value / 100.0).clamp(0.0, 1.0) as f32
-        } else {
-            0.0
-        };
+    for (index, drive) in storage.drives.iter().enumerate() {
+        let previous = previous_storage.and_then(|section| {
+            section
+                .drives
+                .iter()
+                .find(|item| item.letter == drive.letter)
+                .or_else(|| section.drives.get(index))
+        });
+        let previous_health = previous.map(|item| &item.smart_health);
+        let previous_temperature = previous.map(|item| &item.smart_temperature);
         rows.push(BarListRow {
             label: format!("{} SMART health", drive.letter),
-            value: row_value(&drive.smart_health),
-            fraction: health_fraction,
+            value: tweened_entry_text(context, &drive.smart_health, previous_health),
+            fraction: tweened_percent_fraction(context, &drive.smart_health, previous_health),
         });
         rows.push(BarListRow {
             label: format!("{} SMART temperature", drive.letter),
-            value: row_value(&drive.smart_temperature),
+            value: tweened_entry_text(context, &drive.smart_temperature, previous_temperature),
             fraction: 0.0,
         });
     }
@@ -227,7 +261,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         SUMMARY_CARDS + 1,
         &measured.drives,
         "Drives",
-        &drive_rows(storage),
+        &drive_rows(context),
         &drive_message,
         drives_reason.is_some(),
     );
@@ -238,7 +272,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         SUMMARY_CARDS + 2,
         &measured.capacity,
         "Drive capacity",
-        &capacity_rows(storage),
+        &capacity_rows(context),
         &capacity_message,
         empty_reason.is_some(),
     );
@@ -249,7 +283,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         SUMMARY_CARDS + 3,
         &measured.health,
         "Drive health",
-        &health_rows(storage),
+        &health_rows(context),
         &health_message,
         empty_reason.is_some(),
     );

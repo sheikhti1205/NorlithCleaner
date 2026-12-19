@@ -14,9 +14,9 @@ use crate::ui::tokens::{
 use crate::ui::widgets::{brush_ref, rect, segment_rect, width, ButtonKind, Canvas, ChipTone};
 
 use super::{
-    add_hit, button_visual, clip_rect, command_hit, draw_command_button, draw_message,
-    draw_page_heading, page_header_layout, screen_rect, Action, HitRegion, PageContext, PageOutput,
-    BOTTOM_PADDING, SECTION_GAP,
+    add_hit, clip_rect, command_hit, draw_command_button, draw_message, draw_page_heading,
+    page_header_layout, paint_button_feedback, screen_rect, with_card_entrance, Action, HitRegion,
+    PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
 };
 
 const RANGE_FOCUS: FocusId = FocusId::new("page-activity-range");
@@ -778,31 +778,36 @@ fn draw_schedules(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activ
         } else {
             "Enable"
         };
-        let toggle_visual = button_visual(context, toggle_action, None, true);
-        canvas.button(
+        paint_button_feedback(
+            canvas,
+            context,
             screen_rect(context.viewport, toggle, context.scroll_offset),
             toggle_label,
             ButtonKind::Secondary,
-            toggle_visual,
+            toggle_action,
+            None,
+            true,
         );
         let trigger_text = trigger_label(schedule.trigger);
-        let trigger_visual = button_visual(context, trigger_action, None, true);
-        canvas.button(
+        paint_button_feedback(
+            canvas,
+            context,
             screen_rect(context.viewport, trigger, context.scroll_offset),
-            &charts::fit_text(
-                &trigger_text,
-                (width(trigger) - SPACE_2).max(0.0),
-                TYPE_SMALL,
-            ),
+            &charts::fit_text(&trigger_text, (width(trigger) - SPACE_2).max(0.0), TYPE_SMALL),
             ButtonKind::Ghost,
-            trigger_visual,
+            trigger_action,
+            None,
+            true,
         );
-        let remove_visual = button_visual(context, remove_action, None, true);
-        canvas.button(
+        paint_button_feedback(
+            canvas,
+            context,
             screen_rect(context.viewport, remove, context.scroll_offset),
             "Remove",
             ButtonKind::Danger,
-            remove_visual,
+            remove_action,
+            None,
+            true,
         );
         canvas.line(
             row_bounds.left,
@@ -819,9 +824,21 @@ fn draw_schedules(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activ
 pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let measured = layout(context);
     draw_page_heading(canvas, context);
-    draw_history(canvas, context, &measured);
-    draw_export(canvas, context, &measured);
-    draw_schedules(canvas, context, &measured);
+    with_card_entrance(canvas, context, 0, measured.history_card, |canvas, context| {
+        draw_history(canvas, context, &measured);
+    });
+    with_card_entrance(canvas, context, 1, measured.export_card, |canvas, context| {
+        draw_export(canvas, context, &measured);
+    });
+    with_card_entrance(
+        canvas,
+        context,
+        2,
+        measured.schedules_card,
+        |canvas, context| {
+            draw_schedules(canvas, context, &measured);
+        },
+    );
     PageOutput {
         content_height: measured.content_height,
         hits: hit_regions(context),
