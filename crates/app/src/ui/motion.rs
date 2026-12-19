@@ -348,6 +348,38 @@ impl MotionState {
         }
     }
 
+    /// Restarts a keyed Fast fade from zero to one at `now_ms`.
+    pub fn kick_fade(
+        &self,
+        key: &'static str,
+        now_ms: u64,
+        duration_ms: u32,
+        easing: Easing,
+    ) {
+        let mut fades = self.fades.borrow_mut();
+        let (from, to, duration_ms) = if self.reduced {
+            (1.0, 1.0, 0)
+        } else {
+            (0.0, 1.0, duration_ms)
+        };
+        if let Some(fade) = fades.iter_mut().find(|fade| fade.key == key) {
+            fade.from = from;
+            fade.to = to;
+            fade.start_ms = now_ms;
+            fade.duration_ms = duration_ms;
+            fade.easing = easing;
+        } else {
+            fades.push(ControlFade {
+                key,
+                from,
+                to,
+                start_ms: now_ms,
+                duration_ms,
+                easing,
+            });
+        }
+    }
+
     pub fn is_settled(&self, now_ms: u64) -> bool {
         self.timeline.all_settled_with_reduced(self.reduced, now_ms)
             && (self.reduced
@@ -518,6 +550,23 @@ mod tests {
     }
 
     #[test]
+    fn mid_frame_remains_unsettled_until_the_end_time() {
+        let mut motion = MotionState::new(false);
+        motion.set(PAGE, 0.0);
+        motion.retarget(PAGE, 1.0, 0, DURATION_EMPHASIZED, Easing::Decelerate);
+        let mid = DURATION_EMPHASIZED - 1;
+        assert!(!motion.is_settled(mid));
+        let mid_value = motion.sample(PAGE, mid).unwrap();
+        let settled_value = motion.sample(PAGE, DURATION_EMPHASIZED).unwrap();
+        assert!((settled_value - 1.0).abs() < 1e-6);
+        assert!(
+            (mid_value - settled_value).abs() > 1e-3,
+            "unsettled sample {mid_value} already equals settled {settled_value}"
+        );
+        assert!(motion.is_settled(DURATION_EMPHASIZED));
+    }
+
+    #[test]
     fn switching_on_reduced_motion_snaps_in_flight_channels() {
         let mut motion = MotionState::new(false);
         motion.set(PAGE, 0.0);
@@ -544,21 +593,26 @@ mod tests {
 
     #[test]
     fn pinned_time_frames_cover_every_named_shell_transition() {
-        // (channel, from, to, duration_ms) mirror the host motion calls.
-        let transitions: [(&'static str, f32, f32, u32); 11] = [
-            (WINDOW, 0.0, 1.0, DURATION_EMPHASIZED),
-            (PAGE, 0.0, 1.0, DURATION_EMPHASIZED),
-            (SIDEBAR, 0.0, 1.0, DURATION_STANDARD),
-            (SIDEBAR, 1.0, 0.0, DURATION_STANDARD),
-            (SEARCH, 0.0, 1.0, DURATION_STANDARD),
-            (SEARCH, 1.0, 0.0, DURATION_STANDARD),
-            (DIALOG, 0.0, 1.0, DURATION_STANDARD),
-            (DIALOG, 1.0, 0.0, DURATION_STANDARD),
-            (CHART, 0.0, 1.0, DURATION_EMPHASIZED),
-            (ALERT, 0.0, 1.0, DURATION_STANDARD),
-            (THEME, 0.0, 1.0, DURATION_BLEND),
+        // (channel, from, to, duration_ms, easing) mirror the host motion calls.
+        let transitions: [(&'static str, f32, f32, u32, Easing); 16] = [
+            (WINDOW, 0.0, 1.0, DURATION_EMPHASIZED, Easing::Decelerate),
+            (PAGE, 0.0, 1.0, DURATION_EMPHASIZED, Easing::Decelerate),
+            (SIDEBAR, 0.0, 1.0, DURATION_STANDARD, Easing::Standard),
+            (SIDEBAR, 1.0, 0.0, DURATION_STANDARD, Easing::Standard),
+            (SEARCH, 0.0, 1.0, DURATION_STANDARD, Easing::Standard),
+            (SEARCH, 1.0, 0.0, DURATION_STANDARD, Easing::Accelerate),
+            (DIALOG, 0.0, 1.0, DURATION_STANDARD, Easing::Standard),
+            (DIALOG, 1.0, 0.0, DURATION_STANDARD, Easing::Accelerate),
+            (CHART, 0.0, 1.0, DURATION_EMPHASIZED, Easing::Decelerate),
+            (BAR, 0.0, 1.0, DURATION_EMPHASIZED, Easing::Decelerate),
+            (CARDS, 0.0, 1.0, DURATION_EMPHASIZED, Easing::Linear),
+            (ALERT, 0.0, 1.0, DURATION_STANDARD, Easing::Standard),
+            (RESULT, 0.0, 1.0, DURATION_STANDARD, Easing::Standard),
+            (NUMBER, 0.0, 1.0, DURATION_EMPHASIZED, Easing::Decelerate),
+            (THEME, 0.0, 1.0, DURATION_BLEND, Easing::Standard),
+            (RAIL_PREVIEW, 0.0, 1.0, DURATION_QUICK, Easing::Standard),
         ];
-        for (name, from, to, duration_ms) in transitions {
+        for (name, from, to, duration_ms, easing) in transitions {
             let start_ms = 1_000u64;
             let mid_ms = start_ms + u64::from(duration_ms) / 2;
             let end_ms = start_ms + u64::from(duration_ms);
@@ -566,7 +620,7 @@ mod tests {
 
             let mut motion = MotionState::new(false);
             motion.set(name, from);
-            motion.retarget(name, to, start_ms, duration_ms, Easing::Standard);
+            motion.retarget(name, to, start_ms, duration_ms, easing);
             let start = motion.sample(name, start_ms).unwrap();
             let mid = motion.sample(name, mid_ms).unwrap();
             let settled = motion.sample(name, end_ms).unwrap();

@@ -170,7 +170,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         full_scale: Some(100.0),
         unavailable_reason: Some(reason),
     };
-    draw_chart_card(canvas, context, &measured.controls, measured.chart, &input);
+    draw_chart_card(canvas, context, SUMMARY_CARDS, &measured.controls, measured.chart, &input);
 
     let rows = composition_rows(&context.telemetry.memory);
     draw_composition_card(canvas, context, &measured.composition, &rows, None);

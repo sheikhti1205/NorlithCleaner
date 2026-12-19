@@ -182,7 +182,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         full_scale: Some(100.0),
         unavailable_reason: Some(reason),
     };
-    draw_chart_card(canvas, context, &measured.controls, measured.chart, &input);
+    draw_chart_card(canvas, context, SUMMARY_CARDS, &measured.controls, measured.chart, &input);
 
     let rows = detail_rows(battery);
     draw_bar_list_card(

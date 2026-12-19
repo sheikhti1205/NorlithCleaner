@@ -497,57 +497,94 @@ fn draw_history(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activit
         }
         return;
     }
-    for (record, bounds) in records.iter().rev().zip(layout.record_rows.iter()) {
+    for (index, (record, bounds)) in records
+        .iter()
+        .rev()
+        .zip(layout.record_rows.iter())
+        .enumerate()
+    {
         let row_bounds = screen_rect(context.viewport, *bounds, context.scroll_offset);
-        let (status, tone) = record_status(record);
-        let chip_width = charts::badge_width(status).min(width(row_bounds));
-        let chip_bounds = rect(
-            row_bounds.right - chip_width,
-            row_bounds.top + 6.0,
-            row_bounds.right,
-            row_bounds.top + 24.0,
-        );
-        let line_one_right = (chip_bounds.left - SPACE_2).max(row_bounds.left);
-        let line_one = rect(
-            row_bounds.left,
-            row_bounds.top + 7.0,
-            line_one_right,
-            row_bounds.top + 25.0,
-        );
-        let heading = format!(
-            "{} - {}",
-            record.source.label(),
-            format_time_ms(record.finished_at_ms)
-        );
-        canvas.text_small(
-            &charts::fit_text(&heading, width(line_one), TYPE_SMALL),
-            line_one,
-            brush_ref(&canvas.brushes.ink),
-        );
-        if width(chip_bounds) > 0.0 {
-            canvas.chip(chip_bounds, status, tone);
+        if index == 0 {
+            let progress = crate::host::clamp_alpha(
+                context
+                    .motion
+                    .sample(crate::ui::motion::RESULT, context.now_ms)
+                    .unwrap_or(1.0),
+            );
+            if progress <= 0.001 {
+                continue;
+            }
+            let rise = (1.0 - progress) * 4.0;
+            let shifted = rect(
+                row_bounds.left,
+                row_bounds.top + rise,
+                row_bounds.right,
+                row_bounds.bottom + rise,
+            );
+            let _ = crate::host::paint_with_alpha(canvas.target, shifted, progress, || {
+                draw_history_row(canvas, context, record, shifted);
+                Ok(())
+            });
+        } else {
+            draw_history_row(canvas, context, record, row_bounds);
         }
-        let line_two = rect(
-            row_bounds.left,
-            row_bounds.top + 29.0,
-            row_bounds.right,
-            row_bounds.top + 47.0,
-        );
-        let summary = record_summary(record);
-        canvas.text_caption(
-            &charts::fit_text(&summary, width(line_two), TYPE_CAPTION),
-            line_two,
-            brush_ref(&canvas.brushes.muted),
-        );
-        canvas.line(
-            row_bounds.left,
-            row_bounds.bottom,
-            row_bounds.right,
-            row_bounds.bottom,
-            1.0,
-            brush_ref(&canvas.brushes.border),
-        );
     }
+}
+
+fn draw_history_row(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    record: &ActivityRecord,
+    row_bounds: D2D_RECT_F,
+) {
+    let (status, tone) = record_status(record);
+    let chip_width = charts::badge_width(status).min(width(row_bounds));
+    let chip_bounds = rect(
+        row_bounds.right - chip_width,
+        row_bounds.top + 6.0,
+        row_bounds.right,
+        row_bounds.top + 24.0,
+    );
+    let line_one_right = (chip_bounds.left - SPACE_2).max(row_bounds.left);
+    let line_one = rect(
+        row_bounds.left,
+        row_bounds.top + 7.0,
+        line_one_right,
+        row_bounds.top + 25.0,
+    );
+    let heading = format!(
+        "{} - {}",
+        record.source.label(),
+        format_time_ms(record.finished_at_ms)
+    );
+    canvas.text_small(
+        &charts::fit_text(&heading, width(line_one), TYPE_SMALL),
+        line_one,
+        brush_ref(&canvas.brushes.ink),
+    );
+    if width(chip_bounds) > 0.0 {
+        canvas.chip(chip_bounds, status, tone);
+    }
+    let line_two = rect(
+        row_bounds.left,
+        row_bounds.top + 29.0,
+        row_bounds.right,
+        row_bounds.top + 47.0,
+    );
+    let summary = record_summary(record);
+    canvas.text_caption(
+        &charts::fit_text(&summary, width(line_two), TYPE_CAPTION),
+        line_two,
+        brush_ref(&canvas.brushes.muted),
+    );
+    canvas.line(
+        row_bounds.left,
+        row_bounds.bottom,
+        row_bounds.right,
+        row_bounds.bottom,
+        1.0,
+        brush_ref(&canvas.brushes.border),
+    );
 }
 
 fn draw_export(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &ActivityLayout) {

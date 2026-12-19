@@ -303,6 +303,7 @@ struct App {
     rail_preview_key: Option<(norlith_core::settings::AppTheme, RailEdge, u32, bool)>,
     alert_motion_key: String,
     cleanup_was_running: bool,
+    search_selection_seen: Option<usize>,
     last_status_seen: String,
     toast_text: String,
     toast_exiting: bool,
@@ -970,6 +971,43 @@ impl App {
             .find(|entry| Some(entry.focus) == active)
             .map(|entry| entry.page);
         let overlay_active = self.dialog.is_some() || search_open;
+        let sidebar_active =
+            self.motion
+                .control_spring("sidebar-active", page.index() as f32, now);
+        let brand_target =
+            if !overlay_active && (self.hover.brand || active == Some(brand_id)) {
+                1.0
+            } else {
+                0.0
+            };
+        let brand_feedback = self.motion.control_fade(
+            "sidebar-brand-feedback",
+            brand_target,
+            now,
+            motion::DURATION_FAST,
+            Easing::Decelerate,
+        );
+        let selection = self.shell.search_selection();
+        if search_open && self.search_selection_seen != Some(selection) {
+            self.search_selection_seen = Some(selection);
+            self.motion.kick_fade(
+                "search-selection-highlight",
+                now,
+                motion::DURATION_FAST,
+                Easing::Decelerate,
+            );
+        }
+        let search_selection_alpha = if search_open {
+            self.motion.control_fade(
+                "search-selection-highlight",
+                1.0,
+                now,
+                motion::DURATION_FAST,
+                Easing::Decelerate,
+            )
+        } else {
+            1.0
+        };
         let frame = ShellFrame {
             page,
             search_open,
@@ -992,6 +1030,9 @@ impl App {
             search_field_focused: active == Some(search::SEARCH_INPUT_ID),
             search_close_focused: active == Some(search::SEARCH_CLOSE_ID),
             search_close_hovered: self.hover.search_close,
+            sidebar_active: Some(sidebar_active),
+            brand_feedback,
+            search_selection_alpha,
         };
 
         let alphas = motion_alphas_from_frame(&motion_frame);
@@ -1368,7 +1409,9 @@ impl App {
     fn sync_toast(&mut self, now: u64) {
         let status = self.shell.status_text();
         let status = status.trim();
-        if !status.is_empty() && status != self.last_status_seen {
+        if status.is_empty() {
+            self.last_status_seen.clear();
+        } else if status != self.last_status_seen {
             self.last_status_seen = status.to_string();
             self.toast_text = status.to_string();
             self.toast_exiting = false;
@@ -1462,6 +1505,7 @@ impl App {
         self.sync_focus();
         self.hover = HoverState::default();
         self.closing_search = None;
+        self.search_selection_seen = None;
         self.start_motion(
             motion::SEARCH,
             1.0,
@@ -3399,6 +3443,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             rail_preview_key: None,
             alert_motion_key: String::new(),
             cleanup_was_running: false,
+            search_selection_seen: None,
             last_status_seen: String::new(),
             toast_text: String::new(),
             toast_exiting: false,

@@ -29,7 +29,7 @@ use crate::ui::tokens::{
     TYPE_HEADING, TYPE_MICRO, TYPE_SECTION, TYPE_SMALL,
 };
 use crate::ui::widgets::{
-    brush_ref, contains, height, inset, rect, width, Canvas, ScrollbarGeometry, TextAlign,
+    brush_ref, contains, expand, height, inset, rect, width, Canvas, ScrollbarGeometry, TextAlign,
 };
 
 /// Number of routes in the registry, equal to the `Page` variant count.
@@ -296,6 +296,15 @@ pub struct SidebarGeometry {
 
 const SIDEBAR_ITEM_HEIGHT: f32 = 36.0;
 const SIDEBAR_HEADER_HEIGHT: f32 = 18.0;
+
+fn mix_rect(from: D2D_RECT_F, to: D2D_RECT_F, t: f32) -> D2D_RECT_F {
+    rect(
+        from.left + (to.left - from.left) * t,
+        from.top + (to.top - from.top) * t,
+        from.right + (to.right - from.right) * t,
+        from.bottom + (to.bottom - from.bottom) * t,
+    )
+}
 
 /// Computes sidebar row rectangles from the same shell layout painting uses.
 pub fn sidebar_geometry(layout: &ShellLayout) -> SidebarGeometry {
@@ -573,6 +582,9 @@ pub struct ShellFrame<'a> {
     pub search_field_focused: bool,
     pub search_close_focused: bool,
     pub search_close_hovered: bool,
+    pub sidebar_active: Option<f32>,
+    pub brand_feedback: f32,
+    pub search_selection_alpha: f32,
 }
 
 impl<'a> ShellFrame<'a> {
@@ -595,6 +607,9 @@ impl<'a> ShellFrame<'a> {
             search_field_focused: false,
             search_close_focused: false,
             search_close_hovered: false,
+            sidebar_active: None,
+            brand_feedback: 1.0,
+            search_selection_alpha: 1.0,
         }
     }
 }
@@ -634,8 +649,8 @@ fn sidebar_label_alpha(expansion: f32) -> f32 {
     } else {
         0.0
     };
-    // Labels fade over roughly the last 90 ms of the 200 ms width transition,
-    // matching the Fast label token while the width itself uses Standard.
+    // Labels fade across the last 45% of the 200 ms Standard width
+    // transition (about 90 ms, matching the Fast token).
     ((expansion - 0.55) / 0.45).clamp(0.0, 1.0)
 }
 
@@ -659,6 +674,31 @@ fn paint_sidebar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> R
         let label_alpha = sidebar_label_alpha(layout.sidebar_expansion);
         let short_alpha = 1.0 - label_alpha;
         paint_brand(canvas, layout, frame, label_alpha)?;
+        let active_pos = frame.sidebar_active.unwrap_or(frame.page.index() as f32);
+        let active_pos = if active_pos.is_finite() {
+            active_pos.clamp(0.0, (PAGE_COUNT - 1) as f32)
+        } else {
+            frame.page.index() as f32
+        };
+        let active_low = active_pos.floor() as usize;
+        let active_high = (active_low + 1).min(PAGE_COUNT - 1);
+        let active_rect = mix_rect(
+            geometry.items[active_low],
+            geometry.items[active_high],
+            active_pos - active_low as f32,
+        );
+        canvas.fill_round(
+            active_rect,
+            RADIUS_CONTROL,
+            brush_ref(&canvas.brushes.sidebar_active),
+        );
+        let active_bar = rect(
+            active_rect.left,
+            active_rect.top + SPACE_2,
+            active_rect.left + 3.0,
+            active_rect.bottom - SPACE_2,
+        );
+        canvas.fill_round(active_bar, 1.5, brush_ref(&canvas.brushes.accent));
 
         if label_alpha > 0.001 {
             for (index, group) in PageGroup::ALL.iter().enumerate() {
@@ -686,20 +726,7 @@ fn paint_sidebar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> R
             let selected = entry.page == frame.page;
             let hovered = frame.hovered_page == Some(entry.page);
             let focused = frame.focused_page == Some(entry.page);
-            if selected {
-                canvas.fill_round(
-                    bounds,
-                    RADIUS_CONTROL,
-                    brush_ref(&canvas.brushes.sidebar_active),
-                );
-                let bar = rect(
-                    bounds.left,
-                    bounds.top + SPACE_2,
-                    bounds.left + 3.0,
-                    bounds.bottom - SPACE_2,
-                );
-                canvas.fill_round(bar, 1.5, brush_ref(&canvas.brushes.accent));
-            } else if hovered {
+            if hovered && !selected {
                 canvas.fill_round(
                     bounds,
                     RADIUS_CONTROL,
@@ -758,16 +785,21 @@ fn paint_brand(
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return Ok(());
     }
-    if frame.brand_hovered || frame.brand_focused {
-        canvas.fill_round(
-            bounds,
-            RADIUS_CONTROL,
-            brush_ref(&canvas.brushes.card_hover),
-        );
-    }
-    if frame.brand_focused {
-        canvas.focus_ring(bounds, RADIUS_CONTROL);
-    }
+    let feedback = widgets::clamp01(frame.brand_feedback);
+    let feedback_bounds = expand(bounds, 3.0);
+    let _ = crate::host::paint_with_alpha(canvas.target, feedback_bounds, feedback, || {
+        if frame.brand_hovered || frame.brand_focused {
+            canvas.fill_round(
+                bounds,
+                RADIUS_CONTROL,
+                brush_ref(&canvas.brushes.card_hover),
+            );
+        }
+        if frame.brand_focused {
+            canvas.focus_ring(bounds, RADIUS_CONTROL);
+        }
+        Ok(())
+    });
     let mark_size = 28.0_f32.min(width(bounds)).min(height(bounds));
     let expansion = if layout.sidebar_expansion.is_finite() {
         layout.sidebar_expansion.clamp(0.0, 1.0)
@@ -1040,20 +1072,31 @@ pub fn paint_search_overlay(
             let selected = index == selection;
             let hovered = frame.hovered_result == Some(index);
             if selected {
-                canvas.fill_round(
-                    bounds,
-                    RADIUS_CONTROL,
-                    brush_ref(&canvas.brushes.accent_soft),
-                );
+                let selection_alpha = widgets::clamp01(frame.search_selection_alpha);
+                if selection_alpha > 0.0 {
+                    let _ = crate::host::paint_with_alpha(
+                        canvas.target,
+                        expand(bounds, 2.0),
+                        selection_alpha,
+                        || {
+                            canvas.fill_round(
+                                bounds,
+                                RADIUS_CONTROL,
+                                brush_ref(&canvas.brushes.accent_soft),
+                            );
+                            if frame.search_field_focused {
+                                canvas.focus_ring(bounds, RADIUS_CONTROL);
+                            }
+                            Ok(())
+                        },
+                    );
+                }
             } else if hovered {
                 canvas.fill_round(
                     bounds,
                     RADIUS_CONTROL,
                     brush_ref(&canvas.brushes.card_hover),
                 );
-            }
-            if selected && frame.search_field_focused {
-                canvas.focus_ring(bounds, RADIUS_CONTROL);
             }
             let group_width = (width(bounds) * 0.3).clamp(48.0, 120.0);
             let title_right = (bounds.right - group_width - SPACE_2).max(bounds.left + SPACE_2);

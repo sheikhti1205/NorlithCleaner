@@ -1247,12 +1247,13 @@ pub fn draw_chart_controls(
 pub fn draw_chart_card(
     canvas: &Canvas<'_>,
     context: &PageContext<'_>,
+    card_index: usize,
     controls: &ChartControlsLayout,
     chart_world: D2D_RECT_F,
     input: &ChartInput<'_>,
 ) {
     draw_chart_controls(canvas, context, controls);
-    let progress = card_entrance(context, 4);
+    let progress = card_entrance(context, card_index);
     if progress <= 0.001 {
         return;
     }

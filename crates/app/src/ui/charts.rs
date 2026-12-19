@@ -2225,7 +2225,7 @@ pub fn draw_chart_with_hover(
     let hover_alpha = clamp01(hover_alpha);
     if let Some(hit) = hover.filter(|hit| show_axes && display_hit_overlay(input, *hit)) {
         if hover_alpha > 0.0 {
-            let _ = crate::host::paint_with_alpha(canvas.target, layout.plot, hover_alpha, || {
+            let _ = crate::host::paint_with_alpha(canvas.target, bounds, hover_alpha, || {
                 draw_crosshair(
                     canvas,
                     layout.plot,
