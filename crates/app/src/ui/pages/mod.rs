@@ -2956,10 +2956,7 @@ mod tests {
             MetricId("cpu.total"),
             MetricUnit::Percent,
             Provenance::History,
-            vec![SeriesPoint {
-                at: 2,
-                value: 60.0,
-            }],
+            vec![SeriesPoint { at: 2, value: 60.0 }],
         );
         assert!(tween_series_with_previous(
             &mut recorded_live,

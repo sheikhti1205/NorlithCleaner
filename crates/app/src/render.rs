@@ -267,9 +267,8 @@ pub fn capture_page_with_options(
     let system_light = crate::theme::system_is_light();
     let target_tokens =
         crate::ui::tokens::for_theme(theme.unwrap_or_else(|| shell.current_theme()), system_light);
-    let theme_progress = crate::host::clamp_alpha(
-        motion.sample(motion::THEME, now_ms).unwrap_or(1.0),
-    );
+    let theme_progress =
+        crate::host::clamp_alpha(motion.sample(motion::THEME, now_ms).unwrap_or(1.0));
     let tokens = match theme_from {
         Some(from) if theme_progress < 0.999 => crate::ui::tokens::blend(
             crate::ui::tokens::for_theme(from, system_light),

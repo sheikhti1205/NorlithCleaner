@@ -58,10 +58,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SystemParametersInfoW, TranslateMessage, WindowFromPoint, IDC_ARROW, IDI_APPLICATION, MSG,
     SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW,
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_EX_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
-    WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_GETOBJECT,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
-    WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED,
-    WS_SYSMENU,
+    WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE,
+    WM_TIMER, WNDCLASSW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 
 use crate::alerts::{
@@ -351,7 +350,7 @@ impl App {
                 return true;
             }
             let hit = WindowFromPoint(center);
-            hit.0 == 0 || hit == self.window || IsChild(self.window, hit).as_bool()
+            hit.0.is_null() || hit == self.window || IsChild(self.window, hit).as_bool()
         }
     }
 
@@ -1170,69 +1169,63 @@ impl App {
                 target.SetTransform(&matrix);
             }
         }
-        let paint_result: Result<()> =
-            paint_with_alpha(target, bounds, window_alpha, || {
-                let canvas = Canvas::new(target, &self.write, &tokens)?;
-                ui::paint_shell(&canvas, &layout, &frame)?;
-                let context = self.page_context(
-                    page,
-                    &tokens,
-                    &layout,
-                    viewport,
-                    frame.scroll.offset - page_slide,
-                );
-                paint_with_alpha(target, bounds, alphas.page, || {
-                    let _page_output = pages::draw(&canvas, &layout, &context);
-                    ui::paint_scrollbar(&canvas, &layout, &frame);
+        let paint_result: Result<()> = paint_with_alpha(target, bounds, window_alpha, || {
+            let canvas = Canvas::new(target, &self.write, &tokens)?;
+            ui::paint_shell(&canvas, &layout, &frame)?;
+            let context = self.page_context(
+                page,
+                &tokens,
+                &layout,
+                viewport,
+                frame.scroll.offset - page_slide,
+            );
+            paint_with_alpha(target, bounds, alphas.page, || {
+                let _page_output = pages::draw(&canvas, &layout, &context);
+                ui::paint_scrollbar(&canvas, &layout, &frame);
+                Ok(())
+            })?;
+            if !self.toast_text.is_empty() {
+                let toast_alpha = clamp_alpha(motion_frame.toast);
+                paint_with_alpha(target, bounds, toast_alpha, || {
+                    ui::paint_toast(&canvas, &layout, &self.toast_text, toast_alpha);
                     Ok(())
                 })?;
-                if !self.toast_text.is_empty() {
-                    let toast_alpha = clamp_alpha(motion_frame.toast);
-                    paint_with_alpha(target, bounds, toast_alpha, || {
-                        ui::paint_toast(&canvas, &layout, &self.toast_text, toast_alpha);
-                        Ok(())
-                    })?;
-                }
-                if search_open {
-                    paint_with_alpha(target, bounds, alphas.search, || {
-                        ui::paint_search_overlay(&canvas, &layout, &frame, alphas.search)
-                    })?;
-                } else if let Some(snapshot) = &self.closing_search {
-                    let mut close_frame = ShellFrame::for_page(page, frame.scroll);
-                    close_frame.search_open = true;
-                    close_frame.search_query = snapshot.query.as_str();
-                    close_frame.search_results = snapshot.results.as_slice();
-                    close_frame.search_selection = snapshot.selection;
-                    close_frame.hovered_result = snapshot.hovered_result;
-                    close_frame.search_field_focused = snapshot.field_focused;
-                    close_frame.search_close_focused = snapshot.close_focused;
-                    close_frame.search_close_hovered = snapshot.close_hovered;
-                    paint_with_alpha(target, bounds, alphas.search, || {
-                        ui::paint_search_overlay(
-                            &canvas,
-                            &layout,
-                            &close_frame,
-                            alphas.search,
-                        )
-                    })?;
-                }
-                if let Some(open) = &self.dialog {
-                    paint_with_alpha(target, bounds, alphas.dialog, || {
-                        ui::paint_dialog_overlay(
-                            &canvas,
-                            &layout,
-                            &open.dialog,
-                            active,
-                            self.hover.dialog,
-                        )
-                    })?;
-                } else if let Some(dialog) = &self.closing_dialog {
-                    paint_with_alpha(target, bounds, alphas.dialog, || {
-                        ui::paint_dialog_overlay(&canvas, &layout, dialog, None, None)
-                    })?;
-                }
-                Ok(())
-            });
+            }
+            if search_open {
+                paint_with_alpha(target, bounds, alphas.search, || {
+                    ui::paint_search_overlay(&canvas, &layout, &frame, alphas.search)
+                })?;
+            } else if let Some(snapshot) = &self.closing_search {
+                let mut close_frame = ShellFrame::for_page(page, frame.scroll);
+                close_frame.search_open = true;
+                close_frame.search_query = snapshot.query.as_str();
+                close_frame.search_results = snapshot.results.as_slice();
+                close_frame.search_selection = snapshot.selection;
+                close_frame.hovered_result = snapshot.hovered_result;
+                close_frame.search_field_focused = snapshot.field_focused;
+                close_frame.search_close_focused = snapshot.close_focused;
+                close_frame.search_close_hovered = snapshot.close_hovered;
+                paint_with_alpha(target, bounds, alphas.search, || {
+                    ui::paint_search_overlay(&canvas, &layout, &close_frame, alphas.search)
+                })?;
+            }
+            if let Some(open) = &self.dialog {
+                paint_with_alpha(target, bounds, alphas.dialog, || {
+                    ui::paint_dialog_overlay(
+                        &canvas,
+                        &layout,
+                        &open.dialog,
+                        active,
+                        self.hover.dialog,
+                    )
+                })?;
+            } else if let Some(dialog) = &self.closing_dialog {
+                paint_with_alpha(target, bounds, alphas.dialog, || {
+                    ui::paint_dialog_overlay(&canvas, &layout, dialog, None, None)
+                })?;
+            }
+            Ok(())
+        });
         if window_offset > MOTION_ALPHA_EPSILON {
             unsafe {
                 target.SetTransform(&Matrix3x2::identity());
