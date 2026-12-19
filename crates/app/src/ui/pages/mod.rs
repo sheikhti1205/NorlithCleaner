@@ -1473,8 +1473,8 @@ fn tweened_metric_text(context: &PageContext<'_>, entry: &MetricEntry) -> String
         return entry.value.display_value();
     }
     let mut shown = entry.value.clone();
-    shown.value = previous.value.value
-        + (entry.value.value - previous.value.value) * f64::from(factor);
+    shown.value =
+        previous.value.value + (entry.value.value - previous.value.value) * f64::from(factor);
     shown.display_value()
 }
 
