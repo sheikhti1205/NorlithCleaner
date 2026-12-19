@@ -940,6 +940,8 @@ pub struct PageContext<'a> {
     pub page: Page,
     pub shell: &'a Shell,
     pub telemetry: &'a TelemetryBundle,
+    pub previous_telemetry: Option<&'a TelemetryBundle>,
+    pub value_tween: f32,
     pub history: &'a HistoryStore,
     pub tokens: &'a Tokens,
     pub layout: &'a ShellLayout,
@@ -1440,11 +1442,48 @@ fn metric_badge(entry: &MetricEntry) -> (&'static str, ChipTone) {
     }
 }
 
-/// Draws one shared summary metric card.
-pub fn draw_metric_card(
+/// Interpolates a summary metric value between the previous telemetry snapshot
+/// and the latest authoritative reading; a settled tween shows the latest text.
+fn tweened_metric_text(context: &PageContext<'_>, entry: &MetricEntry) -> String {
+    let factor = if context.value_tween.is_finite() {
+        context.value_tween.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    if factor >= 0.999
+        || entry.value.unit == MetricUnit::Text
+        || entry.value.provenance == Provenance::Unavailable
+        || !entry.value.value.is_finite()
+    {
+        return entry.value.display_value();
+    }
+    let Some(previous) = context.previous_telemetry.and_then(|bundle| {
+        bundle
+            .pages
+            .iter()
+            .find_map(|page| page.metric(entry.value.id))
+    }) else {
+        return entry.value.display_value();
+    };
+    if previous.value.unit != entry.value.unit
+        || previous.value.provenance != entry.value.provenance
+        || previous.value.provenance == Provenance::Unavailable
+        || !previous.value.value.is_finite()
+    {
+        return entry.value.display_value();
+    }
+    let mut shown = entry.value.clone();
+    shown.value = previous.value.value
+        + (entry.value.value - previous.value.value) * f64::from(factor);
+    shown.display_value()
+}
+
+/// Draws one shared summary metric card with an exact value string.
+fn draw_metric_card_text(
     canvas: &Canvas<'_>,
     bounds: D2D_RECT_F,
     title: &str,
+    value_text: &str,
     entry: &MetricEntry,
     detail: Option<&str>,
 ) {
@@ -1463,9 +1502,8 @@ pub fn draw_metric_card(
         brush_ref(&canvas.brushes.muted),
     );
     let value_bounds = rect(inner.left, inner.top + 18.0, inner.right, inner.top + 48.0);
-    let value_text = entry.value.display_value();
     canvas.text_heading(
-        &charts::fit_text(&value_text, width(inner), TYPE_HEADING),
+        &charts::fit_text(value_text, width(inner), TYPE_HEADING),
         value_bounds,
         brush_ref(&canvas.brushes.ink),
     );
@@ -1498,6 +1536,18 @@ pub fn draw_metric_card(
             brush_ref(&canvas.brushes.muted),
         );
     }
+}
+
+/// Draws one shared summary metric card from its authoritative reading.
+pub fn draw_metric_card(
+    canvas: &Canvas<'_>,
+    bounds: D2D_RECT_F,
+    title: &str,
+    entry: &MetricEntry,
+    detail: Option<&str>,
+) {
+    let value_text = entry.value.display_value();
+    draw_metric_card_text(canvas, bounds, title, &value_text, entry, detail);
 }
 
 /// Per-card entrance progress with a capped 26 ms stagger over 320 ms.
@@ -1540,8 +1590,9 @@ pub fn draw_metric_card_entrance(
         bounds.right,
         bounds.bottom + rise,
     );
+    let value_text = tweened_metric_text(context, entry);
     let _ = crate::host::paint_with_alpha(canvas.target, shifted, progress, || {
-        draw_metric_card(canvas, shifted, title, entry, detail);
+        draw_metric_card_text(canvas, shifted, title, &value_text, entry, detail);
         Ok(())
     });
 }
@@ -1750,8 +1801,67 @@ pub fn process_columns(bounds: D2D_RECT_F) -> (D2D_RECT_F, D2D_RECT_F, D2D_RECT_
     (name, primary, secondary)
 }
 
-/// Paints one shared process table card.
+fn draw_staggered_card(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    index: usize,
+    world_bounds: D2D_RECT_F,
+    draw: impl FnOnce(&Canvas<'_>, &PageContext<'_>) -> windows::core::Result<()>,
+) -> windows::core::Result<()> {
+    let screen = screen_rect(context.viewport, world_bounds, context.scroll_offset);
+    if width(screen) <= 0.0 || height(screen) <= 0.0 {
+        return Ok(());
+    }
+    let progress = card_entrance(context, index);
+    if progress <= 0.001 {
+        return Ok(());
+    }
+    let rise = (1.0 - progress) * 4.0;
+    let shifted = PageContext {
+        viewport: rect(
+            context.viewport.left,
+            context.viewport.top + rise,
+            context.viewport.right,
+            context.viewport.bottom + rise,
+        ),
+        ..*context
+    };
+    let layer_bounds = rect(
+        screen.left - 4.0,
+        screen.top - 4.0,
+        screen.right + 4.0,
+        screen.bottom + 4.0,
+    );
+    crate::host::paint_with_alpha(canvas.target, layer_bounds, progress, || {
+        draw(canvas, &shifted)
+    })
+}
+
+/// Paints one shared process table card with the card entrance stagger.
 pub fn draw_process_table(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    layout: &ProcessTableLayout,
+    title: &str,
+    entries: &[ProcessReading],
+    emphasis: ProcessEmphasis,
+    unavailable_reason: Option<&str>,
+) {
+    let _ = draw_staggered_card(canvas, context, 5, layout.card, |canvas, context| {
+        draw_process_table_body(
+            canvas,
+            context,
+            layout,
+            title,
+            entries,
+            emphasis,
+            unavailable_reason,
+        );
+        Ok(())
+    });
+}
+
+fn draw_process_table_body(
     canvas: &Canvas<'_>,
     context: &PageContext<'_>,
     layout: &ProcessTableLayout,
@@ -1920,8 +2030,21 @@ pub fn composition_layout(width: f32, y: f32, rows: usize) -> CompositionLayout 
     }
 }
 
-/// Paints the memory composition card.
+/// Paints the memory composition card with the card entrance stagger.
 pub fn draw_composition_card(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    layout: &CompositionLayout,
+    rows: &[BarRowData],
+    unavailable_reason: Option<&str>,
+) {
+    let _ = draw_staggered_card(canvas, context, 5, layout.card, |canvas, context| {
+        draw_composition_card_body(canvas, context, layout, rows, unavailable_reason);
+        Ok(())
+    });
+}
+
+fn draw_composition_card_body(
     canvas: &Canvas<'_>,
     context: &PageContext<'_>,
     layout: &CompositionLayout,
@@ -1964,6 +2087,29 @@ pub fn draw_composition_card(
 
 /// Paints a titled bar-row card using shared composition geometry.
 pub fn draw_bar_list_card(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    layout: &CompositionLayout,
+    title: &str,
+    rows: &[BarListRow],
+    empty_message: &str,
+    unavailable: bool,
+) {
+    let _ = draw_staggered_card(canvas, context, 5, layout.card, |canvas, context| {
+        draw_bar_list_card_body(
+            canvas,
+            context,
+            layout,
+            title,
+            rows,
+            empty_message,
+            unavailable,
+        );
+        Ok(())
+    });
+}
+
+fn draw_bar_list_card_body(
     canvas: &Canvas<'_>,
     context: &PageContext<'_>,
     layout: &CompositionLayout,
@@ -2164,11 +2310,54 @@ pub fn preview_series(
         .series()
 }
 
-/// Builds one chart series from stored history, the live reading, or preview.
+/// Builds one chart series from stored history, the live reading, or preview,
+/// then tweens its newest live value over the 180 ms refresh window.
 ///
 /// Preview data is only consulted when `Shell::preview_data` is on, and every
 /// preview series comes from `norlith_core::preview` with Preview provenance.
 pub fn series_for_metric(
+    context: &PageContext<'_>,
+    metric: MetricId,
+    unit: MetricUnit,
+    preview_seed: u64,
+) -> Series {
+    let mut series = series_for_metric_raw(context, metric, unit, preview_seed);
+    tween_series_value(context, &mut series);
+    series
+}
+
+fn tween_series_value(context: &PageContext<'_>, series: &mut Series) {
+    let factor = if context.value_tween.is_finite() {
+        context.value_tween.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    if factor >= 0.999 || series.provenance != Provenance::Live || context.shell.preview_data() {
+        return;
+    }
+    let Some(previous) = context.previous_telemetry.and_then(|bundle| {
+        bundle
+            .pages
+            .iter()
+            .find_map(|page| page.metric(series.metric))
+    }) else {
+        return;
+    };
+    if previous.value.provenance != Provenance::Live || !previous.value.value.is_finite() {
+        return;
+    }
+    let Some(last) = series
+        .points
+        .iter_mut()
+        .rev()
+        .find(|point| point.value.is_finite())
+    else {
+        return;
+    };
+    last.value = previous.value.value + (last.value - previous.value.value) * f64::from(factor);
+}
+
+fn series_for_metric_raw(
     context: &PageContext<'_>,
     metric: MetricId,
     unit: MetricUnit,
@@ -2724,6 +2913,8 @@ mod tests {
                     page,
                     shell: &shell,
                     telemetry: &telemetry,
+                    previous_telemetry: None,
+                    value_tween: 1.0,
                     history: &history,
                     tokens: &tokens,
                     layout: &layout,

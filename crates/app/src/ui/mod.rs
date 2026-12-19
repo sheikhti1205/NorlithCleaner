@@ -1076,7 +1076,7 @@ pub fn paint_search_overlay(
                 if selection_alpha > 0.0 {
                     let _ = crate::host::paint_with_alpha(
                         canvas.target,
-                        expand(bounds, 2.0),
+                        expand(bounds, 4.0),
                         selection_alpha,
                         || {
                             canvas.fill_round(

@@ -107,12 +107,12 @@ const WM_APP_PROBE_STATS: u32 = WM_APP + 21;
 const MOTION_TIMER_ID: usize = 1;
 /// Frame interval while a motion channel has not settled.
 const MOTION_FRAME_MS: u32 = 16;
-/// One-time first-show fade and rise duration.
-const WINDOW_SHOW_DURATION_MS: u32 = 300;
 /// Slow timer id for telemetry refresh and local history recording.
 const TELEMETRY_TIMER_ID: usize = 2;
 /// One-shot timer that starts a toast's exit motion.
 const TOAST_TIMER_ID: usize = 3;
+/// Timer id for the short live-value tween after a telemetry refresh.
+const VALUE_TIMER_ID: usize = 4;
 /// How long one status toast stays readable before fading.
 const TOAST_VISIBLE_MS: u32 = 2_400;
 /// Telemetry refresh cadence while the window is visible. This is a low-rate
@@ -304,6 +304,9 @@ struct App {
     alert_motion_key: String,
     cleanup_was_running: bool,
     search_selection_seen: Option<usize>,
+    previous_telemetry: Option<TelemetryBundle>,
+    value_tween_started: Option<u64>,
+    value_timer_on: bool,
     last_status_seen: String,
     toast_text: String,
     toast_exiting: bool,
@@ -342,6 +345,8 @@ impl App {
             page,
             shell: self.shell.as_ref(),
             telemetry: &self.telemetry,
+            previous_telemetry: self.previous_telemetry.as_ref(),
+            value_tween: self.value_tween_factor(self.now_ms()),
             history: &self.history,
             tokens,
             layout,
@@ -617,10 +622,61 @@ impl App {
         self.refresh_telemetry_with_paint(true);
     }
 
+    fn value_tween_factor(&self, now: u64) -> f32 {
+        let Some(start) = self.value_tween_started else {
+            return 1.0;
+        };
+        let elapsed = now.saturating_sub(start) as f32;
+        let progress = (elapsed / motion::DURATION_BLEND as f32).clamp(0.0, 1.0);
+        Easing::Decelerate.sample(progress)
+    }
+
+    fn on_value_timer(&mut self) {
+        self.drain_a11y_actions();
+        let now = self.now_ms();
+        let done = self.value_tween_started.map_or(true, |start| {
+            now.saturating_sub(start) >= u64::from(motion::DURATION_BLEND)
+        });
+        if done {
+            self.value_tween_started = None;
+            self.previous_telemetry = None;
+            if self.value_timer_on {
+                unsafe {
+                    let _ = KillTimer(Some(self.window), VALUE_TIMER_ID);
+                }
+            }
+            self.value_timer_on = false;
+            self.telemetry_paint_pending = true;
+        }
+        invalidate(self.window);
+    }
+
     fn refresh_telemetry_with_paint(&mut self, paint: bool) {
         let bundle = self.telemetry_collector.collect(&mut self.sampler);
         if record_live_samples(&bundle, &mut self.history) {
             self.history_dirty = true;
+        }
+        if paint {
+            let now = self.now_ms();
+            if self.motion.reduced() {
+                self.previous_telemetry = None;
+                self.value_tween_started = None;
+                if self.value_timer_on {
+                    unsafe {
+                        let _ = KillTimer(Some(self.window), VALUE_TIMER_ID);
+                    }
+                }
+                self.value_timer_on = false;
+            } else {
+                self.previous_telemetry = Some(self.telemetry.clone());
+                self.value_tween_started = Some(now);
+                if !self.value_timer_on {
+                    let id = unsafe {
+                        SetTimer(Some(self.window), VALUE_TIMER_ID, MOTION_FRAME_MS, None)
+                    };
+                    self.value_timer_on = id != 0;
+                }
+            }
         }
         self.telemetry = bundle;
         self.evaluate_live_alerts();
@@ -915,7 +971,7 @@ impl App {
             self.start_motion(
                 motion::WINDOW,
                 1.0,
-                WINDOW_SHOW_DURATION_MS,
+                motion::DURATION_WINDOW,
                 Easing::Decelerate,
             );
             self.restart_card_motion();
@@ -928,7 +984,8 @@ impl App {
         let now = self.now_ms();
         self.sync_toast(now);
         self.paint_count = self.paint_count.saturating_add(1);
-        if self.telemetry_paint_pending {
+        let value_frame = self.value_tween_started.is_some();
+        if self.telemetry_paint_pending || value_frame {
             self.telemetry_paint_count = self.telemetry_paint_count.saturating_add(1);
             self.telemetry_paint_pending = false;
         }
@@ -988,22 +1045,20 @@ impl App {
         );
         let selection = self.shell.search_selection();
         if search_open && self.search_selection_seen != Some(selection) {
+            if self.search_selection_seen.is_some() {
+                self.motion.kick_fade(
+                    "search-selection-highlight",
+                    now,
+                    motion::DURATION_FAST,
+                    Easing::Decelerate,
+                );
+            }
             self.search_selection_seen = Some(selection);
-            self.motion.kick_fade(
-                "search-selection-highlight",
-                now,
-                motion::DURATION_FAST,
-                Easing::Decelerate,
-            );
         }
         let search_selection_alpha = if search_open {
-            self.motion.control_fade(
-                "search-selection-highlight",
-                1.0,
-                now,
-                motion::DURATION_FAST,
-                Easing::Decelerate,
-            )
+            self.motion
+                .existing_fade("search-selection-highlight", now)
+                .unwrap_or(1.0)
         } else {
             1.0
         };
@@ -1510,7 +1565,7 @@ impl App {
         self.sync_focus();
         self.hover = HoverState::default();
         self.closing_search = None;
-        self.search_selection_seen = None;
+        self.search_selection_seen = Some(self.shell.search_selection());
         self.start_motion(
             motion::SEARCH,
             1.0,
@@ -3022,6 +3077,12 @@ unsafe extern "system" fn window_proc(
                         app.on_toast_timer();
                     }
                 });
+            } else if wparam.0 == VALUE_TIMER_ID {
+                APP.with(|state| {
+                    if let Some(app) = state.borrow_mut().as_mut() {
+                        app.on_value_timer();
+                    }
+                });
             }
             LRESULT(0)
         }
@@ -3179,6 +3240,11 @@ unsafe extern "system" fn window_proc(
                     }
                     unsafe {
                         let _ = KillTimer(Some(app.window), TOAST_TIMER_ID);
+                    }
+                    if app.value_timer_on {
+                        unsafe {
+                            let _ = KillTimer(Some(app.window), VALUE_TIMER_ID);
+                        }
                     }
                     app.shutdown_history();
                 }
@@ -3449,6 +3515,9 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             alert_motion_key: String::new(),
             cleanup_was_running: false,
             search_selection_seen: None,
+            previous_telemetry: None,
+            value_tween_started: None,
+            value_timer_on: false,
             last_status_seen: String::new(),
             toast_text: String::new(),
             toast_exiting: false,

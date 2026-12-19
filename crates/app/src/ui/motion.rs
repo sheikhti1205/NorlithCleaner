@@ -13,6 +13,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub const DURATION_INSTANT: u32 = 0;
 pub const DURATION_FAST: u32 = 90;
 pub const DURATION_QUICK: u32 = 140;
+/// Window first-show duration in milliseconds.
+pub const DURATION_WINDOW: u32 = 300;
 /// Palette blend between themes, measured in milliseconds.
 pub const DURATION_BLEND: u32 = 180;
 pub const DURATION_STANDARD: u32 = 200;
@@ -38,6 +40,7 @@ pub const ALERT: &str = "alert";
 pub const RESULT: &str = "result";
 pub const NUMBER: &str = "number";
 pub const BUSY: &str = "busy";
+pub const VALUE: &str = "value";
 pub const RAIL_PREVIEW: &str = "rail_preview";
 
 /// Windows "Animation effects" setting. False means animations are off.
@@ -72,6 +75,7 @@ pub struct MotionFrame {
     pub result: f32,
     pub number: f32,
     pub busy: f32,
+    pub value: f32,
     pub rail_preview: f32,
     pub thumb: f32,
     pub pill: f32,
@@ -95,6 +99,7 @@ impl MotionFrame {
         result: 1.0,
         number: 1.0,
         busy: 1.0,
+        value: 1.0,
         rail_preview: 1.0,
         thumb: 0.0,
         pill: 0.0,
@@ -117,6 +122,7 @@ impl MotionFrame {
             RESULT => self.result,
             NUMBER => self.number,
             BUSY => self.busy,
+            VALUE => self.value,
             RAIL_PREVIEW => self.rail_preview,
             _ => 1.0,
         }
@@ -254,6 +260,7 @@ impl MotionState {
             result: channel(RESULT),
             number: channel(NUMBER),
             busy: channel(BUSY),
+            value: channel(VALUE),
             rail_preview: channel(RAIL_PREVIEW),
             thumb: self.thumb(),
             pill: self.pill(),
@@ -332,15 +339,16 @@ impl MotionState {
             fade.sample(now_ms)
         } else {
             let from = 0.0;
+            let settled = (target - from).abs() <= f32::EPSILON;
             fades.push(ControlFade {
                 key,
                 from,
                 to: target,
                 start_ms: now_ms,
-                duration_ms,
+                duration_ms: if settled { 0 } else { duration_ms },
                 easing,
             });
-            if (target - from).abs() <= f32::EPSILON {
+            if settled {
                 target
             } else {
                 from
@@ -450,6 +458,7 @@ impl MotionState {
             RESULT,
             NUMBER,
             BUSY,
+            VALUE,
             RAIL_PREVIEW,
         ] {
             if let Some(value) = self.timeline.track(name).map(|tween| tween.to()) {
@@ -599,8 +608,8 @@ mod tests {
     #[test]
     fn pinned_time_frames_cover_every_named_shell_transition() {
         // (channel, from, to, duration_ms, easing) mirror the host motion calls.
-        let transitions: [(&'static str, f32, f32, u32, Easing); 16] = [
-            (WINDOW, 0.0, 1.0, DURATION_EMPHASIZED, Easing::Decelerate),
+        let transitions: [(&'static str, f32, f32, u32, Easing); 20] = [
+            (WINDOW, 0.0, 1.0, DURATION_WINDOW, Easing::Decelerate),
             (PAGE, 0.0, 1.0, DURATION_EMPHASIZED, Easing::Decelerate),
             (SIDEBAR, 0.0, 1.0, DURATION_STANDARD, Easing::Standard),
             (SIDEBAR, 1.0, 0.0, DURATION_STANDARD, Easing::Standard),
@@ -614,7 +623,11 @@ mod tests {
             (ALERT, 0.0, 1.0, DURATION_STANDARD, Easing::Standard),
             (RESULT, 0.0, 1.0, DURATION_STANDARD, Easing::Standard),
             (NUMBER, 0.0, 1.0, DURATION_EMPHASIZED, Easing::Decelerate),
+            (VALUE, 0.0, 1.0, DURATION_BLEND, Easing::Decelerate),
             (THEME, 0.0, 1.0, DURATION_BLEND, Easing::Standard),
+            (TOAST, 0.0, 1.0, DURATION_STANDARD, Easing::Standard),
+            (TOAST, 1.0, 0.0, DURATION_STANDARD, Easing::Accelerate),
+            (BUSY, 0.0, 1.0, DURATION_QUICK, Easing::Standard),
             (RAIL_PREVIEW, 0.0, 1.0, DURATION_QUICK, Easing::Standard),
         ];
         for (name, from, to, duration_ms, easing) in transitions {
