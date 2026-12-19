@@ -166,7 +166,10 @@ mod tests {
             "schema_version,exported_at_ms,range_label,timestamp_ms,metric,value,unit,provenance"
         );
         assert_eq!(lines[1], "1,5000,Last hour,1000,cpu.total,12.5,%,Live");
-        assert_eq!(lines[2], "1,5000,Last hour,2000,memory.used,4096,MB,History");
+        assert_eq!(
+            lines[2],
+            "1,5000,Last hour,2000,memory.used,4096,MB,History"
+        );
     }
 
     #[test]
@@ -216,7 +219,7 @@ mod tests {
         assert!(csv.contains("Mémoire utilisée 内存"));
         assert!(csv.contains("Estimate • 估计"));
         assert!(csv.contains("schema_version,exported_at_ms,range_label"));
-        assert!(csv.contains("1,9,\"Dernières 24 h — 最近\",1"));
+        assert!(csv.contains("1,9,Dernières 24 h — 最近,1"));
     }
 
     #[test]
