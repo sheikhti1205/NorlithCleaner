@@ -247,10 +247,6 @@ pub fn capture_page_with_options(
     } else {
         Vec::new()
     };
-    let layout = ui::shell_layout(width_f, height_f, shell.sidebar_collapsed());
-    let viewport = ui::content_viewport(&layout);
-    let viewport_width = (viewport.right - viewport.left).max(0.0);
-    let viewport_height = (viewport.bottom - viewport.top).max(0.0);
     let system_light = crate::theme::system_is_light();
     let tokens =
         crate::ui::tokens::for_theme(theme.unwrap_or_else(|| shell.current_theme()), system_light);
@@ -268,6 +264,14 @@ pub fn capture_page_with_options(
             (motion, 0)
         }
     };
+    let collapsed = shell.sidebar_collapsed();
+    let expansion = motion
+        .sample(motion::SIDEBAR, now_ms)
+        .unwrap_or(if collapsed { 0.0 } else { 1.0 });
+    let layout = ui::shell_layout_with_expansion(width_f, height_f, collapsed, expansion);
+    let viewport = ui::content_viewport(&layout);
+    let viewport_width = (viewport.right - viewport.left).max(0.0);
+    let viewport_height = (viewport.bottom - viewport.top).max(0.0);
     let override_scroll = scroll_offset.is_some();
     let stored_offset = scroll_offset.unwrap_or_else(|| shell.scroll_offset(page));
     let measure_context = PageContext {

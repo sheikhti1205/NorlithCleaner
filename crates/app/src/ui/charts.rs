@@ -916,7 +916,13 @@ pub fn draw_range_chips_at(
     let labels = range_chip_labels();
     let selected_index = range_chip_index(selected);
     let hovered_index = hovered.map(range_chip_index);
-    canvas.segmented(bounds, &labels, selected_index, pill_position, hovered_index);
+    canvas.segmented(
+        bounds,
+        &labels,
+        selected_index,
+        pill_position,
+        hovered_index,
+    );
 }
 
 /// Draws the shared range chip row.
@@ -979,14 +985,7 @@ pub fn draw_presentation_selector(
     selected: ChartPresentation,
     hovered: Option<ChartPresentation>,
 ) {
-    draw_presentation_selector_at(
-        canvas,
-        bounds,
-        presentations,
-        selected,
-        hovered,
-        None,
-    );
+    draw_presentation_selector_at(canvas, bounds, presentations, selected, hovered, None);
 }
 
 /// Default badge width estimate for a short provenance label.
@@ -2072,14 +2071,27 @@ pub fn draw_tooltip(
     }
 }
 
-/// Draws one complete chart card: header, provenance badges, chosen
-/// presentation, axes, legend, empty/unavailable state and hover overlay.
+/// Draws one complete chart card with a settled hover overlay.
 pub fn draw_chart(
     canvas: &Canvas<'_>,
     bounds: D2D_RECT_F,
     input: &ChartInput<'_>,
     motion: ChartMotion,
     hover: Option<&ChartHit>,
+) {
+    draw_chart_with_hover(canvas, bounds, input, motion, hover, 1.0);
+}
+
+/// Draws one complete chart card: header, provenance badges, chosen
+/// presentation, axes, legend, empty/unavailable state and a fadeable hover
+/// crosshair and tooltip.
+pub fn draw_chart_with_hover(
+    canvas: &Canvas<'_>,
+    bounds: D2D_RECT_F,
+    input: &ChartInput<'_>,
+    motion: ChartMotion,
+    hover: Option<&ChartHit>,
+    hover_alpha: f32,
 ) {
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return;
@@ -2210,16 +2222,22 @@ pub fn draw_chart(
             .collect();
         draw_legend(canvas, layout.legend, &entries);
     }
+    let hover_alpha = clamp01(hover_alpha);
     if let Some(hit) = hover.filter(|hit| show_axes && display_hit_overlay(input, *hit)) {
-        draw_crosshair(
-            canvas,
-            layout.plot,
-            hit.pixel.x as f32,
-            hit.pixel.y as f32,
-            1.0,
-        );
-        let (title, detail) = tooltip_lines(hit);
-        draw_tooltip(canvas, bounds, hit.pixel, &title, &detail);
+        if hover_alpha > 0.0 {
+            let _ = crate::host::paint_with_alpha(canvas.target, layout.plot, hover_alpha, || {
+                draw_crosshair(
+                    canvas,
+                    layout.plot,
+                    hit.pixel.x as f32,
+                    hit.pixel.y as f32,
+                    1.0,
+                );
+                let (title, detail) = tooltip_lines(hit);
+                draw_tooltip(canvas, bounds, hit.pixel, &title, &detail);
+                Ok(())
+            });
+        }
     }
 }
 

@@ -64,7 +64,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::alerts::{
-    deliver_notifications, local_minute_of_day, NotificationRequest, TrayBalloonNotifier,
+    deliver_notifications, local_minute_of_day, AlertStatus, NotificationRequest,
+    TrayBalloonNotifier,
 };
 use crate::history_store::HistoryStore;
 use crate::rail::{self, RailIdentity};
@@ -110,6 +111,10 @@ const MOTION_FRAME_MS: u32 = 16;
 const WINDOW_SHOW_DURATION_MS: u32 = 300;
 /// Slow timer id for telemetry refresh and local history recording.
 const TELEMETRY_TIMER_ID: usize = 2;
+/// One-shot timer that starts a toast's exit motion.
+const TOAST_TIMER_ID: usize = 3;
+/// How long one status toast stays readable before fading.
+const TOAST_VISIBLE_MS: u32 = 2_400;
 /// Telemetry refresh cadence while the window is visible. This is a low-rate
 /// timer rather than a busy loop, and a hidden or minimized window skips the
 /// sample entirely.
@@ -296,6 +301,11 @@ struct App {
     history_flush_in_flight: Arc<AtomicBool>,
     history_flush_thread: Option<JoinHandle<()>>,
     rail_preview_key: Option<(norlith_core::settings::AppTheme, RailEdge, u32, bool)>,
+    alert_motion_key: String,
+    cleanup_was_running: bool,
+    last_status_seen: String,
+    toast_text: String,
+    toast_exiting: bool,
     paint_count: usize,
     telemetry_paint_count: usize,
     animation_paint_count: usize,
@@ -907,11 +917,15 @@ impl App {
                 WINDOW_SHOW_DURATION_MS,
                 Easing::Decelerate,
             );
+            self.restart_card_motion();
             self.restart_chart_motion();
         }
         self.sync_sidebar_layout();
+        self.sync_cleanup_motion();
+        self.sync_alert_motion();
         self.sync_a11y();
         let now = self.now_ms();
+        self.sync_toast(now);
         self.paint_count = self.paint_count.saturating_add(1);
         if self.telemetry_paint_pending {
             self.telemetry_paint_count = self.telemetry_paint_count.saturating_add(1);
@@ -1019,6 +1033,13 @@ impl App {
                     ui::paint_scrollbar(&canvas, &layout, &frame);
                     Ok(())
                 })?;
+                if !self.toast_text.is_empty() {
+                    let toast_alpha = clamp_alpha(motion_frame.toast);
+                    paint_with_alpha(target, bounds, toast_alpha, || {
+                        ui::paint_toast(&canvas, &layout, &self.toast_text, toast_alpha);
+                        Ok(())
+                    })?;
+                }
                 if search_open {
                     paint_with_alpha(target, bounds, alphas.search, || {
                         ui::paint_search_overlay(&canvas, &layout, &frame)
@@ -1097,7 +1118,9 @@ impl App {
 
     fn ensure_timer(&mut self) {
         let now = self.now_ms();
-        match motion_timer_action(self.motion.is_settled(now), self.timer_on) {
+        let busy = self.shell.is_running() && !self.motion.reduced();
+        let settled = self.motion.is_settled(now) && !busy;
+        match motion_timer_action(settled, self.timer_on) {
             MotionTimerAction::Stop => {
                 unsafe {
                     let _ = KillTimer(Some(self.window), MOTION_TIMER_ID);
@@ -1149,6 +1172,18 @@ impl App {
         self.ensure_timer();
     }
 
+    /// Replays the card entrance stagger for a page show. Telemetry refreshes
+    /// never call this, so live data updates do not replay the entrance.
+    fn restart_card_motion(&mut self) {
+        self.motion.set(motion::CARDS, 0.0);
+        self.start_motion(
+            motion::CARDS,
+            1.0,
+            motion::DURATION_EMPHASIZED,
+            Easing::Linear,
+        );
+    }
+
     /// Replays the chart reveal for a page show or a range/presentation change.
     /// Telemetry refreshes never call this, so live ticks do not replay it.
     fn restart_chart_motion(&mut self) {
@@ -1172,7 +1207,8 @@ impl App {
         self.drain_a11y_actions();
         let now = self.now_ms();
         self.motion.tick(now);
-        let settled = self.motion.is_settled(now);
+        let busy = self.shell.is_running() && !self.motion.reduced();
+        let settled = self.motion.is_settled(now) && !busy;
         match motion_timer_action(settled, self.timer_on) {
             MotionTimerAction::Stop => {
                 unsafe {
@@ -1284,6 +1320,101 @@ impl App {
         }
     }
 
+    fn sync_cleanup_motion(&mut self) {
+        let running = self.shell.is_running();
+        if running == self.cleanup_was_running {
+            return;
+        }
+        self.cleanup_was_running = running;
+        if running {
+            self.motion.set(motion::BUSY, 0.0);
+            self.start_motion(
+                motion::BUSY,
+                1.0,
+                motion::DURATION_QUICK,
+                Easing::Standard,
+            );
+        } else {
+            self.motion.set(motion::BUSY, 0.0);
+            if self.shell.last_run().is_some() {
+                self.motion.set(motion::RESULT, 0.0);
+                self.start_motion(
+                    motion::RESULT,
+                    1.0,
+                    motion::DURATION_STANDARD,
+                    Easing::Standard,
+                );
+                self.motion.set(motion::NUMBER, 0.0);
+                self.start_motion(
+                    motion::NUMBER,
+                    1.0,
+                    motion::DURATION_EMPHASIZED,
+                    Easing::Decelerate,
+                );
+            }
+        }
+    }
+
+    fn sync_alert_motion(&mut self) {
+        let key = alert_motion_key(&self.shell.alert_status());
+        if key == self.alert_motion_key {
+            return;
+        }
+        self.alert_motion_key = key;
+        self.motion.set(motion::ALERT, 0.0);
+        self.start_motion(
+            motion::ALERT,
+            1.0,
+            motion::DURATION_STANDARD,
+            Easing::Standard,
+        );
+    }
+
+    fn sync_toast(&mut self, now: u64) {
+        let status = self.shell.status_text();
+        let status = status.trim();
+        if !status.is_empty() && status != self.last_status_seen {
+            self.last_status_seen = status.to_string();
+            self.toast_text = status.to_string();
+            self.toast_exiting = false;
+            self.motion.set(motion::TOAST, 0.0);
+            self.start_motion(
+                motion::TOAST,
+                1.0,
+                motion::DURATION_STANDARD,
+                Easing::Standard,
+            );
+            unsafe {
+                let _ = KillTimer(Some(self.window), TOAST_TIMER_ID);
+                let _ = SetTimer(Some(self.window), TOAST_TIMER_ID, TOAST_VISIBLE_MS, None);
+            }
+        }
+        if self.toast_exiting {
+            let remaining = self.motion.sample(motion::TOAST, now).unwrap_or(0.0);
+            if remaining <= MOTION_ALPHA_EPSILON {
+                self.toast_text.clear();
+                self.toast_exiting = false;
+            }
+        }
+    }
+
+    fn on_toast_timer(&mut self) {
+        unsafe {
+            let _ = KillTimer(Some(self.window), TOAST_TIMER_ID);
+        }
+        if self.toast_text.is_empty() || self.toast_exiting {
+            return;
+        }
+        self.toast_exiting = true;
+        self.start_motion(
+            motion::TOAST,
+            0.0,
+            motion::DURATION_STANDARD,
+            Easing::Accelerate,
+        );
+        invalidate(self.window);
+    }
+
     fn navigate(&mut self, page: Page) {
         self.shell.cancel_schedule_name_edit();
         self.shell.navigate(page);
@@ -1300,6 +1431,7 @@ impl App {
             motion::DURATION_EMPHASIZED,
             Easing::Decelerate,
         );
+        self.restart_card_motion();
         self.restart_chart_motion();
         invalidate(self.window);
     }
@@ -2101,6 +2233,7 @@ impl App {
     fn mouse_move(&mut self, px: f32, py: f32) {
         self.sync_sidebar_layout();
         let (x, y) = self.dip_point(px, py);
+        let previous_mouse = self.mouse;
         self.mouse = Some((x, y));
         if self.dragging_scrollbar {
             self.drag_scrollbar_to(y);
@@ -2141,7 +2274,7 @@ impl App {
                 self.page_hit_region(x, y).map(|region| region.action)
             };
         }
-        if previous != next {
+        if previous != next || previous_mouse != Some((x, y)) {
             self.hover = next;
             invalidate(self.window);
         }
@@ -2241,6 +2374,25 @@ fn a11y_page_for_node(id: &str) -> Option<Page> {
         .iter()
         .find(|entry| entry.focus.as_str() == id)
         .map(|entry| entry.page)
+}
+
+/// Changes in this key are the alert state changes that replay the alert card
+/// entrance: enablement, quiet state, active identities, severity and ack.
+fn alert_motion_key(status: &AlertStatus) -> String {
+    let mut key = format!(
+        "{}:{}:{}:{}",
+        status.enabled,
+        status.quiet.manual,
+        status.quiet.window_active,
+        status.quiet.active
+    );
+    for alert in &status.active {
+        key.push_str(&format!(
+            "|{}:{:?}:{}",
+            alert.name, alert.severity, alert.acknowledged
+        ));
+    }
+    key
 }
 
 /// Clamps a motion channel value into a paint opacity.
@@ -2823,6 +2975,12 @@ unsafe extern "system" fn window_proc(
                         app.on_telemetry_timer();
                     }
                 });
+            } else if wparam.0 == TOAST_TIMER_ID {
+                APP.with(|state| {
+                    if let Some(app) = state.borrow_mut().as_mut() {
+                        app.on_toast_timer();
+                    }
+                });
             }
             LRESULT(0)
         }
@@ -2977,6 +3135,9 @@ unsafe extern "system" fn window_proc(
                         unsafe {
                             let _ = KillTimer(Some(app.window), TELEMETRY_TIMER_ID);
                         }
+                    }
+                    unsafe {
+                        let _ = KillTimer(Some(app.window), TOAST_TIMER_ID);
                     }
                     app.shutdown_history();
                 }
@@ -3244,6 +3405,11 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             history_flush_in_flight: Arc::new(AtomicBool::new(false)),
             history_flush_thread: None,
             rail_preview_key: None,
+            alert_motion_key: String::new(),
+            cleanup_was_running: false,
+            last_status_seen: String::new(),
+            toast_text: String::new(),
+            toast_exiting: false,
             paint_count: 0,
             telemetry_paint_count: 0,
             animation_paint_count: 0,

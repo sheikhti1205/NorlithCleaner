@@ -333,8 +333,7 @@ pub fn sidebar_geometry(layout: &ShellLayout) -> SidebarGeometry {
             if current_group.is_some() {
                 y += SPACE_2;
             }
-            headers[header_index] =
-                rect(header_left, y, header_right, y + SIDEBAR_HEADER_HEIGHT);
+            headers[header_index] = rect(header_left, y, header_right, y + SIDEBAR_HEADER_HEIGHT);
             header_index += 1;
             y += SIDEBAR_HEADER_HEIGHT + SPACE_1;
             current_group = Some(entry.group);
@@ -899,6 +898,41 @@ pub fn paint_scrollbar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame
         frame.scroll.viewport_height,
         frame.scroll.offset,
         frame.scrollbar_hovered,
+    );
+}
+
+/// Paints the transient status toast above page content and below overlays.
+pub fn paint_toast(canvas: &Canvas, layout: &ShellLayout, text: &str, progress: f32) {
+    if text.is_empty() || width(layout.content) <= 0.0 || height(layout.content) <= 0.0 {
+        return;
+    }
+    let progress = widgets::clamp01(progress);
+    let content = layout.content;
+    let max_width = (width(content) - SPACE_6 * 2.0).max(0.0).min(560.0);
+    if max_width <= 0.0 {
+        return;
+    }
+    let estimated = text.chars().count() as f32 * (TYPE_SMALL * 0.58) + SPACE_4 * 2.0;
+    let toast_width = estimated.clamp(max_width.min(120.0), max_width);
+    let toast_height = 34.0_f32.min(height(content));
+    let left = content.left + (width(content) - toast_width) / 2.0;
+    let rise = (1.0 - progress) * 8.0;
+    let bottom = (layout.height - SPACE_4).max(content.top + toast_height);
+    let max_top = (layout.height - toast_height).max(content.top);
+    let top = (bottom - toast_height + rise).clamp(content.top, max_top);
+    let bounds = rect(left, top, left + toast_width, top + toast_height);
+    canvas.fill_round(bounds, RADIUS_CHIP, brush_ref(&canvas.brushes.toast_bg));
+    canvas.stroke_round(bounds, RADIUS_CHIP, brush_ref(&canvas.brushes.border), 1.0);
+    let inner = inset(bounds, SPACE_3, 0.0);
+    let fitted = crate::ui::charts::fit_text(text, width(inner), TYPE_SMALL);
+    let _ = canvas.text(
+        &fitted,
+        inner,
+        TYPE_SMALL,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        TextAlign::Center,
+        true,
+        brush_ref(&canvas.brushes.toast_ink),
     );
 }
 

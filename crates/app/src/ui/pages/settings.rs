@@ -1202,7 +1202,9 @@ fn draw_segmented_row(
     canvas.text_small(label, label_bounds, brush_ref(&canvas.brushes.muted));
     let control_bounds = screen_rect(context.viewport, row.control, context.scroll_offset);
     let key = focus.as_str();
-    let pill = context.motion.control_spring(key, selected as f32, context.now_ms);
+    let pill = context
+        .motion
+        .control_spring(key, selected as f32, context.now_ms);
     canvas.segmented(control_bounds, labels, selected, Some(pill), hovered);
     if context.focused == Some(focus) {
         canvas.focus_ring(control_bounds, RADIUS_CONTROL);
@@ -1251,7 +1253,9 @@ fn draw_toggle_row(
     let focused = enabled && context.focused == Some(focus);
     let key = focus.as_str();
     let target = if on { 1.0 } else { 0.0 };
-    let thumb = context.motion.control_spring(key, target, context.now_ms);
+    let thumb = context
+        .motion
+        .control_spring(key, target, context.now_ms);
     canvas.toggle(toggle_bounds, on, thumb, focused);
 }
 
@@ -1613,7 +1617,9 @@ fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: 
         });
         let trigger_index = schedule_trigger_index(selected.trigger);
         let key = "settings-schedule-trigger";
-        let pill = context.motion.control_spring(key, trigger_index as f32, context.now_ms);
+        let pill = context
+            .motion
+            .control_spring(key, trigger_index as f32, context.now_ms);
         canvas.segmented(
             control,
             &SCHEDULE_TRIGGER_LABELS,
@@ -1724,37 +1730,47 @@ fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: 
 
 fn draw_alert_card(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &SettingsLayout) {
     let card = screen_rect(context.viewport, layout.alert_card, context.scroll_offset);
-    canvas.card(card);
-    let status = context.shell.alert_status();
-    let (label, tone) = alert_summary(&status);
-    let chip_area = screen_rect(context.viewport, layout.alert_chip, context.scroll_offset);
-    let chip_width = charts::badge_width(&label).min(width(chip_area));
-    if chip_width > 0.0 {
-        let chip_bounds = rect(
-            chip_area.left,
-            chip_area.top,
-            chip_area.left + chip_width,
-            chip_area.bottom,
+    let progress = crate::host::clamp_alpha(
+        context
+            .motion
+            .sample(crate::ui::motion::ALERT, context.now_ms)
+            .unwrap_or(1.0),
+    );
+    let _ = crate::host::paint_with_alpha(canvas.target, card, progress, || {
+        canvas.card(card);
+        let status = context.shell.alert_status();
+        let (label, tone) = alert_summary(&status);
+        let chip_area = screen_rect(context.viewport, layout.alert_chip, context.scroll_offset);
+        let chip_width = charts::badge_width(&label).min(width(chip_area));
+        if chip_width > 0.0 {
+            let chip_bounds = rect(
+                chip_area.left,
+                chip_area.top,
+                chip_area.left + chip_width,
+                chip_area.bottom,
+            );
+            canvas.chip(chip_bounds, &label, tone);
+        }
+        let detail_bounds =
+            screen_rect(context.viewport, layout.alert_detail, context.scroll_offset);
+        let detail = alert_detail(&status);
+        canvas.text_caption(
+            &charts::fit_text(&detail, width(detail_bounds), TYPE_CAPTION),
+            detail_bounds,
+            brush_ref(&canvas.brushes.muted),
         );
-        canvas.chip(chip_bounds, &label, tone);
-    }
-    let detail_bounds = screen_rect(context.viewport, layout.alert_detail, context.scroll_offset);
-    let detail = alert_detail(&status);
-    canvas.text_caption(
-        &charts::fit_text(&detail, width(detail_bounds), TYPE_CAPTION),
-        detail_bounds,
-        brush_ref(&canvas.brushes.muted),
-    );
-    draw_command_button(
-        canvas,
-        context,
-        layout.alert_ack,
-        "Acknowledge alerts",
-        ButtonKind::Secondary,
-        Action::Command(PageCommand::AcknowledgeAlerts),
-        Some(ACK_FOCUS),
-        !status.active.is_empty(),
-    );
+        draw_command_button(
+            canvas,
+            context,
+            layout.alert_ack,
+            "Acknowledge alerts",
+            ButtonKind::Secondary,
+            Action::Command(PageCommand::AcknowledgeAlerts),
+            Some(ACK_FOCUS),
+            !status.active.is_empty(),
+        );
+        Ok(())
+    });
 }
 
 /// Paints the Settings page and returns its content height and hit regions.

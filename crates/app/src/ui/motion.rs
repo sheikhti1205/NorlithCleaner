@@ -36,6 +36,7 @@ pub const DIALOG: &str = "dialog";
 pub const TOAST: &str = "toast";
 pub const ALERT: &str = "alert";
 pub const RESULT: &str = "result";
+pub const NUMBER: &str = "number";
 pub const BUSY: &str = "busy";
 pub const RAIL_PREVIEW: &str = "rail_preview";
 
@@ -69,6 +70,7 @@ pub struct MotionFrame {
     pub toast: f32,
     pub alert: f32,
     pub result: f32,
+    pub number: f32,
     pub busy: f32,
     pub rail_preview: f32,
     pub thumb: f32,
@@ -91,6 +93,7 @@ impl MotionFrame {
         toast: 1.0,
         alert: 1.0,
         result: 1.0,
+        number: 1.0,
         busy: 1.0,
         rail_preview: 1.0,
         thumb: 0.0,
@@ -112,6 +115,7 @@ impl MotionFrame {
             TOAST => self.toast,
             ALERT => self.alert,
             RESULT => self.result,
+            NUMBER => self.number,
             BUSY => self.busy,
             RAIL_PREVIEW => self.rail_preview,
             _ => 1.0,
@@ -222,6 +226,7 @@ impl MotionState {
             toast: channel(TOAST),
             alert: channel(ALERT),
             result: channel(RESULT),
+            number: channel(NUMBER),
             busy: channel(BUSY),
             rail_preview: channel(RAIL_PREVIEW),
             thumb: self.thumb(),
@@ -259,13 +264,46 @@ impl MotionState {
         }
     }
 
+    /// Like [`Self::control_spring`] but a newly seen key starts at zero and
+    /// animates toward its target, for transient overlays such as chart hover.
+    pub fn control_spring_enter(&self, key: &'static str, target: f32, now_ms: u64) -> f32 {
+        let target = if target.is_finite() { target } else { 0.0 };
+        let _ = now_ms;
+        let mut controls = self.controls.borrow_mut();
+        if self.reduced {
+            if let Some(entry) = controls.iter_mut().find(|entry| entry.key == key) {
+                entry.spring.snap(target);
+            } else {
+                controls.push(ControlSpring {
+                    key,
+                    spring: Spring::with_default(target),
+                });
+            }
+            return target;
+        }
+        if let Some(entry) = controls.iter_mut().find(|entry| entry.key == key) {
+            entry.spring.set_target(target);
+            entry.spring.value()
+        } else {
+            let mut spring = Spring::with_default(0.0);
+            spring.set_target(target);
+            let value = spring.value();
+            controls.push(ControlSpring { key, spring });
+            value
+        }
+    }
+
     pub fn is_settled(&self, now_ms: u64) -> bool {
         self.timeline.all_settled_with_reduced(self.reduced, now_ms)
             && (self.reduced
                 || (self.thumb.is_settled()
                     && self.pill.is_settled()
                     && self.check.is_settled()
-                    && self.controls.borrow().iter().all(|entry| entry.spring.is_settled())))
+                    && self
+                        .controls
+                        .borrow()
+                        .iter()
+                        .all(|entry| entry.spring.is_settled())))
     }
 
     /// Advances the springs by the elapsed time since the last tick.
@@ -315,6 +353,7 @@ impl MotionState {
             TOAST,
             ALERT,
             RESULT,
+            NUMBER,
             BUSY,
             RAIL_PREVIEW,
         ] {
@@ -561,6 +600,23 @@ mod tests {
 
         let reduced = MotionState::new(true);
         assert_eq!(reduced.control_spring("control-a", 1.0, 0), 1.0);
+        assert!(reduced.is_settled(0));
+    }
+
+    #[test]
+    fn hover_enter_spring_starts_at_zero_and_reduced_motion_snaps() {
+        let mut motion = MotionState::new(false);
+        assert_eq!(motion.control_spring_enter("chart-hover", 1.0, 0), 0.0);
+        let mut now = 16u64;
+        while now < 5_000 && !motion.is_settled(now) {
+            motion.tick(now);
+            now += 16;
+        }
+        assert!(motion.is_settled(now));
+        assert!((motion.control_spring_enter("chart-hover", 1.0, now) - 1.0).abs() < 1e-3);
+
+        let reduced = MotionState::new(true);
+        assert_eq!(reduced.control_spring_enter("chart-hover", 1.0, 0), 1.0);
         assert!(reduced.is_settled(0));
     }
 }

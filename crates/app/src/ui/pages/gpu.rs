@@ -11,7 +11,7 @@ use crate::ui::widgets::{rect, Canvas};
 
 use super::{
     chart_controls_layout, composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
-    draw_metric_card, draw_page_heading, draw_process_table, grid_layout, metric_entry,
+    draw_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
     page_header_layout, process_table_layout, row_value, screen_rect, series_for_metric,
     unavailable_message, BarListRow, ChartControlsLayout, CompositionLayout, GridLayout, HitRegion,
     PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING,
@@ -146,8 +146,10 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         } else {
             None
         };
-        draw_metric_card(
+        draw_metric_card_entrance(
             canvas,
+            context,
+            index,
             screen_rect(context.viewport, *bounds, context.scroll_offset),
             title,
             entry,

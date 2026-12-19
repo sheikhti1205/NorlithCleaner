@@ -11,7 +11,8 @@ use crate::ui::widgets::{rect, Canvas};
 
 use super::{
     chart_controls_layout, composition_layout, control_hits, draw_chart_card,
-    draw_composition_card, draw_metric_card, draw_page_heading, draw_process_table, grid_layout,
+    draw_composition_card, draw_metric_card_entrance, draw_page_heading, draw_process_table,
+    grid_layout,
     metric_entry, page_header_layout, process_table_layout, ratio_fraction, screen_rect,
     series_for_metric, BarRowData, ChartControlsLayout, CompositionLayout, GridLayout, HitRegion,
     PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING,
@@ -133,14 +134,18 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         ("Committed", &context.telemetry.memory.committed),
         ("Cached", &context.telemetry.memory.cached),
     ];
+    let mut card_index = 0usize;
     for ((title, entry), bounds) in cards.into_iter().zip(measured.summary.cards.iter()) {
-        draw_metric_card(
+        draw_metric_card_entrance(
             canvas,
+            context,
+            card_index,
             screen_rect(context.viewport, *bounds, context.scroll_offset),
             title,
             entry,
             None,
         );
+        card_index += 1;
     }
 
     let series = [series_for_metric(

@@ -10,6 +10,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::state::PageCommand;
 use crate::ui::charts;
 use crate::ui::focus::FocusId;
+use crate::ui::motion;
 use crate::ui::tokens::{
     RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL,
 };
@@ -313,8 +314,9 @@ fn draw_controls(
     let hovered_preset = (0..PRESET_LABELS.len())
         .find(|index| context.hover == Some(Action::Command(PageCommand::ApplyPreset(*index))));
     let key = PRESET_FOCUS.as_str();
-    let preset_pill =
-        context.motion.control_spring(key, selected_preset as f32, context.now_ms);
+    let preset_pill = context
+        .motion
+        .control_spring(key, selected_preset as f32, context.now_ms);
     canvas.segmented(
         preset_bounds,
         &PRESET_LABELS,
@@ -359,6 +361,32 @@ fn draw_controls(
         Some(START_FOCUS),
         enabled,
     );
+    if context.shell.is_running() && !context.motion.reduced() {
+        let progress = crate::host::clamp_alpha(
+            context
+                .motion
+                .sample(motion::BUSY, context.now_ms)
+                .unwrap_or(1.0),
+        );
+        if progress > 0.0 {
+            let card = screen_rect(context.viewport, layout.controls_card, context.scroll_offset);
+            let left = card.left + SPACE_4;
+            let right = (card.right - SPACE_4).max(left);
+            let top = (card.bottom - 10.0).max(card.top);
+            let track = rect(left, top, right, top + 4.0);
+            let span = width(track).max(0.0);
+            let segment_width = (span * 0.24 * progress).max(1.0).min(span);
+            let travel = (span - segment_width).max(0.0);
+            let phase = (context.now_ms % 900) as f32 / 900.0;
+            let segment_left = left + travel * phase;
+            let segment = rect(segment_left, top, segment_left + segment_width, top + 4.0);
+            let _ = crate::host::paint_with_alpha(canvas.target, track, progress, || {
+                canvas.fill_round(track, 2.0, brush_ref(&canvas.brushes.track));
+                canvas.fill_round(segment, 2.0, brush_ref(&canvas.brushes.accent));
+                Ok(())
+            });
+        }
+    }
 }
 
 fn draw_operations(
@@ -418,7 +446,9 @@ fn draw_operations(
         );
         let target = if selected { 1.0 } else { 0.0 };
         let thumb = match focus {
-            Some(id) => context.motion.control_spring(id.as_str(), target, context.now_ms),
+            Some(id) => context
+                .motion
+                .control_spring(id.as_str(), target, context.now_ms),
             None => target,
         };
         canvas.toggle(toggle, selected, thumb, focused);
@@ -586,6 +616,25 @@ fn draw_receipt(
     layout: &CleanupLayout,
     receipt: Option<&CleanupReceipt>,
 ) {
+    let progress = crate::host::clamp_alpha(
+        context
+            .motion
+            .sample(motion::RESULT, context.now_ms)
+            .unwrap_or(1.0),
+    );
+    let card = screen_rect(context.viewport, layout.receipt_card, context.scroll_offset);
+    let _ = crate::host::paint_with_alpha(canvas.target, card, progress, || {
+        draw_receipt_body(canvas, context, layout, receipt);
+        Ok(())
+    });
+}
+
+fn draw_receipt_body(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    layout: &CleanupLayout,
+    receipt: Option<&CleanupReceipt>,
+) {
     let card = screen_rect(context.viewport, layout.receipt_card, context.scroll_offset);
     canvas.card(card);
     let title = screen_rect(
@@ -616,11 +665,27 @@ fn draw_receipt(
             format_signed_change(receipt.available_change_bytes),
             receipt.elapsed.as_millis()
         );
-        canvas.text_small(
-            &charts::fit_text(&summary_text, width(summary_bounds), TYPE_SMALL),
-            summary_bounds,
-            brush_ref(&canvas.brushes.muted),
+        let number = crate::host::clamp_alpha(
+            context
+                .motion
+                .sample(motion::NUMBER, context.now_ms)
+                .unwrap_or(1.0),
         );
+        let rise = (1.0 - number) * 4.0;
+        let summary_bounds = rect(
+            summary_bounds.left,
+            summary_bounds.top + rise,
+            summary_bounds.right,
+            summary_bounds.bottom + rise,
+        );
+        let _ = crate::host::paint_with_alpha(canvas.target, summary_bounds, number, || {
+            canvas.text_small(
+                &charts::fit_text(&summary_text, width(summary_bounds), TYPE_SMALL),
+                summary_bounds,
+                brush_ref(&canvas.brushes.muted),
+            );
+            Ok(())
+        });
     }
     if receipt.rows.is_empty() {
         if let Some(message) = layout.receipt_message {

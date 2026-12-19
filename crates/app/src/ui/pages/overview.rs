@@ -12,7 +12,7 @@ use crate::ui::widgets::{brush_ref, height, inset, rect, width, Canvas};
 
 use super::{
     add_hit, alert_detail, alert_summary, chart_controls_layout, control_hits, draw_chart_card,
-    draw_metric_card, draw_page_heading, draw_process_table, grid_layout, metric_entry,
+    draw_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
     page_header_layout, process_table_layout, screen_rect, series_for_metric, Action,
     ChartControlsLayout, GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis,
     ProcessTableLayout, BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
@@ -94,37 +94,48 @@ fn draw_compact_alert(canvas: &Canvas<'_>, context: &PageContext<'_>, status: &A
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return;
     }
+    let progress = crate::host::clamp_alpha(
+        context
+            .motion
+            .sample(crate::ui::motion::ALERT, context.now_ms)
+            .unwrap_or(1.0),
+    );
+    let rise = (1.0 - progress) * 4.0;
+    let bounds = rect(bounds.left, bounds.top + rise, bounds.right, bounds.bottom + rise);
     let action = Action::Command(PageCommand::AcknowledgeAlerts);
     let clickable = status.active.iter().any(|alert| !alert.acknowledged);
     let hovered = clickable && context.hover == Some(action);
-    canvas.card_state(bounds, hovered);
-    let (label, tone) = alert_summary(status);
-    let detail = alert_detail(status);
-    let inner = inset(bounds, SPACE_2, SPACE_1);
-    if width(inner) <= 0.0 || height(inner) <= 0.0 {
-        return;
-    }
-    let chip_width = charts::badge_width(&label).min(width(inner));
-    let chip_height = 18.0_f32.min(height(inner));
-    let chip_top = inner.top + ((height(inner) - chip_height) * 0.5).max(0.0);
-    let chip_bounds = rect(
-        inner.left,
-        chip_top,
-        inner.left + chip_width,
-        chip_top + chip_height,
-    );
-    if chip_width > 0.0 && chip_height > 0.0 {
-        canvas.chip(chip_bounds, &label, tone);
-    }
-    let detail_left = (chip_bounds.right + SPACE_2).min(inner.right);
-    if inner.right > detail_left {
-        let detail_bounds = rect(detail_left, inner.top, inner.right, inner.bottom);
-        canvas.text_caption(
-            &charts::fit_text(&detail, width(detail_bounds), TYPE_CAPTION),
-            detail_bounds,
-            brush_ref(&canvas.brushes.muted),
+    let _ = crate::host::paint_with_alpha(canvas.target, bounds, progress, || {
+        canvas.card_state(bounds, hovered);
+        let (label, tone) = alert_summary(status);
+        let detail = alert_detail(status);
+        let inner = inset(bounds, SPACE_2, SPACE_1);
+        if width(inner) <= 0.0 || height(inner) <= 0.0 {
+            return Ok(());
+        }
+        let chip_width = charts::badge_width(&label).min(width(inner));
+        let chip_height = 18.0_f32.min(height(inner));
+        let chip_top = inner.top + ((height(inner) - chip_height) * 0.5).max(0.0);
+        let chip_bounds = rect(
+            inner.left,
+            chip_top,
+            inner.left + chip_width,
+            chip_top + chip_height,
         );
-    }
+        if chip_width > 0.0 && chip_height > 0.0 {
+            canvas.chip(chip_bounds, &label, tone);
+        }
+        let detail_left = (chip_bounds.right + SPACE_2).min(inner.right);
+        if inner.right > detail_left {
+            let detail_bounds = rect(detail_left, inner.top, inner.right, inner.bottom);
+            canvas.text_caption(
+                &charts::fit_text(&detail, width(detail_bounds), TYPE_CAPTION),
+                detail_bounds,
+                brush_ref(&canvas.brushes.muted),
+            );
+        }
+        Ok(())
+    });
 }
 
 /// Interactive regions returned by the Overview page.
@@ -165,14 +176,18 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         ("GPU", &context.telemetry.gpu.max_engine),
         ("Disk activity", &context.telemetry.storage.activity),
     ];
+    let mut card_index = 0usize;
     for ((title, entry), bounds) in cards.into_iter().zip(measured.summary.cards.iter()) {
-        draw_metric_card(
+        draw_metric_card_entrance(
             canvas,
+            context,
+            card_index,
             screen_rect(context.viewport, *bounds, context.scroll_offset),
             title,
             entry,
             None,
         );
+        card_index += 1;
     }
 
     let series = [series_for_metric(

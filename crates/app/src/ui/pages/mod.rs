@@ -1253,7 +1253,35 @@ pub fn draw_chart_card(
     draw_chart_controls(canvas, context, controls);
     let chart_bounds = screen_rect(context.viewport, chart_world, context.scroll_offset);
     let motion = ChartMotion::from_state(context.motion, context.now_ms, input.presentation);
-    charts::draw_chart(canvas, chart_bounds, input, motion, None);
+    let hover = context.mouse.and_then(|(x, y)| {
+        let show_legend = input.series.len() > 1
+            && matches!(
+                input.presentation,
+                ChartPresentation::Line
+                    | ChartPresentation::Area
+                    | ChartPresentation::Bars
+                    | ChartPresentation::GroupedBars
+                    | ChartPresentation::StackedBars
+            );
+        let show_axes = input.presentation.uses_axes();
+        let layout = charts::chart_layout(chart_bounds, show_legend, show_axes);
+        charts::hit_test(input, layout.plot, x, y)
+    });
+    let key = presentation_focus_id(context.page)
+        .map(FocusId::as_str)
+        .unwrap_or("chart-hover");
+    let target = if hover.is_some() { 1.0 } else { 0.0 };
+    let hover_alpha = context
+        .motion
+        .control_spring_enter(key, target, context.now_ms);
+    charts::draw_chart_with_hover(
+        canvas,
+        chart_bounds,
+        input,
+        motion,
+        hover.as_ref(),
+        hover_alpha,
+    );
 }
 
 /// Compact label and tone for the alert status card.
@@ -1450,6 +1478,52 @@ pub fn draw_metric_card(
             brush_ref(&canvas.brushes.muted),
         );
     }
+}
+
+/// Per-card entrance progress with a capped 26 ms stagger over 320 ms.
+pub fn card_entrance(context: &PageContext<'_>, index: usize) -> f32 {
+    let raw = crate::host::clamp_alpha(
+        context
+            .motion
+            .sample(crate::ui::motion::CARDS, context.now_ms)
+            .unwrap_or(1.0),
+    );
+    if raw >= 1.0 {
+        return 1.0;
+    }
+    let total = crate::ui::motion::DURATION_EMPHASIZED;
+    let total_ms = total as f32;
+    let delay = norlith_core::motion::stagger_delay_ms(index, 26, total) as f32;
+    let span = (total_ms - delay).max(1.0);
+    let local = ((raw * total_ms - delay) / span).clamp(0.0, 1.0);
+    norlith_core::motion::Easing::Decelerate.sample(local)
+}
+
+/// Draws one staggered entrance card by offsetting and fading the shared card.
+pub fn draw_metric_card_entrance(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    index: usize,
+    bounds: D2D_RECT_F,
+    title: &str,
+    entry: &MetricEntry,
+    detail: Option<&str>,
+) {
+    let progress = card_entrance(context, index);
+    if progress <= 0.001 || width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let rise = (1.0 - progress) * 4.0;
+    let shifted = rect(
+        bounds.left,
+        bounds.top + rise,
+        bounds.right,
+        bounds.bottom + rise,
+    );
+    let _ = crate::host::paint_with_alpha(canvas.target, shifted, progress, || {
+        draw_metric_card(canvas, shifted, title, entry, detail);
+        Ok(())
+    });
 }
 
 /// Draws one summary card from its shared content struct.
