@@ -197,6 +197,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_bar_list_card(
         canvas,
         context,
+        SUMMARY_CARDS + 1,
         &measured.engines,
         "GPU engines",
         &rows,
@@ -206,6 +207,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_bar_list_card(
         canvas,
         context,
+        SUMMARY_CARDS + 2,
         &measured.devices,
         "Devices",
         &[],
@@ -216,6 +218,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_process_table(
         canvas,
         context,
+        SUMMARY_CARDS + 3,
         &measured.processes,
         "Top processes by GPU",
         &gpu.top_processes,

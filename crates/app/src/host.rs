@@ -623,12 +623,10 @@ impl App {
     }
 
     fn value_tween_factor(&self, now: u64) -> f32 {
-        let Some(start) = self.value_tween_started else {
+        if self.motion.reduced() {
             return 1.0;
-        };
-        let elapsed = now.saturating_sub(start) as f32;
-        let progress = (elapsed / motion::DURATION_BLEND as f32).clamp(0.0, 1.0);
-        Easing::Decelerate.sample(progress)
+        }
+        clamp_alpha(self.motion.sample(motion::VALUE, now).unwrap_or(1.0))
     }
 
     fn on_value_timer(&mut self) {
@@ -640,6 +638,7 @@ impl App {
         if done {
             self.value_tween_started = None;
             self.previous_telemetry = None;
+            self.motion.set(motion::VALUE, 1.0);
             if self.value_timer_on {
                 unsafe {
                     let _ = KillTimer(Some(self.window), VALUE_TIMER_ID);
@@ -661,6 +660,7 @@ impl App {
             if self.motion.reduced() {
                 self.previous_telemetry = None;
                 self.value_tween_started = None;
+                self.motion.set(motion::VALUE, 1.0);
                 if self.value_timer_on {
                     unsafe {
                         let _ = KillTimer(Some(self.window), VALUE_TIMER_ID);
@@ -670,11 +670,24 @@ impl App {
             } else {
                 self.previous_telemetry = Some(self.telemetry.clone());
                 self.value_tween_started = Some(now);
+                self.motion.set(motion::VALUE, 0.0);
+                self.motion.retarget(
+                    motion::VALUE,
+                    1.0,
+                    now,
+                    motion::DURATION_BLEND,
+                    Easing::Decelerate,
+                );
                 if !self.value_timer_on {
                     let id = unsafe {
                         SetTimer(Some(self.window), VALUE_TIMER_ID, MOTION_FRAME_MS, None)
                     };
                     self.value_timer_on = id != 0;
+                }
+                if !self.value_timer_on {
+                    self.previous_telemetry = None;
+                    self.value_tween_started = None;
+                    self.motion.set(motion::VALUE, 1.0);
                 }
             }
         }
@@ -1338,6 +1351,17 @@ impl App {
         let now = self.now_ms();
         self.motion.refresh_reduced(now);
         self.shell.set_motion_reduced(self.motion.reduced());
+        if self.motion.reduced() {
+            self.previous_telemetry = None;
+            self.value_tween_started = None;
+            self.motion.set(motion::VALUE, 1.0);
+            if self.value_timer_on {
+                unsafe {
+                    let _ = KillTimer(Some(self.window), VALUE_TIMER_ID);
+                }
+            }
+            self.value_timer_on = false;
+        }
         self.ensure_timer();
     }
 
@@ -3165,7 +3189,12 @@ unsafe extern "system" fn window_proc(
                         let now = app.now_ms();
                         let timer = if app.timer_on { 1usize } else { 0 };
                         let settled = if app.motion.is_settled(now) { 2 } else { 0 };
-                        timer | settled
+                        let value_tween = if app.value_tween_started.is_some() {
+                            4
+                        } else {
+                            0
+                        };
+                        timer | settled | value_tween
                     }
                     _ => 0,
                 }

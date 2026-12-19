@@ -224,6 +224,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_bar_list_card(
         canvas,
         context,
+        SUMMARY_CARDS + 1,
         &measured.drives,
         "Drives",
         &drive_rows(storage),
@@ -234,6 +235,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_bar_list_card(
         canvas,
         context,
+        SUMMARY_CARDS + 2,
         &measured.capacity,
         "Drive capacity",
         &capacity_rows(storage),
@@ -244,6 +246,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_bar_list_card(
         canvas,
         context,
+        SUMMARY_CARDS + 3,
         &measured.health,
         "Drive health",
         &health_rows(storage),

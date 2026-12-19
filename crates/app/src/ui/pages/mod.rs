@@ -1445,8 +1445,22 @@ fn metric_badge(entry: &MetricEntry) -> (&'static str, ChipTone) {
 /// Interpolates a summary metric value between the previous telemetry snapshot
 /// and the latest authoritative reading; a settled tween shows the latest text.
 fn tweened_metric_text(context: &PageContext<'_>, entry: &MetricEntry) -> String {
-    let factor = if context.value_tween.is_finite() {
-        context.value_tween.clamp(0.0, 1.0)
+    let previous = context.previous_telemetry.and_then(|bundle| {
+        bundle
+            .pages
+            .iter()
+            .find_map(|page| page.metric(entry.value.id))
+    });
+    tweened_metric_value_text(entry, previous, context.value_tween)
+}
+
+fn tweened_metric_value_text(
+    entry: &MetricEntry,
+    previous: Option<&MetricEntry>,
+    factor: f32,
+) -> String {
+    let factor = if factor.is_finite() {
+        factor.clamp(0.0, 1.0)
     } else {
         1.0
     };
@@ -1457,12 +1471,7 @@ fn tweened_metric_text(context: &PageContext<'_>, entry: &MetricEntry) -> String
     {
         return entry.value.display_value();
     }
-    let Some(previous) = context.previous_telemetry.and_then(|bundle| {
-        bundle
-            .pages
-            .iter()
-            .find_map(|page| page.metric(entry.value.id))
-    }) else {
+    let Some(previous) = previous else {
         return entry.value.display_value();
     };
     if previous.value.unit != entry.value.unit
@@ -1827,10 +1836,10 @@ fn draw_staggered_card(
         ..*context
     };
     let layer_bounds = rect(
-        screen.left - 4.0,
-        screen.top - 4.0,
-        screen.right + 4.0,
-        screen.bottom + 4.0,
+        screen.left - 8.0,
+        screen.top - 8.0,
+        screen.right + 8.0,
+        screen.bottom + 8.0,
     );
     crate::host::paint_with_alpha(canvas.target, layer_bounds, progress, || {
         draw(canvas, &shifted)
@@ -1841,13 +1850,14 @@ fn draw_staggered_card(
 pub fn draw_process_table(
     canvas: &Canvas<'_>,
     context: &PageContext<'_>,
+    card_index: usize,
     layout: &ProcessTableLayout,
     title: &str,
     entries: &[ProcessReading],
     emphasis: ProcessEmphasis,
     unavailable_reason: Option<&str>,
 ) {
-    let _ = draw_staggered_card(canvas, context, 5, layout.card, |canvas, context| {
+    let _ = draw_staggered_card(canvas, context, card_index, layout.card, |canvas, context| {
         draw_process_table_body(
             canvas,
             context,
@@ -2034,11 +2044,12 @@ pub fn composition_layout(width: f32, y: f32, rows: usize) -> CompositionLayout 
 pub fn draw_composition_card(
     canvas: &Canvas<'_>,
     context: &PageContext<'_>,
+    card_index: usize,
     layout: &CompositionLayout,
     rows: &[BarRowData],
     unavailable_reason: Option<&str>,
 ) {
-    let _ = draw_staggered_card(canvas, context, 5, layout.card, |canvas, context| {
+    let _ = draw_staggered_card(canvas, context, card_index, layout.card, |canvas, context| {
         draw_composition_card_body(canvas, context, layout, rows, unavailable_reason);
         Ok(())
     });
@@ -2089,13 +2100,14 @@ fn draw_composition_card_body(
 pub fn draw_bar_list_card(
     canvas: &Canvas<'_>,
     context: &PageContext<'_>,
+    card_index: usize,
     layout: &CompositionLayout,
     title: &str,
     rows: &[BarListRow],
     empty_message: &str,
     unavailable: bool,
 ) {
-    let _ = draw_staggered_card(canvas, context, 5, layout.card, |canvas, context| {
+    let _ = draw_staggered_card(canvas, context, card_index, layout.card, |canvas, context| {
         draw_bar_list_card_body(
             canvas,
             context,
@@ -2346,6 +2358,10 @@ fn tween_series_value(context: &PageContext<'_>, series: &mut Series) {
     if previous.value.provenance != Provenance::Live || !previous.value.value.is_finite() {
         return;
     }
+    tween_series_point(series, previous.value.value, factor);
+}
+
+fn tween_series_point(series: &mut Series, previous: f64, factor: f32) {
     let Some(last) = series
         .points
         .iter_mut()
@@ -2354,7 +2370,7 @@ fn tween_series_value(context: &PageContext<'_>, series: &mut Series) {
     else {
         return;
     };
-    last.value = previous.value.value + (last.value - previous.value.value) * f64::from(factor);
+    last.value = previous + (last.value - previous) * f64::from(factor);
 }
 
 fn series_for_metric_raw(
@@ -2847,6 +2863,45 @@ mod tests {
         assert_eq!(composition.rows.len(), 6);
         assert!(composition.rows.last().unwrap().bottom < composition.card.bottom);
         assert!(composition.title.bottom < composition.rows[0].top);
+    }
+
+    #[test]
+    fn live_value_tween_blends_mid_and_settles_to_the_exact_latest_text() {
+        let make = |value: f64| MetricEntry {
+            value: norlith_core::metrics::MetricValue::new(
+                MetricId("cpu.total"),
+                value,
+                MetricUnit::Percent,
+                Provenance::Live,
+            ),
+            captured_at: 200,
+            stale: false,
+            error: None,
+        };
+        let previous = make(40.0);
+        let current = make(60.0);
+        let mid = tweened_metric_value_text(&current, Some(&previous), 0.5);
+        let expected_mid = make(50.0).value.display_value();
+        assert_eq!(mid, expected_mid);
+        let settled = tweened_metric_value_text(&current, Some(&previous), 1.0);
+        assert_eq!(settled, current.value.display_value());
+    }
+
+    #[test]
+    fn live_series_tween_blends_newest_point_and_settles_exact() {
+        let mut series = Series::new(
+            MetricId("cpu.total"),
+            MetricUnit::Percent,
+            Provenance::Live,
+            vec![SeriesPoint {
+                at: 10,
+                value: 60.0,
+            }],
+        );
+        tween_series_point(&mut series, 40.0, 0.5);
+        assert!((series.points[0].value - 50.0).abs() < 1e-9);
+        tween_series_point(&mut series, 40.0, 1.0);
+        assert!((series.points[0].value - 60.0).abs() < 1e-9);
     }
 
     #[test]

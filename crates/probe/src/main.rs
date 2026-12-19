@@ -2374,6 +2374,7 @@ struct IdleProbeCounters {
     animation_paints: usize,
     timer_on: bool,
     settled: bool,
+    value_tween_on: bool,
 }
 
 fn window_probe_stat(window: isize, selector: usize) -> Option<usize> {
@@ -2407,7 +2408,20 @@ fn read_idle_probe_counters(window: isize) -> Option<IdleProbeCounters> {
         animation_paints,
         timer_on: state & 1 != 0,
         settled: state & 2 != 0,
+        value_tween_on: state & 4 != 0,
     })
+}
+
+fn wait_idle_moment(window: isize) -> Option<IdleProbeCounters> {
+    let mut counters = read_idle_probe_counters(window)?;
+    for _ in 0..60 {
+        if !counters.timer_on && !counters.value_tween_on && counters.settled {
+            return Some(counters);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        counters = read_idle_probe_counters(window)?;
+    }
+    Some(counters)
 }
 
 fn check_idle_footprint(process: &mut std::process::Child, window: isize) -> u32 {
@@ -2416,12 +2430,12 @@ fn check_idle_footprint(process: &mut std::process::Child, window: isize) -> u32
         eprintln!("window: program stopped before the idle sample ({exit})");
         return 1;
     }
-    let Some(before) = sample_child_idle(process) else {
-        eprintln!("window: the idle footprint baseline could not be sampled");
+    let Some(before_probe) = wait_idle_moment(window) else {
+        eprintln!("window: the idle paint counters could not be sampled");
         return 1;
     };
-    let Some(before_probe) = read_idle_probe_counters(window) else {
-        eprintln!("window: the idle paint counters could not be sampled");
+    let Some(before) = sample_child_idle(process) else {
+        eprintln!("window: the idle footprint baseline could not be sampled");
         return 1;
     };
     std::thread::sleep(Duration::from_millis(2000));
@@ -2429,12 +2443,12 @@ fn check_idle_footprint(process: &mut std::process::Child, window: isize) -> u32
         eprintln!("window: program stopped during the idle sample ({exit})");
         return 1;
     }
-    let Some(after) = sample_child_idle(process) else {
-        eprintln!("window: the idle footprint could not be sampled after settling");
+    let Some(after_probe) = wait_idle_moment(window) else {
+        eprintln!("window: the idle paint counters could not be sampled after settling");
         return 1;
     };
-    let Some(after_probe) = read_idle_probe_counters(window) else {
-        eprintln!("window: the idle paint counters could not be sampled after settling");
+    let Some(after) = sample_child_idle(process) else {
+        eprintln!("window: the idle footprint could not be sampled after settling");
         return 1;
     };
     let cpu_delta = after.cpu_ms.saturating_sub(before.cpu_ms);
@@ -2476,20 +2490,22 @@ fn check_idle_footprint(process: &mut std::process::Child, window: isize) -> u32
         IDLE_MAX_CPU_MS
     );
     println!(
-        "window: idle paints baseline total={} telemetry={} animation={} timer_on={} settled={}",
+        "window: idle paints baseline total={} telemetry={} animation={} timer_on={} settled={} value_tween_on={}",
         before_probe.paints,
         before_probe.telemetry_paints,
         before_probe.animation_paints,
         before_probe.timer_on,
-        before_probe.settled
+        before_probe.settled,
+        before_probe.value_tween_on
     );
     println!(
-        "window: idle paints settled total={} telemetry={} animation={} timer_on={} settled={}",
+        "window: idle paints settled total={} telemetry={} animation={} timer_on={} settled={} value_tween_on={}",
         after_probe.paints,
         after_probe.telemetry_paints,
         after_probe.animation_paints,
         after_probe.timer_on,
-        after_probe.settled
+        after_probe.settled,
+        after_probe.value_tween_on
     );
     println!(
         "window: idle repaint_delta total={paint_delta} telemetry={telemetry_delta} animation={animation_delta} non_telemetry={non_telemetry_delta}"
@@ -2531,6 +2547,10 @@ fn check_idle_footprint(process: &mut std::process::Child, window: isize) -> u32
     }
     if !after_probe.settled {
         eprintln!("window: idle motion channels were still unsettled after settling");
+        problems += 1;
+    }
+    if after_probe.value_tween_on {
+        eprintln!("window: live value tween was still active after settling");
         problems += 1;
     }
     if animation_delta > 0 {

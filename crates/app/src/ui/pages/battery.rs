@@ -195,6 +195,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_bar_list_card(
         canvas,
         context,
+        SUMMARY_CARDS + 1,
         &measured.details,
         "Battery details",
         &rows,

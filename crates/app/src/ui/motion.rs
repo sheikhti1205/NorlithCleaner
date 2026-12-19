@@ -392,7 +392,8 @@ impl MotionState {
     }
 
     pub fn is_settled(&self, now_ms: u64) -> bool {
-        self.timeline.all_settled_with_reduced(self.reduced, now_ms)
+        self.timeline
+            .all_settled_except_with_reduced(self.reduced, now_ms, VALUE)
             && (self.reduced
                 || (self.thumb.is_settled()
                     && self.pill.is_settled()

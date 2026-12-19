@@ -180,11 +180,19 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     );
 
     let rows = composition_rows(&context.telemetry.memory);
-    draw_composition_card(canvas, context, &measured.composition, &rows, None);
+    draw_composition_card(
+        canvas,
+        context,
+        SUMMARY_CARDS + 1,
+        &measured.composition,
+        &rows,
+        None,
+    );
 
     draw_process_table(
         canvas,
         context,
+        SUMMARY_CARDS + 2,
         &measured.processes,
         "Top processes by memory",
         &context.telemetry.memory.top_processes,

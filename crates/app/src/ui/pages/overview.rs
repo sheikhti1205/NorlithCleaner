@@ -237,6 +237,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_process_table(
         canvas,
         context,
+        SUMMARY_CARDS + 1,
         &measured.processes,
         "Top processes",
         &context.telemetry.cpu.top_processes,
