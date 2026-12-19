@@ -1734,6 +1734,7 @@ fn draw_alert_card(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Sett
             .sample(crate::ui::motion::ALERT, context.now_ms)
             .unwrap_or(1.0),
     );
+    let badge_alpha = context.motion.existing_fade("alert-badge", context.now_ms).unwrap_or(1.0);
     let _ = crate::host::paint_with_alpha(canvas.target, card, progress, || {
         canvas.card(card);
         let status = context.shell.alert_status();
@@ -1747,7 +1748,10 @@ fn draw_alert_card(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Sett
                 chip_area.left + chip_width,
                 chip_area.bottom,
             );
-            canvas.chip(chip_bounds, &label, tone);
+            let _ = crate::host::paint_with_alpha(canvas.target, chip_bounds, badge_alpha, || {
+                canvas.chip(chip_bounds, &label, tone);
+                Ok(())
+            });
         }
         let detail_bounds =
             screen_rect(context.viewport, layout.alert_detail, context.scroll_offset);

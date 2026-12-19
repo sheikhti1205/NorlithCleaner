@@ -1403,6 +1403,12 @@ impl App {
             motion::DURATION_STANDARD,
             Easing::Standard,
         );
+        self.motion.kick_fade(
+            "alert-badge",
+            self.now_ms(),
+            motion::DURATION_QUICK,
+            Easing::Standard,
+        );
     }
 
     fn sync_toast(&mut self, now: u64) {

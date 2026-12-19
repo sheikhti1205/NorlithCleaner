@@ -110,6 +110,7 @@ fn draw_compact_alert(canvas: &Canvas<'_>, context: &PageContext<'_>, status: &A
     let action = Action::Command(PageCommand::AcknowledgeAlerts);
     let clickable = status.active.iter().any(|alert| !alert.acknowledged);
     let hovered = clickable && context.hover == Some(action);
+    let badge_alpha = context.motion.existing_fade("alert-badge", context.now_ms).unwrap_or(1.0);
     let _ = crate::host::paint_with_alpha(canvas.target, bounds, progress, || {
         canvas.card_state(bounds, hovered);
         let (label, tone) = alert_summary(status);
@@ -128,7 +129,10 @@ fn draw_compact_alert(canvas: &Canvas<'_>, context: &PageContext<'_>, status: &A
             chip_top + chip_height,
         );
         if chip_width > 0.0 && chip_height > 0.0 {
-            canvas.chip(chip_bounds, &label, tone);
+            let _ = crate::host::paint_with_alpha(canvas.target, chip_bounds, badge_alpha, || {
+                canvas.chip(chip_bounds, &label, tone);
+                Ok(())
+            });
         }
         let detail_left = (chip_bounds.right + SPACE_2).min(inner.right);
         if inner.right > detail_left {

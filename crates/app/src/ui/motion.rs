@@ -348,6 +348,15 @@ impl MotionState {
         }
     }
 
+    /// Samples an existing keyed fade without creating it; missing keys read 1.
+    pub fn existing_fade(&self, key: &str, now_ms: u64) -> Option<f32> {
+        self.fades
+            .borrow()
+            .iter()
+            .find(|fade| fade.key == key)
+            .map(|fade| fade.sample(now_ms))
+    }
+
     /// Restarts a keyed Fast fade from zero to one at `now_ms`.
     pub fn kick_fade(&self, key: &'static str, now_ms: u64, duration_ms: u32, easing: Easing) {
         let mut fades = self.fades.borrow_mut();
