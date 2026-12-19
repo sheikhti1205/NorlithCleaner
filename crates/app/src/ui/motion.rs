@@ -558,8 +558,9 @@ mod tests {
         motion.set(PAGE, 0.0);
         motion.retarget(PAGE, 1.0, 0, DURATION_EMPHASIZED, Easing::Decelerate);
         let duration = u64::from(DURATION_EMPHASIZED);
-        let mid = duration - 1;
+        let mid = duration / 2;
         assert!(!motion.is_settled(mid));
+        assert!(!motion.is_settled(duration - 1));
         let mid_value = motion.sample(PAGE, mid).unwrap();
         let settled_value = motion.sample(PAGE, duration).unwrap();
         assert!((settled_value - 1.0).abs() < 1e-6);
