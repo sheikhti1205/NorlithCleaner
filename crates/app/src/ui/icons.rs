@@ -160,7 +160,8 @@ pub fn draw(canvas: &Canvas<'_>, icon: Icon, bounds: D2D_RECT_F, brush: &ID2D1Br
         Icon::Settings => {
             circle(0.50, 0.50, 0.30);
             circle(0.50, 0.50, 0.12);
-            for angle in [0.0_f32, 0.785, 1.571, 2.356, 3.142, 3.927, 4.712, 5.498] {
+            for index in 0..8 {
+                let angle = std::f32::consts::TAU * index as f32 / 8.0;
                 let inner = 0.38;
                 let outer = 0.50;
                 let (sin, cos) = angle.sin_cos();
