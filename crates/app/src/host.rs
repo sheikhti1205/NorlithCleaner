@@ -581,13 +581,19 @@ impl App {
     }
 
     fn refresh_telemetry(&mut self) {
+        self.refresh_telemetry_with_paint(true);
+    }
+
+    fn refresh_telemetry_with_paint(&mut self, paint: bool) {
         let bundle = self.telemetry_collector.collect(&mut self.sampler);
         if record_live_samples(&bundle, &mut self.history) {
             self.history_dirty = true;
         }
         self.telemetry = bundle;
         self.evaluate_live_alerts();
-        invalidate(self.window);
+        if paint {
+            invalidate(self.window);
+        }
     }
 
     fn deliver_alert_notifications(&self, requests: &[NotificationRequest]) {
@@ -628,7 +634,7 @@ impl App {
             [
                 format!("Range: {}", range.name()),
                 format!("Format: {format}"),
-                "Only recorded cleanup runs are exported.".to_string(),
+                "Local cleanup runs and stored history samples are exported.".to_string(),
             ],
         );
         self.open_dialog(dialog, DialogAction::Export { range, json });
@@ -1056,12 +1062,10 @@ impl App {
         self.drain_a11y_actions();
         let visible =
             unsafe { IsWindowVisible(self.window).as_bool() && !IsIconic(self.window).as_bool() };
-        if visible {
-            self.refresh_telemetry();
-            self.telemetry_ticks = self.telemetry_ticks.wrapping_add(1);
-            if self.telemetry_ticks % HISTORY_FLUSH_TICKS == 0 {
-                self.flush_history_periodic();
-            }
+        self.refresh_telemetry_with_paint(visible);
+        self.telemetry_ticks = self.telemetry_ticks.wrapping_add(1);
+        if self.telemetry_ticks % HISTORY_FLUSH_TICKS == 0 {
+            self.flush_history_periodic();
         }
         self.run_schedule_tick(false);
     }
@@ -1748,6 +1752,10 @@ impl App {
         if value.is_control() {
             return;
         }
+        if value == '/' && !self.shell.search_open() && !self.shell.schedule_name_editing() {
+            self.open_search();
+            return;
+        }
         let mut text = String::new();
         text.push(value);
         if self.shell.search_open() {
@@ -1758,31 +1766,12 @@ impl App {
     }
 
     fn key_down(&mut self, key: u16, ctrl: bool, shift: bool) {
-        if key == VK_F5.0 || (ctrl && key == b'R' as u16) {
-            self.shell.refresh_memory();
-            self.refresh_telemetry();
-            self.refresh_tooltip();
-            invalidate(self.window);
-            return;
-        }
-        if ctrl && key == VK_RETURN.0 {
-            if self.dialog.is_none() && !self.shell.search_open() {
-                self.apply_page_command(PageCommand::StartCleanup);
-            }
-            return;
-        }
-        if ctrl && key == b'K' as u16 {
-            if self.dialog.is_none() && !self.shell.search_open() {
-                self.open_search();
-            }
-            return;
-        }
         if self.dialog.is_some() {
             if key == VK_ESCAPE.0 {
                 self.dismiss_dialog(DialogCloseReason::Escape);
             } else if key == VK_TAB.0 {
                 self.move_focus(if shift { -1 } else { 1 });
-            } else if key == VK_RETURN.0 || key == VK_SPACE.0 {
+            } else if !ctrl && (key == VK_RETURN.0 || key == VK_SPACE.0) {
                 self.activate_dialog_focus();
             }
             return;
@@ -1794,7 +1783,7 @@ impl App {
                 self.move_search_selection(-1);
             } else if key == VK_DOWN.0 {
                 self.move_search_selection(1);
-            } else if key == VK_RETURN.0 {
+            } else if !ctrl && key == VK_RETURN.0 {
                 self.activate_search_selection();
             } else if key == VK_TAB.0 {
                 self.move_focus(if shift { -1 } else { 1 });
@@ -1840,6 +1829,21 @@ impl App {
             } else if ctrl && key == b'V' as u16 {
                 self.paste_clipboard();
             }
+            return;
+        }
+        if key == VK_F5.0 || (ctrl && key == b'R' as u16) {
+            self.shell.refresh_memory();
+            self.refresh_telemetry();
+            self.refresh_tooltip();
+            invalidate(self.window);
+            return;
+        }
+        if ctrl && key == VK_RETURN.0 {
+            self.apply_page_command(PageCommand::StartCleanup);
+            return;
+        }
+        if ctrl && key == b'K' as u16 {
+            self.open_search();
             return;
         }
         if key == VK_TAB.0 {

@@ -873,7 +873,7 @@ fn run_self_check(
         [
             "Range: Today".to_string(),
             "Format: CSV".to_string(),
-            "Only recorded cleanup runs are exported.".to_string(),
+            "Local cleanup runs and stored history samples are exported.".to_string(),
         ],
     );
     capture_with(

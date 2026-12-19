@@ -359,6 +359,14 @@ pub struct Capabilities {
     pub import_refusal: Option<String>,
 }
 
+fn export_error_message(error: &norlith_platform::export::ExportError) -> String {
+    use norlith_platform::export::ExportError;
+    match error {
+        ExportError::Cancelled => "Export cancelled.".to_string(),
+        other => format!("Export failed: {other}"),
+    }
+}
+
 fn build_export_rows(
     records: &[ActivityRecord],
     history: &HistoryStore,
@@ -1658,7 +1666,7 @@ impl Shell {
                 Ok(path)
             }
             Err(error) => {
-                let message = format!("Export failed: {error}");
+                let message = export_error_message(&error);
                 self.set_status(message.clone());
                 Err(message)
             }
@@ -2391,6 +2399,27 @@ mod tests {
         assert!(!ui.motion_reduced);
         assert_eq!(ui.theme, AppTheme::System);
         assert!(!ui.preview_data);
+    }
+
+    #[test]
+    fn cancelled_export_is_reported_as_cancelled_not_failed() {
+        use norlith_platform::export::ExportError;
+        assert_eq!(
+            export_error_message(&ExportError::Cancelled),
+            "Export cancelled."
+        );
+        assert_eq!(
+            export_error_message(&ExportError::Dialog("No dialog.".to_string())),
+            "Export failed: No dialog."
+        );
+        assert_eq!(
+            export_error_message(&ExportError::UnsupportedExtension("bad".to_string())),
+            "Export failed: bad"
+        );
+        assert_eq!(
+            export_error_message(&ExportError::Write("disk full".to_string())),
+            "Export failed: disk full"
+        );
     }
 
     #[test]
