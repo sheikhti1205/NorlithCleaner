@@ -1429,7 +1429,7 @@ fn build_storage_summary(
     (total, used, free, utilization)
 }
 
-fn battery_health_percent(full_mwh: f64, design_mwh: f64) -> f32 {
+fn battery_health_percent(full_mwh: f64, design_mwh: f64) -> f64 {
     (full_mwh / design_mwh * 100.0).clamp(0.0, 100.0)
 }
 

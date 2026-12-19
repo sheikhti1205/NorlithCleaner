@@ -149,7 +149,9 @@ fn rail_preview_geometry(
     let scale = base_scale * rail_scale;
     let slab_width = SLAB_WIDTH_DIP * scale;
     let slab_height = SLAB_HEIGHT_DIP * scale;
-    let gap = (EDGE_GAP_DIP * scale).clamp(6.0, 18.0).min(frame_width * 0.2);
+    let gap = (EDGE_GAP_DIP * scale)
+        .clamp(6.0, 18.0)
+        .min(frame_width * 0.2);
     let stack_height = stack_dip * scale;
     let top = frame.top + ((frame_height - stack_height) * 0.5).max(0.0);
     let left = match edge {

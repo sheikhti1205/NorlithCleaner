@@ -142,7 +142,12 @@ pub fn apply_settings(main: HWND, shell: &Arc<Shell>, identity: RailIdentity) {
 
 fn settings_key(settings: &CleanerSettings) -> (u32, RailEdge, RailVariant, AppTheme) {
     let resolved = theme::resolved_theme(settings, theme::system_is_light());
-    (settings.rail_size_dip, settings.rail_edge, settings.rail_variant, resolved)
+    (
+        settings.rail_size_dip,
+        settings.rail_edge,
+        settings.rail_variant,
+        resolved,
+    )
 }
 
 /// Drives the real edge activation for CI: parks the pointer on the activator,

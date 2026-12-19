@@ -312,8 +312,7 @@ fn interpret_percent(raw: u8) -> Option<f64> {
 mod tests {
     use super::{
         choose_battery_capacities, interpret_ac_line, interpret_battery_flag,
-        interpret_battery_information, interpret_percent, interpret_rate_watts,
-        BatteryStaticInfo,
+        interpret_battery_information, interpret_percent, interpret_rate_watts, BatteryStaticInfo,
     };
 
     #[test]

@@ -45,29 +45,6 @@ pub fn is_light(settings: &CleanerSettings) -> bool {
     matches!(resolved_theme(settings, system_is_light()), AppTheme::Light)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn system_theme_resolves_light_dark_and_chosen_amoled() {
-        let mut settings = CleanerSettings::default();
-        settings.theme = AppTheme::System;
-        settings.system_dark_amoled = false;
-        assert_eq!(resolved_theme(&settings, true), AppTheme::Light);
-        assert_eq!(resolved_theme(&settings, false), AppTheme::Dark);
-        settings.system_dark_amoled = true;
-        assert_eq!(resolved_theme(&settings, true), AppTheme::Light);
-        assert_eq!(resolved_theme(&settings, false), AppTheme::Amoled);
-        settings.theme = AppTheme::Dark;
-        assert_eq!(resolved_theme(&settings, true), AppTheme::Dark);
-        settings.theme = AppTheme::Light;
-        assert_eq!(resolved_theme(&settings, false), AppTheme::Light);
-        settings.theme = AppTheme::Amoled;
-        assert_eq!(resolved_theme(&settings, true), AppTheme::Amoled);
-    }
-}
-
 pub struct Palette {
     pub bg: D2D1_COLOR_F,
     pub sidebar: D2D1_COLOR_F,
@@ -287,5 +264,23 @@ mod tests {
             palette_for(AppTheme::Dark, true).accent,
             color(0x72, 0xa7, 0xff),
         );
+    }
+
+    #[test]
+    fn system_theme_resolves_light_dark_and_chosen_amoled() {
+        let mut settings = CleanerSettings::default();
+        settings.theme = AppTheme::System;
+        settings.system_dark_amoled = false;
+        assert_eq!(resolved_theme(&settings, true), AppTheme::Light);
+        assert_eq!(resolved_theme(&settings, false), AppTheme::Dark);
+        settings.system_dark_amoled = true;
+        assert_eq!(resolved_theme(&settings, true), AppTheme::Light);
+        assert_eq!(resolved_theme(&settings, false), AppTheme::Amoled);
+        settings.theme = AppTheme::Dark;
+        assert_eq!(resolved_theme(&settings, true), AppTheme::Dark);
+        settings.theme = AppTheme::Light;
+        assert_eq!(resolved_theme(&settings, false), AppTheme::Light);
+        settings.theme = AppTheme::Amoled;
+        assert_eq!(resolved_theme(&settings, true), AppTheme::Amoled);
     }
 }
