@@ -22,12 +22,12 @@ use windows::Win32::System::Variant::{
 };
 use windows::Win32::UI::Accessibility::{
     AutomationIdentifierType_Property, ControlType_Property_GUID, ExpandCollapseState,
-    ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded,
-    ExpandCollapseState_LeafNode, IExpandCollapseProvider, IExpandCollapseProvider_Impl,
-    IInvokeProvider, IInvokeProvider_Impl, IRawElementProviderFragment,
-    IRawElementProviderFragmentRoot, IRawElementProviderFragmentRoot_Impl,
-    IRawElementProviderFragment_Impl, IRawElementProviderSimple, IRawElementProviderSimple_Impl,
-    IToggleProvider, IToggleProvider_Impl, NavigateDirection, NavigateDirection_FirstChild,
+    ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded, ExpandCollapseState_LeafNode,
+    IExpandCollapseProvider, IExpandCollapseProvider_Impl, IInvokeProvider, IInvokeProvider_Impl,
+    IRawElementProviderFragment, IRawElementProviderFragmentRoot,
+    IRawElementProviderFragmentRoot_Impl, IRawElementProviderFragment_Impl,
+    IRawElementProviderSimple, IRawElementProviderSimple_Impl, IToggleProvider,
+    IToggleProvider_Impl, NavigateDirection, NavigateDirection_FirstChild,
     NavigateDirection_LastChild, NavigateDirection_NextSibling, NavigateDirection_Parent,
     NavigateDirection_PreviousSibling, ProviderOptions, ProviderOptions_ServerSideProvider,
     ToggleState, ToggleState_Indeterminate, ToggleState_Off, ToggleState_On,
@@ -45,9 +45,9 @@ use windows::Win32::UI::Accessibility::{
     UIA_SelectionItemIsSelectedPropertyId, UIA_SelectionItemPatternId, UIA_SliderControlTypeId,
     UIA_StatusBarControlTypeId, UIA_TabControlTypeId, UIA_TabItemControlTypeId,
     UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId,
-    UIA_ValueValuePropertyId, UIA_WindowControlTypeId, UiaAppendRuntimeId,
-    UiaHostProviderFromHwnd, UiaLookupId, UiaRect, UiaReturnRawElementProvider, UiaRootObjectId,
-    UIA_PATTERN_ID, UIA_PROPERTY_ID,
+    UIA_ValueValuePropertyId, UIA_WindowControlTypeId, UiaAppendRuntimeId, UiaHostProviderFromHwnd,
+    UiaLookupId, UiaRect, UiaReturnRawElementProvider, UiaRootObjectId, UIA_PATTERN_ID,
+    UIA_PROPERTY_ID,
 };
 
 /// A UI Automation control type for an accessibility element.
@@ -1171,6 +1171,7 @@ impl IRawElementProviderFragment_Impl for NodeProvider_Impl {
         let provider = NodeProvider {
             tree: Arc::clone(&self.tree),
             pending: Arc::clone(&self.pending),
+            hwnd_raw: Arc::clone(&self.hwnd_raw),
             node: root,
         };
         let root_provider: IRawElementProviderFragmentRoot = provider.into();
