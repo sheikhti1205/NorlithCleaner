@@ -181,6 +181,8 @@ pub fn capture_page(
 pub struct CaptureOptions {
     /// Overrides the shell's theme for this capture only.
     pub theme: Option<AppTheme>,
+    /// Starting theme for a pinned theme-blend capture.
+    pub theme_from: Option<AppTheme>,
     /// Replaces the sampled telemetry bundle for this capture.
     pub telemetry: Option<TelemetryBundle>,
     /// Content scroll offset; `None` keeps the shell's stored offset.
@@ -224,6 +226,7 @@ pub fn capture_page_with_options(
 ) -> Result<(u32, u64), String> {
     let CaptureOptions {
         theme,
+        theme_from,
         telemetry,
         scroll_offset,
         dialog,
@@ -247,9 +250,6 @@ pub fn capture_page_with_options(
     } else {
         Vec::new()
     };
-    let system_light = crate::theme::system_is_light();
-    let tokens =
-        crate::ui::tokens::for_theme(theme.unwrap_or_else(|| shell.current_theme()), system_light);
     let telemetry = telemetry.unwrap_or_else(|| {
         crate::sampler::telemetry::TelemetryCollector::new()
             .collect(&mut crate::sampler::Sampler::new())
@@ -263,6 +263,20 @@ pub fn capture_page_with_options(
             motion.snap_all(0);
             (motion, 0)
         }
+    };
+    let system_light = crate::theme::system_is_light();
+    let target_tokens =
+        crate::ui::tokens::for_theme(theme.unwrap_or_else(|| shell.current_theme()), system_light);
+    let theme_progress = crate::host::clamp_alpha(
+        motion.sample(motion::THEME, now_ms).unwrap_or(1.0),
+    );
+    let tokens = match theme_from {
+        Some(from) if theme_progress < 0.999 => crate::ui::tokens::blend(
+            crate::ui::tokens::for_theme(from, system_light),
+            target_tokens,
+            theme_progress,
+        ),
+        _ => target_tokens,
     };
     let collapsed = shell.sidebar_collapsed();
     let expansion = motion
@@ -371,7 +385,7 @@ pub fn capture_page_with_options(
         let bounds = ui::window_bounds(&layout);
         let draw_result: windows::core::Result<()> = (|| {
             let canvas = Canvas::new(base, &write, &tokens)?;
-            crate::host::paint_with_alpha(base, bounds, alphas.theme * window_alpha, || {
+            crate::host::paint_with_alpha(base, bounds, window_alpha, || {
                 ui::paint_shell(&canvas, &layout, &frame)?;
                 crate::host::paint_with_alpha(base, bounds, alphas.page, || {
                     let _page_output = pages::draw(&canvas, &layout, &context);
@@ -380,7 +394,7 @@ pub fn capture_page_with_options(
                 })?;
                 if search_open {
                     crate::host::paint_with_alpha(base, bounds, alphas.search, || {
-                        ui::paint_search_overlay(&canvas, &layout, &frame)
+                        ui::paint_search_overlay(&canvas, &layout, &frame, alphas.search)
                     })?;
                 }
                 if let Some(dialog) = dialog.as_ref() {

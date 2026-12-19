@@ -53,14 +53,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
-    IsIconic, IsWindowVisible, KillTimer, LoadCursorW, LoadIconW, PostMessageW, PostQuitMessage,
-    RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW,
-    TranslateMessage, IDC_ARROW, IDI_APPLICATION, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE,
-    SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    WINDOW_EX_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSW,
-    WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    IsChild, IsIconic, IsWindowVisible, KillTimer, LoadCursorW, LoadIconW, PostMessageW,
+    PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, TranslateMessage, WindowFromPoint, IDC_ARROW, IDI_APPLICATION, MSG,
+    SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_EX_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
+    WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_GETOBJECT,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
+    WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED,
+    WS_SYSMENU,
 };
 
 use crate::alerts::{
@@ -307,6 +308,7 @@ struct App {
     previous_telemetry: Option<TelemetryBundle>,
     value_tween_started: Option<u64>,
     value_timer_on: bool,
+    theme_blend_from: Option<Tokens>,
     last_status_seen: String,
     toast_text: String,
     toast_exiting: bool,
@@ -328,6 +330,41 @@ impl App {
         } else {
             dpi
         }
+    }
+
+    /// Whether motion may paint now: visible, not minimized, and not fully
+    /// covered by another window at the client centre.
+    fn window_motion_allowed(&self) -> bool {
+        unsafe {
+            if !IsWindowVisible(self.window).as_bool() || IsIconic(self.window).as_bool() {
+                return false;
+            }
+            let mut client = RECT::default();
+            if GetClientRect(self.window, &mut client).is_err() {
+                return false;
+            }
+            let mut center = POINT {
+                x: (client.right - client.left) / 2,
+                y: (client.bottom - client.top) / 2,
+            };
+            if !ClientToScreen(self.window, &mut center).as_bool() {
+                return true;
+            }
+            let hit = WindowFromPoint(center);
+            hit.0 == 0 || hit == self.window || IsChild(self.window, hit).as_bool()
+        }
+    }
+
+    fn cancel_value_tween(&mut self) {
+        self.previous_telemetry = None;
+        self.value_tween_started = None;
+        self.motion.set(motion::VALUE, 1.0);
+        if self.value_timer_on {
+            unsafe {
+                let _ = KillTimer(Some(self.window), VALUE_TIMER_ID);
+            }
+        }
+        self.value_timer_on = false;
     }
 
     fn page_context<'a>(
@@ -631,6 +668,10 @@ impl App {
 
     fn on_value_timer(&mut self) {
         self.drain_a11y_actions();
+        if !self.window_motion_allowed() {
+            self.cancel_value_tween();
+            return;
+        }
         let now = self.now_ms();
         let done = self.value_tween_started.map_or(true, |start| {
             now.saturating_sub(start) >= u64::from(motion::DURATION_BLEND)
@@ -658,15 +699,7 @@ impl App {
         if paint {
             let now = self.now_ms();
             if self.motion.reduced() {
-                self.previous_telemetry = None;
-                self.value_tween_started = None;
-                self.motion.set(motion::VALUE, 1.0);
-                if self.value_timer_on {
-                    unsafe {
-                        let _ = KillTimer(Some(self.window), VALUE_TIMER_ID);
-                    }
-                }
-                self.value_timer_on = false;
+                self.cancel_value_tween();
             } else {
                 self.previous_telemetry = Some(self.telemetry.clone());
                 self.value_tween_started = Some(now);
@@ -685,9 +718,7 @@ impl App {
                     self.value_timer_on = id != 0;
                 }
                 if !self.value_timer_on {
-                    self.previous_telemetry = None;
-                    self.value_tween_started = None;
-                    self.motion.set(motion::VALUE, 1.0);
+                    self.cancel_value_tween();
                 }
             }
         }
@@ -915,7 +946,12 @@ impl App {
                 self.shell.apply_page_command(command);
                 rail::apply_settings(self.window, &self.shell, self.rail_identity);
             }
-            PageCommand::SetTheme(_) => {
+            PageCommand::SetTheme(_) | PageCommand::CycleTheme => {
+                let system_light = theme::system_is_light();
+                self.theme_blend_from = Some(ui::tokens::for_theme(
+                    self.shell.current_theme(),
+                    system_light,
+                ));
                 self.shell.apply_page_command(command);
                 self.motion.set(motion::THEME, 0.0);
                 self.start_motion(motion::THEME, 1.0, motion::DURATION_BLEND, Easing::Standard);
@@ -1024,7 +1060,16 @@ impl App {
         let viewport = ui::content_viewport(&layout);
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let system_light = theme::system_is_light();
-        let tokens = ui::tokens::for_theme(self.shell.current_theme(), system_light);
+        let target_tokens = ui::tokens::for_theme(self.shell.current_theme(), system_light);
+        let tokens = match self.theme_blend_from {
+            Some(from) if motion_frame.theme < 0.999 => {
+                ui::tokens::blend(from, target_tokens, motion_frame.theme)
+            }
+            _ => {
+                self.theme_blend_from = None;
+                target_tokens
+            }
+        };
         let stored_offset = self.shell.scroll_offset(page);
         let measure_context = self.page_context(page, &tokens, &layout, viewport, stored_offset);
         let mut scroll = ScrollContainer::new(viewport_height);
@@ -1126,7 +1171,7 @@ impl App {
             }
         }
         let paint_result: Result<()> =
-            paint_with_alpha(target, bounds, alphas.theme * window_alpha, || {
+            paint_with_alpha(target, bounds, window_alpha, || {
                 let canvas = Canvas::new(target, &self.write, &tokens)?;
                 ui::paint_shell(&canvas, &layout, &frame)?;
                 let context = self.page_context(
@@ -1150,7 +1195,7 @@ impl App {
                 }
                 if search_open {
                     paint_with_alpha(target, bounds, alphas.search, || {
-                        ui::paint_search_overlay(&canvas, &layout, &frame)
+                        ui::paint_search_overlay(&canvas, &layout, &frame, alphas.search)
                     })?;
                 } else if let Some(snapshot) = &self.closing_search {
                     let mut close_frame = ShellFrame::for_page(page, frame.scroll);
@@ -1163,7 +1208,12 @@ impl App {
                     close_frame.search_close_focused = snapshot.close_focused;
                     close_frame.search_close_hovered = snapshot.close_hovered;
                     paint_with_alpha(target, bounds, alphas.search, || {
-                        ui::paint_search_overlay(&canvas, &layout, &close_frame)
+                        ui::paint_search_overlay(
+                            &canvas,
+                            &layout,
+                            &close_frame,
+                            alphas.search,
+                        )
                     })?;
                 }
                 if let Some(open) = &self.dialog {
@@ -1226,6 +1276,17 @@ impl App {
 
     fn ensure_timer(&mut self) {
         let now = self.now_ms();
+        if !self.window_motion_allowed() {
+            self.motion.snap_all(now);
+            self.cancel_value_tween();
+            if self.timer_on {
+                unsafe {
+                    let _ = KillTimer(Some(self.window), MOTION_TIMER_ID);
+                }
+            }
+            self.timer_on = false;
+            return;
+        }
         let busy = self.shell.is_running() && !self.motion.reduced();
         let settled = self.motion.is_settled(now) && !busy;
         match motion_timer_action(settled, self.timer_on) {
@@ -1314,6 +1375,15 @@ impl App {
     fn on_timer(&mut self) {
         self.drain_a11y_actions();
         let now = self.now_ms();
+        if !self.window_motion_allowed() {
+            self.motion.snap_all(now);
+            self.cancel_value_tween();
+            unsafe {
+                let _ = KillTimer(Some(self.window), MOTION_TIMER_ID);
+            }
+            self.timer_on = false;
+            return;
+        }
         self.motion.tick(now);
         let busy = self.shell.is_running() && !self.motion.reduced();
         let settled = self.motion.is_settled(now) && !busy;
@@ -1337,9 +1407,7 @@ impl App {
 
     fn on_telemetry_timer(&mut self) {
         self.drain_a11y_actions();
-        let visible =
-            unsafe { IsWindowVisible(self.window).as_bool() && !IsIconic(self.window).as_bool() };
-        self.refresh_telemetry_with_paint(visible);
+        self.refresh_telemetry_with_paint(self.window_motion_allowed());
         self.telemetry_ticks = self.telemetry_ticks.wrapping_add(1);
         if self.telemetry_ticks % HISTORY_FLUSH_TICKS == 0 {
             self.flush_history_periodic();
@@ -1352,15 +1420,7 @@ impl App {
         self.motion.refresh_reduced(now);
         self.shell.set_motion_reduced(self.motion.reduced());
         if self.motion.reduced() {
-            self.previous_telemetry = None;
-            self.value_tween_started = None;
-            self.motion.set(motion::VALUE, 1.0);
-            if self.value_timer_on {
-                unsafe {
-                    let _ = KillTimer(Some(self.window), VALUE_TIMER_ID);
-                }
-            }
-            self.value_timer_on = false;
+            self.cancel_value_tween();
         }
         self.ensure_timer();
     }
@@ -1816,6 +1876,11 @@ impl App {
             SearchAction::Navigate(page) => self.navigate(page),
             SearchAction::OpenSettingsRow(row) => self.open_settings_row(row),
             SearchAction::SetTheme(theme_name) => {
+                let system_light = theme::system_is_light();
+                self.theme_blend_from = Some(ui::tokens::for_theme(
+                    self.shell.current_theme(),
+                    system_light,
+                ));
                 self.shell.set_theme(theme_name);
                 self.motion.set(motion::THEME, 0.0);
                 self.start_motion(motion::THEME, 1.0, motion::DURATION_BLEND, Easing::Standard);
@@ -3547,6 +3612,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             previous_telemetry: None,
             value_tween_started: None,
             value_timer_on: false,
+            theme_blend_from: None,
             last_status_seen: String::new(),
             toast_text: String::new(),
             toast_exiting: false,

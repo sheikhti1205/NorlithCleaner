@@ -945,7 +945,7 @@ impl RailRuntime {
         let (rx, ry) = self.layout.from_screen(cx, cy);
         let in_zone = self.layout.activator.contains(cx, cy);
         let over_taskbar = over_taskbar(point);
-        let suppressed = fullscreen_suppressed();
+        let suppressed = fullscreen_suppressed() || self.shell.quiet_for_rail();
         let button_down = left_button_down();
 
         let next_panel = if self.layout.in_slab(rx, ry) {

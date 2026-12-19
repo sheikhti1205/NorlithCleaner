@@ -46,7 +46,7 @@ use norlith_platform::memory::WindowsMemorySnapshotProvider;
 use norlith_platform::startup::WindowsAutoStartRegistration;
 
 use crate::activity_store::{ActivityRecord, ActivitySource, ActivityStore};
-use crate::alerts::{AlertBridge, AlertOutput, AlertStatus, NotificationRequest};
+use crate::alerts::{AlertBridge, AlertOutput, AlertStatus, NotificationRequest, QuietState};
 use crate::history_store::HistoryStore;
 use crate::sampler::telemetry::TelemetryBundle;
 use crate::schedules::{DueSchedule, ScheduleRuntime};
@@ -876,6 +876,17 @@ impl Shell {
 
     pub fn reset_alerts(&self) -> Vec<NotificationRequest> {
         self.alert_bridge.lock().unwrap().reset()
+    }
+
+    pub fn quiet_state(&self) -> QuietState {
+        crate::alerts::quiet_state(
+            &self.settings.current().health_alerts,
+            crate::alerts::local_minute_of_day(),
+        )
+    }
+
+    pub fn quiet_for_rail(&self) -> bool {
+        self.quiet_state().quiet_for_rail()
     }
 
     fn change_health_alerts(

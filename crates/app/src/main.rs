@@ -960,6 +960,7 @@ mod motion_frame_tests {
         motion.retarget(channel, to, 0, FRAME_DURATION_MS as u32, Easing::Standard);
         let options = render::CaptureOptions {
             theme: template.theme,
+            theme_from: template.theme_from,
             telemetry: template.telemetry.clone(),
             scroll_offset: template.scroll_offset,
             dialog: template.dialog.clone(),
@@ -1084,6 +1085,7 @@ mod motion_frame_tests {
 
         let theme_options = render::CaptureOptions {
             theme: Some(AppTheme::Light),
+            theme_from: Some(AppTheme::Dark),
             telemetry: Some(bundle.clone()),
             ..render::CaptureOptions::default()
         };

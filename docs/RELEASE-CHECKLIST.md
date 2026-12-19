@@ -106,8 +106,8 @@ not a result.
       adjusts 34-68 DIP. The labelled rail preview shows the chosen side and size; rail
       changes apply immediately to the live rail.
 - [ ] Health alerts adjusts the memory, disk, battery low and battery health thresholds and
-      the cooldown; Tray notifications defaults off; Quiet mode suppresses tray balloons;
-      Quiet hours cycles through its daily presets.
+      the cooldown; Tray notifications defaults off; Quiet mode suppresses tray balloons and
+      shares the rail suppression gate; Quiet hours cycles through its daily presets.
 - [ ] Data & maintenance lists the protected process names, Clear metric history asks for
       confirmation, and the About card shows the build version with unbuilt items marked
       Not built yet.

@@ -2362,21 +2362,51 @@ fn tween_series_value(context: &PageContext<'_>, series: &mut Series) {
     } else {
         1.0
     };
-    if factor >= 0.999 || series.provenance != Provenance::Live || context.shell.preview_data() {
+    if factor >= 0.999 || context.shell.preview_data() {
         return;
     }
-    let Some(previous) = context.previous_telemetry.and_then(|bundle| {
-        bundle
-            .pages
-            .iter()
-            .find_map(|page| page.metric(series.metric))
-    }) else {
-        return;
+    let previous = context
+        .previous_telemetry
+        .and_then(|bundle| {
+            bundle
+                .pages
+                .iter()
+                .find_map(|page| page.metric(series.metric))
+        })
+        .and_then(|entry| {
+            if entry.value.provenance == Provenance::Live
+                && entry.value.value.is_finite()
+                && entry.value.unit == series.unit
+            {
+                Some(entry.value.value)
+            } else {
+                None
+            }
+        });
+    tween_series_with_previous(series, context.range(), previous, factor);
+}
+
+/// Blends the newest live-range point (including history-recorded live points)
+/// from the previous telemetry sample; non-live ranges stay authoritative.
+fn tween_series_with_previous(
+    series: &mut Series,
+    range: Range,
+    previous: Option<f64>,
+    factor: f32,
+) -> bool {
+    let factor = if factor.is_finite() {
+        factor.clamp(0.0, 1.0)
+    } else {
+        1.0
     };
-    if previous.value.provenance != Provenance::Live || !previous.value.value.is_finite() {
-        return;
+    if factor >= 0.999 || range != Range::Live {
+        return false;
     }
-    tween_series_point(series, previous.value.value, factor);
+    let Some(previous) = previous.filter(|value| value.is_finite()) else {
+        return false;
+    };
+    tween_series_point(series, previous, factor);
+    true
 }
 
 fn tween_series_point(series: &mut Series, previous: f64, factor: f32) {
@@ -2921,6 +2951,30 @@ mod tests {
         series.points[0].value = 60.0;
         tween_series_point(&mut series, 40.0, 1.0);
         assert!((series.points[0].value - 60.0).abs() < 1e-9);
+
+        let mut recorded_live = Series::new(
+            MetricId("cpu.total"),
+            MetricUnit::Percent,
+            Provenance::History,
+            vec![SeriesPoint {
+                at: 2,
+                value: 60.0,
+            }],
+        );
+        assert!(tween_series_with_previous(
+            &mut recorded_live,
+            Range::Live,
+            Some(40.0),
+            0.5
+        ));
+        assert!((recorded_live.points[0].value - 50.0).abs() < 1e-9);
+        assert!(!tween_series_with_previous(
+            &mut recorded_live,
+            Range::Day,
+            Some(40.0),
+            1.0
+        ));
+        assert!((recorded_live.points[0].value - 50.0).abs() < 1e-9);
     }
 
     #[test]

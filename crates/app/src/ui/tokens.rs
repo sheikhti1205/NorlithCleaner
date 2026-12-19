@@ -82,6 +82,59 @@ pub fn color(hex: u32) -> D2D1_COLOR_F {
     }
 }
 
+fn mix_color(from: D2D1_COLOR_F, to: D2D1_COLOR_F, progress: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: from.r + (to.r - from.r) * progress,
+        g: from.g + (to.g - from.g) * progress,
+        b: from.b + (to.b - from.b) * progress,
+        a: from.a + (to.a - from.a) * progress,
+    }
+}
+
+/// Blends two token palettes so theme changes cross-fade real colours.
+pub fn blend(from: Tokens, to: Tokens, progress: f32) -> Tokens {
+    let t = if progress.is_finite() {
+        progress.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let mix = |a, b| mix_color(a, b, t);
+    Tokens {
+        bg: mix(from.bg, to.bg),
+        sidebar: mix(from.sidebar, to.sidebar),
+        sidebar_active: mix(from.sidebar_active, to.sidebar_active),
+        card: mix(from.card, to.card),
+        card_alt: mix(from.card_alt, to.card_alt),
+        card_hover: mix(from.card_hover, to.card_hover),
+        border: mix(from.border, to.border),
+        border_strong: mix(from.border_strong, to.border_strong),
+        ink: mix(from.ink, to.ink),
+        muted: mix(from.muted, to.muted),
+        faint: mix(from.faint, to.faint),
+        accent: mix(from.accent, to.accent),
+        accent_soft: mix(from.accent_soft, to.accent_soft),
+        on_accent: mix(from.on_accent, to.on_accent),
+        track: mix(from.track, to.track),
+        chart_blue: mix(from.chart_blue, to.chart_blue),
+        chart_teal: mix(from.chart_teal, to.chart_teal),
+        chart_mauve: mix(from.chart_mauve, to.chart_mauve),
+        chart_slate: mix(from.chart_slate, to.chart_slate),
+        mint: mix(from.mint, to.mint),
+        amber: mix(from.amber, to.amber),
+        amber_soft: mix(from.amber_soft, to.amber_soft),
+        rose: mix(from.rose, to.rose),
+        success_soft: mix(from.success_soft, to.success_soft),
+        danger_soft: mix(from.danger_soft, to.danger_soft),
+        veil: mix(from.veil, to.veil),
+        tooltip_bg: mix(from.tooltip_bg, to.tooltip_bg),
+        tooltip_ink: mix(from.tooltip_ink, to.tooltip_ink),
+        toast_bg: mix(from.toast_bg, to.toast_bg),
+        toast_ink: mix(from.toast_ink, to.toast_ink),
+        focus_ring: mix(from.focus_ring, to.focus_ring),
+        scrollbar: mix(from.scrollbar, to.scrollbar),
+    }
+}
+
 pub fn with_alpha(color: D2D1_COLOR_F, alpha: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         a: alpha.clamp(0.0, 1.0),
@@ -243,6 +296,18 @@ mod tests {
     fn assert_contrast(name: &str, foreground: D2D1_COLOR_F, background: D2D1_COLOR_F, min: f32) {
         let ratio = contrast_ratio(foreground, background);
         assert!(ratio >= min, "{name} contrast {ratio:.2} is below {min:.1}");
+    }
+
+    #[test]
+    fn palette_blend_endpoints_are_exact_and_midpoint_mixes_channels() {
+        let light = light();
+        let amoled = amoled();
+        assert_eq!(blend(light, amoled, 0.0), light);
+        assert_eq!(blend(light, amoled, 1.0), amoled);
+        let mid = blend(light, amoled, 0.5);
+        assert!((mid.bg.r - (light.bg.r + amoled.bg.r) * 0.5).abs() < 1e-6);
+        assert!((mid.ink.g - (light.ink.g + amoled.ink.g) * 0.5).abs() < 1e-6);
+        assert_eq!(blend(light, amoled, f32::NAN), amoled);
     }
 
     #[test]

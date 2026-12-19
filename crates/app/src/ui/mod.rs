@@ -975,16 +975,34 @@ pub fn paint_search_overlay(
     canvas: &Canvas,
     layout: &ShellLayout,
     frame: &ShellFrame,
+    progress: f32,
 ) -> Result<()> {
     if !frame.search_open {
         return Ok(());
     }
     let veiled = rect(0.0, 0.0, layout.width, layout.height);
     canvas.fill_rect(veiled, brush_ref(&canvas.brushes.veil));
-    let palette = layout.search_palette;
-    if width(palette) <= 0.0 || height(palette) <= 0.0 {
+    let base = layout.search_palette;
+    if width(base) <= 0.0 || height(base) <= 0.0 {
         return Ok(());
     }
+    let progress = widgets::clamp01(progress);
+    let scale = 0.94 + 0.06 * progress;
+    let rise = (1.0 - progress) * 10.0;
+    let palette_width = width(base) * scale;
+    let palette_height = height(base) * scale;
+    let palette_left = base.left + (width(base) - palette_width) / 2.0;
+    let palette_top = base.top + (height(base) - palette_height) / 2.0 + rise;
+    let visual = ShellLayout {
+        search_palette: rect(
+            palette_left,
+            palette_top,
+            palette_left + palette_width,
+            palette_top + palette_height,
+        ),
+        ..*layout
+    };
+    let palette = visual.search_palette;
     canvas.fill_round(palette, RADIUS_DIALOG, brush_ref(&canvas.brushes.card));
     canvas.stroke_round(
         palette,
@@ -993,7 +1011,7 @@ pub fn paint_search_overlay(
         1.0,
     );
 
-    let field = search_field_bounds(layout);
+    let field = search_field_bounds(&visual);
     canvas.fill_round(field, RADIUS_CONTROL, brush_ref(&canvas.brushes.card_alt));
     canvas.stroke_round(
         field,
@@ -1004,7 +1022,7 @@ pub fn paint_search_overlay(
     if frame.search_field_focused {
         canvas.focus_ring(field, RADIUS_CONTROL);
     }
-    let close = search_close_bounds(layout);
+    let close = search_close_bounds(&visual);
     let text_right = (close.left - SPACE_2).max(field.left + SPACE_3);
     let text_bounds = rect(field.left + SPACE_3, field.top, text_right, field.bottom);
     let empty = frame.search_query.is_empty();
@@ -1041,7 +1059,7 @@ pub fn paint_search_overlay(
         canvas.line(mark.right, mark.top, mark.left, mark.bottom, 1.6, icon);
     }
 
-    let capacity = search_result_capacity(layout);
+    let capacity = search_result_capacity(&visual);
     let total = frame.search_results.len();
     if total == 0 {
         let top = field.bottom + SPACE_3;
@@ -1066,7 +1084,7 @@ pub fn paint_search_overlay(
             let Some(item) = frame.search_results.get(index) else {
                 continue;
             };
-            let Some(bounds) = search_result_bounds(layout, slot) else {
+            let Some(bounds) = search_result_bounds(&visual, slot) else {
                 continue;
             };
             let selected = index == selection;
