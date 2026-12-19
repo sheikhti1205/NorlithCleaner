@@ -65,11 +65,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_TIMER, WNDCLASSW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 
+#[cfg(feature = "product")]
+use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
+
 use crate::alerts::{
     deliver_notifications, local_minute_of_day, AlertStatus, NotificationRequest,
     TrayBalloonNotifier,
 };
 use crate::history_store::HistoryStore;
+#[cfg(feature = "product")]
+use crate::process_audit::{self, AuditLog, AuditRecord, AuditResult};
 use crate::rail::{self, RailIdentity};
 use crate::sampler::telemetry::{TelemetryBundle, TelemetryCollector};
 use crate::sampler::Sampler;
@@ -129,6 +134,8 @@ fn open_screen_clip() -> std::result::Result<(), String> {
 pub const WM_APP_BRING_TO_FRONT: u32 = WM_APP + 20;
 /// Probe query for paint counters and motion state. Selectors live in the probe.
 const WM_APP_PROBE_STATS: u32 = WM_APP + 21;
+/// Posted to the window when a worker process action has finished.
+const WM_APP_PROCESS_ACTION_DONE: u32 = WM_APP + 22;
 
 /// Timer id used for the short-lived motion animation ticks.
 const MOTION_TIMER_ID: usize = 1;
@@ -206,6 +213,8 @@ enum DialogAction {
     ClearHistory,
     Export { range: Range, json: bool },
     AcknowledgeAlerts,
+    #[cfg(feature = "product")]
+    Process,
 }
 
 /// What closing a modal actually runs after its choice is resolved.
@@ -217,6 +226,8 @@ enum DialogEffect {
     ClearHistory,
     Export { range: Range, json: bool },
     AcknowledgeAlerts,
+    #[cfg(feature = "product")]
+    Process,
 }
 
 /// One open modal plus the action its confirm button runs.
@@ -291,6 +302,64 @@ struct HoverState {
     page_action: Option<pages::Action>,
 }
 
+/// Process action requested from a process table row.
+#[cfg(feature = "product")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HostProcessAction {
+    Stop,
+    Restart,
+    RestartExplorer,
+}
+
+#[cfg(feature = "product")]
+impl HostProcessAction {
+    fn platform(self) -> norlith_platform::process::ProcessAction {
+        match self {
+            HostProcessAction::Stop => norlith_platform::process::ProcessAction::Stop,
+            HostProcessAction::Restart => norlith_platform::process::ProcessAction::Restart,
+            HostProcessAction::RestartExplorer => {
+                norlith_platform::process::ProcessAction::RestartExplorer
+            }
+        }
+    }
+
+    fn audit_name(self) -> &'static str {
+        match self {
+            HostProcessAction::Stop => "stop",
+            HostProcessAction::Restart => "restart",
+            HostProcessAction::RestartExplorer => "restart_explorer",
+        }
+    }
+
+    fn progress_label(self) -> &'static str {
+        match self {
+            HostProcessAction::Stop => "Stopping",
+            HostProcessAction::Restart => "Restarting",
+            HostProcessAction::RestartExplorer => "Restarting",
+        }
+    }
+
+    fn failure_label(self) -> &'static str {
+        match self {
+            HostProcessAction::Stop => "Stop",
+            HostProcessAction::Restart => "Restart",
+            HostProcessAction::RestartExplorer => "Restart Explorer",
+        }
+    }
+}
+
+/// Facts confirmed by the user, rechecked when the modal is accepted.
+#[cfg(feature = "product")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PendingProcessAction {
+    action: HostProcessAction,
+    action_id: String,
+    pid: u32,
+    process_name: String,
+    executable_path: String,
+    creation_time_100ns: u64,
+}
+
 /// What the window owns while it is open.
 struct App {
     window: HWND,
@@ -344,6 +413,10 @@ struct App {
     telemetry_paint_count: usize,
     animation_paint_count: usize,
     telemetry_paint_pending: bool,
+    #[cfg(feature = "product")]
+    process_audit: AuditLog,
+    #[cfg(feature = "product")]
+    pending_process_action: Option<PendingProcessAction>,
 }
 
 impl App {
@@ -964,6 +1037,33 @@ impl App {
             PageCommand::AcknowledgeAlerts => {
                 self.acknowledge_alerts();
             }
+            PageCommand::StopProcess(pid) => {
+                #[cfg(feature = "product")]
+                self.begin_process_action(HostProcessAction::Stop, Some(pid));
+                #[cfg(not(feature = "product"))]
+                {
+                    let _ = pid;
+                    self.process_action_unavailable();
+                }
+                return;
+            }
+            PageCommand::RestartProcess(pid) => {
+                #[cfg(feature = "product")]
+                self.begin_process_action(HostProcessAction::Restart, Some(pid));
+                #[cfg(not(feature = "product"))]
+                {
+                    let _ = pid;
+                    self.process_action_unavailable();
+                }
+                return;
+            }
+            PageCommand::RestartExplorer => {
+                #[cfg(feature = "product")]
+                self.begin_process_action(HostProcessAction::RestartExplorer, None);
+                #[cfg(not(feature = "product"))]
+                self.process_action_unavailable();
+                return;
+            }
             PageCommand::BeginScheduleNameEdit => {
                 if self.dialog.is_none() && self.shell.begin_schedule_name_edit() {
                     let name_focus = FocusId::new("settings-schedule-name");
@@ -1001,6 +1101,271 @@ impl App {
             _ => self.shell.apply_page_command(command),
         }
         self.refresh_tooltip();
+        self.sync_a11y();
+        invalidate(self.window);
+    }
+
+    #[cfg(feature = "product")]
+    fn begin_process_action(&mut self, action: HostProcessAction, pid: Option<u32>) {
+        let now_ms = now_unix_ms();
+        let action_id = process_audit::new_action_id(now_ms);
+        if self.dialog.is_some() {
+            self.pending_process_action = None;
+            self.refuse_process_attempt(
+                action,
+                action_id,
+                pid.unwrap_or(0),
+                None,
+                "Another dialog is open; the process action was not started.",
+            );
+            return;
+        }
+        let target_pid = match pid {
+            Some(pid) => pid,
+            None => match shell_process_id() {
+                Ok(pid) => pid,
+                Err(error) => {
+                    self.refuse_process_attempt(action, action_id, 0, None, &error);
+                    return;
+                }
+            },
+        };
+        let facts = match norlith_platform::process::query_process_facts(target_pid) {
+            Ok(facts) => facts,
+            Err(error) => {
+                self.refuse_process_attempt(action, action_id, target_pid, None, &error);
+                return;
+            }
+        };
+        if let Err(error) = classify_process_request(action, &facts) {
+            self.refuse_process_attempt(action, action_id, target_pid, Some(&facts), &error);
+            return;
+        }
+        let dialog = process_confirmation_dialog(action, &facts);
+        let pending = PendingProcessAction {
+            action,
+            action_id,
+            pid: facts.pid,
+            process_name: facts.name.clone(),
+            executable_path: facts.executable_path.clone(),
+            creation_time_100ns: facts.creation_time_100ns,
+        };
+        self.pending_process_action = Some(pending);
+        self.open_dialog(dialog, DialogAction::Process);
+        if self.dialog.is_none() {
+            self.pending_process_action = None;
+        }
+    }
+
+    #[cfg(not(feature = "product"))]
+    fn process_action_unavailable(&mut self) {
+        self.shell
+            .set_status("Process actions are unavailable in this build.");
+        self.refresh_tooltip();
+        self.sync_a11y();
+        invalidate(self.window);
+    }
+
+    #[cfg(feature = "product")]
+    fn refuse_process_attempt(
+        &mut self,
+        action: HostProcessAction,
+        action_id: String,
+        pid: u32,
+        facts: Option<&norlith_platform::process::ProcessFacts>,
+        detail: &str,
+    ) {
+        let now_ms = now_unix_ms();
+        let record = refused_audit_record(action, action_id, pid, facts, detail, now_ms);
+        let audit_error = self.process_audit.append(&record).err();
+        let message = match audit_error {
+            Some(error) => format!(
+                "{detail} The refusal could not be written to the process audit log: {error}"
+            ),
+            None => detail.to_string(),
+        };
+        self.shell.set_status(message);
+        self.refresh_tooltip();
+        self.sync_a11y();
+        invalidate(self.window);
+    }
+
+    #[cfg(feature = "product")]
+    fn confirm_process_action(&mut self, pending: PendingProcessAction) {
+        let fresh = match norlith_platform::process::query_process_facts(pending.pid) {
+            Ok(facts) => facts,
+            Err(error) => {
+                self.refuse_process_attempt(
+                    pending.action,
+                    pending.action_id,
+                    pending.pid,
+                    None,
+                    &error,
+                );
+                return;
+            }
+        };
+        let same_identity = fresh.pid == pending.pid
+            && fresh.name == pending.process_name
+            && fresh.executable_path == pending.executable_path
+            && fresh.creation_time_100ns == pending.creation_time_100ns;
+        if !same_identity {
+            let error = "The process changed after confirmation; it may have been reused and was not touched.";
+            self.refuse_process_attempt(
+                pending.action,
+                pending.action_id,
+                pending.pid,
+                Some(&fresh),
+                error,
+            );
+            return;
+        }
+        if pending.action == HostProcessAction::RestartExplorer {
+            match shell_process_id() {
+                Ok(shell_pid) if shell_pid == pending.pid => {}
+                Ok(_) => {
+                    let error = "The desktop shell process changed after confirmation.";
+                    self.refuse_process_attempt(
+                        pending.action,
+                        pending.action_id,
+                        pending.pid,
+                        Some(&fresh),
+                        error,
+                    );
+                    return;
+                }
+                Err(error) => {
+                    self.refuse_process_attempt(
+                        pending.action,
+                        pending.action_id,
+                        pending.pid,
+                        Some(&fresh),
+                        &error,
+                    );
+                    return;
+                }
+            }
+        }
+        if let Err(error) = classify_process_request(pending.action, &fresh) {
+            self.refuse_process_attempt(
+                pending.action,
+                pending.action_id,
+                pending.pid,
+                Some(&fresh),
+                &error,
+            );
+            return;
+        }
+        let now_ms = now_unix_ms();
+        let intent = AuditRecord {
+            action_id: pending.action_id.clone(),
+            timestamp_unix_ms: now_ms,
+            action: pending.action.audit_name().to_string(),
+            pid: fresh.pid,
+            process_name: fresh.name.clone(),
+            executable_path: fresh.executable_path.clone(),
+            creation_time_100ns: fresh.creation_time_100ns,
+            result: AuditResult::Pending,
+            detail: "Action confirmed.".to_string(),
+        };
+        if let Err(error) = self.process_audit.append(&intent) {
+            self.shell.set_status(format!(
+                "The process action was refused because the process audit log could not be written: {error}"
+            ));
+            self.refresh_tooltip();
+            self.sync_a11y();
+            invalidate(self.window);
+            return;
+        }
+        self.shell.set_status(format!(
+            "{} {} (PID {})â€¦",
+            pending.action.progress_label(),
+            fresh.name,
+            fresh.pid
+        ));
+
+        let action = pending.action;
+        let action_id = pending.action_id;
+        let pid = fresh.pid;
+        let process_name = fresh.name.clone();
+        let executable_path = fresh.executable_path.clone();
+        let creation_time_100ns = fresh.creation_time_100ns;
+        let worker_action_id = action_id.clone();
+        let worker_name = process_name.clone();
+        let worker_path = executable_path.clone();
+        let shell = Arc::clone(&self.shell);
+        let audit = self.process_audit.clone();
+        let spawned = std::thread::Builder::new()
+            .name("Norlith Cleaner process action".to_string())
+            .spawn(move || {
+                let result = match action {
+                    HostProcessAction::Stop => norlith_platform::process::stop_process(&fresh)
+                        .map(|()| format!("Stopped {worker_name} (PID {pid}).")),
+                    HostProcessAction::Restart => {
+                        norlith_platform::process::restart_process(&fresh).map(|new_pid| {
+                            format!("Restarted {worker_name} (PID {pid}) as PID {new_pid}.")
+                        })
+                    }
+                    HostProcessAction::RestartExplorer => {
+                        norlith_platform::process::restart_explorer().map(|new_pid| {
+                            format!("Restarted Explorer (PID {pid}) as PID {new_pid}.")
+                        })
+                    }
+                };
+                let (result_kind, detail) = match &result {
+                    Ok(message) => (AuditResult::Succeeded, message.clone()),
+                    Err(error) => (AuditResult::Failed, error.clone()),
+                };
+                let finished_ms = now_unix_ms();
+                let record = AuditRecord {
+                    action_id: worker_action_id,
+                    timestamp_unix_ms: finished_ms,
+                    action: action.audit_name().to_string(),
+                    pid,
+                    process_name: worker_name,
+                    executable_path: worker_path,
+                    creation_time_100ns,
+                    result: result_kind,
+                    detail: detail.clone(),
+                };
+                let audit_error = audit.append(&record).err();
+                let status = match (result, audit_error) {
+                    (Ok(message), None) => message,
+                    (Ok(message), Some(error)) => format!(
+                        "{message} The outcome could not be written to the process audit log: {error}"
+                    ),
+                    (Err(error), None) => format!("{} failed: {error}", action.failure_label()),
+                    (Err(error), Some(audit_error)) => format!(
+                        "{} failed: {error} The outcome could not be written to the process audit log: {audit_error}",
+                        action.failure_label()
+                    ),
+                };
+                shell.set_status(status);
+                shell.post(WM_APP_PROCESS_ACTION_DONE);
+            });
+        if let Err(error) = spawned {
+            let finished_ms = now_unix_ms();
+            let record = AuditRecord {
+                action_id,
+                timestamp_unix_ms: finished_ms,
+                action: action.audit_name().to_string(),
+                pid,
+                process_name,
+                executable_path,
+                creation_time_100ns,
+                result: AuditResult::Failed,
+                detail: format!("The worker thread could not start: {error}"),
+            };
+            let audit_error = self.process_audit.append(&record).err();
+            let message = match audit_error {
+                Some(audit_error) => format!(
+                    "The process action could not start: {error} The failure could not be written to the process audit log: {audit_error}"
+                ),
+                None => format!("The process action could not start: {error}"),
+            };
+            self.shell.set_status(message);
+            self.refresh_tooltip();
+        }
         self.sync_a11y();
         invalidate(self.window);
     }
@@ -1834,6 +2199,8 @@ impl App {
     }
 
     fn finish_dialog(&mut self, open: OpenDialog, choice: DialogChoice) {
+        #[cfg(feature = "product")]
+        let pending_process = self.pending_process_action.take();
         let effect = dialog_effect(choice, open.action, open.dialog.kind);
         let page = self.shell.current_page();
         let _ = dialogs::restore_focus(&mut self.focus, base_focus_order(page));
@@ -1871,6 +2238,12 @@ impl App {
             }
             DialogEffect::AcknowledgeAlerts => {
                 self.acknowledge_alerts();
+            }
+            #[cfg(feature = "product")]
+            DialogEffect::Process => {
+                if let Some(pending) = pending_process {
+                    self.confirm_process_action(pending);
+                }
             }
         }
         self.sync_a11y();
@@ -2631,8 +3004,121 @@ fn dialog_effect(choice: DialogChoice, action: DialogAction, kind: DialogKind) -
                 export_only(kind, DialogEffect::Export { range, json })
             }
             DialogAction::AcknowledgeAlerts => alert_only(kind, DialogEffect::AcknowledgeAlerts),
+            #[cfg(feature = "product")]
+            DialogAction::Process => confirmation_only(kind, DialogEffect::Process),
         },
         DialogChoice::Cancel | DialogChoice::Dismiss => DialogEffect::None,
+    }
+}
+
+#[cfg(feature = "product")]
+fn now_unix_ms() -> u64 {
+    crate::activity_store::system_time_to_unix_ms(SystemTime::now())
+}
+
+#[cfg(feature = "product")]
+fn windows_directory() -> Result<String, String> {
+    match std::env::var("WINDIR") {
+        Ok(value) if !value.trim().is_empty() => Ok(value),
+        _ => Err("The Windows directory is not available from WINDIR.".to_string()),
+    }
+}
+
+#[cfg(feature = "product")]
+fn shell_process_id() -> Result<u32, String> {
+    let shell_window = unsafe { GetShellWindow() };
+    if shell_window.is_invalid() {
+        return Err(
+            "The desktop shell window is unavailable, so Explorer cannot be identified."
+                .to_string(),
+        );
+    }
+    let mut pid = 0u32;
+    let thread_id =
+        unsafe { GetWindowThreadProcessId(shell_window, Some(&mut pid as *mut u32)) };
+    if thread_id == 0 || pid == 0 {
+        return Err(format!(
+            "Could not determine the desktop shell process id (thread id {thread_id}, process id {pid})."
+        ));
+    }
+    Ok(pid)
+}
+
+#[cfg(feature = "product")]
+fn classify_process_request(
+    action: HostProcessAction,
+    facts: &norlith_platform::process::ProcessFacts,
+) -> Result<(), String> {
+    let app_pid = std::process::id();
+    let app_facts = norlith_platform::process::query_process_facts(app_pid)
+        .map_err(|error| format!("Could not determine Norlith Cleaner's session: {error}"))?;
+    let windows_dir = windows_directory()?;
+    norlith_platform::process::classify_process_action(
+        action.platform(),
+        facts,
+        app_pid,
+        app_facts.session_id,
+        &windows_dir,
+    )
+}
+
+#[cfg(feature = "product")]
+fn process_confirmation_dialog(
+    action: HostProcessAction,
+    facts: &norlith_platform::process::ProcessFacts,
+) -> Dialog {
+    let verb = match action {
+        HostProcessAction::Stop => "Stop",
+        HostProcessAction::Restart | HostProcessAction::RestartExplorer => "Restart",
+    };
+    let title = format!("{verb} {} (PID {})?", facts.name, facts.pid);
+    let (body, confirm_label) = match action {
+        HostProcessAction::Stop => (
+            "The process is terminated without starting it again.",
+            "Stop",
+        ),
+        HostProcessAction::Restart => (
+            "The same executable starts again. Command-line arguments and the original working directory are not restored.",
+            "Restart",
+        ),
+        HostProcessAction::RestartExplorer => (
+            "Explorer desktop and taskbar will restart. Command-line arguments and the original working directory are not restored.",
+            "Restart Explorer",
+        ),
+    };
+    let mut dialog = Dialog::confirmation(title, body, confirm_label, true);
+    let path_line = format!("Path: {}", facts.executable_path);
+    dialog.detail_lines.push(path_line);
+    dialog
+}
+
+#[cfg(feature = "product")]
+fn refused_audit_record(
+    action: HostProcessAction,
+    action_id: String,
+    pid: u32,
+    facts: Option<&norlith_platform::process::ProcessFacts>,
+    detail: &str,
+    now_ms: u64,
+) -> AuditRecord {
+    let (process_name, executable_path, creation_time_100ns) = match facts {
+        Some(facts) => (
+            facts.name.clone(),
+            facts.executable_path.clone(),
+            facts.creation_time_100ns,
+        ),
+        None => (String::new(), String::new(), 0),
+    };
+    AuditRecord {
+        action_id,
+        timestamp_unix_ms: now_ms,
+        action: action.audit_name().to_string(),
+        pid,
+        process_name,
+        executable_path,
+        creation_time_100ns,
+        result: AuditResult::Refused,
+        detail: detail.to_string(),
     }
 }
 
@@ -3369,6 +3855,18 @@ unsafe extern "system" fn window_proc(
             invalidate(hwnd);
             LRESULT(0)
         }
+        WM_APP_PROCESS_ACTION_DONE => {
+            APP.with(|state| {
+                if let Some(app) = state.borrow_mut().as_mut() {
+                    app.shell.refresh_memory();
+                    app.refresh_telemetry();
+                    app.refresh_tooltip();
+                    app.sync_a11y();
+                }
+            });
+            invalidate(hwnd);
+            LRESULT(0)
+        }
         WM_APP_BRING_TO_FRONT | WM_APP_TRAY_ACTIVATED => {
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
@@ -3706,6 +4204,8 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
 
     let a11y = a11y::provider_for(Arc::new(Mutex::new(A11yTree::new())));
     let run_schedules_at_startup = options.self_check.is_none();
+    #[cfg(feature = "product")]
+    let process_audit = AuditLog::open_default();
     APP.with(|state| {
         let mut app = App {
             window,
@@ -3759,6 +4259,10 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             telemetry_paint_count: 0,
             animation_paint_count: 0,
             telemetry_paint_pending: false,
+            #[cfg(feature = "product")]
+            process_audit,
+            #[cfg(feature = "product")]
+            pending_process_action: None,
         };
         app.evaluate_live_alerts();
         if run_schedules_at_startup {
@@ -4434,5 +4938,65 @@ mod tests {
         }
         assert_eq!(a11y_page_for_node("topbar-search"), None);
         assert_eq!(a11y_page_for_node("nav-missing"), None);
+    }
+
+    #[cfg(feature = "product")]
+    #[test]
+    fn dialog_effect_runs_process_actions_only_for_confirmed_confirmation() {
+        assert_eq!(
+            dialog_effect(
+                DialogChoice::Confirm,
+                DialogAction::Process,
+                DialogKind::Confirmation
+            ),
+            DialogEffect::Process
+        );
+        for kind in [DialogKind::Receipt, DialogKind::Export, DialogKind::Alert] {
+            assert_eq!(
+                dialog_effect(DialogChoice::Confirm, DialogAction::Process, kind),
+                DialogEffect::None
+            );
+        }
+        for choice in [DialogChoice::Cancel, DialogChoice::Dismiss] {
+            assert_eq!(
+                dialog_effect(choice, DialogAction::Process, DialogKind::Confirmation),
+                DialogEffect::None
+            );
+        }
+    }
+
+    #[cfg(feature = "product")]
+    #[test]
+    fn process_confirmation_names_process_identity_and_restart_limits() {
+        let facts = norlith_platform::process::ProcessFacts {
+            pid: 4_242,
+            name: "sample.exe".to_string(),
+            executable_path: r"C:\Apps\sample.exe".to_string(),
+            creation_time_100ns: 1,
+            session_id: 1,
+            critical: false,
+            protection_level: norlith_platform::process::UNPROTECTED_PROTECTION_LEVEL,
+        };
+        let stop = process_confirmation_dialog(HostProcessAction::Stop, &facts);
+        assert!(stop.title.contains("sample.exe"));
+        assert!(stop.title.contains("4242"));
+        assert_eq!(stop.detail_lines.len(), 1);
+        assert!(stop.detail_lines[0].contains(r"C:\Apps\sample.exe"));
+
+        let restart = process_confirmation_dialog(HostProcessAction::Restart, &facts);
+        assert!(restart.body.contains("Command-line arguments"));
+        assert!(restart.body.contains("not restored"));
+
+        let explorer_facts = norlith_platform::process::ProcessFacts {
+            pid: 5_000,
+            name: "explorer.exe".to_string(),
+            executable_path: r"C:\Windows\explorer.exe".to_string(),
+            ..facts
+        };
+        let explorer =
+            process_confirmation_dialog(HostProcessAction::RestartExplorer, &explorer_facts);
+        assert!(explorer.title.contains("explorer.exe"));
+        assert!(explorer.body.contains("desktop and taskbar"));
+        assert!(explorer.body.contains("not restored"));
     }
 }

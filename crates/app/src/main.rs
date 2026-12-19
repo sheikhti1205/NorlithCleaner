@@ -13,6 +13,7 @@ mod history_store;
 mod host;
 mod media;
 mod paint;
+mod process_audit;
 mod rail;
 mod rail_paint;
 mod render;

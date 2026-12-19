@@ -20,6 +20,8 @@ pub mod memory;
 pub mod network;
 pub mod power;
 #[cfg(feature = "product")]
+pub mod process;
+#[cfg(feature = "product")]
 pub mod schedule;
 #[cfg(feature = "product")]
 pub mod settings_location;

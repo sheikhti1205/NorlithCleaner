@@ -62,6 +62,14 @@ pub const CHART_CARD_HEIGHT: f32 = 278.0;
 /// Process table measurements.
 pub const PROCESS_ROW_HEIGHT: f32 = 34.0;
 pub const PROCESS_EMPTY_HEIGHT: f32 = 44.0;
+/// Compact process action button height in DIPs.
+pub const PROCESS_ACTION_BUTTON_HEIGHT: f32 = 24.0;
+/// Trailing action column reserved in wide Overview process tables.
+pub const PROCESS_ACTION_COLUMN_WIDTH: f32 = 132.0;
+/// Row height used when process actions stack below the row text.
+pub const PROCESS_ACTION_STACKED_ROW_HEIGHT: f32 = 58.0;
+/// Inner table width below which Overview process actions stack.
+pub const PROCESS_ACTION_INLINE_MIN_WIDTH: f32 = 420.0;
 
 /// Per-core card measurements.
 pub const CORE_CARD_HEIGHT: f32 = 78.0;
@@ -2052,13 +2060,57 @@ pub struct ProcessTableLayout {
     pub rows: Vec<D2D_RECT_F>,
     pub message: Option<D2D_RECT_F>,
     pub height: f32,
+    pub action_mode: ProcessActionMode,
 }
 
-/// Measures a process table card for `rows` entries.
+/// How process row actions are laid out beside or below the row text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProcessActionMode {
+    DisplayOnly,
+    Inline,
+    Stacked,
+}
+
+/// One process row action button in content-space bounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProcessActionButton {
+    pub bounds: D2D_RECT_F,
+    pub command: PageCommand,
+    pub label: &'static str,
+}
+
+/// Measures a display-only process table card for `rows` entries.
 pub fn process_table_layout(width: f32, y: f32, rows: usize) -> ProcessTableLayout {
+    process_table_layout_for(width, y, rows, false)
+}
+
+/// Measures an Overview process table that offers compact row actions.
+pub fn process_table_layout_with_actions(width: f32, y: f32, rows: usize) -> ProcessTableLayout {
+    process_table_layout_for(width, y, rows, true)
+}
+
+fn process_table_layout_for(
+    width: f32,
+    y: f32,
+    rows: usize,
+    actions: bool,
+) -> ProcessTableLayout {
     let width = width.max(0.0);
     let inner_left = SPACE_4;
     let inner_right = (width - SPACE_4).max(inner_left);
+    let inner_width = (inner_right - inner_left).max(0.0);
+    let action_mode = if !actions {
+        ProcessActionMode::DisplayOnly
+    } else if inner_width < PROCESS_ACTION_INLINE_MIN_WIDTH {
+        ProcessActionMode::Stacked
+    } else {
+        ProcessActionMode::Inline
+    };
+    let row_height = if action_mode == ProcessActionMode::Stacked {
+        PROCESS_ACTION_STACKED_ROW_HEIGHT
+    } else {
+        PROCESS_ROW_HEIGHT
+    };
     let title_top = y + SPACE_4;
     let title = rect(inner_left, title_top, inner_right, title_top + 22.0);
     let column_top = title.bottom + SPACE_1;
@@ -2066,8 +2118,8 @@ pub fn process_table_layout(width: f32, y: f32, rows: usize) -> ProcessTableLayo
     let body_top = column_header.bottom + SPACE_1;
     let mut row_rects = Vec::with_capacity(rows);
     for index in 0..rows {
-        let top = body_top + index as f32 * PROCESS_ROW_HEIGHT;
-        row_rects.push(rect(inner_left, top, inner_right, top + PROCESS_ROW_HEIGHT));
+        let top = body_top + index as f32 * row_height;
+        row_rects.push(rect(inner_left, top, inner_right, top + row_height));
     }
     let message = if rows == 0 {
         Some(rect(
@@ -2091,7 +2143,92 @@ pub fn process_table_layout(width: f32, y: f32, rows: usize) -> ProcessTableLayo
         rows: row_rects,
         message,
         height: card.bottom - y,
+        action_mode,
     }
+}
+
+/// Content-space text columns for a process row after action space is reserved.
+pub fn process_row_text_bounds(
+    action_mode: ProcessActionMode,
+    row_bounds: D2D_RECT_F,
+) -> D2D_RECT_F {
+    if action_mode != ProcessActionMode::Inline {
+        return row_bounds;
+    }
+    let text_right =
+        (row_bounds.right - PROCESS_ACTION_COLUMN_WIDTH - SPACE_2).max(row_bounds.left);
+    rect(
+        row_bounds.left,
+        row_bounds.top,
+        text_right,
+        row_bounds.bottom,
+    )
+}
+
+fn action_button_width(label: &str) -> f32 {
+    (label.chars().count() as f32 * 7.2 + 16.0).clamp(44.0, PROCESS_ACTION_COLUMN_WIDTH)
+}
+
+/// Compact action buttons for a unique-PID process row; grouped rows get none.
+pub fn process_action_buttons(
+    action_mode: ProcessActionMode,
+    row_bounds: D2D_RECT_F,
+    entry: &ProcessReading,
+) -> Vec<ProcessActionButton> {
+    if action_mode == ProcessActionMode::DisplayOnly {
+        return Vec::new();
+    }
+    let Some(pid) = entry.pid else {
+        return Vec::new();
+    };
+    let single = [("Restart Explorer", PageCommand::RestartExplorer)];
+    let pair = [
+        ("Stop", PageCommand::StopProcess(pid)),
+        ("Restart", PageCommand::RestartProcess(pid)),
+    ];
+    let specs: &[(&'static str, PageCommand)] =
+        if entry.name.eq_ignore_ascii_case("explorer.exe") {
+            &single[..]
+        } else {
+            &pair[..]
+        };
+    let gap = SPACE_1;
+    let mut widths = [0.0_f32; 2];
+    let mut natural_total = 0.0_f32;
+    for (index, (label, _)) in specs.iter().enumerate() {
+        let button_width = action_button_width(label);
+        widths[index] = button_width;
+        natural_total += button_width;
+    }
+    natural_total += gap * specs.len().saturating_sub(1) as f32;
+    let available = width(row_bounds).max(0.0);
+    let scale = if natural_total > available && natural_total > 0.0 {
+        (available / natural_total).max(0.0)
+    } else {
+        1.0
+    };
+    let total_width = natural_total * scale;
+    let left = (row_bounds.right - total_width).max(row_bounds.left);
+    let desired_top = match action_mode {
+        ProcessActionMode::Stacked => {
+            row_bounds.bottom - SPACE_1 - PROCESS_ACTION_BUTTON_HEIGHT
+        }
+        _ => row_bounds.top + (height(row_bounds) - PROCESS_ACTION_BUTTON_HEIGHT) * 0.5,
+    };
+    let top = desired_top.clamp(row_bounds.top, row_bounds.bottom);
+    let bottom = (top + PROCESS_ACTION_BUTTON_HEIGHT).min(row_bounds.bottom);
+    let mut buttons = Vec::with_capacity(specs.len());
+    let mut cursor = left;
+    for (index, (label, command)) in specs.iter().enumerate() {
+        let button_width = widths[index] * scale;
+        buttons.push(ProcessActionButton {
+            bounds: rect(cursor, top, cursor + button_width, bottom),
+            command: *command,
+            label: *label,
+        });
+        cursor += button_width + gap * scale;
+    }
+    buttons
 }
 
 /// Which metric each process row emphasises in the primary value column.
@@ -2223,7 +2360,8 @@ fn draw_process_table_body(
         layout.column_header,
         context.scroll_offset,
     );
-    let (header_name, header_primary, header_secondary) = process_columns(header_bounds);
+    let header_text = process_row_text_bounds(layout.action_mode, header_bounds);
+    let (header_name, header_primary, header_secondary) = process_columns(header_text);
     let primary_label = match emphasis {
         ProcessEmphasis::Cpu => "CPU",
         ProcessEmphasis::Memory => "Memory",
@@ -2245,6 +2383,17 @@ fn draw_process_table_body(
         header_secondary,
         brush_ref(&canvas.brushes.muted),
     );
+    if layout.action_mode == ProcessActionMode::Inline {
+        let action_left = (header_bounds.right - PROCESS_ACTION_COLUMN_WIDTH)
+            .max(header_bounds.left);
+        let action_header = rect(
+            action_left,
+            header_bounds.top,
+            header_bounds.right,
+            header_bounds.bottom,
+        );
+        canvas.text_caption("Actions", action_header, brush_ref(&canvas.brushes.muted));
+    }
     if entries.is_empty() {
         let message_bounds = layout
             .message
@@ -2260,14 +2409,25 @@ fn draw_process_table_body(
     }
     for (entry, row) in entries.iter().zip(layout.rows.iter()) {
         let row_bounds = screen_rect(context.viewport, *row, context.scroll_offset);
-        let (name_bounds, primary_bounds, secondary_bounds) = process_columns(row_bounds);
-        let text_offset = 9.0_f32.min(height(row_bounds) * 0.3);
+        let text_row = process_row_text_bounds(layout.action_mode, *row);
+        let text_bounds = screen_rect(context.viewport, text_row, context.scroll_offset);
+        let (name_bounds, primary_bounds, secondary_bounds) = process_columns(text_bounds);
+        let (line_top, line_bottom) = match layout.action_mode {
+            ProcessActionMode::Stacked => (
+                row_bounds.top + 7.0,
+                (row_bounds.top + 27.0).min(row_bounds.bottom),
+            ),
+            _ => (
+                row_bounds.top + 9.0_f32.min(height(row_bounds) * 0.3),
+                row_bounds.bottom,
+            ),
+        };
         let line = |bounds: D2D_RECT_F| {
             rect(
                 bounds.left,
-                bounds.top + text_offset,
+                line_top,
                 bounds.right,
-                bounds.bottom,
+                line_bottom.max(line_top),
             )
         };
         let display_name = match entry.pid {
@@ -2303,6 +2463,24 @@ fn draw_process_table_body(
             line(secondary_bounds),
             brush_ref(&canvas.brushes.muted),
         );
+        for button in process_action_buttons(layout.action_mode, *row, entry) {
+            let bounds = screen_rect(context.viewport, button.bounds, context.scroll_offset);
+            let action = Action::Command(button.command);
+            let kind = match button.command {
+                PageCommand::StopProcess(_) => ButtonKind::Danger,
+                _ => ButtonKind::Secondary,
+            };
+            paint_button_feedback(
+                canvas,
+                context,
+                bounds,
+                button.label,
+                kind,
+                action,
+                None,
+                true,
+            );
+        }
         let separator_y = row_bounds.bottom.max(row_bounds.top);
         canvas.line(
             row_bounds.left,
@@ -3108,6 +3286,27 @@ mod tests {
         );
     }
 
+    fn process_reading(pid: Option<u32>, name: &str) -> ProcessReading {
+        let entry = |id: &'static str, unit: MetricUnit| MetricEntry {
+            value: norlith_core::metrics::MetricValue::new(
+                MetricId(id),
+                1.0,
+                unit,
+                Provenance::Live,
+            ),
+            captured_at: 100,
+            stale: false,
+            error: None,
+        };
+        ProcessReading {
+            pid,
+            name: name.to_string(),
+            cpu: entry("cpu.total", MetricUnit::Percent),
+            working_set: entry("memory.used", MetricUnit::Bytes),
+            gpu: entry("gpu.engine", MetricUnit::Percent),
+        }
+    }
+
     #[test]
     fn grid_layout_wraps_cards_without_overlap_and_reports_height() {
         let grid = grid_layout(
@@ -3315,6 +3514,144 @@ mod tests {
         assert_eq!(composition.rows.len(), 6);
         assert!(composition.rows.last().unwrap().bottom < composition.card.bottom);
         assert!(composition.title.bottom < composition.rows[0].top);
+    }
+
+    #[test]
+    fn process_action_buttons_cover_unique_rows_only_and_keep_bounds() {
+        let wide = process_table_layout_with_actions(640.0, 50.0, 2);
+        assert_eq!(wide.action_mode, ProcessActionMode::Inline);
+        assert!(wide.rows[0].bottom <= wide.card.bottom);
+        let row = wide.rows[0];
+        let grouped = process_reading(None, "explorer.exe");
+        assert!(process_action_buttons(wide.action_mode, row, &grouped).is_empty());
+        let grouped_normal = process_reading(None, "sample.exe");
+        assert!(process_action_buttons(wide.action_mode, row, &grouped_normal).is_empty());
+
+        let normal = process_reading(Some(101), "sample.exe");
+        let buttons = process_action_buttons(wide.action_mode, row, &normal);
+        assert_eq!(buttons.len(), 2);
+        assert_eq!(buttons[0].label, "Stop");
+        assert_eq!(buttons[0].command, PageCommand::StopProcess(101));
+        assert_eq!(buttons[1].label, "Restart");
+        assert_eq!(buttons[1].command, PageCommand::RestartProcess(101));
+        assert!(buttons[0].bounds.right <= buttons[1].bounds.left);
+        let text = process_row_text_bounds(wide.action_mode, row);
+        assert!(text.right <= buttons[0].bounds.left + 1e-3);
+        for button in &buttons {
+            assert!(button.bounds.left >= row.left - 1e-3);
+            assert!(button.bounds.right <= row.right + 1e-3);
+            assert!(button.bounds.top >= row.top - 1e-3);
+            assert!(button.bounds.bottom <= row.bottom + 1e-3);
+        }
+
+        let explorer = process_reading(Some(202), "EXPLORER.EXE");
+        let explorer_buttons = process_action_buttons(wide.action_mode, row, &explorer);
+        assert_eq!(explorer_buttons.len(), 1);
+        assert_eq!(explorer_buttons[0].label, "Restart Explorer");
+        assert_eq!(explorer_buttons[0].command, PageCommand::RestartExplorer);
+        assert!(explorer_buttons[0].bounds.right <= row.right + 1e-3);
+    }
+
+    #[test]
+    fn narrow_action_rows_stack_actions_inside_the_table() {
+        let narrow = process_table_layout_with_actions(220.3125, 50.0, 2);
+        assert_eq!(narrow.action_mode, ProcessActionMode::Stacked);
+        let display = process_table_layout(220.3125, 50.0, 2);
+        assert_eq!(display.action_mode, ProcessActionMode::DisplayOnly);
+        assert_eq!(narrow.rows.len(), 2);
+        assert_eq!(display.rows.len(), 2);
+        assert!(height(narrow.rows[0]) > height(display.rows[0]));
+        for row in &narrow.rows {
+            assert!(row.bottom <= narrow.card.bottom + 1e-3);
+        }
+        for entry in [
+            process_reading(Some(303), "sample.exe"),
+            process_reading(Some(404), "explorer.exe"),
+        ] {
+            for button in process_action_buttons(narrow.action_mode, narrow.rows[0], &entry) {
+                assert!(button.bounds.left >= narrow.rows[0].left - 1e-3);
+                assert!(button.bounds.right <= narrow.rows[0].right + 1e-3);
+                assert!(button.bounds.top >= narrow.rows[0].top - 1e-3);
+                assert!(button.bounds.bottom <= narrow.rows[0].bottom + 1e-3);
+            }
+        }
+        let sample = process_reading(Some(303), "sample.exe");
+        assert!(process_action_buttons(display.action_mode, display.rows[0], &sample).is_empty());
+    }
+
+    #[test]
+    fn overview_process_actions_hit_unique_rows_and_ignore_grouped_rows() {
+        let shell = layout_shell();
+        let mut telemetry = layout_telemetry();
+        telemetry.cpu.top_processes = vec![
+            process_reading(Some(101), "sample.exe"),
+            process_reading(None, "explorer.exe"),
+            process_reading(Some(202), "explorer.exe"),
+        ];
+        let history = crate::history_store::HistoryStore::new_in_memory();
+        let tokens = crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
+        let view = PageViewState::default();
+        let mut motion = MotionState::new(true);
+        motion.snap_all(0);
+        let layout = crate::ui::shell_layout(1280.0, 900.0, false);
+        let viewport = crate::ui::content_viewport(&layout);
+        let content_width = page_content_width(viewport);
+        let context = PageContext {
+            page: Page::Overview,
+            shell: &shell,
+            telemetry: &telemetry,
+            previous_telemetry: None,
+            value_tween: 1.0,
+            history: &history,
+            tokens: &tokens,
+            layout: &layout,
+            viewport,
+            viewport_width: width(viewport),
+            viewport_height: height(viewport),
+            content_width,
+            scroll_offset: 0.0,
+            motion: &motion,
+            now_ms: 0,
+            hover: None,
+            mouse: None,
+            pressed_action: None,
+            focused: None,
+            view: &view,
+        };
+        let hits = overview::hit_regions(&context);
+        let commands: Vec<PageCommand> = hits
+            .iter()
+            .filter_map(|hit| match hit.action {
+                Action::Command(command) => Some(command),
+                _ => None,
+            })
+            .collect();
+        assert!(commands.contains(&PageCommand::StopProcess(101)));
+        assert!(commands.contains(&PageCommand::RestartProcess(101)));
+        assert!(commands.contains(&PageCommand::RestartExplorer));
+        assert!(!commands.contains(&PageCommand::StopProcess(202)));
+        assert!(!commands.contains(&PageCommand::RestartProcess(202)));
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|command| matches!(command, PageCommand::RestartExplorer))
+                .count(),
+            1
+        );
+        for hit in hits.iter().filter(|hit| {
+            matches!(
+                hit.action,
+                Action::Command(
+                    PageCommand::StopProcess(_)
+                        | PageCommand::RestartProcess(_)
+                        | PageCommand::RestartExplorer
+                )
+            )
+        }) {
+            let center_x = (hit.bounds.left + hit.bounds.right) * 0.5;
+            let center_y = (hit.bounds.top + hit.bounds.bottom) * 0.5;
+            assert_eq!(hit_test(&context, center_x, center_y), Some(hit.action));
+        }
     }
 
     #[test]

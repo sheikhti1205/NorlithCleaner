@@ -191,11 +191,12 @@ pub const QUIET_WINDOW_PRESET_COUNT: u8 = 4;
 pub const QUIET_WINDOW_PRESET_LABELS: [&str; 4] =
     ["Off", "22:00-07:00", "23:00-06:00", "00:00-08:00"];
 
-/// Commands emitted by the Cleanup, Activity and Settings pages.
+/// Commands emitted by the Cleanup, Activity, Overview and Settings pages.
 ///
 /// The host routes these to dialogs and persistence: cleanup and destructive
 /// confirms open a dialog first, history clear reaches the host history store,
-/// and export opens the native Save dialog.
+/// export opens the native Save dialog, and process actions are intercepted by
+/// the desktop host before shell dispatch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageCommand {
     ToggleOperation(usize),
@@ -248,6 +249,9 @@ pub enum PageCommand {
     ImportLegacy,
     CopyDiagnostics,
     AcknowledgeAlerts,
+    StopProcess(u32),
+    RestartProcess(u32),
+    RestartExplorer,
 }
 
 /// Session-only dashboard state: sidebar, scroll offsets, search and the
@@ -1844,6 +1848,11 @@ impl Shell {
             PageCommand::CopyDiagnostics => self.copy_diagnostics(),
             PageCommand::AcknowledgeAlerts => {
                 let _ = self.acknowledge_all_alerts();
+            }
+            PageCommand::StopProcess(_)
+            | PageCommand::RestartProcess(_)
+            | PageCommand::RestartExplorer => {
+                self.set_status("Process actions are handled by the desktop host.");
             }
         }
     }

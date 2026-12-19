@@ -13,10 +13,10 @@ use crate::ui::widgets::{brush_ref, height, inset, rect, width, Canvas};
 use super::{
     add_hit, alert_detail, alert_summary, chart_controls_layout, control_hits, draw_chart_card,
     draw_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
-    page_header_layout, process_table_layout, screen_rect, series_for_metric, Action,
-    ChartControlsLayout, GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis,
-    ProcessTableLayout, BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
-    SUMMARY_CARD_MIN_WIDTH,
+    page_header_layout, process_action_buttons, process_table_layout_with_actions, screen_rect,
+    series_for_metric, Action, ChartControlsLayout, GridLayout, HitRegion, PageContext, PageOutput,
+    ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP,
+    SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -51,7 +51,7 @@ pub fn layout_for(width: f32, process_count: usize) -> OverviewLayout {
     y += controls.height + SPACE_2;
     let chart = rect(0.0, y, width, y + CHART_CARD_HEIGHT);
     y = chart.bottom + SECTION_GAP;
-    let processes = process_table_layout(width, y, process_count);
+    let processes = process_table_layout_with_actions(width, y, process_count);
     let content_height = processes.card.bottom + BOTTOM_PADDING;
     OverviewLayout {
         header,
@@ -168,6 +168,23 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
                 context,
                 world,
                 Action::Command(PageCommand::AcknowledgeAlerts),
+                None,
+            );
+        }
+    }
+    for (entry, row) in context
+        .telemetry
+        .cpu
+        .top_processes
+        .iter()
+        .zip(measured.processes.rows.iter())
+    {
+        for button in process_action_buttons(measured.processes.action_mode, *row, entry) {
+            add_hit(
+                &mut hits,
+                context,
+                button.bounds,
+                Action::Command(button.command),
                 None,
             );
         }
@@ -297,5 +314,30 @@ mod tests {
         assert!(layout.chart.top > layout.controls.presentation.bottom);
         assert!(layout.processes.message.is_some());
         assert!(layout.content_height > layout.processes.card.bottom);
+    }
+
+    #[test]
+    fn overview_process_table_uses_action_rows_at_wide_and_narrow_widths() {
+        let wide = layout_for(720.0, 3);
+        assert_eq!(
+            wide.processes.action_mode,
+            crate::ui::pages::ProcessActionMode::Inline
+        );
+        assert!(wide
+            .processes
+            .rows
+            .iter()
+            .all(|row| row.bottom <= wide.processes.card.bottom + 1e-3));
+        let narrow = layout_for(220.3125, 3);
+        assert_eq!(
+            narrow.processes.action_mode,
+            crate::ui::pages::ProcessActionMode::Stacked
+        );
+        assert!(narrow
+            .processes
+            .rows
+            .iter()
+            .all(|row| row.bottom <= narrow.processes.card.bottom + 1e-3));
+        assert!(narrow.content_height >= narrow.processes.card.bottom);
     }
 }
