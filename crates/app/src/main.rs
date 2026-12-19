@@ -179,17 +179,32 @@ fn run_rail_render(folder: &Path) -> u8 {
         (
             "rail-68-dark",
             RailLayout::compute(work, 96.0, 68, RailEdge::Right),
-            scene(AppTheme::Dark, RailVariant::Balloon, u64::MAX, RailPanel::Card(0)),
+            scene(
+                AppTheme::Dark,
+                RailVariant::Balloon,
+                u64::MAX,
+                RailPanel::Card(0),
+            ),
         ),
         (
             "rail-51-dark",
             RailLayout::compute(work, 96.0, 51, RailEdge::Right),
-            scene(AppTheme::Dark, RailVariant::Balloon, u64::MAX, RailPanel::Music),
+            scene(
+                AppTheme::Dark,
+                RailVariant::Balloon,
+                u64::MAX,
+                RailPanel::Music,
+            ),
         ),
         (
             "rail-51-light",
             RailLayout::compute(work, 96.0, 51, RailEdge::Left),
-            scene(AppTheme::Light, RailVariant::Fade, u64::MAX, RailPanel::Sheet),
+            scene(
+                AppTheme::Light,
+                RailVariant::Fade,
+                u64::MAX,
+                RailPanel::Sheet,
+            ),
         ),
         (
             "rail-balloon-260",
