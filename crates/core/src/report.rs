@@ -43,11 +43,22 @@ impl ReportDocument {
     }
 
     /// Renders the document as RFC-4180 CSV with a header row.
+    ///
+    /// The document metadata (schema version, export timestamp and range label) is
+    /// repeated on every row so the CSV carries the same versioned header as JSON.
     pub fn to_csv(&self) -> String {
         let mut output = String::new();
-        output.push_str("timestamp_ms,metric,value,unit,provenance\r\n");
+        output.push_str(
+            "schema_version,exported_at_ms,range_label,timestamp_ms,metric,value,unit,provenance\r\n",
+        );
 
         for row in &self.rows {
+            output.push_str(&self.schema_version.to_string());
+            output.push(',');
+            output.push_str(&self.exported_at_ms.to_string());
+            output.push(',');
+            push_csv_field(&mut output, &self.range_label);
+            output.push(',');
             output.push_str(&row.timestamp_ms.to_string());
             output.push(',');
             push_csv_field(&mut output, &row.metric);
@@ -150,9 +161,12 @@ mod tests {
         let csv = document.to_csv();
         let lines: Vec<&str> = csv.lines().collect();
         assert_eq!(lines.len(), 3);
-        assert_eq!(lines[0], "timestamp_ms,metric,value,unit,provenance");
-        assert_eq!(lines[1], "1000,cpu.total,12.5,%,Live");
-        assert_eq!(lines[2], "2000,memory.used,4096,MB,History");
+        assert_eq!(
+            lines[0],
+            "schema_version,exported_at_ms,range_label,timestamp_ms,metric,value,unit,provenance"
+        );
+        assert_eq!(lines[1], "1,5000,Last hour,1000,cpu.total,12.5,%,Live");
+        assert_eq!(lines[2], "1,5000,Last hour,2000,memory.used,4096,MB,History");
     }
 
     #[test]
@@ -162,7 +176,7 @@ mod tests {
 
         assert_eq!(
             document.to_csv(),
-            "timestamp_ms,metric,value,unit,provenance\r\n7,\"a,b\"\"c\nd\re\",1,%,Live\r\n"
+            "schema_version,exported_at_ms,range_label,timestamp_ms,metric,value,unit,provenance\r\n1,0,Quoted,7,\"a,b\"\"c\nd\re\",1,%,Live\r\n"
         );
     }
 
@@ -180,7 +194,7 @@ mod tests {
 
         assert_eq!(
             document.to_csv(),
-            "timestamp_ms,metric,value,unit,provenance\r\n1,metric.a,,%,Live\r\n2,metric.b,,MB,Estimate\r\n3,metric.c,,%,Unavailable\r\n"
+            "schema_version,exported_at_ms,range_label,timestamp_ms,metric,value,unit,provenance\r\n1,0,Range,1,metric.a,,%,Live\r\n1,0,Range,2,metric.b,,MB,Estimate\r\n1,0,Range,3,metric.c,,%,Unavailable\r\n"
         );
     }
 
@@ -201,6 +215,22 @@ mod tests {
         let csv = document.to_csv();
         assert!(csv.contains("Mémoire utilisée 内存"));
         assert!(csv.contains("Estimate • 估计"));
+        assert!(csv.contains("schema_version,exported_at_ms,range_label"));
+        assert!(csv.contains("1,9,\"Dernières 24 h — 最近\",1"));
+    }
+
+    #[test]
+    fn csv_quotes_the_range_label_when_it_contains_a_comma() {
+        let document = ReportDocument::new(
+            42,
+            "Last hour, cleaned",
+            vec![row(1, "cpu", 1.0, "%", "Live")],
+        );
+
+        assert_eq!(
+            document.to_csv(),
+            "schema_version,exported_at_ms,range_label,timestamp_ms,metric,value,unit,provenance\r\n1,42,\"Last hour, cleaned\",1,cpu,1,%,Live\r\n"
+        );
     }
 
     #[test]
@@ -292,7 +322,7 @@ mod tests {
 
         assert_eq!(
             document.to_csv(),
-            "timestamp_ms,metric,value,unit,provenance\r\n"
+            "schema_version,exported_at_ms,range_label,timestamp_ms,metric,value,unit,provenance\r\n"
         );
 
         let parsed: Value = serde_json::from_str(&document.to_json()).unwrap();

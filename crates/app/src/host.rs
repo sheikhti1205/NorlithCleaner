@@ -1243,7 +1243,7 @@ impl App {
                 self.refresh_tooltip();
             }
             DialogEffect::Export { range, json } => {
-                let _ = self.shell.export_report(json, range);
+                let _ = self.shell.export_report(&self.history, json, range);
                 self.refresh_tooltip();
             }
             DialogEffect::AcknowledgeAlerts => {

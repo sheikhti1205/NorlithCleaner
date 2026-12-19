@@ -261,7 +261,7 @@ pub fn layout(context: &PageContext<'_>) -> ActivityLayout {
         record_count,
         schedule_count,
         history_note_text(context).is_some(),
-        context.shell.diagnostic,
+        false,
     )
 }
 
@@ -318,7 +318,7 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         }
     }
     let range = context.range();
-    let export_enabled = !context.shell.diagnostic;
+    let export_enabled = true;
     if let Some(bounds) = measured.export_buttons.first().copied() {
         command_hit(
             &mut hits,
@@ -595,7 +595,7 @@ fn draw_export(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activity
         );
     }
     let range = context.range();
-    let export_enabled = !context.shell.diagnostic;
+    let export_enabled = true;
     if let Some(bounds) = layout.export_buttons.first().copied() {
         draw_command_button(
             canvas,

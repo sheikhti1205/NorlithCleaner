@@ -47,6 +47,7 @@ use norlith_platform::startup::WindowsAutoStartRegistration;
 
 use crate::activity_store::{ActivityRecord, ActivitySource, ActivityStore};
 use crate::alerts::{AlertBridge, AlertOutput, AlertStatus, NotificationRequest, QuietState};
+use crate::history_store::HistoryStore;
 use crate::sampler::telemetry::TelemetryBundle;
 use crate::schedules::{DueSchedule, ScheduleRuntime};
 
@@ -339,6 +340,76 @@ pub struct Capabilities {
     pub import_preview: Option<LegacyImportPreview>,
     pub cleanup_refusal: Option<String>,
     pub import_refusal: Option<String>,
+}
+
+fn build_export_rows(
+    records: &[ActivityRecord],
+    history: &HistoryStore,
+    range: Range,
+    exported_at_ms: u64,
+) -> Vec<ReportRow> {
+    let window_ms = match range {
+        Range::Live => 3_600_000u64,
+        Range::Day => 86_400_000u64,
+        Range::Week => 604_800_000u64,
+        Range::Month => 2_592_000_000u64,
+        Range::Lifetime => u64::MAX,
+    };
+    let cutoff = if window_ms == u64::MAX {
+        0
+    } else {
+        exported_at_ms.saturating_sub(window_ms)
+    };
+    let mut rows = Vec::new();
+    for record in records {
+        if window_ms != u64::MAX && record.finished_at_ms < cutoff {
+            continue;
+        }
+        rows.push(ReportRow {
+            timestamp_ms: record.finished_at_ms,
+            metric: "cleanup.available_change_bytes".to_string(),
+            value: record.available_change_bytes() as f64,
+            unit: "bytes".to_string(),
+            provenance: "Live".to_string(),
+        });
+        rows.push(ReportRow {
+            timestamp_ms: record.finished_at_ms,
+            metric: "cleanup.elapsed_ms".to_string(),
+            value: record.elapsed_ms as f64,
+            unit: "ms".to_string(),
+            provenance: "Live".to_string(),
+        });
+        for outcome in &record.rows {
+            rows.push(ReportRow {
+                timestamp_ms: record.finished_at_ms,
+                metric: format!("cleanup.operation.{}", outcome.operation),
+                value: if outcome.succeeded { 1.0 } else { 0.0 },
+                unit: "outcome".to_string(),
+                provenance: "Live".to_string(),
+            });
+        }
+    }
+    let stored = history.history();
+    for metric in stored.metric_names() {
+        let Some(series) = stored.series(&metric, range) else {
+            continue;
+        };
+        let provenance = series.provenance.name().to_string();
+        for point in &series.points {
+            let at_ms = (point.at.max(0) as u64) * 1_000;
+            if window_ms != u64::MAX && at_ms < cutoff {
+                continue;
+            }
+            rows.push(ReportRow {
+                timestamp_ms: at_ms,
+                metric: series.metric.clone(),
+                value: point.value,
+                unit: series.unit.clone(),
+                provenance: provenance.clone(),
+            });
+        }
+    }
+    rows
 }
 
 impl Shell {
@@ -1212,97 +1283,60 @@ impl Shell {
         }
     }
 
-    /// Builds a local export document from real recorded cleanup runs.
-    pub fn export_document(&self, range: Range, exported_at_ms: u64) -> ReportDocument {
-        let window_ms = match range {
-            Range::Live => 3_600_000u64,
-            Range::Day => 86_400_000u64,
-            Range::Week => 604_800_000u64,
-            Range::Month => 2_592_000_000u64,
-            Range::Lifetime => u64::MAX,
-        };
-        let cutoff = if window_ms == u64::MAX {
-            0
-        } else {
-            exported_at_ms.saturating_sub(window_ms)
-        };
+    /// Builds a local export document from real recorded cleanup runs and stored history.
+    ///
+    /// Cleanup rows keep their `Live` provenance and history series keep the
+    /// `History` label; nothing here relabels or upgrades a row. Preview and
+    /// estimate values are never stored in history, so they cannot be exported
+    /// as Live, and no process paths or secrets are read from either source.
+    pub fn export_document(
+        &self,
+        history: &HistoryStore,
+        range: Range,
+        exported_at_ms: u64,
+    ) -> ReportDocument {
         let records = self.activity.lock().unwrap().records().to_vec();
-        let mut rows = Vec::new();
-        for record in records {
-            if window_ms != u64::MAX && record.finished_at_ms < cutoff {
-                continue;
-            }
-            rows.push(ReportRow {
-                timestamp_ms: record.finished_at_ms,
-                metric: "cleanup.available_change_bytes".to_string(),
-                value: record.available_change_bytes() as f64,
-                unit: "bytes".to_string(),
-                provenance: "Live".to_string(),
-            });
-            rows.push(ReportRow {
-                timestamp_ms: record.finished_at_ms,
-                metric: "cleanup.elapsed_ms".to_string(),
-                value: record.elapsed_ms as f64,
-                unit: "ms".to_string(),
-                provenance: "Live".to_string(),
-            });
-            for outcome in &record.rows {
-                rows.push(ReportRow {
-                    timestamp_ms: record.finished_at_ms,
-                    metric: format!("cleanup.operation.{}", outcome.operation),
-                    value: if outcome.succeeded { 1.0 } else { 0.0 },
-                    unit: "outcome".to_string(),
-                    provenance: "Live".to_string(),
-                });
-            }
-        }
+        let rows = build_export_rows(&records, history, range, exported_at_ms);
         ReportDocument::new(exported_at_ms, range.name(), rows)
     }
 
-    /// Exports local activity data through the native Save dialog in the product.
-    pub fn export_report(&self, json: bool, range: Range) -> Result<std::path::PathBuf, String> {
-        if self.diagnostic {
-            let message = "Export is unavailable in the diagnostic build.".to_string();
-            self.set_status(message.clone());
-            return Err(message);
-        }
-        #[cfg(feature = "product")]
-        {
-            use norlith_platform::export::{save_report, ExportFormat};
-            let now = crate::activity_store::system_time_to_unix_ms(std::time::SystemTime::now());
-            let document = self.export_document(range, now);
-            let format = if json {
-                ExportFormat::Json
-            } else {
-                ExportFormat::Csv
-            };
-            let contents = if json {
-                document.to_json()
-            } else {
-                document.to_csv()
-            };
-            match save_report("norlith-report", format, &contents) {
-                Ok(path) => {
-                    self.set_status(format!(
-                        "Exported {} rows to {}.",
-                        document.rows.len(),
-                        path.display()
-                    ));
-                    Ok(path)
-                }
-                Err(error) => {
-                    let message = format!("Export failed: {error}");
-                    self.set_status(message.clone());
-                    Err(message)
-                }
+    /// Exports local activity and history data through the native Save dialog.
+    ///
+    /// The diagnostic build exports the same in-memory data and writes only the
+    /// file the user picks; it never touches its own history or settings files.
+    pub fn export_report(
+        &self,
+        history: &HistoryStore,
+        json: bool,
+        range: Range,
+    ) -> Result<std::path::PathBuf, String> {
+        use norlith_platform::export::{save_report, ExportFormat};
+        let now = crate::activity_store::system_time_to_unix_ms(std::time::SystemTime::now());
+        let document = self.export_document(history, range, now);
+        let format = if json {
+            ExportFormat::Json
+        } else {
+            ExportFormat::Csv
+        };
+        let contents = if json {
+            document.to_json()
+        } else {
+            document.to_csv()
+        };
+        match save_report("norlith-report", format, &contents) {
+            Ok(path) => {
+                self.set_status(format!(
+                    "Exported {} rows to {}.",
+                    document.rows.len(),
+                    path.display()
+                ));
+                Ok(path)
             }
-        }
-        #[cfg(not(feature = "product"))]
-        {
-            let _ = (json, range);
-            let message = "Export is unavailable.".to_string();
-            self.set_status(message.clone());
-            Err(message)
+            Err(error) => {
+                let message = format!("Export failed: {error}");
+                self.set_status(message.clone());
+                Err(message)
+            }
         }
     }
 
@@ -1348,7 +1382,8 @@ impl Shell {
             }
             PageCommand::ClearHistory => {}
             PageCommand::Export { range, json } => {
-                let _ = self.export_report(json, range);
+                let _ = (range, json);
+                self.set_status("Open Export from Activity to choose where to save the report.");
             }
             PageCommand::SetTheme(theme) => self.set_theme(theme),
             PageCommand::CycleTheme => {
@@ -2008,5 +2043,27 @@ mod tests {
         assert!(!ui.motion_reduced);
         assert_eq!(ui.theme, AppTheme::System);
         assert!(!ui.preview_data);
+    }
+
+    #[test]
+    fn export_includes_stored_history_with_its_provenance_and_range() {
+        let mut history = HistoryStore::new_in_memory();
+        assert!(history.record_live(1_700_000_000_000, "memory.used.percent", "%", 42.0));
+        assert!(history.record_live(1_700_000_001_000, "memory.used.percent", "%", 55.0));
+
+        let rows = build_export_rows(&[], &history, Range::Live, 1_700_000_002_000);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row.provenance == "History"));
+        assert_eq!(rows[0].metric, "memory.used.percent");
+        assert_eq!(rows[0].unit, "%");
+        assert_eq!(rows[0].value, 42.0);
+        assert_eq!(rows[0].timestamp_ms, 1_700_000_000_000);
+
+        let later = build_export_rows(&[], &history, Range::Day, 1_700_200_000_000);
+        assert!(later.is_empty());
+
+        let lifetime = build_export_rows(&[], &history, Range::Lifetime, 1_700_200_000_000);
+        assert!(!lifetime.is_empty());
+        assert!(lifetime.iter().all(|row| row.provenance == "History"));
     }
 }

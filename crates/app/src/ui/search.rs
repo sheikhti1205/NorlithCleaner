@@ -197,6 +197,21 @@ impl SearchIndex {
             action: SearchAction::CopyDiagnostics,
         });
 
+        items.push(SearchItem {
+            title: "Export report as CSV",
+            subtitle: "Action - opens export dialog",
+            group: "Actions",
+            keywords: "export report activity history csv save file",
+            action: SearchAction::ExportCsv,
+        });
+        items.push(SearchItem {
+            title: "Export report as JSON",
+            subtitle: "Action - opens export dialog",
+            group: "Actions",
+            keywords: "export report activity history json save file",
+            action: SearchAction::ExportJson,
+        });
+
         if !diagnostic {
             items.push(SearchItem {
                 title: "Start cleanup",
@@ -262,20 +277,6 @@ impl SearchIndex {
                 group: "Actions",
                 keywords: "clear metric history rollups samples delete remove",
                 action: SearchAction::ClearHistory,
-            });
-            items.push(SearchItem {
-                title: "Export report as CSV",
-                subtitle: "Action - opens export dialog",
-                group: "Actions",
-                keywords: "export report activity history csv save file",
-                action: SearchAction::ExportCsv,
-            });
-            items.push(SearchItem {
-                title: "Export report as JSON",
-                subtitle: "Action - opens export dialog",
-                group: "Actions",
-                keywords: "export report activity history json save file",
-                action: SearchAction::ExportJson,
             });
             items.push(SearchItem {
                 title: "Toggle health alerts",
