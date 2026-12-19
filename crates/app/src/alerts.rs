@@ -634,6 +634,7 @@ mod tests {
             remaining_seconds: Some(3600.0),
             full_charge_capacity_mwh: full,
             design_capacity_mwh: design,
+            cycle_count: None,
             error: None,
         }
     }
