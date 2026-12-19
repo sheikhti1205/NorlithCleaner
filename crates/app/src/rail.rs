@@ -915,8 +915,8 @@ impl RailRuntime {
         let width_before = rect_before.right - rect_before.left;
         let width_after = rect_after.right - rect_after.left;
         let width_restored = rect_restored.right - rect_restored.left;
-        let changed = (layout_after.width - layout_before.width).abs() > 0.01
-            && width_after != width_before;
+        let changed =
+            (layout_after.width - layout_before.width).abs() > 0.01 && width_after != width_before;
         let restored = (layout_restored.width - layout_before.width).abs() <= 0.01
             && width_restored == width_before;
         self.resize_probe = Some(format!(

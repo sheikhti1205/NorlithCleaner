@@ -167,12 +167,7 @@ const MOTION_ALPHA_EPSILON: f32 = 0.001;
 /// Standard resizable main-window frame: caption, system menu, minimise,
 /// maximise and a drag-resizable border.
 fn main_window_style() -> WINDOW_STYLE {
-    WS_OVERLAPPED
-        | WS_CAPTION
-        | WS_SYSMENU
-        | WS_MINIMIZEBOX
-        | WS_MAXIMIZEBOX
-        | WS_THICKFRAME
+    WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME
 }
 
 /// The window classes, titles and tray strings one executable uses.

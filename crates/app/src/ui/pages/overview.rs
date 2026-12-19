@@ -12,11 +12,11 @@ use crate::ui::widgets::{brush_ref, height, inset, rect, width, Canvas};
 
 use super::{
     add_hit, alert_detail, alert_summary, chart_controls_layout, control_hits, draw_chart_card,
-    draw_nav_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
-    page_header_layout, process_action_buttons, process_table_layout_with_actions, screen_rect,
-    series_for_metric, Action, ChartControlsLayout, GridLayout, HitRegion, PageContext, PageOutput,
-    ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP,
-    SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    draw_nav_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout,
+    metric_entry, page_header_layout, process_action_buttons, process_table_layout_with_actions,
+    screen_rect, series_for_metric, Action, ChartControlsLayout, GridLayout, HitRegion,
+    PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING,
+    CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;

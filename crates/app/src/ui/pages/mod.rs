@@ -3650,8 +3650,7 @@ mod tests {
         let shell = layout_shell();
         shell.set_preview_data(false);
         let telemetry = layout_telemetry();
-        let tokens =
-            crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
+        let tokens = crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
         let layout = crate::ui::shell_layout(760.0, 620.0, false);
         let viewport = crate::ui::content_viewport(&layout);
         let mut motion = MotionState::new(true);
@@ -3686,10 +3685,7 @@ mod tests {
             let screen = screen_rect(viewport, *bounds, 0.0);
             let x = (screen.left + screen.right) * 0.5;
             let y = (screen.top + screen.bottom) * 0.5;
-            assert_eq!(
-                hit_test(&context, x, y),
-                Some(Action::Navigate(target))
-            );
+            assert_eq!(hit_test(&context, x, y), Some(Action::Navigate(target)));
         }
     }
 
