@@ -3124,7 +3124,10 @@ mod tests {
         assert_eq!(tween_entry_value(&current, Some(&missing), 0.5), 60.0);
         let text_previous = make("label", 10.0, MetricUnit::Text, Provenance::Live);
         let text_current = make("label", 50.0, MetricUnit::Text, Provenance::Live);
-        assert_eq!(tween_entry_value(&text_current, Some(&text_previous), 0.0), 50.0);
+        assert_eq!(
+            tween_entry_value(&text_current, Some(&text_previous), 0.0),
+            50.0
+        );
     }
 
     #[test]

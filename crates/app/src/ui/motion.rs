@@ -770,7 +770,7 @@ mod tests {
 
     #[test]
     fn hover_fade_starts_at_zero_and_reduced_motion_snaps() {
-        let mut motion = MotionState::new(false);
+        let motion = MotionState::new(false);
         assert_eq!(
             motion.control_fade("chart-hover", 1.0, 0, 90, Easing::Decelerate),
             0.0

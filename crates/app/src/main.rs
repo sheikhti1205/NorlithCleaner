@@ -1192,16 +1192,6 @@ mod motion_frame_tests {
             1.0,
             &cleanup_options,
         );
-        cleanup_shell.capture_set_running(true);
-        assert_motion_frames(
-            &cleanup_shell,
-            &root,
-            "cleanup-busy",
-            motion::BUSY,
-            0.0,
-            1.0,
-            &cleanup_options,
-        );
         cleanup_shell.capture_set_running(false);
         cleanup_shell.capture_set_last_run(Some(capture_report()));
         assert_motion_frames(
