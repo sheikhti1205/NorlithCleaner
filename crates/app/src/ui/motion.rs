@@ -589,10 +589,7 @@ mod tests {
         let mid_ms = u64::from(DURATION_BLEND / 2);
         let mid = motion.sample(VALUE, mid_ms).unwrap();
         assert!(mid > 0.0 && mid < 1.0, "value mid frame {mid}");
-        assert_eq!(
-            motion.sample(VALUE, u64::from(DURATION_BLEND)),
-            Some(1.0)
-        );
+        assert_eq!(motion.sample(VALUE, u64::from(DURATION_BLEND)), Some(1.0));
 
         let mut reduced = MotionState::new(true);
         reduced.retarget(VALUE, 1.0, 0, DURATION_BLEND, Easing::Decelerate);
