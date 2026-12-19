@@ -61,13 +61,7 @@ pub fn for_page(page: Page) -> Icon {
 }
 
 /// Draws `icon` inside `bounds` with a consistent stroke weight.
-pub fn draw(
-    canvas: &Canvas<'_>,
-    icon: Icon,
-    bounds: D2D_RECT_F,
-    brush: &ID2D1Brush,
-    stroke: f32,
-) {
+pub fn draw(canvas: &Canvas<'_>, icon: Icon, bounds: D2D_RECT_F, brush: &ID2D1Brush, stroke: f32) {
     let w = width(bounds);
     let h = height(bounds);
     if w <= 0.0 || h <= 0.0 {
@@ -90,12 +84,7 @@ pub fn draw(
     let outline = |x: f32, y: f32, x2: f32, y2: f32, radius: f32| {
         let (ax, ay) = point(x, y);
         let (bx, by) = point(x2, y2);
-        canvas.stroke_round(
-            rect(ax, ay, bx, by),
-            radius * size,
-            brush,
-            stroke,
-        );
+        canvas.stroke_round(rect(ax, ay, bx, by), radius * size, brush, stroke);
     };
     let dot = |cx: f32, cy: f32, radius: f32| {
         let (x, y) = point(cx, cy);
@@ -175,7 +164,12 @@ pub fn draw(
                 let inner = 0.38;
                 let outer = 0.50;
                 let (sin, cos) = angle.sin_cos();
-                line(0.50 + cos * inner, 0.50 + sin * inner, 0.50 + cos * outer, 0.50 + sin * outer);
+                line(
+                    0.50 + cos * inner,
+                    0.50 + sin * inner,
+                    0.50 + cos * outer,
+                    0.50 + sin * outer,
+                );
             }
         }
         Icon::Search => {
@@ -221,7 +215,13 @@ pub fn draw(
         }
         Icon::Copy => {
             outline(0.34, 0.34, 0.84, 0.84, 0.07);
-            poly(&[(0.66, 0.34), (0.66, 0.16), (0.16, 0.16), (0.16, 0.66), (0.34, 0.66)]);
+            poly(&[
+                (0.66, 0.34),
+                (0.66, 0.16),
+                (0.16, 0.16),
+                (0.16, 0.66),
+                (0.34, 0.66),
+            ]);
         }
         Icon::Trash => {
             line(0.16, 0.26, 0.84, 0.26);
@@ -254,7 +254,15 @@ pub fn draw(
             dot(0.50, 0.78, 0.035);
         }
         Icon::Shield => {
-            poly(&[(0.50, 0.10), (0.82, 0.24), (0.78, 0.58), (0.50, 0.88), (0.22, 0.58), (0.18, 0.24), (0.50, 0.10)]);
+            poly(&[
+                (0.50, 0.10),
+                (0.82, 0.24),
+                (0.78, 0.58),
+                (0.50, 0.88),
+                (0.22, 0.58),
+                (0.18, 0.24),
+                (0.50, 0.10),
+            ]);
             poly(&[(0.36, 0.49), (0.47, 0.60), (0.66, 0.40)]);
         }
         Icon::Info => {

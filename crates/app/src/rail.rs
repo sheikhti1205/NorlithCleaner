@@ -644,8 +644,7 @@ impl RailRuntime {
         if key == self.settings_key {
             return;
         }
-        let layout_changed =
-            key.0 != self.settings_key.0 || key.1 != self.settings_key.1;
+        let layout_changed = key.0 != self.settings_key.0 || key.1 != self.settings_key.1;
         self.settings_key = key;
         if layout_changed {
             self.rebuild_layout();

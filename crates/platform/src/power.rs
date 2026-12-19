@@ -11,21 +11,21 @@ use std::mem::size_of;
 use windows::core::PCWSTR;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW,
-    SetupDiGetDeviceInterfaceDetailW, DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, SP_DEVICE_INTERFACE_DATA,
-    SP_DEVICE_INTERFACE_DETAIL_DATA_W,
+    SetupDiGetDeviceInterfaceDetailW, DIGCF_DEVICEINTERFACE, DIGCF_PRESENT,
+    SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W,
 };
 use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE,
     OPEN_EXISTING,
 };
-use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Power::{
-    CallNtPowerInformation, GetSystemPowerStatus, SystemBatteryState, BATTERY_INFORMATION,
-    BATTERY_QUERY_INFORMATION, BatteryInformation, GUID_DEVICE_BATTERY,
+    BatteryInformation, CallNtPowerInformation, GetSystemPowerStatus, SystemBatteryState,
+    BATTERY_INFORMATION, BATTERY_QUERY_INFORMATION, GUID_DEVICE_BATTERY,
     IOCTL_BATTERY_QUERY_INFORMATION, IOCTL_BATTERY_QUERY_TAG, SYSTEM_BATTERY_STATE,
     SYSTEM_POWER_STATUS,
 };
+use windows::Win32::System::IO::DeviceIoControl;
 
 /// The value Windows uses for an unknown battery lifetime, in seconds.
 const UNKNOWN_LIFETIME: u32 = u32::MAX;
@@ -135,7 +135,7 @@ fn query_battery_information() -> BatteryStaticInfo {
     unsafe {
         let device_info_set = match SetupDiGetClassDevsW(
             Some(&GUID_DEVICE_BATTERY),
-            None::<PCWSTR>,
+            PCWSTR::null(),
             None,
             DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
         ) {
@@ -288,7 +288,9 @@ fn interpret_percent(raw: u8) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{interpret_ac_line, interpret_battery_flag, interpret_percent, interpret_rate_watts};
+    use super::{
+        interpret_ac_line, interpret_battery_flag, interpret_percent, interpret_rate_watts,
+    };
 
     #[test]
     fn ac_line_values_map_to_known_states_only() {

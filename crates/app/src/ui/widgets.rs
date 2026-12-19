@@ -603,13 +603,7 @@ impl<'a> Canvas<'a> {
                 start + icon_size,
                 bounds.top + (height(bounds) + icon_size) * 0.5,
             );
-            icons::draw(
-                self,
-                icon,
-                icon_bounds,
-                content_brush.as_brush(),
-                1.9,
-            );
+            icons::draw(self, icon, icon_bounds, content_brush.as_brush(), 1.9);
             let label_bounds = rect(
                 icon_bounds.right + SPACE_2,
                 bounds.top,

@@ -1076,7 +1076,11 @@ pub fn draw_page_heading(canvas: &Canvas<'_>, context: &PageContext<'_>) {
         title.right,
         title.bottom,
     );
-    canvas.text_display(context.page.title(), title_bounds, brush_ref(&canvas.brushes.ink));
+    canvas.text_display(
+        context.page.title(),
+        title_bounds,
+        brush_ref(&canvas.brushes.ink),
+    );
     let subtitle = screen_rect(
         context.viewport,
         rect(0.0, 42.0, width, 70.0),
@@ -1090,12 +1094,7 @@ pub fn draw_page_heading(canvas: &Canvas<'_>, context: &PageContext<'_>) {
 }
 
 /// Draws a card section title with a leading vector icon.
-pub fn draw_card_title(
-    canvas: &Canvas<'_>,
-    icon: Icon,
-    bounds: D2D_RECT_F,
-    title: &str,
-) {
+pub fn draw_card_title(canvas: &Canvas<'_>, icon: Icon, bounds: D2D_RECT_F, title: &str) {
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return;
     }
@@ -2207,7 +2206,11 @@ fn draw_process_table_body(
         canvas,
         Icon::Activity,
         title_bounds,
-        &charts::fit_text(title, width(title_bounds).saturating_sub(26.0).max(0.0), TYPE_SECTION),
+        &charts::fit_text(
+            title,
+            width(title_bounds).saturating_sub(26.0).max(0.0),
+            TYPE_SECTION,
+        ),
     );
     let header_bounds = screen_rect(
         context.viewport,
@@ -2466,7 +2469,11 @@ fn draw_bar_list_card_body(
         canvas,
         Icon::Sliders,
         title_bounds,
-        &charts::fit_text(title, width(title_bounds).saturating_sub(26.0).max(0.0), TYPE_SECTION),
+        &charts::fit_text(
+            title,
+            width(title_bounds).saturating_sub(26.0).max(0.0),
+            TYPE_SECTION,
+        ),
     );
     if rows.is_empty() {
         let message_bounds = layout

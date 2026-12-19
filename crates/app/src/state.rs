@@ -1378,12 +1378,8 @@ impl Shell {
             } else {
                 match schedule.trigger {
                     ScheduleTrigger::SignIn => ScheduleTrigger::SignIn,
-                    ScheduleTrigger::Interval { minutes } => {
-                        ScheduleTrigger::Interval { minutes }
-                    }
-                    ScheduleTrigger::LowMemory { .. } => {
-                        ScheduleTrigger::Interval { minutes: 60 }
-                    }
+                    ScheduleTrigger::Interval { minutes } => ScheduleTrigger::Interval { minutes },
+                    ScheduleTrigger::LowMemory { .. } => ScheduleTrigger::Interval { minutes: 60 },
                 }
             };
         });

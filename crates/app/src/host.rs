@@ -110,8 +110,8 @@ fn open_screen_clip() {
             None,
             PCWSTR::from_raw(verb.as_ptr()),
             PCWSTR::from_raw(uri.as_ptr()),
-            None,
-            None,
+            PCWSTR::null(),
+            PCWSTR::null(),
             SW_SHOWNORMAL,
         );
     }

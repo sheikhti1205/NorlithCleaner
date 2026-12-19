@@ -1610,11 +1610,9 @@ fn build_battery(
         )
     } else {
         match (error, power.cycle_count) {
-            (Some(error), _) => factory.unavailable(
-                ids::BATTERY_CYCLE_COUNT,
-                MetricUnit::Count,
-                error.clone(),
-            ),
+            (Some(error), _) => {
+                factory.unavailable(ids::BATTERY_CYCLE_COUNT, MetricUnit::Count, error.clone())
+            }
             (None, Some(count)) if count.is_finite() && count > 0.0 => {
                 factory.live(ids::BATTERY_CYCLE_COUNT, count, MetricUnit::Count)
             }

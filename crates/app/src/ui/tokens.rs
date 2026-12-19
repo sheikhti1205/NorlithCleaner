@@ -171,15 +171,16 @@ pub fn for_theme(theme: AppTheme, system_light: bool) -> Tokens {
 }
 
 /// Resolves saved settings, including the chosen AMOLED style for System dark.
-pub fn for_settings(settings: &norlith_core::settings::CleanerSettings, system_light: bool) -> Tokens {
-    let theme = if settings.theme == AppTheme::System
-        && !system_light
-        && settings.system_dark_amoled
-    {
-        AppTheme::Amoled
-    } else {
-        settings.theme
-    };
+pub fn for_settings(
+    settings: &norlith_core::settings::CleanerSettings,
+    system_light: bool,
+) -> Tokens {
+    let theme =
+        if settings.theme == AppTheme::System && !system_light && settings.system_dark_amoled {
+            AppTheme::Amoled
+        } else {
+            settings.theme
+        };
     for_theme(theme, system_light)
 }
 

@@ -137,8 +137,8 @@ fn rail_preview_geometry(
     edge: RailEdge,
 ) -> RailPreviewGeometry {
     let size = rail_size_dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP);
-    let fraction = (size - RAIL_SIZE_MIN_DIP) as f32
-        / (RAIL_SIZE_MAX_DIP - RAIL_SIZE_MIN_DIP).max(1) as f32;
+    let fraction =
+        (size - RAIL_SIZE_MIN_DIP) as f32 / (RAIL_SIZE_MAX_DIP - RAIL_SIZE_MIN_DIP).max(1) as f32;
     let frame_height = height(frame).max(0.0);
     let frame_width = width(frame).max(0.0);
     let slab_height = (frame_height - 24.0).clamp(40.0, 160.0);
@@ -157,8 +157,7 @@ fn rail_preview_geometry(
     let center_x = slab.left + slab_width * 0.5;
     let first_center = slab.top + slab_height * 0.18;
     let pitch = slab_height * 0.165;
-    let ring_centres =
-        std::array::from_fn(|index| (center_x, first_center + pitch * index as f32));
+    let ring_centres = std::array::from_fn(|index| (center_x, first_center + pitch * index as f32));
     RailPreviewGeometry {
         slab,
         corner_radius: (slab_width * 0.40).clamp(5.0, 18.0),
@@ -1433,9 +1432,9 @@ fn draw_rail_size_slider(
     canvas.chip(value_chip, &value_text, ChipTone::Accent);
     let slider = screen_rect(context.viewport, row.slider, context.scroll_offset);
     let span = (RAIL_SIZE_MAX_DIP - RAIL_SIZE_MIN_DIP).max(1) as f32;
-    let fraction =
-        (rail_size_dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP) - RAIL_SIZE_MIN_DIP) as f32
-            / span;
+    let fraction = (rail_size_dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP) - RAIL_SIZE_MIN_DIP)
+        as f32
+        / span;
     canvas.slider(slider, fraction, context.focused == Some(focus));
     let minus = screen_rect(context.viewport, row.minus, context.scroll_offset);
     paint_icon_button_feedback(
@@ -1658,7 +1657,11 @@ fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: 
     paint_icon_button_feedback(
         canvas,
         context,
-        screen_rect(context.viewport, measured.schedule_prev, context.scroll_offset),
+        screen_rect(
+            context.viewport,
+            measured.schedule_prev,
+            context.scroll_offset,
+        ),
         Icon::ChevronLeft,
         ButtonKind::Secondary,
         Action::Command(PageCommand::SelectSchedule(-1)),
@@ -1668,7 +1671,11 @@ fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: 
     paint_icon_button_feedback(
         canvas,
         context,
-        screen_rect(context.viewport, measured.schedule_next, context.scroll_offset),
+        screen_rect(
+            context.viewport,
+            measured.schedule_next,
+            context.scroll_offset,
+        ),
         Icon::ChevronRight,
         ButtonKind::Secondary,
         Action::Command(PageCommand::SelectSchedule(1)),
@@ -1829,9 +1836,11 @@ fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: 
                 )))
         });
         let trigger_index = schedule_trigger_index(selected.trigger);
-        let pill = context
-            .motion
-            .control_spring("settings-schedule-trigger", trigger_index as f32, context.now_ms);
+        let pill = context.motion.control_spring(
+            "settings-schedule-trigger",
+            trigger_index as f32,
+            context.now_ms,
+        );
         canvas.segmented(
             control,
             &SCHEDULE_TRIGGER_LABELS,
