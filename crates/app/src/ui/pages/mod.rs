@@ -522,7 +522,7 @@ pub const ACTIVITY_FOCUS: [FocusEntry; 5] = [
     },
 ];
 
-pub const SETTINGS_FOCUS: [FocusEntry; 26] = [
+pub const SETTINGS_FOCUS: [FocusEntry; 50] = [
     FocusEntry {
         focus: FocusId::new("settings-theme"),
         page: Page::Settings,
@@ -666,6 +666,150 @@ pub const SETTINGS_FOCUS: [FocusEntry; 26] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::CycleQuietWindowPreset),
         label: "Quiet hours",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-prev"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::SelectSchedule(-1)),
+        label: "Previous schedule",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-next"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::SelectSchedule(1)),
+        label: "Next schedule",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-add"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AddSchedule),
+        label: "Add schedule",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-remove"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::RemoveSelectedSchedule),
+        label: "Remove schedule",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-enabled"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleSelectedSchedule),
+        label: "Schedule enabled",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-name"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::BeginScheduleNameEdit),
+        label: "Schedule name",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-trigger-0"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::SetSelectedScheduleTrigger(0)),
+        label: "Sign-in trigger",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-trigger-1"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::SetSelectedScheduleTrigger(1)),
+        label: "Interval trigger",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-trigger-2"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::SetSelectedScheduleTrigger(2)),
+        label: "Low-memory trigger",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-value-minus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustScheduleTriggerValue(-5)),
+        label: "Lower schedule trigger value",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-value-plus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustScheduleTriggerValue(5)),
+        label: "Raise schedule trigger value",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-cooldown-minus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustScheduleCooldown(-5)),
+        label: "Lower schedule cooldown",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-cooldown-plus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustScheduleCooldown(5)),
+        label: "Raise schedule cooldown",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-op-0"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleScheduleOperation(0)),
+        label: "Schedule operation low priority standby list",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-op-1"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleScheduleOperation(1)),
+        label: "Schedule operation standby list",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-op-2"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleScheduleOperation(2)),
+        label: "Schedule operation working sets",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-op-3"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleScheduleOperation(3)),
+        label: "Schedule operation modified page list",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-op-4"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleScheduleOperation(4)),
+        label: "Schedule operation combined page list",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-op-5"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleScheduleOperation(5)),
+        label: "Schedule operation registry cache",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-op-6"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleScheduleOperation(6)),
+        label: "Schedule operation modified file cache",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-op-7"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleScheduleOperation(7)),
+        label: "Schedule operation system file cache",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-protected-0"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleScheduleProtected(0)),
+        label: "Protect explorer.exe from this schedule",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-protected-1"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleScheduleProtected(1)),
+        label: "Protect csrss.exe from this schedule",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-protected-2"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleScheduleProtected(2)),
+        label: "Protect dwm.exe from this schedule",
     },
     FocusEntry {
         focus: FocusId::new("settings-protected-0"),

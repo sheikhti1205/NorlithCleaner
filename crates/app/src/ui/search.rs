@@ -532,13 +532,16 @@ mod tests {
             assert_ne!(item.action, SearchAction::ToggleRail);
             assert_ne!(item.action, SearchAction::ClearActivity);
             assert_ne!(item.action, SearchAction::ClearHistory);
-            assert_ne!(item.action, SearchAction::ExportCsv);
-            assert_ne!(item.action, SearchAction::ExportJson);
             assert_ne!(item.action, SearchAction::ToggleAlertsEnabled);
             assert_ne!(item.action, SearchAction::ToggleTrayNotifications);
             assert_ne!(item.action, SearchAction::ToggleQuietMode);
             assert_ne!(item.action, SearchAction::AcknowledgeAlerts);
             assert_ne!(item.action, SearchAction::AddSchedule);
+        }
+        // Export is available in the diagnostic build too: it saves the
+        // in-memory report through the same native dialog.
+        for action in [SearchAction::ExportCsv, SearchAction::ExportJson] {
+            assert!(index.items().iter().any(|item| item.action == action));
         }
         let product = SearchIndex::build(false, true);
         for action in [

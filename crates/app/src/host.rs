@@ -47,8 +47,8 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE,
-    VK_F5, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    GetKeyState, ReleaseCapture, SetCapture, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END,
+    VK_ESCAPE, VK_F5, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
@@ -215,6 +215,7 @@ struct A11yFrame<'a> {
     page_hits: &'a [pages::HitRegion],
     search: Option<A11ySearch<'a>>,
     dialog: Option<A11yDialog<'a>>,
+    schedule_name: Option<String>,
 }
 
 /// Search overlay state mirrored into the accessibility tree.
@@ -378,6 +379,13 @@ impl App {
             dialog: &open.dialog,
             layout: ui::dialog_layout(&self.layout, &open.dialog),
         });
+        let schedule_name = if page == Page::Settings {
+            self.shell
+                .schedule_name_draft()
+                .or_else(|| self.shell.selected_schedule().map(|schedule| schedule.name))
+        } else {
+            None
+        };
         let frame = A11yFrame {
             page,
             layout: &self.layout,
@@ -386,6 +394,7 @@ impl App {
             page_hits: &page_hits,
             search,
             dialog,
+            schedule_name,
         };
         let tree = build_a11y_tree(&frame, self.dpi, client_origin(self.window));
         self.a11y.replace_tree(tree);
@@ -438,6 +447,11 @@ impl App {
                 A11yAction::Expand | A11yAction::Collapse | A11yAction::Scroll => {}
             }
             return;
+        }
+        if self.shell.schedule_name_editing() && id != "settings-schedule-name" {
+            if !self.commit_schedule_name_edit() {
+                self.cancel_schedule_name_edit();
+            }
         }
         if self.shell.search_open() {
             if id == search::SEARCH_INPUT_ID.as_str() {
@@ -768,6 +782,19 @@ impl App {
             }
             PageCommand::AcknowledgeAlerts => {
                 self.acknowledge_alerts();
+            }
+            PageCommand::BeginScheduleNameEdit => {
+                if self.dialog.is_none() && self.shell.begin_schedule_name_edit() {
+                    let name_focus = FocusId::new("settings-schedule-name");
+                    if self.focus.focus(name_focus) {
+                        self.sync_focus();
+                    } else {
+                        self.sync_a11y();
+                    }
+                    self.hover.page_action = None;
+                    invalidate(self.window);
+                }
+                return;
             }
             PageCommand::ToggleRailEnabled
             | PageCommand::SetRailEdge(_)
@@ -1111,6 +1138,7 @@ impl App {
     }
 
     fn navigate(&mut self, page: Page) {
+        self.shell.cancel_schedule_name_edit();
         self.shell.navigate(page);
         if self.focus.overlay_depth() == 0 {
             self.focus.set_order(base_focus_order(page));
@@ -1147,6 +1175,7 @@ impl App {
         if self.dialog.is_some() || self.shell.search_open() {
             return;
         }
+        self.shell.cancel_schedule_name_edit();
         self.shell.open_search();
         self.search_caret = 0;
         if !self
@@ -1195,6 +1224,7 @@ impl App {
         if self.dialog.is_some() {
             return;
         }
+        self.shell.cancel_schedule_name_edit();
         if self.shell.search_open() {
             self.close_search();
         }
@@ -1482,7 +1512,12 @@ impl App {
         self.navigate(Page::Settings);
         let viewport = ui::content_viewport(&self.layout);
         let content_width = pages::page_content_width(viewport);
-        let measured = pages::settings::layout_for(content_width);
+        let selected = self.shell.selected_schedule();
+        let measured = pages::settings::layout_with_schedule(
+            content_width,
+            selected.is_some(),
+            selected.map(|schedule| schedule.trigger),
+        );
         let bounds = settings_row_bounds(&measured, row);
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let current = self.shell.scroll_offset(Page::Settings);
@@ -1566,14 +1601,137 @@ impl App {
         self.search_caret = next;
     }
 
+    fn insert_schedule_name_text(&mut self, text: &str) {
+        let Some(mut draft) = self.shell.schedule_name_draft() else {
+            return;
+        };
+        let filtered: String = text
+            .chars()
+            .map(|value| if value.is_control() { ' ' } else { value })
+            .collect();
+        if filtered.is_empty() {
+            return;
+        }
+        let mut caret = self.shell.schedule_name_caret().min(draft.len());
+        if !draft.is_char_boundary(caret) {
+            caret = draft.len();
+        }
+        let remaining = 64usize.saturating_sub(draft.chars().count());
+        if remaining == 0 {
+            return;
+        }
+        let filtered: String = filtered.chars().take(remaining).collect();
+        if filtered.is_empty() {
+            return;
+        }
+        draft.insert_str(caret, &filtered);
+        let caret = caret + filtered.len();
+        self.shell.set_schedule_name_draft(draft, caret);
+        self.sync_a11y();
+        invalidate(self.window);
+    }
+
+    fn backspace_schedule_name(&mut self) {
+        let Some(draft) = self.shell.schedule_name_draft() else {
+            return;
+        };
+        let mut caret = self.shell.schedule_name_caret().min(draft.len());
+        if !draft.is_char_boundary(caret) {
+            caret = draft.len();
+        }
+        if caret == 0 {
+            return;
+        }
+        let start = prev_char_boundary(&draft, caret);
+        let mut updated = draft;
+        updated.replace_range(start..caret, "");
+        self.shell.set_schedule_name_draft(updated, start);
+        self.sync_a11y();
+        invalidate(self.window);
+    }
+
+    fn delete_schedule_name(&mut self) {
+        let Some(draft) = self.shell.schedule_name_draft() else {
+            return;
+        };
+        let mut caret = self.shell.schedule_name_caret().min(draft.len());
+        if !draft.is_char_boundary(caret) {
+            caret = draft.len();
+        }
+        if caret >= draft.len() {
+            return;
+        }
+        let end = next_char_boundary(&draft, caret);
+        let mut updated = draft;
+        updated.replace_range(caret..end, "");
+        self.shell.set_schedule_name_draft(updated, caret);
+        self.sync_a11y();
+        invalidate(self.window);
+    }
+
+    fn move_schedule_name_caret(&mut self, delta: i32) {
+        let Some(draft) = self.shell.schedule_name_draft() else {
+            return;
+        };
+        let caret = self.shell.schedule_name_caret().min(draft.len());
+        let next = if delta < 0 {
+            prev_char_boundary(&draft, caret)
+        } else {
+            next_char_boundary(&draft, caret)
+        };
+        self.shell.set_schedule_name_draft(draft, next);
+        invalidate(self.window);
+    }
+
+    fn move_schedule_name_caret_to(&mut self, caret: usize) {
+        let Some(draft) = self.shell.schedule_name_draft() else {
+            return;
+        };
+        let caret = caret.min(draft.len());
+        self.shell.set_schedule_name_draft(draft, caret);
+        invalidate(self.window);
+    }
+
+    /// Commits the schedule name edit and returns whether editing ended.
+    fn commit_schedule_name_edit(&mut self) -> bool {
+        if !self.shell.schedule_name_editing() {
+            return true;
+        }
+        match self.shell.commit_schedule_name_edit() {
+            Ok(()) => {
+                self.sync_focus();
+                invalidate(self.window);
+                true
+            }
+            Err(_) => {
+                self.sync_a11y();
+                invalidate(self.window);
+                false
+            }
+        }
+    }
+
+    fn cancel_schedule_name_edit(&mut self) {
+        if !self.shell.schedule_name_editing() {
+            return;
+        }
+        self.shell.cancel_schedule_name_edit();
+        self.sync_a11y();
+        invalidate(self.window);
+    }
+
     fn paste_clipboard(&mut self) {
         if let Some(text) = clipboard_text(self.window) {
-            self.insert_search_text(&text);
+            if self.shell.search_open() {
+                self.insert_search_text(&text);
+            } else if self.shell.schedule_name_editing() {
+                self.insert_schedule_name_text(&text);
+            }
         }
     }
 
     fn char_input(&mut self, code: u32) {
-        if self.dialog.is_some() || !self.shell.search_open() {
+        if self.dialog.is_some() {
             return;
         }
         let Some(value) = char::from_u32(code) else {
@@ -1584,7 +1742,11 @@ impl App {
         }
         let mut text = String::new();
         text.push(value);
-        self.insert_search_text(&text);
+        if self.shell.search_open() {
+            self.insert_search_text(&text);
+        } else if self.shell.schedule_name_editing() {
+            self.insert_schedule_name_text(&text);
+        }
     }
 
     fn key_down(&mut self, key: u16, ctrl: bool, shift: bool) {
@@ -1636,6 +1798,37 @@ impl App {
                 self.move_search_caret(-1);
             } else if key == VK_RIGHT.0 {
                 self.move_search_caret(1);
+            } else if ctrl && key == b'V' as u16 {
+                self.paste_clipboard();
+            }
+            return;
+        }
+        if self.shell.schedule_name_editing() {
+            if key == VK_ESCAPE.0 {
+                self.cancel_schedule_name_edit();
+            } else if key == VK_RETURN.0 {
+                self.commit_schedule_name_edit();
+            } else if key == VK_TAB.0 {
+                if self.commit_schedule_name_edit() {
+                    self.move_focus(if shift { -1 } else { 1 });
+                }
+            } else if key == VK_BACK.0 {
+                self.backspace_schedule_name();
+            } else if key == VK_DELETE.0 {
+                self.delete_schedule_name();
+            } else if key == VK_LEFT.0 {
+                self.move_schedule_name_caret(-1);
+            } else if key == VK_RIGHT.0 {
+                self.move_schedule_name_caret(1);
+            } else if key == VK_HOME.0 {
+                self.move_schedule_name_caret_to(0);
+            } else if key == VK_END.0 {
+                let end = self
+                    .shell
+                    .schedule_name_draft()
+                    .map(|draft| draft.len())
+                    .unwrap_or(0);
+                self.move_schedule_name_caret_to(end);
             } else if ctrl && key == b'V' as u16 {
                 self.paste_clipboard();
             }
@@ -1706,6 +1899,17 @@ impl App {
                 self.close_search();
             }
             return;
+        }
+        if self.shell.schedule_name_editing() {
+            let on_name_field = self.page_hit_region(x, y).is_some_and(|region| {
+                region.action == pages::Action::Command(PageCommand::BeginScheduleNameEdit)
+            });
+            if on_name_field {
+                return;
+            }
+            if !self.commit_schedule_name_edit() {
+                self.cancel_schedule_name_edit();
+            }
         }
         if ui::brand_hit(&self.layout, x, y) {
             self.focus.focus(FocusId::new("sidebar-brand"));
@@ -2080,16 +2284,26 @@ fn build_a11y_tree(frame: &A11yFrame<'_>, dpi: u32, origin: (i32, i32)) -> A11yT
         let Some(control_bounds) = combined else {
             continue;
         };
-        let role = match entry.control {
-            pages::PageControl::Range => A11yRole::Slider,
-            pages::PageControl::Presentation
-            | pages::PageControl::Command(_)
-            | pages::PageControl::Export { .. } => A11yRole::Button,
-        };
         let id = entry.focus.as_str();
-        let mut node = A11yNode::new(id, role, entry.label)
-            .with_bounds(bounds(control_bounds))
-            .with_actions([A11yAction::Invoke, A11yAction::SetFocus, A11yAction::Select]);
+        let mut node = if id == "settings-schedule-name" {
+            let mut node = A11yNode::new(id, A11yRole::Edit, entry.label)
+                .with_bounds(bounds(control_bounds))
+                .with_actions([A11yAction::Invoke, A11yAction::SetFocus, A11yAction::Select]);
+            if let Some(value) = &frame.schedule_name {
+                node.value = Some(value.clone());
+            }
+            node
+        } else {
+            let role = match entry.control {
+                pages::PageControl::Range => A11yRole::Slider,
+                pages::PageControl::Presentation
+                | pages::PageControl::Command(_)
+                | pages::PageControl::Export { .. } => A11yRole::Button,
+            };
+            A11yNode::new(id, role, entry.label)
+                .with_bounds(bounds(control_bounds))
+                .with_actions([A11yAction::Invoke, A11yAction::SetFocus, A11yAction::Select])
+        };
         node.state.focused = focused(id);
         base_order.push(tree.add_child(page_node, node));
     }
@@ -2963,6 +3177,7 @@ mod tests {
             page_hits: &hits,
             search: None,
             dialog: None,
+            schedule_name: None,
         };
         let tree = build_a11y_tree(&frame, 120, (100, 50));
         let root = tree.node(tree.root).expect("root");

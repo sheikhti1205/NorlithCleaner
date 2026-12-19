@@ -226,6 +226,15 @@ pub enum PageCommand {
     ToggleSchedule(usize),
     RemoveSchedule(usize),
     CycleScheduleTrigger(usize),
+    SelectSchedule(i32),
+    BeginScheduleNameEdit,
+    SetSelectedScheduleTrigger(u8),
+    AdjustScheduleTriggerValue(i32),
+    AdjustScheduleCooldown(i32),
+    ToggleScheduleOperation(usize),
+    ToggleScheduleProtected(usize),
+    ToggleSelectedSchedule,
+    RemoveSelectedSchedule,
     ToggleProtectedProcess(usize),
     ImportLegacy,
     CopyDiagnostics,
@@ -245,6 +254,10 @@ pub struct UiSessionState {
     pub motion_reduced: bool,
     pub theme: AppTheme,
     pub preview_data: bool,
+    pub selected_schedule: usize,
+    pub schedule_name_editing: bool,
+    pub schedule_name_draft: String,
+    pub schedule_name_caret: usize,
 }
 
 impl Default for UiSessionState {
@@ -259,6 +272,10 @@ impl Default for UiSessionState {
             motion_reduced: false,
             theme: AppTheme::System,
             preview_data: false,
+            selected_schedule: 0,
+            schedule_name_editing: false,
+            schedule_name_draft: String::new(),
+            schedule_name_caret: 0,
         }
     }
 }
@@ -662,6 +679,77 @@ impl Shell {
         self.ui.lock().unwrap().preview_data = active;
     }
 
+    /// The schedule row the Settings editor currently shows.
+    pub fn schedule_selection(&self) -> usize {
+        self.ui.lock().unwrap().selected_schedule
+    }
+
+    pub fn set_schedule_selection(&self, index: usize) {
+        self.ui.lock().unwrap().selected_schedule = index;
+    }
+
+    /// The in-progress Settings schedule name edit, if one is open.
+    pub fn schedule_name_editing(&self) -> bool {
+        self.ui.lock().unwrap().schedule_name_editing
+    }
+
+    pub fn schedule_name_draft(&self) -> Option<String> {
+        let ui = self.ui.lock().unwrap();
+        if ui.schedule_name_editing {
+            Some(ui.schedule_name_draft.clone())
+        } else {
+            None
+        }
+    }
+
+    pub fn schedule_name_caret(&self) -> usize {
+        self.ui.lock().unwrap().schedule_name_caret
+    }
+
+    /// Starts editing the selected schedule name from its current value.
+    pub fn begin_schedule_name_edit(&self) -> bool {
+        if self.schedule_name_editing() {
+            return self.selected_schedule().is_some();
+        }
+        let Some(schedule) = self.selected_schedule() else {
+            return false;
+        };
+        let mut ui = self.ui.lock().unwrap();
+        ui.schedule_name_editing = true;
+        ui.schedule_name_caret = schedule.name.len();
+        ui.schedule_name_draft = schedule.name;
+        true
+    }
+
+    pub fn set_schedule_name_draft(&self, draft: String, caret: usize) {
+        let mut ui = self.ui.lock().unwrap();
+        if ui.schedule_name_editing {
+            ui.schedule_name_draft = draft;
+            ui.schedule_name_caret = caret;
+        }
+    }
+
+    pub fn cancel_schedule_name_edit(&self) {
+        let mut ui = self.ui.lock().unwrap();
+        ui.schedule_name_editing = false;
+        ui.schedule_name_draft.clear();
+        ui.schedule_name_caret = 0;
+    }
+
+    /// Saves the draft as the selected schedule name; keeps editing on rejection.
+    pub fn commit_schedule_name_edit(&self) -> Result<(), String> {
+        let draft = {
+            let ui = self.ui.lock().unwrap();
+            if !ui.schedule_name_editing {
+                return Ok(());
+            }
+            ui.schedule_name_draft.clone()
+        };
+        self.set_selected_schedule_name(&draft)?;
+        self.cancel_schedule_name_edit();
+        Ok(())
+    }
+
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
     }
@@ -707,8 +795,7 @@ impl Shell {
         #[cfg(feature = "product")]
         if !self.diagnostic {
             for operation in operations {
-                let measured =
-                    norlith_platform::memory::reclaim_candidate_bytes(*operation);
+                let measured = norlith_platform::memory::reclaim_candidate_bytes(*operation);
                 if let Some(bytes) = measured {
                     snapshot = snapshot.with_candidate(*operation, bytes);
                 }
@@ -941,6 +1028,9 @@ impl Shell {
         }) {
             Ok(()) => {
                 self.rebuild_schedule_runtime();
+                self.cancel_schedule_name_edit();
+                let count = self.settings.current().schedules.len();
+                self.set_schedule_selection(count.saturating_sub(1));
                 self.set_status("Schedule added (disabled by default).");
                 Ok(())
             }
@@ -1099,6 +1189,13 @@ impl Shell {
             return Err(text);
         }
         self.set_status("Schedule removed.");
+        self.cancel_schedule_name_edit();
+        let remaining = self.settings.current().schedules.len();
+        if remaining == 0 {
+            self.set_schedule_selection(0);
+        } else if self.schedule_selection() >= remaining {
+            self.set_schedule_selection(remaining - 1);
+        }
         Ok(())
     }
 
@@ -1145,6 +1242,212 @@ impl Shell {
         }
         self.set_status("Schedule trigger changed.");
         Ok(())
+    }
+
+    fn edit_schedule_at(
+        &self,
+        index: usize,
+        update_task: bool,
+        edit: impl FnOnce(&mut CleanupSchedule),
+    ) -> Result<(), String> {
+        let current = self.settings.current();
+        let Some(previous) = current.schedules.get(index).cloned() else {
+            let message = "That schedule no longer exists.".to_string();
+            self.set_status(message.clone());
+            return Err(message);
+        };
+        let mut candidate = previous.clone();
+        edit(&mut candidate);
+        if candidate.name.chars().count() > 64 {
+            candidate.name = candidate.name.chars().take(64).collect();
+        }
+        if previous.enabled {
+            if let Err(error) = candidate.validate() {
+                let message = error.to_string();
+                self.set_status(format!("Schedule not changed: {message}"));
+                return Err(message);
+            }
+        }
+        if candidate == previous {
+            return Ok(());
+        }
+        let mut schedules = current.schedules.clone();
+        schedules[index] = candidate.clone();
+        if let Err(message) = self.save_schedule_list(schedules) {
+            self.set_status(format!("The schedule could not be saved: {message}"));
+            return Err(message);
+        }
+        if update_task {
+            if let Err(message) =
+                self.apply_schedule_task_transition(Some(&previous), Some(&candidate))
+            {
+                let restore = self.save_schedule_list(current.schedules.clone());
+                let text = match restore {
+                    Ok(()) => format!("Schedule could not be changed: {message}"),
+                    Err(error) => format!(
+                        "Schedule could not be changed: {message} The previous state could not be restored: {error}"
+                    ),
+                };
+                self.set_status(text.clone());
+                return Err(text);
+            }
+        }
+        self.set_status("Schedule updated.");
+        Ok(())
+    }
+
+    /// The schedule row the Settings editor currently shows, clamped to the list.
+    pub fn selected_schedule_index(&self) -> Option<usize> {
+        let schedules = self.settings.current().schedules;
+        if schedules.is_empty() {
+            None
+        } else {
+            Some(self.schedule_selection().min(schedules.len() - 1))
+        }
+    }
+
+    pub fn select_schedule_relative(&self, delta: i32) {
+        let count = self.settings.current().schedules.len();
+        if count == 0 {
+            return;
+        }
+        self.cancel_schedule_name_edit();
+        let current = self.schedule_selection().min(count - 1) as i64;
+        let next = (current + i64::from(delta)).rem_euclid(count as i64) as usize;
+        self.set_schedule_selection(next);
+    }
+
+    pub fn selected_schedule(&self) -> Option<CleanupSchedule> {
+        let index = self.selected_schedule_index()?;
+        self.settings.current().schedules.get(index).cloned()
+    }
+
+    pub fn set_selected_schedule_trigger(&self, kind: u8) {
+        let Some(index) = self.selected_schedule_index() else {
+            return;
+        };
+        let trigger = match kind {
+            1 => ScheduleTrigger::Interval { minutes: 60 },
+            2 => ScheduleTrigger::LowMemory {
+                threshold_percent: 85.0,
+            },
+            _ => ScheduleTrigger::SignIn,
+        };
+        let _ = self.edit_schedule_at(index, true, |schedule| {
+            schedule.trigger = trigger;
+        });
+    }
+
+    pub fn adjust_selected_schedule_trigger_value(&self, delta: i32) {
+        let Some(index) = self.selected_schedule_index() else {
+            return;
+        };
+        let _ = self.edit_schedule_at(index, true, |schedule| {
+            schedule.trigger = match schedule.trigger {
+                ScheduleTrigger::SignIn => ScheduleTrigger::SignIn,
+                ScheduleTrigger::Interval { minutes } => {
+                    let next = (i64::from(minutes) + i64::from(delta)).clamp(5, 1440);
+                    ScheduleTrigger::Interval { minutes: next as u32 }
+                }
+                ScheduleTrigger::LowMemory { threshold_percent } => {
+                    let next = (threshold_percent.round() as i64 + i64::from(delta)).clamp(5, 100);
+                    ScheduleTrigger::LowMemory {
+                        threshold_percent: next as f32,
+                    }
+                }
+            };
+        });
+    }
+
+    pub fn adjust_selected_schedule_cooldown(&self, delta: i32) {
+        let Some(index) = self.selected_schedule_index() else {
+            return;
+        };
+        let _ = self.edit_schedule_at(index, false, |schedule| {
+            let next = (i64::from(schedule.cooldown_minutes) + i64::from(delta)).clamp(0, 1440);
+            schedule.cooldown_minutes = next as u32;
+        });
+    }
+
+    pub fn toggle_selected_schedule_operation(&self, operation_index: usize) {
+        let Some(index) = self.selected_schedule_index() else {
+            return;
+        };
+        let Some(operation) = MemoryOperation::ALL.get(operation_index).copied() else {
+            return;
+        };
+        let _ = self.edit_schedule_at(index, false, |schedule| {
+            if let Some(position) = schedule
+                .operations
+                .iter()
+                .position(|item| *item == operation)
+            {
+                schedule.operations.remove(position);
+            } else {
+                schedule.operations.push(operation);
+                let ordered = MemoryOperationCatalog::in_execution_order(&schedule.operations);
+                schedule.operations = ordered;
+            }
+        });
+    }
+
+    pub fn toggle_selected_schedule_protected(&self, candidate_index: usize) {
+        let Some(index) = self.selected_schedule_index() else {
+            return;
+        };
+        let Some(name) = PROTECTED_PROCESS_CANDIDATES.get(candidate_index) else {
+            return;
+        };
+        let name = name.to_string();
+        let _ = self.edit_schedule_at(index, false, |schedule| {
+            if let Some(position) = schedule
+                .protected_process_names
+                .iter()
+                .position(|item| item.eq_ignore_ascii_case(&name))
+            {
+                schedule.protected_process_names.remove(position);
+            } else {
+                schedule.protected_process_names.push(name.clone());
+            }
+        });
+    }
+
+    pub fn set_schedule_name_at(&self, index: usize, name: &str) -> Result<(), String> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            let message = "Enter a name for this schedule.".to_string();
+            self.set_status(message.clone());
+            return Err(message);
+        }
+        let name: String = name.chars().take(64).collect();
+        self.edit_schedule_at(index, false, |schedule| {
+            schedule.name = name;
+        })
+    }
+
+    pub fn set_selected_schedule_name(&self, name: &str) -> Result<(), String> {
+        let Some(index) = self.selected_schedule_index() else {
+            return Ok(());
+        };
+        self.set_schedule_name_at(index, name)
+    }
+
+    pub fn toggle_selected_schedule(&self) -> Result<(), String> {
+        let Some(index) = self.selected_schedule_index() else {
+            let message = "Add a schedule first.".to_string();
+            self.set_status(message.clone());
+            return Err(message);
+        };
+        self.toggle_schedule_at(index)
+    }
+
+    pub fn remove_selected_schedule(&self) -> Result<(), String> {
+        let Some(index) = self.selected_schedule_index() else {
+            let message = "Add a schedule first.".to_string();
+            self.set_status(message.clone());
+            return Err(message);
+        };
+        self.remove_schedule_at(index)
     }
 
     pub fn toggle_protected_process_name(&self, name: &str) {
@@ -1445,6 +1748,29 @@ impl Shell {
             }
             PageCommand::CycleScheduleTrigger(index) => {
                 let _ = self.cycle_schedule_trigger(index);
+            }
+            PageCommand::SelectSchedule(delta) => self.select_schedule_relative(delta),
+            PageCommand::BeginScheduleNameEdit => {}
+            PageCommand::SetSelectedScheduleTrigger(kind) => {
+                self.set_selected_schedule_trigger(kind);
+            }
+            PageCommand::AdjustScheduleTriggerValue(delta) => {
+                self.adjust_selected_schedule_trigger_value(delta);
+            }
+            PageCommand::AdjustScheduleCooldown(delta) => {
+                self.adjust_selected_schedule_cooldown(delta);
+            }
+            PageCommand::ToggleScheduleOperation(operation_index) => {
+                self.toggle_selected_schedule_operation(operation_index);
+            }
+            PageCommand::ToggleScheduleProtected(candidate_index) => {
+                self.toggle_selected_schedule_protected(candidate_index);
+            }
+            PageCommand::ToggleSelectedSchedule => {
+                let _ = self.toggle_selected_schedule();
+            }
+            PageCommand::RemoveSelectedSchedule => {
+                let _ = self.remove_selected_schedule();
             }
             PageCommand::ToggleProtectedProcess(index) => {
                 if let Some(name) = PROTECTED_PROCESS_CANDIDATES.get(index) {
