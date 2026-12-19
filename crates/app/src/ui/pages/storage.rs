@@ -209,7 +209,14 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         full_scale: Some(100.0),
         unavailable_reason: Some(reason),
     };
-    draw_chart_card(canvas, context, SUMMARY_CARDS, &measured.controls, measured.chart, &input);
+    draw_chart_card(
+        canvas,
+        context,
+        SUMMARY_CARDS,
+        &measured.controls,
+        measured.chart,
+        &input,
+    );
 
     let drives_reason = storage.drives_unavailable_reason.as_deref();
     let empty_reason = drives_reason.or_else(|| storage.total.reason());

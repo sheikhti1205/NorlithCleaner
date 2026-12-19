@@ -971,15 +971,14 @@ impl App {
             .find(|entry| Some(entry.focus) == active)
             .map(|entry| entry.page);
         let overlay_active = self.dialog.is_some() || search_open;
-        let sidebar_active =
-            self.motion
-                .control_spring("sidebar-active", page.index() as f32, now);
-        let brand_target =
-            if !overlay_active && (self.hover.brand || active == Some(brand_id)) {
-                1.0
-            } else {
-                0.0
-            };
+        let sidebar_active = self
+            .motion
+            .control_spring("sidebar-active", page.index() as f32, now);
+        let brand_target = if !overlay_active && (self.hover.brand || active == Some(brand_id)) {
+            1.0
+        } else {
+            0.0
+        };
         let brand_feedback = self.motion.control_fade(
             "sidebar-brand-feedback",
             brand_target,

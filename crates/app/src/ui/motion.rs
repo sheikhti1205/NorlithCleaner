@@ -349,13 +349,7 @@ impl MotionState {
     }
 
     /// Restarts a keyed Fast fade from zero to one at `now_ms`.
-    pub fn kick_fade(
-        &self,
-        key: &'static str,
-        now_ms: u64,
-        duration_ms: u32,
-        easing: Easing,
-    ) {
+    pub fn kick_fade(&self, key: &'static str, now_ms: u64, duration_ms: u32, easing: Easing) {
         let mut fades = self.fades.borrow_mut();
         let (from, to, duration_ms) = if self.reduced {
             (1.0, 1.0, 0)
