@@ -16,7 +16,8 @@ use super::{
     metric_entry, page_header_layout, process_action_buttons, process_table_layout_with_actions,
     screen_rect, series_for_metric, Action, ChartControlsLayout, GridLayout, HitRegion,
     PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING,
-    CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    CHART_CARD_HEIGHT, PAGE_HEADER_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
+    SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -38,6 +39,11 @@ pub fn layout_for(width: f32, process_count: usize) -> OverviewLayout {
     let width = width.max(0.0);
     let header = page_header_layout(width);
     let mut y = header.bottom + SECTION_GAP;
+    if let Some(alert) = compact_alert_bounds(width) {
+        if alert.top >= header.bottom {
+            y = y.max(alert.bottom + SPACE_2);
+        }
+    }
     let summary = grid_layout(
         width,
         y,
@@ -77,6 +83,10 @@ const COMPACT_ALERT_HEIGHT: f32 = 32.0;
 fn compact_alert_bounds(width: f32) -> Option<D2D_RECT_F> {
     if width < 280.0 {
         return None;
+    }
+    if width < 500.0 {
+        let top = PAGE_HEADER_HEIGHT + SPACE_1;
+        return Some(rect(0.0, top, width, top + COMPACT_ALERT_HEIGHT));
     }
     let card_width = (width - 140.0).clamp(140.0, 320.0).min(width);
     Some(rect(
@@ -305,6 +315,13 @@ mod tests {
         let wide = compact_alert_bounds(1600.0).expect("wide card");
         assert!(wide.right <= 1600.0 + 1e-3);
         assert!(wide.left > bounds.left);
+        let stacked = compact_alert_bounds(426.0).expect("stacked card");
+        assert_eq!(stacked.left, 0.0);
+        assert_eq!(stacked.right, 426.0);
+        assert!(stacked.top >= PAGE_HEADER_HEIGHT);
+        assert!(stacked.bottom <= PAGE_HEADER_HEIGHT + COMPACT_ALERT_HEIGHT + SPACE_1 + 1e-3);
+        let narrow = layout_for(426.0, 0);
+        assert!(narrow.summary.cards[0].top >= stacked.bottom + SPACE_2 - 1e-3);
     }
 
     #[test]
