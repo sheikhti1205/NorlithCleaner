@@ -1063,6 +1063,24 @@ mod motion_frame_tests {
             1.0,
             &options,
         );
+        assert_motion_frames(
+            &shell,
+            &root,
+            "cards-entrance",
+            motion::CARDS,
+            0.0,
+            1.0,
+            &options,
+        );
+        assert_motion_frames(
+            &shell,
+            &root,
+            "alert-card",
+            motion::ALERT,
+            0.0,
+            1.0,
+            &options,
+        );
 
         let theme_options = render::CaptureOptions {
             theme: Some(AppTheme::Light),
