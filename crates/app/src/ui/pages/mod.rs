@@ -1857,18 +1857,24 @@ pub fn draw_process_table(
     emphasis: ProcessEmphasis,
     unavailable_reason: Option<&str>,
 ) {
-    let _ = draw_staggered_card(canvas, context, card_index, layout.card, |canvas, context| {
-        draw_process_table_body(
-            canvas,
-            context,
-            layout,
-            title,
-            entries,
-            emphasis,
-            unavailable_reason,
-        );
-        Ok(())
-    });
+    let _ = draw_staggered_card(
+        canvas,
+        context,
+        card_index,
+        layout.card,
+        |canvas, context| {
+            draw_process_table_body(
+                canvas,
+                context,
+                layout,
+                title,
+                entries,
+                emphasis,
+                unavailable_reason,
+            );
+            Ok(())
+        },
+    );
 }
 
 fn draw_process_table_body(
@@ -2049,10 +2055,16 @@ pub fn draw_composition_card(
     rows: &[BarRowData],
     unavailable_reason: Option<&str>,
 ) {
-    let _ = draw_staggered_card(canvas, context, card_index, layout.card, |canvas, context| {
-        draw_composition_card_body(canvas, context, layout, rows, unavailable_reason);
-        Ok(())
-    });
+    let _ = draw_staggered_card(
+        canvas,
+        context,
+        card_index,
+        layout.card,
+        |canvas, context| {
+            draw_composition_card_body(canvas, context, layout, rows, unavailable_reason);
+            Ok(())
+        },
+    );
 }
 
 fn draw_composition_card_body(
@@ -2107,18 +2119,24 @@ pub fn draw_bar_list_card(
     empty_message: &str,
     unavailable: bool,
 ) {
-    let _ = draw_staggered_card(canvas, context, card_index, layout.card, |canvas, context| {
-        draw_bar_list_card_body(
-            canvas,
-            context,
-            layout,
-            title,
-            rows,
-            empty_message,
-            unavailable,
-        );
-        Ok(())
-    });
+    let _ = draw_staggered_card(
+        canvas,
+        context,
+        card_index,
+        layout.card,
+        |canvas, context| {
+            draw_bar_list_card_body(
+                canvas,
+                context,
+                layout,
+                title,
+                rows,
+                empty_message,
+                unavailable,
+            );
+            Ok(())
+        },
+    );
 }
 
 fn draw_bar_list_card_body(

@@ -394,12 +394,7 @@ impl Timeline {
 
     /// Same as [`Self::all_settled_with_reduced`] while ignoring one channel
     /// whose lifecycle is driven by an external timer, such as `VALUE`.
-    pub fn all_settled_except_with_reduced(
-        &self,
-        reduced: bool,
-        now_ms: u64,
-        skip: &str,
-    ) -> bool {
+    pub fn all_settled_except_with_reduced(&self, reduced: bool, now_ms: u64, skip: &str) -> bool {
         reduced
             || self
                 .tracks
