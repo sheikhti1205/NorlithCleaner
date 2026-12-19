@@ -137,12 +137,56 @@ struct ControlSpring {
 
 /// One keyed Fast fade for transient overlays such as chart hover.
 struct ControlFade {
-    key: String,
+    key: u64,
     from: f32,
     to: f32,
     start_ms: u64,
     duration_ms: u32,
     easing: Easing,
+}
+
+const FADE_HASH_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FADE_HASH_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+fn fade_hash_bytes(hash: u64, bytes: &[u8]) -> u64 {
+    let mut hash = hash;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(FADE_HASH_PRIME);
+    }
+    hash
+}
+
+/// Allocation-free key for a keyed fade; implement `fmt::Write` to add text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FadeKey(u64);
+
+impl FadeKey {
+    pub fn new() -> Self {
+        Self(FADE_HASH_OFFSET)
+    }
+
+    pub fn slot(prefix: &str, slot: usize) -> Self {
+        let mut key = Self::new();
+        let _ = std::fmt::Write::write_str(&mut key, prefix);
+        key.0 = fade_hash_bytes(key.0, &slot.to_le_bytes());
+        key
+    }
+
+    pub fn hash(self) -> u64 {
+        self.0
+    }
+}
+
+impl std::fmt::Write for FadeKey {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        self.0 = fade_hash_bytes(self.0, text.as_bytes());
+        Ok(())
+    }
+}
+
+fn fade_key_str(key: &str) -> u64 {
+    fade_hash_bytes(FADE_HASH_OFFSET, key.as_bytes())
 }
 
 impl ControlFade {
@@ -319,17 +363,59 @@ impl MotionState {
         duration_ms: u32,
         easing: Easing,
     ) -> f32 {
+        self.control_fade_hash(fade_key_str(key), target, now_ms, duration_ms, easing)
+    }
+
+    /// Current value for one keyed Fast fade in a named slot without allocating.
+    pub fn control_fade_slot(
+        &self,
+        key: &str,
+        slot: usize,
+        target: f32,
+        now_ms: u64,
+        duration_ms: u32,
+        easing: Easing,
+    ) -> f32 {
+        self.control_fade_hash(
+            FadeKey::slot(key, slot).hash(),
+            target,
+            now_ms,
+            duration_ms,
+            easing,
+        )
+    }
+
+    /// Current value for one keyed Fast fade using a prebuilt allocation-free key.
+    pub fn control_fade_key(
+        &self,
+        key: FadeKey,
+        target: f32,
+        now_ms: u64,
+        duration_ms: u32,
+        easing: Easing,
+    ) -> f32 {
+        self.control_fade_hash(key.hash(), target, now_ms, duration_ms, easing)
+    }
+
+    fn control_fade_hash(
+        &self,
+        key: u64,
+        target: f32,
+        now_ms: u64,
+        duration_ms: u32,
+        easing: Easing,
+    ) -> f32 {
         let target = if target.is_finite() { target } else { 0.0 };
         let mut fades = self.fades.borrow_mut();
         if self.reduced {
-            if let Some(fade) = fades.iter_mut().find(|fade| fade.key.as_str() == key) {
+            if let Some(fade) = fades.iter_mut().find(|fade| fade.key == key) {
                 fade.from = target;
                 fade.to = target;
                 fade.start_ms = now_ms;
                 fade.duration_ms = 0;
             } else {
                 fades.push(ControlFade {
-                    key: key.to_string(),
+                    key,
                     from: target,
                     to: target,
                     start_ms: now_ms,
@@ -339,7 +425,7 @@ impl MotionState {
             }
             return target;
         }
-        if let Some(fade) = fades.iter_mut().find(|fade| fade.key.as_str() == key) {
+        if let Some(fade) = fades.iter_mut().find(|fade| fade.key == key) {
             if (fade.to - target).abs() > f32::EPSILON {
                 let current = fade.sample(now_ms);
                 fade.from = current;
@@ -353,7 +439,7 @@ impl MotionState {
             let from = 0.0;
             let settled = (target - from).abs() <= f32::EPSILON;
             fades.push(ControlFade {
-                key: key.to_string(),
+                key,
                 from,
                 to: target,
                 start_ms: now_ms,
@@ -370,22 +456,24 @@ impl MotionState {
 
     /// Samples an existing keyed fade without creating it; missing keys read 1.
     pub fn existing_fade(&self, key: &str, now_ms: u64) -> Option<f32> {
+        let key = fade_key_str(key);
         self.fades
             .borrow()
             .iter()
-            .find(|fade| fade.key.as_str() == key)
+            .find(|fade| fade.key == key)
             .map(|fade| fade.sample(now_ms))
     }
 
     /// Restarts a keyed Fast fade from zero to one at `now_ms`.
     pub fn kick_fade(&self, key: &'static str, now_ms: u64, duration_ms: u32, easing: Easing) {
+        let key = fade_key_str(key);
         let mut fades = self.fades.borrow_mut();
         let (from, to, duration_ms) = if self.reduced {
             (1.0, 1.0, 0)
         } else {
             (0.0, 1.0, duration_ms)
         };
-        if let Some(fade) = fades.iter_mut().find(|fade| fade.key.as_str() == key) {
+        if let Some(fade) = fades.iter_mut().find(|fade| fade.key == key) {
             fade.from = from;
             fade.to = to;
             fade.start_ms = now_ms;
@@ -393,7 +481,7 @@ impl MotionState {
             fade.easing = easing;
         } else {
             fades.push(ControlFade {
-                key: key.to_string(),
+                key,
                 from,
                 to,
                 start_ms: now_ms,

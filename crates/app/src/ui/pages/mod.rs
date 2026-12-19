@@ -17,6 +17,8 @@ pub mod overview;
 pub mod settings;
 pub mod storage;
 
+use std::fmt::Write as _;
+
 use norlith_core::metrics::{MetricId, MetricUnit, Provenance, Range, Series, SeriesPoint};
 use norlith_core::motion::Easing;
 use norlith_core::preview::PreviewSpec;
@@ -954,6 +956,7 @@ pub struct PageContext<'a> {
     pub now_ms: u64,
     pub hover: Option<Action>,
     pub mouse: Option<(f32, f32)>,
+    pub pointer_down: bool,
     pub focused: Option<FocusId>,
     pub view: &'a PageViewState,
 }
@@ -1282,32 +1285,24 @@ pub fn draw_chart_card(
         let layout = charts::chart_layout(chart_bounds, show_legend, show_axes);
         charts::hit_test(input, layout.plot, x, y)
     });
-    let hovered_axis = hover.is_some();
-    let hovered_donut = input.presentation == ChartPresentation::Donut
-        && context
-            .mouse
-            .and_then(|(x, y)| {
-                let layout = charts::chart_layout(chart_bounds, false, false);
-                charts::donut_hit_test(input, layout.plot, x, y)
-            })
-            .is_some();
     let key = presentation_focus_id(context.page)
         .map(FocusId::as_str)
         .unwrap_or("chart-hover");
-    let target = if hovered_axis || hovered_donut {
-        1.0
-    } else {
-        0.0
-    };
-    let duration = if input.presentation == ChartPresentation::Donut {
-        motion::DURATION_QUICK
-    } else {
-        motion::DURATION_FAST
-    };
-    let hover_alpha =
-        context
-            .motion
-            .control_fade(key, target, context.now_ms, duration, Easing::Decelerate);
+    let target = if hover.is_some() { 1.0 } else { 0.0 };
+    let hover_alpha = context.motion.control_fade(
+        key,
+        target,
+        context.now_ms,
+        motion::DURATION_FAST,
+        Easing::Decelerate,
+    );
+    let donut_hover = (input.presentation == ChartPresentation::Donut).then_some(
+        charts::DonutHover {
+            motion: context.motion,
+            now_ms: context.now_ms,
+            key,
+        },
+    );
     let _ = crate::host::paint_with_alpha(canvas.target, chart_bounds, progress, || {
         charts::draw_chart_with_hover_at(
             canvas,
@@ -1317,6 +1312,7 @@ pub fn draw_chart_card(
             hover.as_ref(),
             hover_alpha,
             context.mouse,
+            donut_hover,
         );
         Ok(())
     });
@@ -1413,6 +1409,8 @@ pub fn button_visual(
 ) -> ButtonVisual {
     if !enabled {
         ButtonVisual::Disabled
+    } else if context.pointer_down && context.hover == Some(action) {
+        ButtonVisual::Pressed
     } else if focus.map_or(false, |id| Some(id) == context.focused) {
         ButtonVisual::Focused
     } else if context.hover == Some(action) {
@@ -1422,7 +1420,14 @@ pub fn button_visual(
     }
 }
 
-/// Paints a button at screen bounds with Fast hover feedback.
+fn action_fade_key(prefix: &str, action: &Action) -> motion::FadeKey {
+    let mut key = motion::FadeKey::new();
+    let _ = key.write_str(prefix);
+    let _ = write!(key, "{action:?}");
+    key
+}
+
+/// Paints a button at screen bounds with Fast hover and press feedback.
 pub fn paint_button_feedback(
     canvas: &Canvas<'_>,
     context: &PageContext<'_>,
@@ -1434,29 +1439,52 @@ pub fn paint_button_feedback(
     enabled: bool,
 ) {
     let visual = button_visual(context, action, focus, enabled);
-    if visual == ButtonVisual::Disabled {
-        canvas.button(bounds, label, kind, visual);
-        return;
-    }
-    let key = format!("button-hover:{action:?}");
-    let target = if matches!(visual, ButtonVisual::Hover | ButtonVisual::Focused) {
+    let hover_target = if matches!(
+        visual,
+        ButtonVisual::Hover | ButtonVisual::Focused | ButtonVisual::Pressed
+    ) {
         1.0
     } else {
         0.0
     };
-    let weight = context.motion.control_fade_str(
-        &key,
-        target,
+    let press_target = if visual == ButtonVisual::Pressed {
+        1.0
+    } else {
+        0.0
+    };
+    let hover_weight = context.motion.control_fade_key(
+        action_fade_key("hover:", &action),
+        hover_target,
         context.now_ms,
         motion::DURATION_FAST,
         Easing::Decelerate,
     );
+    let press_weight = context.motion.control_fade_key(
+        action_fade_key("press:", &action),
+        press_target,
+        context.now_ms,
+        motion::DURATION_FAST,
+        Easing::Decelerate,
+    );
+    if visual == ButtonVisual::Disabled {
+        canvas.button(bounds, label, kind, visual);
+        return;
+    }
     let blend_to = if visual == ButtonVisual::Focused {
         ButtonVisual::Focused
     } else {
         ButtonVisual::Hover
     };
-    canvas.button_blend(bounds, label, kind, blend_to, weight);
+    let focus_ring = focus.map_or(false, |id| Some(id) == context.focused);
+    canvas.button_feedback(
+        bounds,
+        label,
+        kind,
+        blend_to,
+        hover_weight,
+        press_weight,
+        focus_ring,
+    );
 }
 
 /// Paints a shared command button in content-space bounds.
@@ -3247,6 +3275,7 @@ mod tests {
                     now_ms: 0,
                     hover: None,
                     mouse: None,
+                    pointer_down: false,
                     focused: None,
                     view: &view,
                 };

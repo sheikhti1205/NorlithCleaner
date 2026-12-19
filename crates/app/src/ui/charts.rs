@@ -9,6 +9,7 @@ use norlith_core::chart;
 use norlith_core::metrics::{
     MetricUnit, Provenance, Range, Series, SeriesPoint, NO_VALUE_REASON, UNAVAILABLE_TEXT,
 };
+use norlith_core::motion::Easing;
 
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -19,7 +20,7 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
 };
 
-use crate::ui::motion::{MotionState, BAR, CHART};
+use crate::ui::motion::{self, MotionState, BAR, CHART};
 use crate::ui::tokens::{
     mix_color, with_alpha, RADIUS_CHIP, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION,
     TYPE_MICRO, TYPE_SECTION, TYPE_SMALL,
@@ -1755,74 +1756,50 @@ pub fn draw_ring_chart(canvas: &Canvas<'_>, bounds: D2D_RECT_F, spec: &RingSpec<
     );
 }
 
-/// Hit-tests the donut ring and legend at a client point.
-pub fn donut_hit_test(input: &ChartInput<'_>, bounds: D2D_RECT_F, x: f32, y: f32) -> Option<usize> {
-    let mut slices = Vec::new();
-    for (index, series) in input.series.iter().enumerate() {
-        if !series_drawable(series) {
-            continue;
-        }
-        let Some(value) = latest_value(series) else {
-            continue;
-        };
-        slices.push(DonutSlice {
-            label: input.series_label(index),
-            value,
-            color: input.series_color(index),
-        });
-    }
-    donut_slice_at(&slices, bounds, x, y)
+/// Motion context for per-slice donut hover fades.
+#[derive(Clone, Copy)]
+pub struct DonutHover<'a> {
+    pub motion: &'a MotionState,
+    pub now_ms: u64,
+    pub key: &'a str,
 }
 
-fn donut_slice_at(slices: &[DonutSlice<'_>], bounds: D2D_RECT_F, x: f32, y: f32) -> Option<usize> {
-    if slices.is_empty() || !x.is_finite() || !y.is_finite() {
+fn donut_hit_at(fractions: &[f64], bounds: D2D_RECT_F, x: f32, y: f32) -> Option<usize> {
+    if fractions.is_empty() || !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    if fractions.iter().all(|&fraction| fraction <= 0.0) {
         return None;
     }
     let layout = donut_layout(bounds);
     if layout.outer_radius <= 0.0 {
         return None;
     }
-    let rows = stacked_slots(layout.legend, slices.len());
+    let rows = stacked_slots(layout.legend, fractions.len());
     for (index, row) in rows.iter().enumerate() {
         if x >= row.left && x <= row.right && y >= row.top && y <= row.bottom {
             return Some(index);
         }
     }
-    let dx = x as f64 - layout.center.x;
-    let dy = y as f64 - layout.center.y;
-    let radius = (dx * dx + dy * dy).sqrt();
-    if radius < layout.inner_radius || radius > layout.outer_radius + 4.0 {
-        return None;
-    }
-    let values: Vec<f64> = slices.iter().map(|slice| slice.value).collect();
-    let fractions = slice_fractions(&values);
-    let tau = std::f64::consts::TAU;
-    let angle = (dy.atan2(dx) - chart::TOP_ANGLE).rem_euclid(tau);
-    let position = angle / tau;
-    let mut cumulative = 0.0;
-    let mut last = None;
-    for (index, fraction) in fractions.iter().copied().enumerate() {
-        if fraction <= 0.0 {
-            continue;
-        }
-        cumulative += fraction;
-        last = Some(index);
-        if position <= cumulative {
-            return Some(index);
-        }
-    }
-    last
+    chart::donut_hit(
+        fractions,
+        layout.center,
+        layout.outer_radius,
+        layout.inner_radius,
+        chart::TOP_ANGLE,
+        chart::Point::new(x as f64, y as f64),
+    )
 }
 
-/// Draws a donut chart with its legend, emphasising a hovered slice.
+/// Draws a donut chart with its legend and per-slice Quick hover emphasis.
 pub fn draw_donut_chart(
     canvas: &Canvas<'_>,
     bounds: D2D_RECT_F,
     slices: &[DonutSlice<'_>],
     unit: MetricUnit,
     reveal: f32,
-    hovered: Option<usize>,
-    hover_progress: f32,
+    mouse: Option<(f32, f32)>,
+    hover: Option<DonutHover<'_>>,
 ) {
     if slices.is_empty() || width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         draw_empty_state(canvas, bounds, "No slices to show.");
@@ -1838,6 +1815,20 @@ pub fn draw_donut_chart(
     if layout.outer_radius <= 0.0 {
         return;
     }
+    let hovered = mouse.and_then(|(x, y)| donut_hit_at(&fractions, bounds, x, y));
+    let weight_for = |index: usize| -> f32 {
+        let target = if hovered == Some(index) { 1.0 } else { 0.0 };
+        hover.map_or(target, |hover| {
+            hover.motion.control_fade_slot(
+                hover.key,
+                index,
+                target,
+                hover.now_ms,
+                motion::DURATION_QUICK,
+                Easing::Decelerate,
+            )
+        })
+    };
     let segments = chart::donut_segments(
         layout.center,
         layout.outer_radius,
@@ -1848,24 +1839,28 @@ pub fn draw_donut_chart(
     );
     let progress = chart::clamp_fraction(reveal as f64);
     let cutoff = chart::TOP_ANGLE + std::f64::consts::TAU * progress;
-    let hovered = hovered.filter(|index| *index < slices.len());
-    let emphasis = clamp01(hover_progress);
     if progress > 0.0 {
         for segment in &segments {
             let Some(slice) = slices.get(segment.index) else {
                 continue;
             };
-            if Some(segment.index) == hovered && emphasis > 0.0 {
-                continue;
-            }
             let brush = series_brush(canvas, slice.color);
+            let outer = layout.outer_radius + 4.0 * f64::from(weight_for(segment.index));
             if progress >= 1.0 {
-                fill_polygon(canvas, &segment.polygon, brush);
+                let polygon = chart::ring_arc_polygon(
+                    layout.center,
+                    outer,
+                    layout.inner_radius,
+                    segment.start_angle,
+                    segment.end_angle,
+                    96,
+                );
+                fill_polygon(canvas, &polygon, brush);
             } else if segment.start_angle < cutoff {
                 let end = segment.end_angle.min(cutoff);
                 let polygon = chart::ring_arc_polygon(
                     layout.center,
-                    layout.outer_radius,
+                    outer,
                     layout.inner_radius,
                     segment.start_angle,
                     end,
@@ -1874,44 +1869,13 @@ pub fn draw_donut_chart(
                 fill_polygon(canvas, &polygon, brush);
             }
         }
-        if let Some(index) = hovered.filter(|_| emphasis > 0.0) {
-            if let Some(segment) = segments.iter().find(|segment| segment.index == index) {
-                if let Some(slice) = slices.get(index) {
-                    let brush = series_brush(canvas, slice.color);
-                    let outer = layout.outer_radius + 4.0 * f64::from(emphasis);
-                    if progress >= 1.0 {
-                        let polygon = chart::ring_arc_polygon(
-                            layout.center,
-                            outer,
-                            layout.inner_radius,
-                            segment.start_angle,
-                            segment.end_angle,
-                            96,
-                        );
-                        fill_polygon(canvas, &polygon, brush);
-                    } else if segment.start_angle < cutoff {
-                        let end = segment.end_angle.min(cutoff);
-                        let polygon = chart::ring_arc_polygon(
-                            layout.center,
-                            outer,
-                            layout.inner_radius,
-                            segment.start_angle,
-                            end,
-                            96,
-                        );
-                        fill_polygon(canvas, &polygon, brush);
-                    }
-                }
-            }
-        }
     }
     let rows = stacked_slots(layout.legend, slices.len());
     for (index, (row, slice)) in rows.iter().zip(slices.iter()).enumerate() {
         if width(*row) <= 0.0 || height(*row) <= 0.0 {
             continue;
         }
-        let active = hovered == Some(index);
-        let weight = if active { emphasis } else { 0.0 };
+        let weight = weight_for(index);
         let center_y = row.top + height(*row) * 0.5;
         let dot_x = row.left + SPACE_1 + 3.0;
         canvas.fill_circle(
@@ -1924,19 +1888,39 @@ pub fn draw_donut_chart(
         let text_bounds = rect(text_left, row.top, row.right, row.bottom);
         let value = unit.format_value(slice.value);
         let text = combined_legend_text(slice.label, Some(&value));
-        let text_color = mix_color(canvas.tokens.muted, canvas.tokens.ink, weight);
-        if let Ok(brush) = canvas.brush(text_color) {
-            let font_weight = if weight > 0.5 {
-                DWRITE_FONT_WEIGHT_SEMI_BOLD
-            } else {
-                DWRITE_FONT_WEIGHT_NORMAL
-            };
+        if weight <= 0.001 {
             draw_text_fit(
                 canvas,
                 &text,
                 text_bounds,
                 TYPE_CAPTION,
-                font_weight,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                TextAlign::Leading,
+                true,
+                brush_ref(&canvas.brushes.muted),
+            );
+        } else if weight >= 0.999 {
+            draw_text_fit(
+                canvas,
+                &text,
+                text_bounds,
+                TYPE_CAPTION,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                TextAlign::Leading,
+                true,
+                brush_ref(&canvas.brushes.ink),
+            );
+        } else if let Ok(brush) = canvas.brush(mix_color(
+            canvas.tokens.muted,
+            canvas.tokens.ink,
+            weight,
+        )) {
+            draw_text_fit(
+                canvas,
+                &text,
+                text_bounds,
+                TYPE_CAPTION,
+                DWRITE_FONT_WEIGHT_NORMAL,
                 TextAlign::Leading,
                 true,
                 brush_ref(&brush),
@@ -2203,12 +2187,14 @@ pub fn draw_chart_with_hover(
     hover: Option<&ChartHit>,
     hover_alpha: f32,
 ) {
-    draw_chart_with_hover_at(canvas, bounds, input, motion, hover, hover_alpha, None);
+    draw_chart_with_hover_at(
+        canvas, bounds, input, motion, hover, hover_alpha, None, None,
+    );
 }
 
 /// Draws one complete chart card: header, provenance badges, chosen
 /// presentation, axes, legend, empty/unavailable state and a fadeable hover
-/// crosshair and tooltip or donut emphasis.
+/// crosshair and tooltip or per-slice donut emphasis.
 pub fn draw_chart_with_hover_at(
     canvas: &Canvas<'_>,
     bounds: D2D_RECT_F,
@@ -2217,6 +2203,7 @@ pub fn draw_chart_with_hover_at(
     hover: Option<&ChartHit>,
     hover_alpha: f32,
     mouse: Option<(f32, f32)>,
+    donut_hover: Option<DonutHover<'_>>,
 ) {
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return;
@@ -2309,15 +2296,14 @@ pub fn draw_chart_with_hover_at(
                     color: input.series_color(index),
                 });
             }
-            let hovered = mouse.and_then(|(x, y)| donut_slice_at(&slices, layout.plot, x, y));
             draw_donut_chart(
                 canvas,
                 layout.plot,
                 &slices,
                 input.unit,
                 motion.reveal,
-                hovered,
-                hover_alpha,
+                mouse,
+                donut_hover,
             );
         }
         ChartPresentation::Sparkline => {
@@ -2824,31 +2810,54 @@ mod tests {
                 color: SeriesColor::Mint,
             },
         ];
+        let values: Vec<f64> = slices.iter().map(|slice| slice.value).collect();
+        let fractions = slice_fractions(&values);
         let bounds = rect(0.0, 0.0, 320.0, 220.0);
         let layout = donut_layout(bounds);
         let midpoint = (layout.inner_radius + layout.outer_radius) * 0.5;
-        let angle = chart::TOP_ANGLE + std::f64::consts::TAU * 0.25;
-        let slice_x = layout.center.x + midpoint * angle.cos();
-        let slice_y = layout.center.y + midpoint * angle.sin();
+        let point = |share: f64, radius: f64| {
+            let angle = chart::TOP_ANGLE + std::f64::consts::TAU * share;
+            (
+                (layout.center.x + radius * angle.cos()) as f32,
+                (layout.center.y + radius * angle.sin()) as f32,
+            )
+        };
+        let (first_x, first_y) = point(0.25, midpoint);
         assert_eq!(
-            donut_slice_at(&slices, bounds, slice_x as f32, slice_y as f32),
+            donut_hit_at(&fractions, bounds, first_x, first_y),
             Some(0)
         );
+        let (second_x, second_y) = point(0.8, midpoint);
         assert_eq!(
-            donut_slice_at(
-                &slices,
+            donut_hit_at(&fractions, bounds, second_x, second_y),
+            Some(1)
+        );
+        assert_eq!(
+            donut_hit_at(
+                &fractions,
                 bounds,
                 layout.center.x as f32,
                 layout.center.y as f32
             ),
             None
         );
+        let (outside_x, outside_y) = point(0.25, layout.outer_radius + 1.0);
+        assert_eq!(
+            donut_hit_at(&fractions, bounds, outside_x, outside_y),
+            None
+        );
         let rows = stacked_slots(layout.legend, slices.len());
         let row = rows[1];
         assert_eq!(
-            donut_slice_at(&slices, bounds, row.left + 8.0, row.top + height(row) * 0.5),
+            donut_hit_at(
+                &fractions,
+                bounds,
+                row.left + 8.0,
+                row.top + height(row) * 0.5
+            ),
             Some(1)
         );
+        assert_eq!(donut_hit_at(&[0.0, 0.0], bounds, first_x, first_y), None);
     }
 
     #[test]

@@ -7,7 +7,10 @@
 use windows::core::Result;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
+use norlith_core::motion::Easing;
+
 use crate::ui::focus::{FocusId, FocusState, OverlayKind};
+use crate::ui::motion::{self, MotionState};
 use crate::ui::tokens::{
     RADIUS_CONTROL, RADIUS_DIALOG, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5,
 };
@@ -290,6 +293,7 @@ pub fn paint(
     dialog: &Dialog,
     focused: Option<FocusId>,
     hovered: Option<DialogHit>,
+    motion: Option<(&MotionState, u64)>,
 ) -> Result<()> {
     if width(window) <= 0.0 || height(window) <= 0.0 {
         return Ok(());
@@ -309,8 +313,21 @@ pub fn paint(
 
     let close = measured.close_button;
     if width(close) > 0.0 && height(close) > 0.0 {
-        if hovered == Some(DialogHit::Close) {
-            canvas.fill_round(close, RADIUS_CONTROL, brush_ref(&canvas.brushes.card_hover));
+        let close_target = if hovered == Some(DialogHit::Close) { 1.0 } else { 0.0 };
+        let close_weight = motion.map_or(close_target, |(motion, now_ms)| {
+            motion.control_fade_str(
+                "dialog-close-hover",
+                close_target,
+                now_ms,
+                motion::DURATION_FAST,
+                Easing::Decelerate,
+            )
+        });
+        if close_weight > 0.001 {
+            let _ = crate::host::paint_with_alpha(canvas.target, close, close_weight, || {
+                canvas.fill_round(close, RADIUS_CONTROL, brush_ref(&canvas.brushes.card_hover));
+                Ok(())
+            });
         }
         if focused == Some(DIALOG_CLOSE_ID) {
             canvas.focus_ring(close, RADIUS_CONTROL);
@@ -387,25 +404,67 @@ pub fn paint(
         } else {
             ButtonKind::Primary
         };
-        let visual = if focused == Some(DIALOG_CONFIRM_ID) {
-            ButtonVisual::Focused
-        } else if hovered == Some(DialogHit::Confirm) {
-            ButtonVisual::Hover
+        let focused_now = focused == Some(DIALOG_CONFIRM_ID);
+        let target = if focused_now || hovered == Some(DialogHit::Confirm) {
+            1.0
         } else {
-            ButtonVisual::Rest
+            0.0
         };
-        canvas.button(bounds, label, kind, visual);
+        let weight = motion.map_or(target, |(motion, now_ms)| {
+            motion.control_fade_str(
+                "dialog-confirm-hover",
+                target,
+                now_ms,
+                motion::DURATION_FAST,
+                Easing::Decelerate,
+            )
+        });
+        let hover_visual = if focused_now {
+            ButtonVisual::Focused
+        } else {
+            ButtonVisual::Hover
+        };
+        canvas.button_feedback(
+            bounds,
+            label,
+            kind,
+            hover_visual,
+            weight,
+            0.0,
+            focused_now,
+        );
     }
     if let (true, Some(label)) = (dialog.has_cancel(), dialog.cancel_label.as_deref()) {
         let bounds = measured.cancel_button;
-        let visual = if focused == Some(DIALOG_CANCEL_ID) {
-            ButtonVisual::Focused
-        } else if hovered == Some(DialogHit::Cancel) {
-            ButtonVisual::Hover
+        let focused_now = focused == Some(DIALOG_CANCEL_ID);
+        let target = if focused_now || hovered == Some(DialogHit::Cancel) {
+            1.0
         } else {
-            ButtonVisual::Rest
+            0.0
         };
-        canvas.button(bounds, label, ButtonKind::Secondary, visual);
+        let weight = motion.map_or(target, |(motion, now_ms)| {
+            motion.control_fade_str(
+                "dialog-cancel-hover",
+                target,
+                now_ms,
+                motion::DURATION_FAST,
+                Easing::Decelerate,
+            )
+        });
+        let hover_visual = if focused_now {
+            ButtonVisual::Focused
+        } else {
+            ButtonVisual::Hover
+        };
+        canvas.button_feedback(
+            bounds,
+            label,
+            ButtonKind::Secondary,
+            hover_visual,
+            weight,
+            0.0,
+            focused_now,
+        );
     }
     Ok(())
 }

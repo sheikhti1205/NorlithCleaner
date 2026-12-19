@@ -71,22 +71,25 @@ pub fn layout_for(width: f32, drive_count: usize) -> StorageLayout {
     }
 }
 
+fn previous_drive<'a>(
+    drives: &'a [crate::sampler::telemetry::DriveReading],
+    letter: &str,
+) -> Option<&'a crate::sampler::telemetry::DriveReading> {
+    drives.iter().find(|item| item.letter == letter)
+}
+
 /// Per-drive utilization rows derived from the live storage entries.
 pub fn drive_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
     let storage = &context.telemetry.storage;
-    let previous_storage = context.previous_telemetry.map(|bundle| &bundle.storage);
+    let previous_drives = context
+        .previous_telemetry
+        .map(|bundle| bundle.storage.drives.as_slice())
+        .unwrap_or(&[]);
     storage
         .drives
         .iter()
-        .enumerate()
-        .map(|(index, drive)| {
-            let previous = previous_storage.and_then(|section| {
-                section
-                    .drives
-                    .iter()
-                    .find(|item| item.letter == drive.letter)
-                    .or_else(|| section.drives.get(index))
-            });
+        .map(|drive| {
+            let previous = previous_drive(previous_drives, &drive.letter);
             let previous_utilization = previous.map(|item| &item.utilization);
             BarListRow {
                 label: format!("{} ({})", drive.letter, drive.kind.label()),
@@ -150,16 +153,13 @@ pub fn capacity_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
 /// Per-drive SMART health and temperature rows, unavailable when unverified.
 pub fn health_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
     let storage = &context.telemetry.storage;
-    let previous_storage = context.previous_telemetry.map(|bundle| &bundle.storage);
+    let previous_drives = context
+        .previous_telemetry
+        .map(|bundle| bundle.storage.drives.as_slice())
+        .unwrap_or(&[]);
     let mut rows = Vec::with_capacity(storage.drives.len() * 2);
-    for (index, drive) in storage.drives.iter().enumerate() {
-        let previous = previous_storage.and_then(|section| {
-            section
-                .drives
-                .iter()
-                .find(|item| item.letter == drive.letter)
-                .or_else(|| section.drives.get(index))
-        });
+    for drive in &storage.drives {
+        let previous = previous_drive(previous_drives, &drive.letter);
         let previous_health = previous.map(|item| &item.smart_health);
         let previous_temperature = previous.map(|item| &item.smart_temperature);
         rows.push(BarListRow {
@@ -344,5 +344,34 @@ mod tests {
         assert!(layout.chart.top > layout.controls.presentation.bottom);
         assert_eq!(layout.health.rows.len(), 2);
         assert!(layout.content_height > layout.health.card.bottom);
+    }
+
+    #[test]
+    fn previous_drive_matches_by_letter_without_index_fallback() {
+        let entry = |value: f64| MetricEntry {
+            value: norlith_core::metrics::MetricValue::new(
+                norlith_core::metrics::MetricId("storage.drive"),
+                value,
+                MetricUnit::Percent,
+                norlith_core::metrics::Provenance::Live,
+            ),
+            captured_at: 100,
+            stale: false,
+            error: None,
+        };
+        let drive = |letter: &str, value: f64| crate::sampler::telemetry::DriveReading {
+            letter: letter.to_string(),
+            kind: crate::sampler::telemetry::DriveKind::Fixed,
+            total: entry(100.0),
+            used: entry(50.0),
+            free: entry(50.0),
+            utilization: entry(value),
+            smart_health: entry(100.0),
+            smart_temperature: entry(40.0),
+        };
+        let drives = [drive("D:", 10.0), drive("E:", 20.0)];
+        let matched = previous_drive(&drives, "E:").expect("matched");
+        assert_eq!(matched.utilization.value.value, 20.0);
+        assert!(previous_drive(&drives, "F:").is_none());
     }
 }

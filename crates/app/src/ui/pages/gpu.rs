@@ -75,22 +75,32 @@ pub fn layout_for(width: f32, engine_count: usize, process_count: usize) -> GpuL
     }
 }
 
+fn previous_engine_utilization<'a>(
+    engines: &'a [crate::sampler::telemetry::EngineReading],
+    key: &str,
+) -> Option<&'a MetricEntry> {
+    engines
+        .iter()
+        .find(|engine| engine.key == key)
+        .map(|engine| &engine.utilization)
+}
+
 /// Engine utilization rows derived from the live GPU entries.
 pub fn engine_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
     let gpu = &context.telemetry.gpu;
-    let previous_gpu = context.previous_telemetry.map(|bundle| &bundle.gpu);
+    let previous_engines = context
+        .previous_telemetry
+        .map(|bundle| bundle.gpu.engines.as_slice())
+        .unwrap_or(&[]);
     gpu.engines
         .iter()
-        .enumerate()
-        .map(|(index, engine)| {
+        .map(|engine| {
             let label = if engine.label.trim().is_empty() {
                 engine.key.clone()
             } else {
                 engine.label.clone()
             };
-            let previous = previous_gpu
-                .and_then(|section| section.engines.get(index))
-                .map(|engine| &engine.utilization);
+            let previous = previous_engine_utilization(previous_engines, &engine.key);
             BarListRow {
                 label,
                 value: tweened_entry_text(context, &engine.utilization, previous),
@@ -284,5 +294,35 @@ mod tests {
         assert!(layout.chart.top > layout.controls.presentation.bottom);
         assert!(layout.processes.message.is_some());
         assert!(layout.content_height > layout.processes.card.bottom);
+    }
+
+    #[test]
+    fn previous_engine_matches_by_key_when_order_changes() {
+        let entry = |value: f64| MetricEntry {
+            value: norlith_core::metrics::MetricValue::new(
+                norlith_core::metrics::MetricId("gpu.engine"),
+                value,
+                MetricUnit::Percent,
+                norlith_core::metrics::Provenance::Live,
+            ),
+            captured_at: 100,
+            stale: false,
+            error: None,
+        };
+        let engines = [
+            crate::sampler::telemetry::EngineReading {
+                key: "engine.second".to_string(),
+                label: "Second".to_string(),
+                utilization: entry(20.0),
+            },
+            crate::sampler::telemetry::EngineReading {
+                key: "engine.first".to_string(),
+                label: "First".to_string(),
+                utilization: entry(40.0),
+            },
+        ];
+        let matched = previous_engine_utilization(&engines, "engine.first").expect("matched");
+        assert_eq!(matched.value.value, 40.0);
+        assert!(previous_engine_utilization(&engines, "engine.new").is_none());
     }
 }

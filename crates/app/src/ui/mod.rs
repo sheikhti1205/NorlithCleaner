@@ -1172,6 +1172,7 @@ pub fn paint_dialog_overlay(
     dialog: &dialogs::Dialog,
     focused: Option<FocusId>,
     hovered: Option<dialogs::DialogHit>,
+    motion: Option<(&crate::ui::motion::MotionState, u64)>,
 ) -> Result<()> {
     let measured = dialog_layout(layout, dialog);
     dialogs::paint(
@@ -1181,6 +1182,7 @@ pub fn paint_dialog_overlay(
         dialog,
         focused,
         hovered,
+        motion,
     )
 }
 

@@ -305,6 +305,7 @@ pub fn capture_page_with_options(
         now_ms,
         hover: None,
         mouse: None,
+        pointer_down: false,
         focused: None,
         view: &view,
     };
@@ -378,6 +379,7 @@ pub fn capture_page_with_options(
             now_ms,
             hover: None,
             mouse: None,
+            pointer_down: false,
             focused: None,
             view: &view,
         };
@@ -398,7 +400,14 @@ pub fn capture_page_with_options(
                 }
                 if let Some(dialog) = dialog.as_ref() {
                     crate::host::paint_with_alpha(base, bounds, alphas.dialog, || {
-                        ui::paint_dialog_overlay(&canvas, &layout, dialog, focused, None)
+                        ui::paint_dialog_overlay(
+                            &canvas,
+                            &layout,
+                            dialog,
+                            focused,
+                            None,
+                            Some((&motion, now_ms)),
+                        )
                     })?;
                 }
                 Ok(())

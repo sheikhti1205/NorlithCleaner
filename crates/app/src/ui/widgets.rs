@@ -503,35 +503,26 @@ impl<'a> Canvas<'a> {
         self.paint_button(bounds, label, colors, visual == ButtonVisual::Focused);
     }
 
-    /// Draws a button whose fill, text and stroke blend from Rest to `target`
-    /// across `progress` for Fast hover and press feedback.
-    pub fn button_blend(
+    /// Draws a button blending Rest→`hover_visual` by `hover` and then toward
+    /// Pressed by `press`, with exact colour endpoints and focus ring state.
+    pub fn button_feedback(
         &self,
         bounds: D2D_RECT_F,
         label: &str,
         kind: ButtonKind,
-        target: ButtonVisual,
-        progress: f32,
+        hover_visual: ButtonVisual,
+        hover: f32,
+        press: f32,
+        focus_ring: bool,
     ) {
-        let from = button_colors(self.tokens, kind, ButtonVisual::Rest);
-        let to = button_colors(self.tokens, kind, target);
-        let t = if progress.is_finite() {
-            progress.clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        let mix_opt = |a: Option<D2D1_COLOR_F>, b: Option<D2D1_COLOR_F>| match (a, b) {
-            (Some(a), Some(b)) => Some(mix_color(a, b, t)),
-            (None, Some(b)) => Some(with_alpha_local(b, t)),
-            (Some(a), None) => Some(with_alpha_local(a, 1.0 - t)),
-            (None, None) => None,
-        };
-        let colors = (
-            mix_opt(from.0, to.0),
-            mix_color(from.1, to.1, t),
-            mix_opt(from.2, to.2),
-        );
-        self.paint_button(bounds, label, colors, target == ButtonVisual::Focused);
+        let rest = button_colors(self.tokens, kind, ButtonVisual::Rest);
+        let hovered = button_colors(self.tokens, kind, hover_visual);
+        let pressed = button_colors(self.tokens, kind, ButtonVisual::Pressed);
+        let hover = clamp01(hover);
+        let press = clamp01(press);
+        let base = blend_button_colors(rest, hovered, hover);
+        let colors = blend_button_colors(base, pressed, press);
+        self.paint_button(bounds, label, colors, focus_ring);
     }
 
     fn paint_button(
@@ -542,28 +533,53 @@ impl<'a> Canvas<'a> {
         focus_ring: bool,
     ) {
         if let Some(fill) = colors.0 {
-            if let Ok(brush) = self.brush(fill) {
-                self.fill_round(bounds, RADIUS_CONTROL, brush_ref(&brush));
+            if let Some(brush) = self.resolve_button_brush(fill) {
+                self.fill_round(bounds, RADIUS_CONTROL, brush.as_brush());
             }
         }
         if let Some(stroke) = colors.2 {
-            if let Ok(brush) = self.brush(stroke) {
-                self.stroke_round(bounds, RADIUS_CONTROL, brush_ref(&brush), 1.0);
+            if let Some(brush) = self.resolve_button_brush(stroke) {
+                self.stroke_round(bounds, RADIUS_CONTROL, brush.as_brush(), 1.0);
             }
         }
-        if let Ok(label_brush) = self.brush(colors.1) {
+        if let Some(label_brush) = self.resolve_button_brush(colors.1) {
             let label_bounds = inset(bounds, SPACE_3, 0.0);
             self.text_centered(
                 label,
                 label_bounds,
                 TYPE_BODY,
                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                brush_ref(&label_brush),
+                label_brush.as_brush(),
             );
         }
         if focus_ring {
             self.focus_ring(bounds, RADIUS_CONTROL);
         }
+    }
+
+    fn resolve_button_brush(&self, color: D2D1_COLOR_F) -> Option<ResolvedBrush<'_>> {
+        let tokens = self.tokens;
+        let candidates: [(D2D1_COLOR_F, &ID2D1SolidColorBrush); 13] = [
+            (tokens.track, &self.brushes.track),
+            (tokens.faint, &self.brushes.faint),
+            (tokens.border, &self.brushes.border),
+            (tokens.accent_soft, &self.brushes.accent_soft),
+            (tokens.accent, &self.brushes.accent),
+            (tokens.on_accent, &self.brushes.on_accent),
+            (tokens.card_hover, &self.brushes.card_hover),
+            (tokens.ink, &self.brushes.ink),
+            (tokens.border_strong, &self.brushes.border_strong),
+            (tokens.card, &self.brushes.card),
+            (tokens.card_alt, &self.brushes.card_alt),
+            (tokens.rose, &self.brushes.rose),
+            (tokens.danger_soft, &self.brushes.danger_soft),
+        ];
+        for (candidate, brush) in candidates {
+            if same_color(color, candidate) {
+                return Some(ResolvedBrush::Cached(brush_ref(brush)));
+            }
+        }
+        self.brush(color).ok().map(ResolvedBrush::Owned)
     }
 
     /// A segmented control with an optional animated pill position, in slots.
@@ -690,11 +706,54 @@ impl<'a> Canvas<'a> {
     }
 }
 
+enum ResolvedBrush<'a> {
+    Cached(&'a ID2D1Brush),
+    Owned(ID2D1SolidColorBrush),
+}
+
+impl ResolvedBrush<'_> {
+    fn as_brush(&self) -> &ID2D1Brush {
+        match self {
+            Self::Cached(brush) => brush,
+            Self::Owned(brush) => brush_ref(brush),
+        }
+    }
+}
+
+fn same_color(left: D2D1_COLOR_F, right: D2D1_COLOR_F) -> bool {
+    left.r == right.r && left.g == right.g && left.b == right.b && left.a == right.a
+}
+
 fn with_alpha_local(color: D2D1_COLOR_F, alpha: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         a: alpha.clamp(0.0, 1.0),
         ..color
     }
+}
+
+type ButtonColorSet = (Option<D2D1_COLOR_F>, D2D1_COLOR_F, Option<D2D1_COLOR_F>);
+
+fn blend_optional_color(
+    from: Option<D2D1_COLOR_F>,
+    to: Option<D2D1_COLOR_F>,
+    progress: f32,
+) -> Option<D2D1_COLOR_F> {
+    match (from, to) {
+        (Some(from), Some(to)) => Some(mix_color(from, to, progress)),
+        (None, Some(to)) if progress >= 1.0 => Some(to),
+        (None, Some(to)) => Some(with_alpha_local(to, progress)),
+        (Some(from), None) if progress <= 0.0 => Some(from),
+        (Some(from), None) => Some(with_alpha_local(from, 1.0 - progress)),
+        (None, None) => None,
+    }
+}
+
+fn blend_button_colors(from: ButtonColorSet, to: ButtonColorSet, progress: f32) -> ButtonColorSet {
+    (
+        blend_optional_color(from.0, to.0, progress),
+        mix_color(from.1, to.1, progress),
+        blend_optional_color(from.2, to.2, progress),
+    )
 }
 
 /// Fill, label and stroke colours for one button state.

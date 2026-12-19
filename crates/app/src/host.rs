@@ -290,6 +290,7 @@ struct App {
     closing_search: Option<SearchCloseSnapshot>,
     hover: HoverState,
     mouse: Option<(f32, f32)>,
+    pointer_down: bool,
     sampler: Sampler,
     telemetry_collector: TelemetryCollector,
     telemetry: TelemetryBundle,
@@ -399,6 +400,7 @@ impl App {
                 self.hover.page_action
             },
             mouse: if overlay_active { None } else { self.mouse },
+            pointer_down: self.pointer_down,
             focused: self.focus.active(),
             view: &self.page_view,
         }
@@ -1217,11 +1219,19 @@ impl App {
                         &open.dialog,
                         active,
                         self.hover.dialog,
+                        Some((&self.motion, now)),
                     )
                 })?;
             } else if let Some(dialog) = &self.closing_dialog {
                 paint_with_alpha(target, bounds, alphas.dialog, || {
-                    ui::paint_dialog_overlay(&canvas, &layout, dialog, None, None)
+                    ui::paint_dialog_overlay(
+                        &canvas,
+                        &layout,
+                        dialog,
+                        None,
+                        None,
+                        Some((&self.motion, now)),
+                    )
                 })?;
             }
             Ok(())
@@ -3080,7 +3090,9 @@ unsafe extern "system" fn window_proc(
             let y = y_from_lparam(lparam);
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
+                    app.pointer_down = true;
                     app.click(x, y);
+                    invalidate(app.window);
                 }
             });
             LRESULT(0)
@@ -3090,6 +3102,10 @@ unsafe extern "system" fn window_proc(
             let y = y_from_lparam(lparam);
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
+                    if app.pointer_down && (wparam.0 & 0x0001) == 0 {
+                        app.pointer_down = false;
+                        invalidate(app.window);
+                    }
                     app.mouse_move(x, y);
                 }
             });
@@ -3098,6 +3114,10 @@ unsafe extern "system" fn window_proc(
         WM_LBUTTONUP => {
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
+                    if app.pointer_down {
+                        app.pointer_down = false;
+                        invalidate(app.window);
+                    }
                     app.release_drag();
                 }
             });
@@ -3106,6 +3126,10 @@ unsafe extern "system" fn window_proc(
         WM_CAPTURECHANGED => {
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
+                    if app.pointer_down {
+                        app.pointer_down = false;
+                        invalidate(app.window);
+                    }
                     app.dragging_scrollbar = false;
                 }
             });
@@ -3588,6 +3612,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             closing_search: None,
             hover: HoverState::default(),
             mouse: None,
+            pointer_down: false,
             sampler,
             telemetry_collector,
             telemetry,
