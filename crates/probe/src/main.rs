@@ -1716,9 +1716,7 @@ fn check_dialog_controls(
             || !element_is_keyboard_focusable(&button)
             || invoke_pattern(&button).is_none()
         {
-            eprintln!(
-                "uia: {id} in {expected_title:?} is not an enabled focusable Invoke button"
-            );
+            eprintln!("uia: {id} in {expected_title:?} is not an enabled focusable Invoke button");
             problems += 1;
         }
         match element_bounds(&button) {
