@@ -2846,12 +2846,7 @@ mod tests {
         let rows = stacked_slots(layout.legend, slices.len());
         let row = rows[1];
         assert_eq!(
-            donut_slice_at(
-                &slices,
-                bounds,
-                row.left + 8.0,
-                row.top + height(row) * 0.5
-            ),
+            donut_slice_at(&slices, bounds, row.left + 8.0, row.top + height(row) * 0.5),
             Some(1)
         );
     }

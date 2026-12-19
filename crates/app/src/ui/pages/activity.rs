@@ -531,11 +531,7 @@ fn draw_history(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activit
     }
 }
 
-fn draw_history_row(
-    canvas: &Canvas<'_>,
-    record: &ActivityRecord,
-    row_bounds: D2D_RECT_F,
-) {
+fn draw_history_row(canvas: &Canvas<'_>, record: &ActivityRecord, row_bounds: D2D_RECT_F) {
     let (status, tone) = record_status(record);
     let chip_width = charts::badge_width(status).min(width(row_bounds));
     let chip_bounds = rect(

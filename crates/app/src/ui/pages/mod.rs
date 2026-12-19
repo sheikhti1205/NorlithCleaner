@@ -3099,8 +3099,8 @@ mod tests {
 
     #[test]
     fn row_meter_tween_blends_midpoint_and_keeps_unavailable_exact() {
-        let make = |id: &'static str, value: f64, unit: MetricUnit, provenance: Provenance| {
-            MetricEntry {
+        let make =
+            |id: &'static str, value: f64, unit: MetricUnit, provenance: Provenance| MetricEntry {
                 value: norlith_core::metrics::MetricValue::new(
                     MetricId(id),
                     value,
@@ -3108,20 +3108,23 @@ mod tests {
                     provenance,
                 ),
                 captured_at: 200,
-            }
-        };
+                stale: false,
+                error: None,
+            };
         let previous = make("gpu.engine.0", 20.0, MetricUnit::Percent, Provenance::Live);
         let current = make("gpu.engine.0", 60.0, MetricUnit::Percent, Provenance::Live);
         assert!((tween_entry_value(&current, Some(&previous), 0.5) - 40.0).abs() < 1e-9);
         assert_eq!(tween_entry_value(&current, Some(&previous), 1.0), 60.0);
-        let missing = make("gpu.engine.0", 0.0, MetricUnit::Percent, Provenance::Unavailable);
-        assert_eq!(tween_entry_value(&current, Some(&missing), 0.5), 60.0);
-        let text_previous = make("label", 0.0, MetricUnit::Text, Provenance::Live);
-        let text_current = make("label", 0.0, MetricUnit::Text, Provenance::Live);
-        assert_eq!(
-            tween_entry_value(&text_current, Some(&text_previous), 0.0),
-            0.0
+        let missing = make(
+            "gpu.engine.0",
+            0.0,
+            MetricUnit::Percent,
+            Provenance::Unavailable,
         );
+        assert_eq!(tween_entry_value(&current, Some(&missing), 0.5), 60.0);
+        let text_previous = make("label", 10.0, MetricUnit::Text, Provenance::Live);
+        let text_current = make("label", 50.0, MetricUnit::Text, Provenance::Live);
+        assert_eq!(tween_entry_value(&text_current, Some(&text_previous), 0.0), 50.0);
     }
 
     #[test]
