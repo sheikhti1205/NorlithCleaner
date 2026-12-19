@@ -1,0 +1,212 @@
+//! Network page: live aggregate transfer rates, session totals and every
+//! reported adapter with its link speed and current rates.
+
+use norlith_core::metrics::MetricUnit;
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+
+use crate::sampler::telemetry::{ids, MetricEntry, NetworkSection};
+use crate::ui::tokens::SPACE_3;
+use crate::ui::widgets::Canvas;
+
+use super::{
+    composition_layout, draw_bar_list_card, draw_metric_card_entrance, draw_page_heading,
+    grid_layout, page_header_layout, screen_rect, unavailable_message, BarListRow,
+    CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
+    SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+};
+
+const SUMMARY_CARDS: usize = 4;
+
+/// Measured content-space geometry of the Network page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NetworkLayout {
+    pub header: D2D_RECT_F,
+    pub summary: GridLayout,
+    pub adapters: CompositionLayout,
+    pub content_height: f32,
+}
+
+/// Lays out the Network page for a content width and adapter count.
+pub fn layout_for(width: f32, adapter_count: usize) -> NetworkLayout {
+    let width = width.max(0.0);
+    let header = page_header_layout(width);
+    let mut y = header.bottom + SECTION_GAP;
+    let summary = grid_layout(
+        width,
+        y,
+        SUMMARY_CARDS,
+        SUMMARY_CARD_HEIGHT,
+        SUMMARY_CARD_MIN_WIDTH,
+        SPACE_3,
+        4,
+    );
+    y += summary.height + SECTION_GAP;
+    let adapters = composition_layout(width, y, adapter_count);
+    let content_height = adapters.card.bottom + BOTTOM_PADDING;
+    NetworkLayout {
+        header,
+        summary,
+        adapters,
+        content_height,
+    }
+}
+
+fn rate_text(rate: Option<f64>) -> String {
+    match rate {
+        Some(value) if value.is_finite() => {
+            MetricUnit::BytesPerSecond.format_value(value.max(0.0))
+        }
+        _ => "Waiting for sample".to_string(),
+    }
+}
+
+fn link_text(bits_per_second: u64) -> String {
+    if bits_per_second >= 1_000_000_000 {
+        format!("{:.1} Gbps", bits_per_second as f64 / 1_000_000_000.0)
+    } else if bits_per_second >= 1_000_000 {
+        format!("{:.0} Mbps", bits_per_second as f64 / 1_000_000.0)
+    } else if bits_per_second > 0 {
+        format!("{:.0} Kbps", bits_per_second as f64 / 1_000.0)
+    } else {
+        "no link speed".to_string()
+    }
+}
+
+/// Adapter rows with status, link speed and current receive/send rates.
+pub fn adapter_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
+    context
+        .telemetry
+        .network
+        .adapters
+        .iter()
+        .map(|adapter| {
+            let name = if adapter.alias.trim().is_empty() {
+                adapter.description.clone()
+            } else {
+                adapter.alias.clone()
+            };
+            let label = format!(
+                "{name} · {} · {}",
+                adapter.status,
+                link_text(adapter.link_speed_bps)
+            );
+            let receive = adapter
+                .receive_rate_bytes_per_second
+                .filter(|value| value.is_finite())
+                .map(|value| value.max(0.0))
+                .unwrap_or(0.0);
+            let transmit = adapter
+                .transmit_rate_bytes_per_second
+                .filter(|value| value.is_finite())
+                .map(|value| value.max(0.0))
+                .unwrap_or(0.0);
+            let total = receive + transmit;
+            let fraction = if total > 0.0 {
+                (receive / total) as f32
+            } else {
+                0.0
+            };
+            BarListRow {
+                label,
+                value: format!(
+                    "Down {} / Up {}",
+                    rate_text(adapter.receive_rate_bytes_per_second),
+                    rate_text(adapter.transmit_rate_bytes_per_second)
+                ),
+                fraction: fraction.clamp(0.0, 1.0),
+            }
+        })
+        .collect()
+}
+
+/// Measures the Network page from the active telemetry bundle.
+pub fn layout(context: &PageContext<'_>) -> NetworkLayout {
+    layout_for(context.content_width, context.telemetry.network.adapters.len())
+}
+
+/// Interactive regions returned by the Network page.
+pub fn hit_regions(_context: &PageContext<'_>) -> Vec<HitRegion> {
+    Vec::new()
+}
+
+/// Paints the Network page and returns its content height and hit regions.
+pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
+    let measured = layout(context);
+    draw_page_heading(canvas, context);
+    let network: &NetworkSection = &context.telemetry.network;
+    let cards: [(&'static str, &MetricEntry); SUMMARY_CARDS] = [
+        ("Receive rate", &network.receive_rate),
+        ("Send rate", &network.send_rate),
+        ("Received since start", &network.received_total),
+        ("Sent since start", &network.sent_total),
+    ];
+    for (index, ((title, entry), bounds)) in cards
+        .into_iter()
+        .zip(measured.summary.cards.iter())
+        .enumerate()
+    {
+        draw_metric_card_entrance(
+            canvas,
+            context,
+            index,
+            screen_rect(context.viewport, *bounds, context.scroll_offset),
+            title,
+            entry,
+            None,
+        );
+    }
+    let rows = adapter_rows(context);
+    let empty_message = unavailable_message(
+        network.adapters_unavailable_reason.as_deref(),
+        "No network adapters were reported.",
+    );
+    draw_bar_list_card(
+        canvas,
+        context,
+        SUMMARY_CARDS,
+        &measured.adapters,
+        "Network adapters",
+        &rows,
+        &empty_message,
+        network.adapters_unavailable_reason.is_some(),
+    );
+    PageOutput {
+        content_height: measured.content_height,
+        hits: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_reaches_adapter_rows_after_summary() {
+        let layout = layout_for(720.0, 2);
+        assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
+        assert_eq!(layout.adapters.rows.len(), 2);
+        assert!(layout.adapters.card.top > layout.summary.cards[0].bottom);
+        assert!(layout.content_height > layout.adapters.card.bottom);
+        let last = layout.adapters.rows.last().expect("adapter row");
+        assert!(last.bottom <= layout.adapters.card.bottom);
+    }
+
+    #[test]
+    fn layout_keeps_message_space_when_adapters_are_missing() {
+        let layout = layout_for(720.0, 0);
+        let message = layout.adapters.message.expect("adapter message");
+        assert!(message.top > layout.summary.cards[0].bottom);
+        assert!(layout.content_height > layout.adapters.card.bottom);
+    }
+
+    #[test]
+    fn narrow_layout_wraps_summary_cards() {
+        let layout = layout_for(220.0, 2);
+        assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
+        for card in &layout.summary.cards {
+            assert!(card.left >= 0.0);
+            assert!(card.right <= 220.0 + 1e-3);
+        }
+        assert!(layout.content_height > layout.adapters.card.bottom);
+    }
+}

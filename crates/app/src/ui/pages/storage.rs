@@ -78,9 +78,52 @@ fn previous_drive<'a>(
     drives.iter().find(|item| item.letter == letter)
 }
 
-/// Per-drive utilization rows derived from the live storage entries.
+/// Per-disk utilization rows: one row per physical disk when Windows reports
+/// physical disks, otherwise one row per logical drive.
 pub fn drive_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
     let storage = &context.telemetry.storage;
+    if !storage.physical_disks.is_empty() {
+        let previous_disks = context
+            .previous_telemetry
+            .map(|bundle| bundle.storage.physical_disks.as_slice())
+            .unwrap_or(&[]);
+        return storage
+            .physical_disks
+            .iter()
+            .map(|disk| {
+                let previous = previous_disks
+                    .iter()
+                    .find(|item| item.disk_number == disk.disk_number);
+                let previous_utilization = previous.map(|item| &item.utilization);
+                let model = if disk.model.trim().is_empty() {
+                    disk.bus_type.clone()
+                } else if disk.bus_type.trim().is_empty() {
+                    disk.model.clone()
+                } else {
+                    format!("{} {}", disk.model, disk.bus_type)
+                };
+                let label = if disk.volumes.is_empty() {
+                    format!("Disk {} · {}", disk.disk_number, model.trim())
+                } else {
+                    format!(
+                        "Disk {} · {} · {}",
+                        disk.disk_number,
+                        model.trim(),
+                        disk.volumes.join(", ")
+                    )
+                };
+                BarListRow {
+                    label,
+                    value: tweened_entry_text(context, &disk.utilization, previous_utilization),
+                    fraction: tweened_percent_fraction(
+                        context,
+                        &disk.utilization,
+                        previous_utilization,
+                    ),
+                }
+            })
+            .collect();
+    }
     let previous_drives = context
         .previous_telemetry
         .map(|bundle| bundle.storage.drives.as_slice())
@@ -150,9 +193,39 @@ pub fn capacity_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
     ]
 }
 
-/// Per-drive SMART health and temperature rows, unavailable when unverified.
+/// Per-disk SMART health and temperature rows, unavailable when unverified.
+/// Shows one pair of rows per physical disk, not per logical drive.
 pub fn health_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
     let storage = &context.telemetry.storage;
+    if !storage.physical_disks.is_empty() {
+        let previous_disks = context
+            .previous_telemetry
+            .map(|bundle| bundle.storage.physical_disks.as_slice())
+            .unwrap_or(&[]);
+        let mut rows = Vec::with_capacity(storage.physical_disks.len() * 2);
+        for disk in &storage.physical_disks {
+            let previous = previous_disks
+                .iter()
+                .find(|item| item.disk_number == disk.disk_number);
+            let previous_health = previous.map(|item| &item.smart_health);
+            let previous_temperature = previous.map(|item| &item.smart_temperature);
+            rows.push(BarListRow {
+                label: format!("Disk {} SMART health", disk.disk_number),
+                value: tweened_entry_text(context, &disk.smart_health, previous_health),
+                fraction: tweened_percent_fraction(context, &disk.smart_health, previous_health),
+            });
+            rows.push(BarListRow {
+                label: format!("Disk {} SMART temperature", disk.disk_number),
+                value: tweened_entry_text(
+                    context,
+                    &disk.smart_temperature,
+                    previous_temperature,
+                ),
+                fraction: 0.0,
+            });
+        }
+        return rows;
+    }
     let previous_drives = context
         .previous_telemetry
         .map(|bundle| bundle.storage.drives.as_slice())
@@ -178,10 +251,13 @@ pub fn health_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
 
 /// Measures the Storage page from the active telemetry bundle.
 pub fn layout(context: &PageContext<'_>) -> StorageLayout {
-    layout_for(
-        context.content_width,
-        context.telemetry.storage.drives.len(),
-    )
+    let storage = &context.telemetry.storage;
+    let disk_count = if storage.physical_disks.is_empty() {
+        storage.drives.len()
+    } else {
+        storage.physical_disks.len()
+    };
+    layout_for(context.content_width, disk_count)
 }
 
 /// Interactive regions returned by the Storage page.
@@ -260,7 +336,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         context,
         SUMMARY_CARDS + 1,
         &measured.drives,
-        "Drives",
+        "Physical disks",
         &drive_rows(context),
         &drive_message,
         drives_reason.is_some(),

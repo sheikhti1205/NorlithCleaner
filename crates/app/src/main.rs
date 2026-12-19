@@ -60,7 +60,7 @@ use crate::host::{HostIdentity, HostOptions, TrayReport, WM_APP_BRING_TO_FRONT};
 use crate::rail::RailIdentity;
 use crate::sampler::telemetry::{
     DriveKind, DriveSample, MachineSnapshot, MemorySnapshot as TelemetryMemorySnapshot,
-    StorageSnapshot, TelemetryBundle, TelemetryCollector,
+    NetworkAdapterSample, NetworkSnapshot, StorageSnapshot, TelemetryBundle, TelemetryCollector,
 };
 use crate::state::{AutoStart, Capabilities, Page, Shell};
 use crate::tray::TrayIdentity;
@@ -425,7 +425,46 @@ fn capture_bundle() -> TelemetryBundle {
                 used_bytes: Some(disk_total - disk_free),
                 error: None,
             }]),
+            physical_disks: Some(vec![crate::sampler::telemetry::PhysicalDiskSample {
+                disk_number: 0,
+                model: "YMTC PC300-512GB-D".to_string(),
+                bus_type: "NVMe".to_string(),
+                size_bytes: disk_total,
+                health_percent: Some(70.0),
+                temperature_celsius: Some(38.0),
+                health_reason: None,
+                temperature_reason: None,
+                error: None,
+            }]),
+            volume_disks: Some(vec![crate::sampler::telemetry::VolumeDiskSample {
+                letter: Some('C'),
+                disk_number: 0,
+            }]),
             ..Default::default()
+        },
+        network: NetworkSnapshot {
+            adapters: Some(vec![
+                NetworkAdapterSample {
+                    id: 1,
+                    alias: "Wi-Fi".to_string(),
+                    description: "Intel(R) Wi-Fi 6E AX211 160MHz".to_string(),
+                    oper_up: true,
+                    connected: true,
+                    receive_link_speed_bps: 520_000_000,
+                    transmit_link_speed_bps: 520_000_000,
+                    receive_rate_bytes_per_second: Some(1_250_000.0),
+                    transmit_rate_bytes_per_second: Some(180_000.0),
+                    received_bytes_total: 84_000_000,
+                    sent_bytes_total: 12_000_000,
+                },
+                NetworkAdapterSample {
+                    id: 2,
+                    alias: "Bluetooth".to_string(),
+                    description: "Bluetooth Device (Personal Area Network)".to_string(),
+                    ..Default::default()
+                },
+            ]),
+            error: None,
         },
         power: PowerSnapshot {
             ac_online: Some(false),
@@ -593,6 +632,7 @@ fn run_self_check(
         ("gpu", Page::Gpu),
         ("storage", Page::Storage),
         ("battery", Page::Battery),
+        ("network", Page::Network),
         ("cleanup", Page::Cleanup),
         ("activity", Page::Activity),
         ("settings", Page::Settings),
@@ -610,6 +650,7 @@ fn run_self_check(
             ("gpu", Page::Gpu),
             ("storage", Page::Storage),
             ("battery", Page::Battery),
+            ("network", Page::Network),
             ("cleanup", Page::Cleanup),
             ("activity", Page::Activity),
             ("settings", Page::Settings),

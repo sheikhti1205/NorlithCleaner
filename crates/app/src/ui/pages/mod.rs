@@ -13,6 +13,7 @@ pub mod cleanup;
 pub mod cpu;
 pub mod gpu;
 pub mod memory;
+pub mod network;
 pub mod overview;
 pub mod settings;
 pub mod storage;
@@ -203,6 +204,7 @@ pub fn surface(page: Page) -> PageSurface {
         | Page::Gpu
         | Page::Storage
         | Page::Battery
+        | Page::Network
         | Page::Cleanup
         | Page::Activity
         | Page::Settings => PageSurface::Rich,
@@ -220,7 +222,7 @@ pub struct SearchEntry {
     pub action: Action,
 }
 
-pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 13] = [
+pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 14] = [
     SearchEntry {
         title: "Overview",
         subtitle: "Live system summary",
@@ -262,6 +264,13 @@ pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 13] = [
         group: "Pages",
         keywords: "battery power charge ac charging rate health remaining estimate",
         action: Action::Navigate(Page::Battery),
+    },
+    SearchEntry {
+        title: "Network",
+        subtitle: "Adapters and live transfer rates",
+        group: "Pages",
+        keywords: "network wifi ethernet adapter send receive upload download bandwidth",
+        action: Action::Navigate(Page::Network),
     },
     SearchEntry {
         title: "Cleanup",
@@ -882,6 +891,7 @@ pub fn focus_entries(page: Page) -> &'static [FocusEntry] {
         Page::Gpu => &GPU_FOCUS[..],
         Page::Storage => &STORAGE_FOCUS[..],
         Page::Battery => &BATTERY_FOCUS[..],
+        Page::Network => &[],
         Page::Cleanup => &CLEANUP_FOCUS[..],
         Page::Activity => &ACTIVITY_FOCUS[..],
         Page::Settings => &SETTINGS_FOCUS[..],
@@ -2915,6 +2925,7 @@ pub fn draw(canvas: &Canvas<'_>, layout: &ShellLayout, context: &PageContext<'_>
         Page::Gpu => gpu::draw(canvas, context),
         Page::Storage => storage::draw(canvas, context),
         Page::Battery => battery::draw(canvas, context),
+        Page::Network => network::draw(canvas, context),
         Page::Cleanup => cleanup::draw(canvas, context),
         Page::Activity => activity::draw(canvas, context),
         Page::Settings => settings::draw(canvas, context),
@@ -2934,6 +2945,7 @@ pub fn content_height(context: &PageContext<'_>) -> f32 {
         Page::Gpu => gpu::layout(context).content_height,
         Page::Storage => storage::layout(context).content_height,
         Page::Battery => battery::layout(context).content_height,
+        Page::Network => network::layout(context).content_height,
         Page::Cleanup => cleanup::layout(context).content_height,
         Page::Activity => activity::layout(context).content_height,
         Page::Settings => settings::layout(context).content_height,
@@ -2949,6 +2961,7 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Page::Gpu => gpu::hit_regions(context),
         Page::Storage => storage::hit_regions(context),
         Page::Battery => battery::hit_regions(context),
+        Page::Network => network::hit_regions(context),
         Page::Cleanup => cleanup::hit_regions(context),
         Page::Activity => activity::hit_regions(context),
         Page::Settings => settings::hit_regions(context),
@@ -3225,6 +3238,7 @@ mod tests {
             assert_eq!(surface(page), PageSurface::Rich);
         }
         for (page, len) in [
+            (Page::Network, 0),
             (Page::Cleanup, 10),
             (Page::Activity, 5),
             (Page::Settings, 53),
@@ -3240,6 +3254,7 @@ mod tests {
             Page::Gpu,
             Page::Storage,
             Page::Battery,
+            Page::Network,
             Page::Cleanup,
             Page::Activity,
             Page::Settings,

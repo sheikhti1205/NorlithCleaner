@@ -81,6 +81,11 @@ pub mod ids {
     pub const DISK_DRIVE_SMART_HEALTH: MetricId = MetricId("disk.drive.smart_health");
     pub const DISK_DRIVE_SMART_TEMPERATURE: MetricId = MetricId("disk.drive.smart_temperature");
 
+    pub const NETWORK_RECEIVE_RATE: MetricId = MetricId("network.receive_rate");
+    pub const NETWORK_SEND_RATE: MetricId = MetricId("network.send_rate");
+    pub const NETWORK_RECEIVED_TOTAL: MetricId = MetricId("network.received_total");
+    pub const NETWORK_SENT_TOTAL: MetricId = MetricId("network.sent_total");
+
     pub const BATTERY_AC: MetricId = MetricId("battery.ac");
     pub const BATTERY_CHARGING: MetricId = MetricId("battery.charging");
     pub const BATTERY_PERCENT: MetricId = MetricId("battery.percent");
@@ -153,6 +158,8 @@ pub struct MemoryComposition {
 pub struct GpuSnapshot {
     pub adapter_name: Option<String>,
     pub adapter_error: Option<String>,
+    pub adapters: Option<Vec<GpuAdapterSample>>,
+    pub adapters_error: Option<String>,
     pub vram_share: Option<f32>,
     pub vram_used_bytes: Option<u64>,
     pub vram_budget_bytes: Option<u64>,
@@ -161,6 +168,16 @@ pub struct GpuSnapshot {
     pub engines_error: Option<String>,
     pub processes: Option<Vec<GpuProcessSample>>,
     pub processes_error: Option<String>,
+}
+
+/// One real graphics adapter reported by DXGI.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GpuAdapterSample {
+    pub name: String,
+    pub vendor_id: u32,
+    pub device_id: u32,
+    pub dedicated_video_memory_bytes: u64,
+    pub shared_system_memory_bytes: u64,
 }
 
 /// One GPU engine aggregated across processes, share 0..=1.
@@ -188,6 +205,30 @@ pub struct StorageSnapshot {
     pub counters_error: Option<String>,
     pub drives: Option<Vec<DriveSample>>,
     pub drives_error: Option<String>,
+    pub physical_disks: Option<Vec<PhysicalDiskSample>>,
+    pub volume_disks: Option<Vec<VolumeDiskSample>>,
+    pub physical_disks_error: Option<String>,
+}
+
+/// One physical disk and the health Windows reports for it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PhysicalDiskSample {
+    pub disk_number: u32,
+    pub model: String,
+    pub bus_type: String,
+    pub size_bytes: u64,
+    pub health_percent: Option<f64>,
+    pub temperature_celsius: Option<f64>,
+    pub health_reason: Option<String>,
+    pub temperature_reason: Option<String>,
+    pub error: Option<String>,
+}
+
+/// One logical volume mapped to its physical disk number.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct VolumeDiskSample {
+    pub letter: Option<char>,
+    pub disk_number: u32,
 }
 
 /// One logical drive's capacity, when Windows reports it.
@@ -226,6 +267,29 @@ impl DriveKind {
     }
 }
 
+/// One network adapter with live rates derived from cumulative counters.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct NetworkAdapterSample {
+    pub id: u64,
+    pub alias: String,
+    pub description: String,
+    pub oper_up: bool,
+    pub connected: bool,
+    pub receive_link_speed_bps: u64,
+    pub transmit_link_speed_bps: u64,
+    pub receive_rate_bytes_per_second: Option<f64>,
+    pub transmit_rate_bytes_per_second: Option<f64>,
+    pub received_bytes_total: u64,
+    pub sent_bytes_total: u64,
+}
+
+/// Raw network adapter readings collected by the sampler.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct NetworkSnapshot {
+    pub adapters: Option<Vec<NetworkAdapterSample>>,
+    pub error: Option<String>,
+}
+
 /// Everything the sampler read on one pass.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MachineSnapshot {
@@ -234,6 +298,7 @@ pub struct MachineSnapshot {
     pub memory: MemorySnapshot,
     pub gpu: GpuSnapshot,
     pub storage: StorageSnapshot,
+    pub network: NetworkSnapshot,
     pub power: PowerSnapshot,
 }
 
@@ -399,16 +464,18 @@ pub enum TelemetryPage {
     Gpu,
     Storage,
     Battery,
+    Network,
 }
 
 impl TelemetryPage {
-    pub const ALL: [TelemetryPage; 6] = [
+    pub const ALL: [TelemetryPage; 7] = [
         TelemetryPage::Overview,
         TelemetryPage::Cpu,
         TelemetryPage::Memory,
         TelemetryPage::Gpu,
         TelemetryPage::Storage,
         TelemetryPage::Battery,
+        TelemetryPage::Network,
     ];
 
     pub fn id(self) -> &'static str {
@@ -419,6 +486,7 @@ impl TelemetryPage {
             TelemetryPage::Gpu => "gpu",
             TelemetryPage::Storage => "storage",
             TelemetryPage::Battery => "battery",
+            TelemetryPage::Network => "network",
         }
     }
 
@@ -430,6 +498,7 @@ impl TelemetryPage {
             TelemetryPage::Gpu => "GPU & devices",
             TelemetryPage::Storage => "Storage",
             TelemetryPage::Battery => "Battery",
+            TelemetryPage::Network => "Network",
         }
     }
 
@@ -441,6 +510,7 @@ impl TelemetryPage {
             TelemetryPage::Gpu => 3,
             TelemetryPage::Storage => 4,
             TelemetryPage::Battery => 5,
+            TelemetryPage::Network => 6,
         }
     }
 }
@@ -518,6 +588,19 @@ pub struct ProcessReading {
     pub gpu: MetricEntry,
 }
 
+/// One physical disk aggregated from all of its volumes and SMART readings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PhysicalDiskReading {
+    pub disk_number: u32,
+    pub model: String,
+    pub bus_type: String,
+    pub volumes: Vec<String>,
+    pub size_bytes: Option<u64>,
+    pub utilization: MetricEntry,
+    pub smart_health: MetricEntry,
+    pub smart_temperature: MetricEntry,
+}
+
 /// One drive's capacity and honest SMART state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DriveReading {
@@ -564,10 +647,22 @@ pub struct MemorySection {
     pub processes_unavailable_reason: Option<String>,
 }
 
+/// One graphics adapter and its real memory capacities.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GpuAdapterReading {
+    pub name: String,
+    pub vendor_id: u32,
+    pub device_id: u32,
+    pub dedicated_video_memory_bytes: u64,
+    pub shared_system_memory_bytes: u64,
+}
+
 /// GPU adapter, engines, VRAM and top processes by GPU share.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GpuSection {
     pub adapter: MetricEntry,
+    pub adapters: Vec<GpuAdapterReading>,
+    pub adapters_unavailable_reason: Option<String>,
     pub max_engine: MetricEntry,
     pub vram_used: MetricEntry,
     pub vram_budget: MetricEntry,
@@ -590,6 +685,7 @@ pub struct StorageSection {
     pub utilization: MetricEntry,
     pub drives: Vec<DriveReading>,
     pub drives_unavailable_reason: Option<String>,
+    pub physical_disks: Vec<PhysicalDiskReading>,
 }
 
 /// Battery, AC, capacity, health and remaining-time entries.
@@ -606,6 +702,30 @@ pub struct BatterySection {
     pub remaining: MetricEntry,
     pub remaining_reported: MetricEntry,
     pub estimate_reason: Option<String>,
+}
+
+/// One network adapter as the Network page displays it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetworkAdapterReading {
+    pub alias: String,
+    pub description: String,
+    pub status: String,
+    pub link_speed_bps: u64,
+    pub receive_rate_bytes_per_second: Option<f64>,
+    pub transmit_rate_bytes_per_second: Option<f64>,
+    pub received_bytes_total: u64,
+    pub sent_bytes_total: u64,
+}
+
+/// Network adapter rates, session totals and per-adapter details.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetworkSection {
+    pub receive_rate: MetricEntry,
+    pub send_rate: MetricEntry,
+    pub received_total: MetricEntry,
+    pub sent_total: MetricEntry,
+    pub adapters: Vec<NetworkAdapterReading>,
+    pub adapters_unavailable_reason: Option<String>,
 }
 
 /// Which metrics are live enough to persist and which are preview only.
@@ -626,6 +746,7 @@ pub struct TelemetryBundle {
     pub memory: MemorySection,
     pub gpu: GpuSection,
     pub storage: StorageSection,
+    pub network: NetworkSection,
     pub battery: BatterySection,
     pub processes: Vec<ProcessReading>,
     pub pages: Vec<PageMetrics>,
@@ -799,9 +920,18 @@ pub fn assemble(
     let memory = build_memory(snapshot, &factory, &process_readings, &processes_reason);
     let gpu = build_gpu(snapshot, &factory, &process_readings);
     let storage = build_storage(snapshot, &factory);
+    let network = build_network(snapshot, &factory);
     let battery = build_battery(&snapshot.power, battery_estimate, &factory);
 
-    let pages = build_pages(captured_at, &cpu, &memory, &gpu, &storage, &battery);
+    let pages = build_pages(
+        captured_at,
+        &cpu,
+        &memory,
+        &gpu,
+        &storage,
+        &network,
+        &battery,
+    );
 
     TelemetryBundle {
         captured_at,
@@ -811,6 +941,7 @@ pub fn assemble(
         memory,
         gpu,
         storage,
+        network,
         battery,
         processes: process_readings,
         pages,
@@ -1135,6 +1266,29 @@ fn build_gpu(
         ),
     };
 
+    let (adapters, adapters_unavailable_reason) = match &snapshot.gpu.adapters {
+        Some(items) if !items.is_empty() => (
+            items
+                .iter()
+                .map(|adapter| GpuAdapterReading {
+                    name: adapter.name.clone(),
+                    vendor_id: adapter.vendor_id,
+                    device_id: adapter.device_id,
+                    dedicated_video_memory_bytes: adapter.dedicated_video_memory_bytes,
+                    shared_system_memory_bytes: adapter.shared_system_memory_bytes,
+                })
+                .collect(),
+            None,
+        ),
+        _ => (
+            Vec::new(),
+            Some(reason_or(
+                &snapshot.gpu.adapters_error,
+                "No graphics adapters are available.",
+            )),
+        ),
+    };
+
     let (engines, engines_unavailable_reason) = match &snapshot.gpu.engines {
         Some(items) if !items.is_empty() => {
             let mut list: Vec<EngineReading> = items
@@ -1230,6 +1384,8 @@ fn build_gpu(
 
     GpuSection {
         adapter,
+        adapters,
+        adapters_unavailable_reason,
         max_engine,
         vram_used,
         vram_budget,
@@ -1299,7 +1455,42 @@ fn build_storage(snapshot: &MachineSnapshot, factory: &EntryFactory) -> StorageS
         ),
     };
 
-    let (total, used, free, utilization) =
+    let physical_disks: Vec<PhysicalDiskReading> = snapshot
+        .storage
+        .physical_disks
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .map(|disk| {
+            build_physical_disk_reading(
+                disk,
+                snapshot.storage.volume_disks.as_deref().unwrap_or(&[]),
+                snapshot.storage.drives.as_deref().unwrap_or(&[]),
+                factory,
+            )
+        })
+        .collect();
+
+    let (total, used, free, utilization) = if let Some(summary) = snapshot
+        .storage
+        .physical_disks
+        .as_deref()
+        .and_then(|disks| {
+            primary_physical_disk(
+                disks,
+                snapshot.storage.volume_disks.as_deref().unwrap_or(&[]),
+            )
+        })
+        .map(|disk| {
+            build_physical_storage_summary(
+                disk,
+                snapshot.storage.volume_disks.as_deref().unwrap_or(&[]),
+                snapshot.storage.drives.as_deref().unwrap_or(&[]),
+                factory,
+            )
+        }) {
+        summary
+    } else {
         match snapshot.storage.drives.as_deref().and_then(summary_drive) {
             Some(sample) => build_storage_summary(sample, factory),
             None => {
@@ -1313,7 +1504,8 @@ fn build_storage(snapshot: &MachineSnapshot, factory: &EntryFactory) -> StorageS
                     factory.unavailable(ids::DISK_UTILIZATION, MetricUnit::Percent, reason),
                 )
             }
-        };
+        }
+    };
 
     StorageSection {
         activity,
@@ -1325,7 +1517,163 @@ fn build_storage(snapshot: &MachineSnapshot, factory: &EntryFactory) -> StorageS
         utilization,
         drives,
         drives_unavailable_reason,
+        physical_disks,
     }
+}
+
+fn volume_letters_for_disk(volumes: &[VolumeDiskSample], disk_number: u32) -> Vec<String> {
+    let mut letters: Vec<String> = volumes
+        .iter()
+        .filter(|volume| volume.disk_number == disk_number)
+        .filter_map(|volume| volume.letter.map(|letter| format!("{letter}:")))
+        .collect();
+    letters.sort();
+    letters.dedup();
+    letters
+}
+
+fn primary_physical_disk<'a>(
+    disks: &'a [PhysicalDiskSample],
+    volumes: &[VolumeDiskSample],
+) -> Option<&'a PhysicalDiskSample> {
+    let c_disk = volumes
+        .iter()
+        .find(|volume| volume.letter == Some('C'))
+        .map(|volume| volume.disk_number);
+    c_disk
+        .and_then(|disk_number| disks.iter().find(|disk| disk.disk_number == disk_number))
+        .or_else(|| disks.first())
+}
+
+fn volume_usage_for_disk(
+    letters: &[String],
+    drives: &[DriveSample],
+) -> (Option<u64>, Option<u64>) {
+    let mut used = 0u64;
+    let mut free = 0u64;
+    let mut have_used = false;
+    let mut have_free = false;
+    for drive in drives {
+        if !letters.iter().any(|letter| letter == &drive.letter) {
+            continue;
+        }
+        if let Some(bytes) = drive.used_bytes.or_else(|| {
+            drive
+                .total_bytes
+                .zip(drive.free_bytes)
+                .map(|(total, free)| total.saturating_sub(free))
+        }) {
+            used = used.saturating_add(bytes);
+            have_used = true;
+        }
+        if let Some(bytes) = drive.free_bytes {
+            free = free.saturating_add(bytes);
+            have_free = true;
+        }
+    }
+    (have_used.then_some(used), have_free.then_some(free))
+}
+
+fn build_physical_disk_reading(
+    disk: &PhysicalDiskSample,
+    volumes: &[VolumeDiskSample],
+    drives: &[DriveSample],
+    factory: &EntryFactory,
+) -> PhysicalDiskReading {
+    let letters = volume_letters_for_disk(volumes, disk.disk_number);
+    let (used_bytes, free_bytes) = volume_usage_for_disk(&letters, drives);
+    let capacity_reason = disk
+        .error
+        .clone()
+        .unwrap_or_else(|| format!("Capacity could not be read for disk {}.", disk.disk_number));
+    let utilization = match (used_bytes, free_bytes) {
+        (Some(used), Some(free)) if used.saturating_add(free) > 0 => factory.live(
+            ids::DISK_DRIVE_UTILIZATION,
+            ratio_percent(used, used.saturating_add(free)),
+            MetricUnit::Percent,
+        ),
+        _ => factory.unavailable(
+            ids::DISK_DRIVE_UTILIZATION,
+            MetricUnit::Percent,
+            capacity_reason,
+        ),
+    };
+    let health = match disk.health_percent {
+        Some(value) if value.is_finite() => factory.live(
+            ids::DISK_DRIVE_SMART_HEALTH,
+            value.clamp(0.0, 100.0),
+            MetricUnit::Percent,
+        ),
+        _ => factory.unavailable(
+            ids::DISK_DRIVE_SMART_HEALTH,
+            MetricUnit::Percent,
+            disk.health_reason
+                .clone()
+                .or_else(|| disk.error.clone())
+                .unwrap_or_else(|| SMART_HEALTH_REASON.to_string()),
+        ),
+    };
+    let temperature = match disk.temperature_celsius {
+        Some(value) if value.is_finite() => factory.live(
+            ids::DISK_DRIVE_SMART_TEMPERATURE,
+            value,
+            MetricUnit::Celsius,
+        ),
+        _ => factory.unavailable(
+            ids::DISK_DRIVE_SMART_TEMPERATURE,
+            MetricUnit::Celsius,
+            disk.temperature_reason
+                .clone()
+                .or_else(|| disk.error.clone())
+                .unwrap_or_else(|| SMART_TEMPERATURE_REASON.to_string()),
+        ),
+    };
+    PhysicalDiskReading {
+        disk_number: disk.disk_number,
+        model: disk.model.clone(),
+        bus_type: disk.bus_type.clone(),
+        volumes: letters,
+        size_bytes: (disk.size_bytes > 0).then_some(disk.size_bytes),
+        utilization,
+        smart_health: health,
+        smart_temperature: temperature,
+    }
+}
+
+fn build_physical_storage_summary(
+    disk: &PhysicalDiskSample,
+    volumes: &[VolumeDiskSample],
+    drives: &[DriveSample],
+    factory: &EntryFactory,
+) -> (MetricEntry, MetricEntry, MetricEntry, MetricEntry) {
+    let letters = volume_letters_for_disk(volumes, disk.disk_number);
+    let (used_bytes, free_bytes) = volume_usage_for_disk(&letters, drives);
+    let reason = disk
+        .error
+        .clone()
+        .unwrap_or_else(|| format!("Capacity could not be read for disk {}.", disk.disk_number));
+    let total_bytes = (disk.size_bytes > 0).then_some(disk.size_bytes);
+    let total = match total_bytes {
+        Some(bytes) => factory.live(ids::DISK_TOTAL, bytes as f64, MetricUnit::Bytes),
+        None => factory.unavailable(ids::DISK_TOTAL, MetricUnit::Bytes, reason.clone()),
+    };
+    let used = match used_bytes {
+        Some(bytes) => factory.live(ids::DISK_USED, bytes as f64, MetricUnit::Bytes),
+        None => factory.unavailable(ids::DISK_USED, MetricUnit::Bytes, reason.clone()),
+    };
+    let free = match free_bytes {
+        Some(bytes) => factory.live(ids::DISK_FREE, bytes as f64, MetricUnit::Bytes),
+        None => factory.unavailable(ids::DISK_FREE, MetricUnit::Bytes, reason.clone()),
+    };
+    let utilization = match (total_bytes, used_bytes) {
+        (Some(total), Some(used)) if total > 0 => factory.live(
+            ids::DISK_UTILIZATION,
+            ratio_percent(used, total),
+            MetricUnit::Percent,
+        ),
+        _ => factory.unavailable(ids::DISK_UTILIZATION, MetricUnit::Percent, reason),
+    };
+    (total, used, free, utilization)
 }
 
 fn summary_drive(drives: &[DriveSample]) -> Option<&DriveSample> {
@@ -1427,6 +1775,130 @@ fn build_storage_summary(
         _ => factory.unavailable(ids::DISK_UTILIZATION, MetricUnit::Percent, reason),
     };
     (total, used, free, utilization)
+}
+
+fn build_network(snapshot: &MachineSnapshot, factory: &EntryFactory) -> NetworkSection {
+    let adapters = snapshot.network.adapters.as_deref();
+    let error = snapshot.network.error.as_ref();
+    let missing_reason = error.cloned().unwrap_or_else(|| match adapters {
+        None => "Network adapter data is not available.".to_string(),
+        Some(list) if list.is_empty() => "No network adapter was reported.".to_string(),
+        Some(_) => "Waiting for the next network sample.".to_string(),
+    });
+    let up: Vec<&NetworkAdapterSample> = adapters
+        .unwrap_or(&[])
+        .iter()
+        .filter(|adapter| adapter.oper_up && adapter.connected)
+        .collect();
+    let rate_sum = |pick: fn(&NetworkAdapterSample) -> Option<f64>| -> Option<f64> {
+        let mut total = 0.0;
+        let mut any = false;
+        for adapter in &up {
+            if let Some(rate) = pick(adapter) {
+                if rate.is_finite() {
+                    any = true;
+                    total += rate.max(0.0);
+                }
+            }
+        }
+        any.then_some(total)
+    };
+    let receive_rate = match rate_sum(|adapter| adapter.receive_rate_bytes_per_second) {
+        Some(value) => factory.live(ids::NETWORK_RECEIVE_RATE, value, MetricUnit::BytesPerSecond),
+        None => factory.unavailable(
+            ids::NETWORK_RECEIVE_RATE,
+            MetricUnit::BytesPerSecond,
+            missing_reason.clone(),
+        ),
+    };
+    let send_rate = match rate_sum(|adapter| adapter.transmit_rate_bytes_per_second) {
+        Some(value) => factory.live(ids::NETWORK_SEND_RATE, value, MetricUnit::BytesPerSecond),
+        None => factory.unavailable(
+            ids::NETWORK_SEND_RATE,
+            MetricUnit::BytesPerSecond,
+            missing_reason.clone(),
+        ),
+    };
+    let totals = adapters.map(|list| {
+        let received = list
+            .iter()
+            .filter(|adapter| adapter.oper_up && adapter.connected)
+            .map(|adapter| adapter.received_bytes_total)
+            .sum::<u64>();
+        let sent = list
+            .iter()
+            .filter(|adapter| adapter.oper_up && adapter.connected)
+            .map(|adapter| adapter.sent_bytes_total)
+            .sum::<u64>();
+        (received, sent)
+    });
+    let received_total = match (error, totals) {
+        (Some(reason), _) => factory.unavailable(
+            ids::NETWORK_RECEIVED_TOTAL,
+            MetricUnit::Bytes,
+            reason.clone(),
+        ),
+        (None, Some((received, _))) => factory.live(
+            ids::NETWORK_RECEIVED_TOTAL,
+            received as f64,
+            MetricUnit::Bytes,
+        ),
+        (None, None) => factory.unavailable(
+            ids::NETWORK_RECEIVED_TOTAL,
+            MetricUnit::Bytes,
+            missing_reason.clone(),
+        ),
+    };
+    let sent_total = match (error, totals) {
+        (Some(reason), _) => factory.unavailable(
+            ids::NETWORK_SENT_TOTAL,
+            MetricUnit::Bytes,
+            reason.clone(),
+        ),
+        (None, Some((_, sent))) => {
+            factory.live(ids::NETWORK_SENT_TOTAL, sent as f64, MetricUnit::Bytes)
+        }
+        (None, None) => factory.unavailable(
+            ids::NETWORK_SENT_TOTAL,
+            MetricUnit::Bytes,
+            missing_reason.clone(),
+        ),
+    };
+    let readings: Vec<NetworkAdapterReading> = adapters
+        .unwrap_or(&[])
+        .iter()
+        .map(|adapter| NetworkAdapterReading {
+            alias: adapter.alias.clone(),
+            description: adapter.description.clone(),
+            status: if adapter.oper_up && adapter.connected {
+                "Connected".to_string()
+            } else if adapter.oper_up {
+                "Up".to_string()
+            } else {
+                "Disconnected".to_string()
+            },
+            link_speed_bps: adapter
+                .receive_link_speed_bps
+                .max(adapter.transmit_link_speed_bps),
+            receive_rate_bytes_per_second: adapter.receive_rate_bytes_per_second,
+            transmit_rate_bytes_per_second: adapter.transmit_rate_bytes_per_second,
+            received_bytes_total: adapter.received_bytes_total,
+            sent_bytes_total: adapter.sent_bytes_total,
+        })
+        .collect();
+    let adapters_unavailable_reason = if readings.is_empty() {
+        Some(missing_reason)
+    } else {
+        None
+    };
+    NetworkSection {
+        receive_rate,
+        send_rate,
+        received_total,
+        sent_total,
+        adapters: readings,
+        adapters_unavailable_reason,
+    }
 }
 
 fn battery_health_percent(full_mwh: f64, design_mwh: f64) -> f64 {
@@ -1862,6 +2334,7 @@ fn build_pages(
     memory: &MemorySection,
     gpu: &GpuSection,
     storage: &StorageSection,
+    network: &NetworkSection,
     battery: &BatterySection,
 ) -> Vec<PageMetrics> {
     let mut overview = PageMetrics::new(TelemetryPage::Overview, captured_at);
@@ -1963,6 +2436,16 @@ fn build_pages(
         battery_page.metrics.insert(entry.clone());
     }
 
+    let mut network_page = PageMetrics::new(TelemetryPage::Network, captured_at);
+    for entry in [
+        &network.receive_rate,
+        &network.send_rate,
+        &network.received_total,
+        &network.sent_total,
+    ] {
+        network_page.metrics.insert(entry.clone());
+    }
+
     vec![
         overview,
         cpu_page,
@@ -1970,6 +2453,7 @@ fn build_pages(
         gpu_page,
         storage_page,
         battery_page,
+        network_page,
     ]
 }
 
@@ -2025,6 +2509,14 @@ mod tests {
             gpu: GpuSnapshot {
                 adapter_name: Some("Test Adapter".to_string()),
                 adapter_error: None,
+                adapters: Some(vec![GpuAdapterSample {
+                    name: "Test Adapter".to_string(),
+                    vendor_id: 0x8086,
+                    device_id: 0x7d55,
+                    dedicated_video_memory_bytes: 1024,
+                    shared_system_memory_bytes: 2048,
+                }]),
+                adapters_error: None,
                 vram_share: Some(0.5),
                 vram_used_bytes: Some(500),
                 vram_budget_bytes: Some(1000),
@@ -2057,6 +2549,30 @@ mod tests {
                 }]),
                 drives_error: None,
             },
+            network: NetworkSnapshot {
+                adapters: Some(vec![
+                    NetworkAdapterSample {
+                        id: 1,
+                        alias: "Wi-Fi".to_string(),
+                        description: "Test Wi-Fi adapter".to_string(),
+                        oper_up: true,
+                        connected: true,
+                        receive_link_speed_bps: 520_000_000,
+                        transmit_link_speed_bps: 520_000_000,
+                        receive_rate_bytes_per_second: Some(1024.0),
+                        transmit_rate_bytes_per_second: Some(512.0),
+                        received_bytes_total: 4096,
+                        sent_bytes_total: 2048,
+                    },
+                    NetworkAdapterSample {
+                        id: 2,
+                        alias: "Bluetooth".to_string(),
+                        description: "Bluetooth PAN".to_string(),
+                        ..Default::default()
+                    },
+                ]),
+                error: None,
+            },
             power: PowerSnapshot {
                 ac_online: Some(false),
                 battery_present: Some(true),
@@ -2077,6 +2593,27 @@ mod tests {
         assert!((battery_health_percent(42_000.0, 60_000.0) - 70.0).abs() < 1e-4);
         assert_eq!(battery_health_percent(66_000.0, 60_000.0), 100.0);
         assert_eq!(battery_health_percent(0.0, 60_000.0), 0.0);
+    }
+
+    #[test]
+    fn network_metrics_aggregate_active_adapters_and_keep_disconnected_rows() {
+        let bundle = TelemetryCollector::new().update(sample_snapshot(100), 100);
+        let receive = bundle
+            .metric(TelemetryPage::Network, ids::NETWORK_RECEIVE_RATE)
+            .expect("receive rate");
+        assert_eq!(receive.value.value, 1024.0);
+        let send = bundle
+            .metric(TelemetryPage::Network, ids::NETWORK_SEND_RATE)
+            .expect("send rate");
+        assert_eq!(send.value.value, 512.0);
+        let received = bundle
+            .metric(TelemetryPage::Network, ids::NETWORK_RECEIVED_TOTAL)
+            .expect("received total");
+        assert_eq!(received.value.value, 4096.0);
+        assert_eq!(bundle.network.adapters.len(), 2);
+        assert_eq!(bundle.network.adapters[0].alias, "Wi-Fi");
+        assert_eq!(bundle.network.adapters[0].status, "Connected");
+        assert_eq!(bundle.network.adapters[1].status, "Disconnected");
     }
 
     #[test]

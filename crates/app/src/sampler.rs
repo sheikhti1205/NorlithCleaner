@@ -5,14 +5,16 @@
 //! counters, so the rings reflect what the machine is doing now rather than a
 //! usage share that barely moves.
 
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::mem::size_of;
+use std::time::Instant;
 
 use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIAdapter3, IDXGIFactory1, DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
-    DXGI_QUERY_VIDEO_MEMORY_INFO,
+    CreateDXGIFactory1, IDXGIAdapter3, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE,
+    DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO,
 };
 use windows::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW,
@@ -27,9 +29,9 @@ use windows::Win32::System::WindowsProgramming::{
 use crate::rail_paint::{CardMetric, CardRow};
 
 use self::telemetry::{
-    CoreSample, CpuSnapshot, DriveKind, DriveSample, GpuEngineSample, GpuProcessSample,
-    GpuSnapshot, MachineSnapshot, MemoryComposition, MemorySnapshot, ProcessSample,
-    StorageSnapshot,
+    CoreSample, CpuSnapshot, DriveKind, DriveSample, GpuAdapterSample, GpuEngineSample,
+    GpuProcessSample, GpuSnapshot, MachineSnapshot, MemoryComposition, MemorySnapshot,
+    NetworkAdapterSample, NetworkSnapshot, ProcessSample, StorageSnapshot,
 };
 
 #[path = "telemetry.rs"]
@@ -94,6 +96,14 @@ pub struct Readings {
     pub cards: [CardMetric; 4],
 }
 
+#[derive(Clone, Copy, Default)]
+struct NetworkCounterBaseline {
+    in_octets: u64,
+    out_octets: u64,
+    received_total: u64,
+    sent_total: u64,
+}
+
 /// CPU, GPU, memory and disk share, each 0..=1, in the rail's order.
 pub struct Sampler {
     last_idle: u64,
@@ -112,6 +122,8 @@ pub struct Sampler {
     process_cpu: PdhCounter,
     process_working_set: PdhCounter,
     process_id: PdhCounter,
+    network_sample_at: Option<Instant>,
+    network_baselines: HashMap<u64, NetworkCounterBaseline>,
 }
 
 struct CpuRefresh {
@@ -165,6 +177,8 @@ impl Sampler {
             process_cpu: 0,
             process_working_set: 0,
             process_id: 0,
+            network_sample_at: None,
+            network_baselines: HashMap::new(),
         };
         if let Some((idle, kernel, user)) = cpu_times() {
             sampler.last_idle = idle;
@@ -369,6 +383,7 @@ impl Sampler {
         let pid_names = process_pid_names(&cpu);
         let gpu = self.gpu_snapshot(&pid_names);
         let storage = self.storage_snapshot();
+        let network = self.network_snapshot();
         let power = norlith_platform::power::read_power();
 
         MachineSnapshot {
@@ -377,6 +392,7 @@ impl Sampler {
             memory,
             gpu,
             storage,
+            network,
             power,
         }
     }
@@ -464,9 +480,15 @@ impl Sampler {
 
     fn gpu_snapshot(&self, pid_names: &HashMap<u32, String>) -> GpuSnapshot {
         let mut snapshot = GpuSnapshot::default();
-        match dxgi_adapter_name() {
-            Ok(name) => snapshot.adapter_name = Some(name),
-            Err(error) => snapshot.adapter_error = Some(error),
+        match dxgi_adapters() {
+            Ok(adapters) => {
+                snapshot.adapter_name = adapters.first().map(|adapter| adapter.name.clone());
+                snapshot.adapters = Some(adapters);
+            }
+            Err(error) => {
+                snapshot.adapter_error = Some(error.clone());
+                snapshot.adapters_error = Some(error);
+            }
         }
         match gpu_memory_snapshot() {
             Ok((share, used, budget)) => {
@@ -525,6 +547,40 @@ impl Sampler {
             Ok(drives) => (Some(drives), None),
             Err(error) => (None, Some(error)),
         };
+        let storage_disks = norlith_platform::storage::read_storage_disks();
+        let (physical_disks, volume_disks, physical_disks_error) = match storage_disks.error {
+            Some(error) => (None, None, Some(error)),
+            None => (
+                Some(
+                    storage_disks
+                        .disks
+                        .iter()
+                        .map(|disk| self::telemetry::PhysicalDiskSample {
+                            disk_number: disk.disk_number,
+                            model: disk.model.clone(),
+                            bus_type: disk.bus_type.clone(),
+                            size_bytes: disk.size_bytes,
+                            health_percent: disk.health_percent,
+                            temperature_celsius: disk.temperature_celsius,
+                            health_reason: disk.health_reason.clone(),
+                            temperature_reason: disk.temperature_reason.clone(),
+                            error: disk.error.clone(),
+                        })
+                        .collect(),
+                ),
+                Some(
+                    storage_disks
+                        .volumes
+                        .iter()
+                        .map(|volume| self::telemetry::VolumeDiskSample {
+                            letter: volume.letter,
+                            disk_number: volume.disk_number,
+                        })
+                        .collect(),
+                ),
+                None,
+            ),
+        };
         StorageSnapshot {
             activity_share: activity,
             read_bytes_per_second: read,
@@ -532,6 +588,96 @@ impl Sampler {
             counters_error,
             drives,
             drives_error,
+            physical_disks,
+            volume_disks,
+            physical_disks_error,
+        }
+    }
+
+    fn network_snapshot(&mut self) -> NetworkSnapshot {
+        let now = Instant::now();
+        let elapsed = self
+            .network_sample_at
+            .map(|last| now.saturating_duration_since(last).as_secs_f64())
+            .filter(|seconds| seconds.is_finite() && *seconds > 0.0);
+        self.network_sample_at = Some(now);
+        let snapshot = norlith_platform::network::read_network();
+        if let Some(error) = snapshot.error {
+            return NetworkSnapshot {
+                adapters: None,
+                error: Some(error),
+            };
+        }
+        let mut adapters = Vec::new();
+        for adapter in snapshot.adapters {
+            if norlith_platform::network::is_aggregate_adapter(&adapter) {
+                continue;
+            }
+            let mut receive_rate = None;
+            let mut transmit_rate = None;
+            match self.network_baselines.entry(adapter.id) {
+                Entry::Vacant(slot) => {
+                    slot.insert(NetworkCounterBaseline {
+                        in_octets: adapter.in_octets,
+                        out_octets: adapter.out_octets,
+                        received_total: 0,
+                        sent_total: 0,
+                    });
+                }
+                Entry::Occupied(mut slot) => {
+                    let baseline = slot.get_mut();
+                    if let Some(seconds) = elapsed {
+                        if let Some(rate) = norlith_platform::network::rate_from_delta(
+                            baseline.in_octets,
+                            adapter.in_octets,
+                            seconds,
+                        ) {
+                            receive_rate = Some(rate);
+                            if adapter.in_octets >= baseline.in_octets {
+                                baseline.received_total = baseline
+                                    .received_total
+                                    .saturating_add(adapter.in_octets - baseline.in_octets);
+                            }
+                            baseline.in_octets = adapter.in_octets;
+                        }
+                        if let Some(rate) = norlith_platform::network::rate_from_delta(
+                            baseline.out_octets,
+                            adapter.out_octets,
+                            seconds,
+                        ) {
+                            transmit_rate = Some(rate);
+                            if adapter.out_octets >= baseline.out_octets {
+                                baseline.sent_total = baseline
+                                    .sent_total
+                                    .saturating_add(adapter.out_octets - baseline.out_octets);
+                            }
+                            baseline.out_octets = adapter.out_octets;
+                        }
+                    }
+                }
+            }
+            let totals = self
+                .network_baselines
+                .get(&adapter.id)
+                .copied()
+                .unwrap_or_default();
+            adapters.push(NetworkAdapterSample {
+                id: adapter.id,
+                alias: adapter.alias,
+                description: adapter.description,
+                oper_up: adapter.oper_up,
+                connected: adapter.connected,
+                receive_link_speed_bps: adapter.receive_link_speed_bps,
+                transmit_link_speed_bps: adapter.transmit_link_speed_bps,
+                receive_rate_bytes_per_second: receive_rate,
+                transmit_rate_bytes_per_second: transmit_rate,
+                received_bytes_total: totals.received_total,
+                sent_bytes_total: totals.sent_total,
+            });
+        }
+        NetworkSnapshot {
+            adapters: Some(adapters),
+            error: None,
         }
     }
 
@@ -832,22 +978,33 @@ fn gpu_instance_parts(name: &str) -> Option<(u32, &str)> {
     }
 }
 
-fn engine_label(key: &str) -> String {
-    if let Some((_, rest)) = key.split_once("engtype_") {
-        let end = rest.find('_').unwrap_or(rest.len());
-        let label = &rest[..end];
-        if !label.is_empty() {
-            return label.to_string();
-        }
+fn gpu_engine_type(key: &str) -> Option<(String, String)> {
+    let (_, rest) = key.split_once("engtype_")?;
+    let end = rest.find('_').unwrap_or(rest.len());
+    let raw = &rest[..end];
+    if raw.is_empty() {
+        return None;
     }
-    key.to_string()
+    let key = raw.to_ascii_lowercase();
+    let label = match key.as_str() {
+        "3d" => "3D",
+        "videodecode" => "VideoDecode",
+        "videoprocessing" => "VideoProcessing",
+        "compute" => "Compute",
+        "gsc" => "GSC",
+        "copy" => "Copy",
+        "videoencode" => "VideoEncode",
+        "videoscale" => "VideoScale",
+        _ => raw,
+    };
+    Some((key, label.to_string()))
 }
 
 fn gpu_samples_from_values(
     values: &[(String, f64)],
     pid_names: &HashMap<u32, String>,
 ) -> (Vec<GpuEngineSample>, Vec<GpuProcessSample>) {
-    let mut engine_totals: HashMap<String, f64> = HashMap::new();
+    let mut engine_totals: HashMap<String, (String, f64)> = HashMap::new();
     let mut process_totals: HashMap<u32, f64> = HashMap::new();
     for (name, value) in values {
         if !value.is_finite() {
@@ -856,13 +1013,19 @@ fn gpu_samples_from_values(
         let Some((pid, key)) = gpu_instance_parts(name) else {
             continue;
         };
-        *engine_totals.entry(key.to_string()).or_insert(0.0) += value.max(0.0);
         *process_totals.entry(pid).or_insert(0.0) += value.max(0.0);
+        let Some((engine_key, label)) = gpu_engine_type(key) else {
+            continue;
+        };
+        let entry = engine_totals
+            .entry(engine_key)
+            .or_insert_with(|| (label, 0.0));
+        entry.1 += value.max(0.0);
     }
     let mut engines: Vec<GpuEngineSample> = engine_totals
         .into_iter()
-        .map(|(key, total)| GpuEngineSample {
-            label: engine_label(&key),
+        .map(|(key, (label, total))| GpuEngineSample {
+            label,
             key,
             share: (total / 100.0).clamp(0.0, 1.0) as f32,
         })
@@ -1026,26 +1189,57 @@ fn drive_samples() -> Result<Vec<DriveSample>, String> {
     Ok(drives)
 }
 
-fn dxgi_adapter_name() -> Result<String, String> {
+fn dxgi_adapters() -> Result<Vec<GpuAdapterSample>, String> {
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }
         .map_err(|error| format!("The graphics factory could not be created: {error}"))?;
-    let adapter = unsafe { factory.EnumAdapters1(0) }
-        .map_err(|error| format!("No graphics adapter could be opened: {error}"))?;
-    let desc = unsafe { adapter.GetDesc1() }
-        .map_err(|error| format!("The graphics adapter description could not be read: {error}"))?;
-    let name = utf16_lossy_nul(&desc.Description);
-    if name.is_empty() {
-        Err("Windows returned an empty graphics adapter name.".to_string())
+    let mut adapters = Vec::new();
+    for index in 0..32u32 {
+        let Ok(adapter) = (unsafe { factory.EnumAdapters1(index) }) else {
+            break;
+        };
+        let desc = unsafe { adapter.GetDesc1() }.map_err(|error| {
+            format!("The graphics adapter description could not be read: {error}")
+        })?;
+        if desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0 {
+            continue;
+        }
+        let name = utf16_lossy_nul(&desc.Description);
+        if name.trim().is_empty() {
+            continue;
+        }
+        adapters.push(GpuAdapterSample {
+            name,
+            vendor_id: desc.VendorId,
+            device_id: desc.DeviceId,
+            dedicated_video_memory_bytes: desc.DedicatedVideoMemory as u64,
+            shared_system_memory_bytes: desc.SharedSystemMemory as u64,
+        });
+    }
+    if adapters.is_empty() {
+        Err("Windows did not report a hardware graphics adapter.".to_string())
     } else {
-        Ok(name)
+        Ok(adapters)
     }
 }
 
 fn gpu_memory_snapshot() -> Result<(f32, u64, u64), String> {
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }
         .map_err(|error| format!("The graphics factory could not be created: {error}"))?;
-    let adapter = unsafe { factory.EnumAdapters1(0) }
-        .map_err(|error| format!("No graphics adapter could be opened: {error}"))?;
+    let mut adapter = None;
+    for index in 0..32u32 {
+        let Ok(candidate) = (unsafe { factory.EnumAdapters1(index) }) else {
+            break;
+        };
+        let desc = unsafe { candidate.GetDesc1() }.map_err(|error| {
+            format!("The graphics adapter description could not be read: {error}")
+        })?;
+        if desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) == 0 {
+            adapter = Some(candidate);
+            break;
+        }
+    }
+    let adapter = adapter
+        .ok_or_else(|| "No hardware graphics adapter could be opened.".to_string())?;
     let adapter: IDXGIAdapter3 = adapter
         .cast()
         .map_err(|error| format!("The adapter memory information is not available: {error}"))?;
@@ -1155,7 +1349,7 @@ mod tests {
 
     use super::{
         base_process_name, busiest_engine_share, collect_named_values, cpu_cores_from_values,
-        drive_kind_from_raw, engine_label, gpu_instance_parts, gpu_samples_from_values,
+        drive_kind_from_raw, gpu_engine_type, gpu_instance_parts, gpu_samples_from_values,
         process_samples_from_values, utf16_lossy_nul, DriveKind, PdhItem, PdhValue, DRIVE_CDROM,
         DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOTE, DRIVE_REMOVABLE,
     };
@@ -1310,10 +1504,14 @@ mod tests {
             ))
         );
         assert_eq!(
-            engine_label("luid_0x00000000_0x00011372_phys_0_eng_8_engtype_Compute_1"),
-            "Compute"
+            gpu_engine_type("luid_0x00000000_0x00011372_phys_0_eng_8_engtype_Compute_1"),
+            Some(("compute".to_string(), "Compute".to_string()))
         );
-        assert_eq!(engine_label("no-type-segment"), "no-type-segment");
+        assert_eq!(
+            gpu_engine_type("luid_0x00000000_0x0000eb14_phys_0_eng_0_engtype_3d"),
+            Some(("3d".to_string(), "3D".to_string()))
+        );
+        assert_eq!(gpu_engine_type("no-type-segment"), None);
         assert_eq!(gpu_instance_parts("pid_x_bad"), None);
         assert_eq!(gpu_instance_parts("pid_12_"), None);
     }
@@ -1353,6 +1551,43 @@ mod tests {
         assert_eq!(processes[1].pid, 2404);
         assert_eq!(processes[1].name, "beta");
         assert!((processes[1].share - 0.45).abs() < 1e-6);
+    }
+
+    #[test]
+    fn gpu_samples_merge_duplicate_instances_and_skip_blank_engine_types() {
+        let values = vec![
+            (
+                "pid_1124_luid_0x00000000_0x0000eb14_phys_0_eng_0_engtype_3d".to_string(),
+                20.0,
+            ),
+            (
+                "pid_1124_luid_0x00000000_0x0000ef61_phys_0_eng_10_engtype_3d".to_string(),
+                30.0,
+            ),
+            (
+                "pid_2404_luid_0x00000000_0x0000eb14_phys_0_eng_1_engtype_videodecode".to_string(),
+                10.0,
+            ),
+            (
+                "pid_2404_luid_0x00000000_0x0000eb14_phys_0_eng_7_engtype_".to_string(),
+                50.0,
+            ),
+        ];
+        let names = HashMap::new();
+        let (engines, processes) = gpu_samples_from_values(&values, &names);
+        assert_eq!(engines.len(), 2);
+        assert_eq!(engines[0].key, "3d");
+        assert_eq!(engines[0].label, "3D");
+        assert!((engines[0].share - 0.5).abs() < 1e-6);
+        assert_eq!(engines[1].key, "videodecode");
+        assert_eq!(engines[1].label, "VideoDecode");
+        assert!((engines[1].share - 0.1).abs() < 1e-6);
+        assert_eq!(processes.len(), 2);
+        let blank_type_process = processes
+            .iter()
+            .find(|process| process.pid == 2404)
+            .expect("process 2404");
+        assert!((blank_type_process.share - 0.6).abs() < 1e-6);
     }
 
     #[test]

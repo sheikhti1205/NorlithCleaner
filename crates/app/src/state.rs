@@ -92,9 +92,10 @@ pub enum Page {
     Gpu = 3,
     Storage = 4,
     Battery = 5,
-    Cleanup = 6,
-    Activity = 7,
-    Settings = 8,
+    Network = 6,
+    Cleanup = 7,
+    Activity = 8,
+    Settings = 9,
 }
 
 impl Page {
@@ -106,13 +107,14 @@ impl Page {
         Page::Gpu,
         Page::Storage,
         Page::Battery,
+        Page::Network,
         Page::Cleanup,
         Page::Activity,
         Page::Settings,
     ];
 
     /// Number of routes in the registry.
-    pub const COUNT: usize = 9;
+    pub const COUNT: usize = 10;
 
     pub fn from_u8(value: u8) -> Page {
         match value {
@@ -122,9 +124,10 @@ impl Page {
             3 => Page::Gpu,
             4 => Page::Storage,
             5 => Page::Battery,
-            6 => Page::Cleanup,
-            7 => Page::Activity,
-            8 => Page::Settings,
+            6 => Page::Network,
+            7 => Page::Cleanup,
+            8 => Page::Activity,
+            9 => Page::Settings,
             _ => Page::Overview,
         }
     }
@@ -141,6 +144,7 @@ impl Page {
             Page::Gpu => "GPU & devices",
             Page::Storage => "Storage",
             Page::Battery => "Battery",
+            Page::Network => "Network",
             Page::Cleanup => "Cleanup",
             Page::Activity => "Activity",
             Page::Settings => "Settings",
@@ -155,6 +159,7 @@ impl Page {
             Page::Gpu => "Graphics adapters and their memory use.",
             Page::Storage => "Drive capacity and live read and write activity.",
             Page::Battery => "Power state, charge and estimated time remaining.",
+            Page::Network => "Live network adapters and transfer rates.",
             Page::Cleanup => {
                 "Choose what the Clean button does. Every operation says what it costs the programs that are already running."
             }

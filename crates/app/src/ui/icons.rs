@@ -54,6 +54,7 @@ pub fn for_page(page: Page) -> Icon {
         Page::Gpu => Icon::Gpu,
         Page::Storage => Icon::Storage,
         Page::Battery => Icon::Battery,
+        Page::Network => Icon::Activity,
         Page::Cleanup => Icon::Cleanup,
         Page::Activity => Icon::Activity,
         Page::Settings => Icon::Settings,

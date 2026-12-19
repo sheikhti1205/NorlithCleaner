@@ -17,6 +17,7 @@ pub mod export;
 #[cfg(feature = "product")]
 pub mod import;
 pub mod memory;
+pub mod network;
 pub mod power;
 #[cfg(feature = "product")]
 pub mod schedule;
@@ -26,5 +27,6 @@ pub mod settings_location;
 pub mod single_instance;
 #[cfg(feature = "product")]
 pub mod startup;
+pub mod storage;
 #[cfg(feature = "product")]
 pub mod xml;
