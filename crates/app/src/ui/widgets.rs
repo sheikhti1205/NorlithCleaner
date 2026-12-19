@@ -567,6 +567,33 @@ impl<'a> Canvas<'a> {
         self.paint_button(bounds, label, colors, focus_ring);
     }
 
+    pub fn icon_button(&self, bounds: D2D_RECT_F, icon: Icon, kind: ButtonKind, visual: ButtonVisual) {
+        let colors = button_colors(self.tokens, kind, visual);
+        if let Some(fill) = colors.0 {
+            if let Some(brush) = self.resolve_button_brush(fill) {
+                self.fill_round(bounds, RADIUS_CONTROL, brush.as_brush());
+            }
+        }
+        if let Some(stroke) = colors.2 {
+            if let Some(brush) = self.resolve_button_brush(stroke) {
+                self.stroke_round(bounds, RADIUS_CONTROL, brush.as_brush(), 1.0);
+            }
+        }
+        if let Some(icon_brush) = self.resolve_button_brush(colors.1) {
+            let size = width(bounds).min(height(bounds)) * 0.46;
+            let inner = rect(
+                bounds.left + (width(bounds) - size) / 2.0,
+                bounds.top + (height(bounds) - size) / 2.0,
+                bounds.left + (width(bounds) + size) / 2.0,
+                bounds.top + (height(bounds) + size) / 2.0,
+            );
+            icons::draw(self, icon, inner, icon_brush.as_brush(), 2.0);
+        }
+        if visual == ButtonVisual::Focused {
+            self.focus_ring(bounds, RADIUS_CONTROL);
+        }
+    }
+
     /// Draws a labelled button with a leading icon and the same Fast feedback.
     pub fn button_feedback_icon(
         &self,

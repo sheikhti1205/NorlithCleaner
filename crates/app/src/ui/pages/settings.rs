@@ -389,7 +389,7 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
     );
     let alert_ack = if wide_alert {
         rect(
-            (inner_right - 152.0).max(inner_left),
+            (inner_right - 196.0).max(inner_left),
             y + 18.0,
             inner_right,
             y + 54.0,

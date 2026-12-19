@@ -52,7 +52,7 @@ pub const BOTTOM_PADDING: f32 = SPACE_6;
 
 /// Summary card measurements.
 pub const SUMMARY_CARD_HEIGHT: f32 = 104.0;
-pub const SUMMARY_CARD_MIN_WIDTH: f32 = 160.0;
+pub const SUMMARY_CARD_MIN_WIDTH: f32 = 176.0;
 
 /// Chart controls and chart card measurements.
 pub const CONTROL_HEIGHT: f32 = 32.0;
@@ -1653,7 +1653,7 @@ pub fn paint_icon_button_feedback(
         Easing::Decelerate,
     );
     if visual == ButtonVisual::Disabled {
-        canvas.button(bounds, "", kind, visual);
+        canvas.icon_button(bounds, icon, kind, visual);
         return;
     }
     let blend_to = if visual == ButtonVisual::Focused {
