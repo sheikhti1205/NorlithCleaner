@@ -31,6 +31,7 @@ use crate::sampler::telemetry::{CoreReading, MetricEntry, ProcessReading, Teleme
 use crate::state::{Page, PageCommand, Shell};
 use crate::ui::charts::{self, ChartInput, ChartMotion, ChartPresentation};
 use crate::ui::focus::FocusId;
+use crate::ui::icons::{self, Icon};
 use crate::ui::motion::{self, MotionState};
 use crate::ui::tokens::{
     Tokens, RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
@@ -525,12 +526,18 @@ pub const ACTIVITY_FOCUS: [FocusEntry; 5] = [
     },
 ];
 
-pub const SETTINGS_FOCUS: [FocusEntry; 51] = [
+pub const SETTINGS_FOCUS: [FocusEntry; 53] = [
     FocusEntry {
         focus: FocusId::new("settings-theme"),
         page: Page::Settings,
         control: PageControl::Command(PageCommand::CycleTheme),
         label: "Theme",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-dark-style"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleSystemDarkAmoled),
+        label: "Windows dark mode style",
     },
     FocusEntry {
         focus: FocusId::new("settings-start-with-windows"),
@@ -707,22 +714,28 @@ pub const SETTINGS_FOCUS: [FocusEntry; 51] = [
         label: "Schedule name",
     },
     FocusEntry {
-        focus: FocusId::new("settings-schedule-trigger-0"),
+        focus: FocusId::new("settings-schedule-kind-memory"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::SetScheduleTriggerKind(true)),
+        label: "Memory-level trigger type",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-kind-time"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::SetScheduleTriggerKind(false)),
+        label: "Time-based trigger type",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-schedule-time-sign-in"),
         page: Page::Settings,
         control: PageControl::Command(PageCommand::SetSelectedScheduleTrigger(0)),
-        label: "Sign-in trigger",
+        label: "At sign-in time trigger",
     },
     FocusEntry {
-        focus: FocusId::new("settings-schedule-trigger-1"),
+        focus: FocusId::new("settings-schedule-time-interval"),
         page: Page::Settings,
         control: PageControl::Command(PageCommand::SetSelectedScheduleTrigger(1)),
-        label: "Interval trigger",
-    },
-    FocusEntry {
-        focus: FocusId::new("settings-schedule-trigger-2"),
-        page: Page::Settings,
-        control: PageControl::Command(PageCommand::SetSelectedScheduleTrigger(2)),
-        label: "Low-memory trigger",
+        label: "Every interval time trigger",
     },
     FocusEntry {
         focus: FocusId::new("settings-schedule-value-minus"),
@@ -1040,13 +1053,33 @@ pub fn draw_page_heading(canvas: &Canvas<'_>, context: &PageContext<'_>) {
     }
     let title = screen_rect(
         context.viewport,
-        rect(0.0, 0.0, width, 36.0),
+        rect(0.0, 0.0, width, 40.0),
         context.scroll_offset,
     );
-    canvas.text_display(context.page.title(), title, brush_ref(&canvas.brushes.ink));
+    let icon_size = 26.0_f32.min(height(title)).max(0.0);
+    let icon_bounds = rect(
+        title.left,
+        title.top + (height(title) - icon_size) / 2.0,
+        title.left + icon_size,
+        title.top + (height(title) + icon_size) / 2.0,
+    );
+    icons::draw(
+        canvas,
+        icons::for_page(context.page),
+        icon_bounds,
+        brush_ref(&canvas.brushes.accent),
+        2.2,
+    );
+    let title_bounds = rect(
+        icon_bounds.right + SPACE_2,
+        title.top,
+        title.right,
+        title.bottom,
+    );
+    canvas.text_display(context.page.title(), title_bounds, brush_ref(&canvas.brushes.ink));
     let subtitle = screen_rect(
         context.viewport,
-        rect(0.0, 40.0, width, 68.0),
+        rect(0.0, 42.0, width, 70.0),
         context.scroll_offset,
     );
     canvas.text_small(
@@ -1054,6 +1087,39 @@ pub fn draw_page_heading(canvas: &Canvas<'_>, context: &PageContext<'_>) {
         subtitle,
         brush_ref(&canvas.brushes.muted),
     );
+}
+
+/// Draws a card section title with a leading vector icon.
+pub fn draw_card_title(
+    canvas: &Canvas<'_>,
+    icon: Icon,
+    bounds: D2D_RECT_F,
+    title: &str,
+) {
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let size = 18.0_f32.min(height(bounds));
+    let icon_bounds = rect(
+        bounds.left,
+        bounds.top + (height(bounds) - size) / 2.0,
+        bounds.left + size,
+        bounds.top + (height(bounds) + size) / 2.0,
+    );
+    icons::draw(
+        canvas,
+        icon,
+        icon_bounds,
+        brush_ref(&canvas.brushes.accent),
+        1.8,
+    );
+    let text_bounds = rect(
+        icon_bounds.right + SPACE_2,
+        bounds.top,
+        bounds.right,
+        bounds.bottom,
+    );
+    canvas.text_section(title, text_bounds, brush_ref(&canvas.brushes.ink));
 }
 
 /// Shared grid layout for summary and per-core cards.
@@ -1486,6 +1552,128 @@ pub fn paint_button_feedback(
     );
 }
 
+/// Paints a labelled button with a leading icon and Fast feedback.
+pub fn paint_button_feedback_icon(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    bounds: D2D_RECT_F,
+    icon: Icon,
+    label: &str,
+    kind: ButtonKind,
+    action: Action,
+    focus: Option<FocusId>,
+    enabled: bool,
+) {
+    let visual = button_visual(context, action, focus, enabled);
+    let hover_target = if matches!(
+        visual,
+        ButtonVisual::Hover | ButtonVisual::Focused | ButtonVisual::Pressed
+    ) {
+        1.0
+    } else {
+        0.0
+    };
+    let press_target = if visual == ButtonVisual::Pressed {
+        1.0
+    } else {
+        0.0
+    };
+    let hover_weight = context.motion.control_fade_key(
+        action_fade_key("hover:", &action),
+        hover_target,
+        context.now_ms,
+        motion::DURATION_FAST,
+        Easing::Decelerate,
+    );
+    let press_weight = context.motion.control_fade_key(
+        action_fade_key("press:", &action),
+        press_target,
+        context.now_ms,
+        motion::DURATION_FAST,
+        Easing::Decelerate,
+    );
+    if visual == ButtonVisual::Disabled {
+        canvas.button(bounds, label, kind, visual);
+        return;
+    }
+    let blend_to = if visual == ButtonVisual::Focused {
+        ButtonVisual::Focused
+    } else {
+        ButtonVisual::Hover
+    };
+    let focus_ring = focus.map_or(false, |id| Some(id) == context.focused);
+    canvas.button_feedback_icon(
+        bounds,
+        icon,
+        label,
+        kind,
+        blend_to,
+        hover_weight,
+        press_weight,
+        focus_ring,
+    );
+}
+
+/// Paints an icon-only button at screen bounds with the same Fast feedback.
+pub fn paint_icon_button_feedback(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    bounds: D2D_RECT_F,
+    icon: Icon,
+    kind: ButtonKind,
+    action: Action,
+    focus: Option<FocusId>,
+    enabled: bool,
+) {
+    let visual = button_visual(context, action, focus, enabled);
+    let hover_target = if matches!(
+        visual,
+        ButtonVisual::Hover | ButtonVisual::Focused | ButtonVisual::Pressed
+    ) {
+        1.0
+    } else {
+        0.0
+    };
+    let press_target = if visual == ButtonVisual::Pressed {
+        1.0
+    } else {
+        0.0
+    };
+    let hover_weight = context.motion.control_fade_key(
+        action_fade_key("hover:", &action),
+        hover_target,
+        context.now_ms,
+        motion::DURATION_FAST,
+        Easing::Decelerate,
+    );
+    let press_weight = context.motion.control_fade_key(
+        action_fade_key("press:", &action),
+        press_target,
+        context.now_ms,
+        motion::DURATION_FAST,
+        Easing::Decelerate,
+    );
+    if visual == ButtonVisual::Disabled {
+        canvas.button(bounds, "", kind, visual);
+        return;
+    }
+    let blend_to = if visual == ButtonVisual::Focused {
+        ButtonVisual::Focused
+    } else {
+        ButtonVisual::Hover
+    };
+    let focus_ring = focus.map_or(false, |id| Some(id) == context.focused);
+    canvas.icon_button_feedback(
+        bounds,
+        icon,
+        kind,
+        blend_to,
+        hover_weight,
+        press_weight,
+        focus_ring,
+    );
+}
+
 /// Paints a shared command button in content-space bounds.
 pub fn draw_command_button(
     canvas: &Canvas<'_>,
@@ -1499,6 +1687,24 @@ pub fn draw_command_button(
 ) {
     let bounds = screen_rect(context.viewport, world, context.scroll_offset);
     paint_button_feedback(canvas, context, bounds, label, kind, action, focus, enabled);
+}
+
+/// Paints a shared command button with a leading vector icon.
+pub fn draw_command_button_icon(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    world: D2D_RECT_F,
+    icon: Icon,
+    label: &str,
+    kind: ButtonKind,
+    action: Action,
+    focus: Option<FocusId>,
+    enabled: bool,
+) {
+    let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+    paint_button_feedback_icon(
+        canvas, context, bounds, icon, label, kind, action, focus, enabled,
+    );
 }
 
 /// Paints one page card through the shared stagger entrance, fading and rising
@@ -1997,10 +2203,11 @@ fn draw_process_table_body(
     }
     canvas.card(card);
     let title_bounds = screen_rect(context.viewport, layout.title, context.scroll_offset);
-    canvas.text_section(
-        &charts::fit_text(title, width(title_bounds), 15.0),
+    draw_card_title(
+        canvas,
+        Icon::Activity,
         title_bounds,
-        brush_ref(&canvas.brushes.ink),
+        &charts::fit_text(title, width(title_bounds).saturating_sub(26.0).max(0.0), TYPE_SECTION),
     );
     let header_bounds = screen_rect(
         context.viewport,
@@ -2185,11 +2392,7 @@ fn draw_composition_card_body(
     }
     canvas.card(card);
     let title_bounds = screen_rect(context.viewport, layout.title, context.scroll_offset);
-    canvas.text_section(
-        "Memory composition",
-        title_bounds,
-        brush_ref(&canvas.brushes.ink),
-    );
+    draw_card_title(canvas, Icon::Memory, title_bounds, "Memory composition");
     if rows.is_empty() {
         let message_bounds = layout
             .message
@@ -2259,10 +2462,11 @@ fn draw_bar_list_card_body(
     }
     canvas.card(card);
     let title_bounds = screen_rect(context.viewport, layout.title, context.scroll_offset);
-    canvas.text_section(
-        &charts::fit_text(title, width(title_bounds), 15.0),
+    draw_card_title(
+        canvas,
+        Icon::Sliders,
         title_bounds,
-        brush_ref(&canvas.brushes.ink),
+        &charts::fit_text(title, width(title_bounds).saturating_sub(26.0).max(0.0), TYPE_SECTION),
     );
     if rows.is_empty() {
         let message_bounds = layout
@@ -2333,11 +2537,7 @@ pub fn draw_core_section(
 ) {
     let title_bounds = screen_rect(context.viewport, layout.title, context.scroll_offset);
     if width(title_bounds) > 0.0 {
-        canvas.text_section(
-            "Per-core activity",
-            title_bounds,
-            brush_ref(&canvas.brushes.ink),
-        );
+        draw_card_title(canvas, Icon::Cpu, title_bounds, "Per-core activity");
     }
     if cores.is_empty() {
         let message_bounds = layout
@@ -3027,7 +3227,7 @@ mod tests {
         for (page, len) in [
             (Page::Cleanup, 10),
             (Page::Activity, 5),
-            (Page::Settings, 51),
+            (Page::Settings, 53),
         ] {
             assert_eq!(focus_order(page).len(), len);
             assert_eq!(surface(page), PageSurface::Rich);

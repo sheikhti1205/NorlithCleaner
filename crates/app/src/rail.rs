@@ -12,6 +12,7 @@ use norlith_core::rail::{
     Machine, Phase, PointerInput, RailLayout, RailPanel, RectF, FRAME_MS, NEAR_EDGE_DIP,
     POLL_FAR_MS, POLL_NEAR_MS,
 };
+use norlith_core::settings::{AppTheme, RailEdge, RailVariant};
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
@@ -376,6 +377,7 @@ struct RailRuntime {
     reported_error: bool,
     last_draw: String,
     capture: Option<Capture>,
+    settings_key: (u32, RailEdge, RailVariant, AppTheme),
 }
 
 struct Capture {
@@ -616,6 +618,12 @@ impl RailRuntime {
             reported_error: false,
             last_draw: "none".to_string(),
             capture: None,
+            settings_key: (
+                settings.rail_size_dip,
+                settings.rail_edge,
+                settings.rail_variant,
+                settings.theme,
+            ),
         };
         unsafe {
             SetTimer(Some(hwnd), TIMER_ID, POLL_FAR_MS as u32, None);
@@ -625,7 +633,28 @@ impl RailRuntime {
         Ok(runtime)
     }
 
+    fn sync_settings(&mut self) {
+        let settings = self.shell.current_settings();
+        let key = (
+            settings.rail_size_dip,
+            settings.rail_edge,
+            settings.rail_variant,
+            settings.theme,
+        );
+        if key == self.settings_key {
+            return;
+        }
+        let layout_changed =
+            key.0 != self.settings_key.0 || key.1 != self.settings_key.1;
+        self.settings_key = key;
+        if layout_changed {
+            self.rebuild_layout();
+        }
+        self.dirty = true;
+    }
+
     fn refresh_layout(&mut self) {
+        self.sync_settings();
         let point = cursor_point();
         let (work, dpi) = unsafe { monitor_work(point) };
         if work.left != self.work.left
@@ -902,6 +931,7 @@ impl RailRuntime {
     }
 
     fn tick(&mut self) {
+        self.sync_settings();
         self.trace_due_tick();
         let now = self.started.elapsed().as_millis() as u64;
         if now.saturating_sub(self.last_sample_ms) >= SAMPLE_MS {

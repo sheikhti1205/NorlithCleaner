@@ -23,13 +23,13 @@ pub const SPACE_6: f32 = 24.0;
 pub const SPACE_8: f32 = 32.0;
 
 /// Type scale in DIPs.
-pub const TYPE_DISPLAY: f32 = 28.0;
-pub const TYPE_HEADING: f32 = 20.0;
-pub const TYPE_SECTION: f32 = 15.0;
-pub const TYPE_BODY: f32 = 13.0;
-pub const TYPE_SMALL: f32 = 12.0;
-pub const TYPE_CAPTION: f32 = 11.0;
-pub const TYPE_MICRO: f32 = 10.0;
+pub const TYPE_DISPLAY: f32 = 32.0;
+pub const TYPE_HEADING: f32 = 24.0;
+pub const TYPE_SECTION: f32 = 18.0;
+pub const TYPE_BODY: f32 = 15.0;
+pub const TYPE_SMALL: f32 = 13.0;
+pub const TYPE_CAPTION: f32 = 12.0;
+pub const TYPE_MICRO: f32 = 11.0;
 
 /// Shell geometry in DIPs.
 pub const SIDEBAR_EXPANDED: f32 = 190.0;
@@ -168,6 +168,19 @@ pub fn for_theme(theme: AppTheme, system_light: bool) -> Tokens {
             }
         }
     }
+}
+
+/// Resolves saved settings, including the chosen AMOLED style for System dark.
+pub fn for_settings(settings: &norlith_core::settings::CleanerSettings, system_light: bool) -> Tokens {
+    let theme = if settings.theme == AppTheme::System
+        && !system_light
+        && settings.system_dark_amoled
+    {
+        AppTheme::Amoled
+    } else {
+        settings.theme
+    };
+    for_theme(theme, system_light)
 }
 
 pub fn light() -> Tokens {

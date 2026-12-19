@@ -1602,11 +1602,29 @@ fn build_battery(
         }
     };
 
-    let cycle_count = factory.unavailable(
-        ids::BATTERY_CYCLE_COUNT,
-        MetricUnit::Count,
-        "Cycle count is not exposed by the standard Windows power API.",
-    );
+    let cycle_count = if no_battery {
+        factory.unavailable(
+            ids::BATTERY_CYCLE_COUNT,
+            MetricUnit::Count,
+            "No battery is present.",
+        )
+    } else {
+        match (error, power.cycle_count) {
+            (Some(error), _) => factory.unavailable(
+                ids::BATTERY_CYCLE_COUNT,
+                MetricUnit::Count,
+                error.clone(),
+            ),
+            (None, Some(count)) if count.is_finite() && count > 0.0 => {
+                factory.live(ids::BATTERY_CYCLE_COUNT, count, MetricUnit::Count)
+            }
+            (None, _) => factory.unavailable(
+                ids::BATTERY_CYCLE_COUNT,
+                MetricUnit::Count,
+                "Cycle count was not reported by the battery.",
+            ),
+        }
+    };
 
     let estimate_reason = estimate.reason.clone();
     let remaining = factory.estimate(
@@ -2046,6 +2064,7 @@ mod tests {
                 remaining_seconds: Some(3600.0),
                 full_charge_capacity_mwh: Some(50_000.0),
                 design_capacity_mwh: None,
+                cycle_count: None,
                 error: None,
             },
         }
@@ -2238,6 +2257,7 @@ mod tests {
                 remaining_seconds: None,
                 full_charge_capacity_mwh: None,
                 design_capacity_mwh: None,
+                cycle_count: None,
                 error: None,
             },
             ..MachineSnapshot::default()

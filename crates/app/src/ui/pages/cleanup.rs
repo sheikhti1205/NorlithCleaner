@@ -10,6 +10,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::state::PageCommand;
 use crate::ui::charts;
 use crate::ui::focus::FocusId;
+use crate::ui::icons::Icon;
 use crate::ui::motion;
 use crate::ui::tokens::{
     RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL,
@@ -19,9 +20,9 @@ use crate::ui::widgets::{
 };
 
 use super::{
-    add_hit, clip_rect, command_hit, draw_command_button, draw_message, draw_page_heading,
-    page_header_layout, screen_rect, with_card_entrance, Action, HitRegion, PageContext,
-    PageOutput, BOTTOM_PADDING, SECTION_GAP,
+    add_hit, clip_rect, command_hit, draw_card_title, draw_command_button_icon, draw_message,
+    draw_page_heading, page_header_layout, screen_rect, with_card_entrance, Action, HitRegion,
+    PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
 };
 
 const PRESET_LABELS: [&str; 3] = ["Conservative", "Advanced", "Custom"];
@@ -307,7 +308,7 @@ fn draw_controls(
         layout.controls_title,
         context.scroll_offset,
     );
-    canvas.text_section("Cleanup selection", title, brush_ref(&canvas.brushes.ink));
+    draw_card_title(canvas, Icon::Sliders, title, "Cleanup selection");
 
     let preset_bounds = screen_rect(context.viewport, layout.preset, context.scroll_offset);
     let selected_preset = preset_index(CleanupPresetCatalog::name_for(settings_operations));
@@ -351,10 +352,11 @@ fn draw_controls(
     } else {
         "Start cleanup"
     };
-    draw_command_button(
+    draw_command_button_icon(
         canvas,
         context,
         layout.start,
+        Icon::Play,
         label,
         ButtonKind::Primary,
         Action::Command(PageCommand::StartCleanup),
@@ -410,7 +412,7 @@ fn draw_operations(
         layout.operations_title,
         context.scroll_offset,
     );
-    canvas.text_section("Operations", title, brush_ref(&canvas.brushes.ink));
+    draw_card_title(canvas, Icon::Cleanup, title, "Operations");
     let subtitle = screen_rect(
         context.viewport,
         layout.operations_subtitle,
@@ -646,7 +648,7 @@ fn draw_receipt_body(
         layout.receipt_title,
         context.scroll_offset,
     );
-    canvas.text_section("Last receipt", title, brush_ref(&canvas.brushes.ink));
+    draw_card_title(canvas, Icon::Check, title, "Last receipt");
     let Some(receipt) = receipt else {
         if let Some(message) = layout.receipt_message {
             draw_message(
@@ -719,16 +721,20 @@ fn draw_receipt_body(
             }
             text
         };
-        let icon_width = 18.0_f32.min(width(row_bounds));
+        let icon_width = 22.0_f32.min(width(row_bounds));
         let icon_bounds = rect(
             row_bounds.left,
-            row_bounds.top + 4.0,
+            row_bounds.top + 2.0,
             row_bounds.left + icon_width,
-            row_bounds.top + 22.0,
+            row_bounds.top + 24.0,
         );
-        canvas.chip(
+        canvas.icon_chip(
             icon_bounds,
-            if row.succeeded { "OK" } else { "!" },
+            if row.succeeded {
+                Icon::Check
+            } else {
+                Icon::Cross
+            },
             if row.succeeded {
                 ChipTone::Success
             } else {
@@ -807,11 +813,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
                 measured.preview_title,
                 context.scroll_offset,
             );
-            canvas.text_section(
-                "Cleanup preview",
-                preview_title,
-                brush_ref(&canvas.brushes.ink),
-            );
+            draw_card_title(canvas, Icon::Search, preview_title, "Cleanup preview");
             let preview_subtitle = screen_rect(
                 context.viewport,
                 measured.preview_subtitle,

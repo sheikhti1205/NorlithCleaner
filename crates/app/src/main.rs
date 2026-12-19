@@ -422,6 +422,7 @@ fn capture_bundle() -> TelemetryBundle {
             remaining_seconds: Some(3600.0),
             full_charge_capacity_mwh: Some(49_000.0),
             design_capacity_mwh: Some(70_000.0),
+            cycle_count: Some(145.0),
             error: None,
         },
         ..Default::default()

@@ -80,12 +80,17 @@ pub fn detail_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
             fraction: tweened_percent_fraction(context, &battery.health, prev(|b| &b.health)),
         },
         BarListRow {
-            label: "Remaining (estimate)".to_string(),
+            label: "Power rate".to_string(),
+            value: tweened_entry_text(context, &battery.rate, prev(|b| &b.rate)),
+            fraction: 0.0,
+        },
+        BarListRow {
+            label: "Remaining (estimated)".to_string(),
             value: tweened_entry_text(context, &battery.remaining, prev(|b| &b.remaining)),
             fraction: 0.0,
         },
         BarListRow {
-            label: "Reported remaining".to_string(),
+            label: "Remaining (Windows)".to_string(),
             value: tweened_entry_text(
                 context,
                 &battery.remaining_reported,
@@ -94,12 +99,7 @@ pub fn detail_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
             fraction: 0.0,
         },
         BarListRow {
-            label: "Rate".to_string(),
-            value: tweened_entry_text(context, &battery.rate, prev(|b| &b.rate)),
-            fraction: 0.0,
-        },
-        BarListRow {
-            label: "Full charge".to_string(),
+            label: "Full charge capacity".to_string(),
             value: tweened_entry_text(context, &battery.full_capacity, prev(|b| &b.full_capacity)),
             fraction: 0.0,
         },

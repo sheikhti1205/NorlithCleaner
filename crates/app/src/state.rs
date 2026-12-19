@@ -204,6 +204,8 @@ pub enum PageCommand {
         json: bool,
     },
     SetTheme(AppTheme),
+    SetSystemDarkAmoled(bool),
+    CycleSystemDarkAmoled,
     CycleTheme,
     ToggleAutoStart,
     ToggleCloseToTray,
@@ -226,9 +228,11 @@ pub enum PageCommand {
     ToggleSchedule(usize),
     RemoveSchedule(usize),
     CycleScheduleTrigger(usize),
+    EditSchedule(usize),
     SelectSchedule(i32),
     BeginScheduleNameEdit,
     SetSelectedScheduleTrigger(u8),
+    SetScheduleTriggerKind(bool),
     AdjustScheduleTriggerValue(i32),
     AdjustScheduleCooldown(i32),
     ToggleScheduleOperation(usize),
@@ -1356,6 +1360,35 @@ impl Shell {
         });
     }
 
+    /// Switches between the two primary schedule types: memory level and time.
+    pub fn set_selected_schedule_kind(&self, memory_level: bool) {
+        let Some(index) = self.selected_schedule_index() else {
+            return;
+        };
+        let _ = self.edit_schedule_at(index, true, |schedule| {
+            schedule.trigger = if memory_level {
+                match schedule.trigger {
+                    ScheduleTrigger::LowMemory { threshold_percent } => {
+                        ScheduleTrigger::LowMemory { threshold_percent }
+                    }
+                    _ => ScheduleTrigger::LowMemory {
+                        threshold_percent: 85.0,
+                    },
+                }
+            } else {
+                match schedule.trigger {
+                    ScheduleTrigger::SignIn => ScheduleTrigger::SignIn,
+                    ScheduleTrigger::Interval { minutes } => {
+                        ScheduleTrigger::Interval { minutes }
+                    }
+                    ScheduleTrigger::LowMemory { .. } => {
+                        ScheduleTrigger::Interval { minutes: 60 }
+                    }
+                }
+            };
+        });
+    }
+
     pub fn adjust_selected_schedule_trigger_value(&self, delta: i32) {
         let Some(index) = self.selected_schedule_index() else {
             return;
@@ -1719,6 +1752,11 @@ impl Shell {
                 self.set_status("Open Export from Activity to choose where to save the report.");
             }
             PageCommand::SetTheme(theme) => self.set_theme(theme),
+            PageCommand::SetSystemDarkAmoled(amoled) => self.set_system_dark_amoled(amoled),
+            PageCommand::CycleSystemDarkAmoled => {
+                let next = !self.settings.current().system_dark_amoled;
+                self.set_system_dark_amoled(next);
+            }
             PageCommand::CycleTheme => {
                 let next = match self.settings.current().theme {
                     AppTheme::System => AppTheme::Light,
@@ -1769,10 +1807,14 @@ impl Shell {
             PageCommand::CycleScheduleTrigger(index) => {
                 let _ = self.cycle_schedule_trigger(index);
             }
+            PageCommand::EditSchedule(_) => {}
             PageCommand::SelectSchedule(delta) => self.select_schedule_relative(delta),
             PageCommand::BeginScheduleNameEdit => {}
             PageCommand::SetSelectedScheduleTrigger(kind) => {
                 self.set_selected_schedule_trigger(kind);
+            }
+            PageCommand::SetScheduleTriggerKind(memory_level) => {
+                self.set_selected_schedule_kind(memory_level);
             }
             PageCommand::AdjustScheduleTriggerValue(delta) => {
                 self.adjust_selected_schedule_trigger_value(delta);
@@ -1990,6 +2032,22 @@ impl Shell {
             Ok(()) => {
                 self.ui.lock().unwrap().theme = theme;
                 self.set_status(format!("Theme: {}.", theme.name()));
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn set_system_dark_amoled(&self, amoled: bool) {
+        match self.settings.change(|settings| CleanerSettings {
+            system_dark_amoled: amoled,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!(
+                    "Windows dark mode style: {}.",
+                    if amoled { "AMOLED" } else { "Dark" }
+                ));
+                self.post(WM_APP_SETTINGS_CHANGED);
             }
             Err(error) => self.set_status(format!("The change could not be saved: {error}")),
         }

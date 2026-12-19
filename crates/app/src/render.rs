@@ -265,8 +265,10 @@ pub fn capture_page_with_options(
         }
     };
     let system_light = crate::theme::system_is_light();
-    let target_tokens =
-        crate::ui::tokens::for_theme(theme.unwrap_or_else(|| shell.current_theme()), system_light);
+    let target_tokens = match theme {
+        Some(theme) => crate::ui::tokens::for_theme(theme, system_light),
+        None => crate::ui::tokens::for_settings(&shell.current_settings(), system_light),
+    };
     let theme_progress =
         crate::host::clamp_alpha(motion.sample(motion::THEME, now_ms).unwrap_or(1.0));
     let tokens = match theme_from {

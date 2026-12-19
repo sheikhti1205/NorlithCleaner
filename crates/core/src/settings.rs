@@ -173,6 +173,8 @@ pub struct CleanerSettings {
     pub operations: Vec<MemoryOperation>,
     pub run_at_logon: bool,
     pub theme: AppTheme,
+    /// Use the AMOLED palette when System is dark.
+    pub system_dark_amoled: bool,
     pub close_to_tray: bool,
     pub rail_enabled: bool,
     pub rail_edge: RailEdge,
@@ -191,6 +193,7 @@ impl CleanerSettings {
             operations: MemoryOperationCatalog::default_selection(),
             run_at_logon: false,
             theme: AppTheme::System,
+            system_dark_amoled: false,
             close_to_tray: false,
             rail_enabled: true,
             rail_edge: RailEdge::Right,
@@ -384,6 +387,10 @@ impl SettingsStore for JsonSettingsStore {
             .map(AppTheme::parse)
             .unwrap_or(AppTheme::System);
 
+        let system_dark_amoled = get_ci(&document, "systemDarkAmoled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
         let run_at_logon = get_ci(&document, "runAtLogon")
             .and_then(Value::as_bool)
             .unwrap_or(false);
@@ -426,6 +433,7 @@ impl SettingsStore for JsonSettingsStore {
                 operations: selected,
                 run_at_logon,
                 theme,
+                system_dark_amoled,
                 close_to_tray,
                 rail_enabled,
                 rail_edge,
@@ -461,6 +469,10 @@ impl SettingsStore for JsonSettingsStore {
         );
         document.insert("runAtLogon".to_string(), json!(settings.run_at_logon));
         document.insert("theme".to_string(), json!(settings.theme.name()));
+        document.insert(
+            "systemDarkAmoled".to_string(),
+            json!(settings.system_dark_amoled),
+        );
         document.insert("closeToTray".to_string(), json!(settings.close_to_tray));
         document.insert("railEnabled".to_string(), json!(settings.rail_enabled));
         document.insert("railEdge".to_string(), json!(settings.rail_edge.name()));

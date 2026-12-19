@@ -8,15 +8,16 @@ use crate::activity_store::ActivityRecord;
 use crate::state::PageCommand;
 use crate::ui::charts;
 use crate::ui::focus::FocusId;
+use crate::ui::icons::Icon;
 use crate::ui::tokens::{
     RADIUS_CONTROL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL,
 };
 use crate::ui::widgets::{brush_ref, rect, segment_rect, width, ButtonKind, Canvas, ChipTone};
 
 use super::{
-    add_hit, clip_rect, command_hit, draw_command_button, draw_message, draw_page_heading,
-    page_header_layout, paint_button_feedback, screen_rect, with_card_entrance, Action, HitRegion,
-    PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
+    add_hit, clip_rect, command_hit, draw_card_title, draw_command_button_icon, draw_message,
+    draw_page_heading, page_header_layout, paint_button_feedback_icon, screen_rect,
+    with_card_entrance, Action, HitRegion, PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
 };
 
 const RANGE_FOCUS: FocusId = FocusId::new("page-activity-range");
@@ -29,7 +30,7 @@ const RECORD_ROW_HEIGHT: f32 = 56.0;
 const RECORD_MESSAGE_HEIGHT: f32 = 48.0;
 const NOTE_HEIGHT: f32 = 36.0;
 const EXPORT_BUTTON_HEIGHT: f32 = 36.0;
-const SCHEDULE_ROW_HEIGHT: f32 = 92.0;
+const SCHEDULE_ROW_HEIGHT: f32 = 112.0;
 const SCHEDULE_MESSAGE_HEIGHT: f32 = 48.0;
 
 /// Measured content-space geometry of the Activity page.
@@ -273,17 +274,28 @@ fn schedule_control_bounds(row: D2D_RECT_F) -> (D2D_RECT_F, D2D_RECT_F, D2D_RECT
     let inner_left = row.left + SPACE_3;
     let inner_right = (row.right - SPACE_3).max(inner_left);
     let inner_width = (inner_right - inner_left).max(0.0);
-    let top = row.top + 50.0;
-    let bottom = (top + 32.0).min(row.bottom - SPACE_1);
+    let top = row.top + 74.0;
+    let bottom = (row.bottom - 6.0).max(top + 26.0);
     let gap = SPACE_2;
-    let toggle_width = 78.0_f32.min(inner_width * 0.32);
-    let remove_width = 74.0_f32.min(inner_width * 0.30);
-    let trigger_width = (inner_width - toggle_width - remove_width - gap * 2.0).max(0.0);
+    let edit_width = 128.0_f32.min(inner_width * 0.36);
+    let toggle_width = 108.0_f32.min(inner_width * 0.32);
+    let remove_width = 104.0_f32.min(inner_width * 0.30);
+    let total = edit_width + toggle_width + remove_width + gap * 2.0;
+    let (edit_width, toggle_width, remove_width) = if total > inner_width {
+        let scale = inner_width / total.max(1.0);
+        (
+            edit_width * scale,
+            toggle_width * scale,
+            remove_width * scale,
+        )
+    } else {
+        (edit_width, toggle_width, remove_width)
+    };
     let toggle = rect(inner_left, top, inner_left + toggle_width, bottom);
     let trigger = rect(
         (toggle.right + gap).min(inner_right),
         top,
-        (toggle.right + gap + trigger_width).min(inner_right),
+        (toggle.right + gap + edit_width).min(inner_right),
         bottom,
     );
     let remove = rect(
@@ -372,7 +384,7 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
             &mut hits,
             context,
             trigger,
-            Action::Command(PageCommand::CycleScheduleTrigger(index)),
+            Action::Command(PageCommand::EditSchedule(index)),
             None,
         );
         add_hit(
@@ -469,7 +481,7 @@ fn draw_history(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activit
         layout.history_title,
         context.scroll_offset,
     );
-    canvas.text_section("Cleanup runs", title, brush_ref(&canvas.brushes.ink));
+    draw_card_title(canvas, Icon::Clock, title, "Cleanup runs");
     let subtitle = screen_rect(
         context.viewport,
         layout.history_subtitle,
@@ -586,7 +598,7 @@ fn draw_export(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activity
     let card = screen_rect(context.viewport, layout.export_card, context.scroll_offset);
     canvas.card(card);
     let title = screen_rect(context.viewport, layout.export_title, context.scroll_offset);
-    canvas.text_section("Export report", title, brush_ref(&canvas.brushes.ink));
+    draw_card_title(canvas, Icon::Download, title, "Export report");
     let subtitle = screen_rect(
         context.viewport,
         layout.export_subtitle,
@@ -633,10 +645,11 @@ fn draw_export(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activity
     let range = context.range();
     let export_enabled = true;
     if let Some(bounds) = layout.export_buttons.first().copied() {
-        draw_command_button(
+        draw_command_button_icon(
             canvas,
             context,
             bounds,
+            Icon::Download,
             "Export CSV",
             ButtonKind::Secondary,
             export_action(range, false),
@@ -645,10 +658,11 @@ fn draw_export(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activity
         );
     }
     if let Some(bounds) = layout.export_buttons.get(1).copied() {
-        draw_command_button(
+        draw_command_button_icon(
             canvas,
             context,
             bounds,
+            Icon::Download,
             "Export JSON",
             ButtonKind::Secondary,
             export_action(range, true),
@@ -657,10 +671,11 @@ fn draw_export(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activity
         );
     }
     if let Some(bounds) = layout.export_buttons.get(2).copied() {
-        draw_command_button(
+        draw_command_button_icon(
             canvas,
             context,
             bounds,
+            Icon::Trash,
             "Clear runs",
             ButtonKind::Danger,
             Action::Command(PageCommand::ClearActivity),
@@ -682,7 +697,7 @@ fn draw_schedules(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activ
         layout.schedules_title,
         context.scroll_offset,
     );
-    canvas.text_section("Scheduled cleanup", title, brush_ref(&canvas.brushes.ink));
+    draw_card_title(canvas, Icon::Calendar, title, "Scheduled cleanup");
     let subtitle = screen_rect(
         context.viewport,
         layout.schedules_subtitle,
@@ -693,10 +708,11 @@ fn draw_schedules(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activ
         subtitle,
         brush_ref(&canvas.brushes.muted),
     );
-    draw_command_button(
+    draw_command_button_icon(
         canvas,
         context,
         layout.add_schedule,
+        Icon::Plus,
         "Add schedule",
         ButtonKind::Primary,
         Action::Command(PageCommand::AddSchedule),
@@ -751,57 +767,104 @@ fn draw_schedules(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activ
         if width(chip_bounds) > 0.0 {
             canvas.chip(chip_bounds, status, tone);
         }
-        let summary_bounds = rect(
+        let trigger_icon = match schedule.trigger {
+            ScheduleTrigger::LowMemory { .. } => Icon::Memory,
+            ScheduleTrigger::SignIn => Icon::Clock,
+            ScheduleTrigger::Interval { .. } => Icon::Calendar,
+        };
+        let trigger_bounds = rect(
             row_bounds.left,
             row_bounds.top + 30.0,
             row_bounds.right,
-            row_bounds.top + 46.0,
+            row_bounds.top + 48.0,
         );
-        let summary = schedule_summary(schedule);
+        let icon_size = 15.0_f32.min(height(trigger_bounds));
+        let icon_bounds = rect(
+            trigger_bounds.left,
+            trigger_bounds.top + (height(trigger_bounds) - icon_size) / 2.0,
+            trigger_bounds.left + icon_size,
+            trigger_bounds.top + (height(trigger_bounds) + icon_size) / 2.0,
+        );
+        icons::draw(
+            canvas,
+            trigger_icon,
+            icon_bounds,
+            brush_ref(&canvas.brushes.accent),
+            1.7,
+        );
+        let trigger_bounds = rect(
+            icon_bounds.right + SPACE_2,
+            trigger_bounds.top,
+            trigger_bounds.right,
+            trigger_bounds.bottom,
+        );
+        canvas.text_small(
+            &charts::fit_text(
+                &trigger_label(schedule.trigger),
+                width(trigger_bounds),
+                TYPE_SMALL,
+            ),
+            trigger_bounds,
+            brush_ref(&canvas.brushes.ink),
+        );
+        let detail_bounds = rect(
+            row_bounds.left,
+            row_bounds.top + 50.0,
+            row_bounds.right,
+            row_bounds.top + 66.0,
+        );
+        let detail = format!(
+            "{} operations | cooldown {} min | {} protected",
+            schedule.operations.len(),
+            schedule.cooldown_minutes,
+            schedule.protected_process_names.len()
+        );
         canvas.text_caption(
-            &charts::fit_text(&summary, width(summary_bounds), TYPE_CAPTION),
-            summary_bounds,
+            &charts::fit_text(&detail, width(detail_bounds), TYPE_CAPTION),
+            detail_bounds,
             brush_ref(&canvas.brushes.muted),
         );
 
         let (toggle, trigger, remove) = schedule_control_bounds(row);
         let toggle_action = Action::Command(PageCommand::ToggleSchedule(index));
-        let trigger_action = Action::Command(PageCommand::CycleScheduleTrigger(index));
+        let trigger_action = Action::Command(PageCommand::EditSchedule(index));
         let remove_action = Action::Command(PageCommand::RemoveSchedule(index));
         let toggle_label = if schedule.enabled {
             "Disable"
         } else {
             "Enable"
         };
-        paint_button_feedback(
+        paint_button_feedback_icon(
             canvas,
             context,
             screen_rect(context.viewport, toggle, context.scroll_offset),
+            if schedule.enabled {
+                Icon::Cross
+            } else {
+                Icon::Check
+            },
             toggle_label,
             ButtonKind::Secondary,
             toggle_action,
             None,
             true,
         );
-        let trigger_text = trigger_label(schedule.trigger);
-        paint_button_feedback(
+        paint_button_feedback_icon(
             canvas,
             context,
             screen_rect(context.viewport, trigger, context.scroll_offset),
-            &charts::fit_text(
-                &trigger_text,
-                (width(trigger) - SPACE_2).max(0.0),
-                TYPE_SMALL,
-            ),
-            ButtonKind::Ghost,
+            Icon::Settings,
+            "Edit",
+            ButtonKind::Secondary,
             trigger_action,
             None,
             true,
         );
-        paint_button_feedback(
+        paint_button_feedback_icon(
             canvas,
             context,
             screen_rect(context.viewport, remove, context.scroll_offset),
+            Icon::Trash,
             "Remove",
             ButtonKind::Danger,
             remove_action,

@@ -1,0 +1,290 @@
+//! Vector icons drawn with the shared `Canvas` primitives so the shell uses
+//! consistent line icons instead of text abbreviations or glyph fonts.
+
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct2D::ID2D1Brush;
+
+use crate::state::Page;
+use crate::ui::widgets::{height, rect, width, Canvas};
+
+/// One named interface icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Overview,
+    Cpu,
+    Memory,
+    Gpu,
+    Storage,
+    Battery,
+    Cleanup,
+    Activity,
+    Settings,
+    Search,
+    Plus,
+    Minus,
+    Check,
+    Cross,
+    Alert,
+    Bell,
+    Clock,
+    Play,
+    Download,
+    Upload,
+    Copy,
+    Trash,
+    Calendar,
+    Palette,
+    Rail,
+    Shield,
+    Info,
+    Music,
+    Save,
+    Sliders,
+    ChevronLeft,
+    ChevronRight,
+    Brand,
+}
+
+/// The sidebar icon for one route, shown in both expanded and collapsed states.
+pub fn for_page(page: Page) -> Icon {
+    match page {
+        Page::Overview => Icon::Overview,
+        Page::Cpu => Icon::Cpu,
+        Page::Memory => Icon::Memory,
+        Page::Gpu => Icon::Gpu,
+        Page::Storage => Icon::Storage,
+        Page::Battery => Icon::Battery,
+        Page::Cleanup => Icon::Cleanup,
+        Page::Activity => Icon::Activity,
+        Page::Settings => Icon::Settings,
+    }
+}
+
+/// Draws `icon` inside `bounds` with a consistent stroke weight.
+pub fn draw(
+    canvas: &Canvas<'_>,
+    icon: Icon,
+    bounds: D2D_RECT_F,
+    brush: &ID2D1Brush,
+    stroke: f32,
+) {
+    let w = width(bounds);
+    let h = height(bounds);
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let size = w.min(h);
+    let left = bounds.left + (w - size) * 0.5;
+    let top = bounds.top + (h - size) * 0.5;
+    let point = |x: f32, y: f32| (left + x * size, top + y * size);
+    let line = |x1: f32, y1: f32, x2: f32, y2: f32| {
+        let (ax, ay) = point(x1, y1);
+        let (bx, by) = point(x2, y2);
+        canvas.line(ax, ay, bx, by, stroke, brush);
+    };
+    let poly = |points: &[(f32, f32)]| {
+        for pair in points.windows(2) {
+            line(pair[0].0, pair[0].1, pair[1].0, pair[1].1);
+        }
+    };
+    let outline = |x: f32, y: f32, x2: f32, y2: f32, radius: f32| {
+        let (ax, ay) = point(x, y);
+        let (bx, by) = point(x2, y2);
+        canvas.stroke_round(
+            rect(ax, ay, bx, by),
+            radius * size,
+            brush,
+            stroke,
+        );
+    };
+    let dot = |cx: f32, cy: f32, radius: f32| {
+        let (x, y) = point(cx, cy);
+        canvas.fill_circle(x, y, radius * size, brush);
+    };
+    let circle = |cx: f32, cy: f32, radius: f32| {
+        let (x, y) = point(cx, cy);
+        canvas.stroke_circle(x, y, radius * size, brush, stroke);
+    };
+
+    match icon {
+        Icon::Overview => {
+            outline(0.14, 0.14, 0.44, 0.44, 0.08);
+            outline(0.56, 0.14, 0.86, 0.44, 0.08);
+            outline(0.14, 0.56, 0.44, 0.86, 0.08);
+            outline(0.56, 0.56, 0.86, 0.86, 0.08);
+        }
+        Icon::Cpu => {
+            outline(0.25, 0.25, 0.75, 0.75, 0.07);
+            outline(0.39, 0.39, 0.61, 0.61, 0.04);
+            for at in [0.36, 0.5, 0.64] {
+                line(at, 0.10, at, 0.25);
+                line(at, 0.75, at, 0.90);
+                line(0.10, at, 0.25, at);
+                line(0.75, at, 0.90, at);
+            }
+        }
+        Icon::Memory => {
+            outline(0.10, 0.30, 0.90, 0.70, 0.08);
+            for at in [0.26, 0.42, 0.58, 0.74] {
+                line(at, 0.38, at, 0.62);
+            }
+            line(0.30, 0.70, 0.30, 0.84);
+            line(0.50, 0.70, 0.50, 0.84);
+            line(0.70, 0.70, 0.70, 0.84);
+        }
+        Icon::Gpu => {
+            outline(0.10, 0.20, 0.90, 0.68, 0.07);
+            line(0.44, 0.68, 0.56, 0.68);
+            line(0.50, 0.68, 0.50, 0.82);
+            line(0.30, 0.82, 0.70, 0.82);
+            circle(0.50, 0.44, 0.16);
+            dot(0.50, 0.44, 0.04);
+        }
+        Icon::Storage => {
+            outline(0.22, 0.10, 0.78, 0.90, 0.10);
+            line(0.22, 0.56, 0.78, 0.56);
+            dot(0.34, 0.35, 0.035);
+            line(0.34, 0.73, 0.66, 0.73);
+        }
+        Icon::Battery => {
+            outline(0.10, 0.32, 0.82, 0.68, 0.08);
+            line(0.82, 0.43, 0.90, 0.43);
+            line(0.82, 0.57, 0.90, 0.57);
+            line(0.90, 0.43, 0.90, 0.57);
+            line(0.22, 0.50, 0.40, 0.50);
+            line(0.50, 0.50, 0.68, 0.50);
+        }
+        Icon::Cleanup => {
+            poly(&[(0.50, 0.10), (0.57, 0.39), (0.86, 0.46), (0.57, 0.53)]);
+            poly(&[(0.50, 0.10), (0.43, 0.39), (0.14, 0.46), (0.43, 0.53)]);
+            poly(&[(0.50, 0.82), (0.57, 0.59), (0.50, 0.53), (0.43, 0.59)]);
+            line(0.50, 0.53, 0.50, 0.82);
+            dot(0.18, 0.78, 0.04);
+            dot(0.80, 0.74, 0.035);
+            dot(0.74, 0.24, 0.03);
+        }
+        Icon::Activity => {
+            circle(0.50, 0.50, 0.38);
+            poly(&[(0.50, 0.26), (0.50, 0.52), (0.68, 0.62)]);
+            dot(0.50, 0.50, 0.04);
+        }
+        Icon::Settings => {
+            circle(0.50, 0.50, 0.30);
+            circle(0.50, 0.50, 0.12);
+            for angle in [0.0_f32, 0.785, 1.571, 2.356, 3.142, 3.927, 4.712, 5.498] {
+                let inner = 0.38;
+                let outer = 0.50;
+                let (sin, cos) = angle.sin_cos();
+                line(0.50 + cos * inner, 0.50 + sin * inner, 0.50 + cos * outer, 0.50 + sin * outer);
+            }
+        }
+        Icon::Search => {
+            circle(0.43, 0.43, 0.26);
+            line(0.63, 0.63, 0.86, 0.86);
+        }
+        Icon::Plus => {
+            line(0.20, 0.50, 0.80, 0.50);
+            line(0.50, 0.20, 0.50, 0.80);
+        }
+        Icon::Minus => line(0.20, 0.50, 0.80, 0.50),
+        Icon::Check => poly(&[(0.18, 0.52), (0.42, 0.76), (0.84, 0.28)]),
+        Icon::Cross => {
+            line(0.24, 0.24, 0.76, 0.76);
+            line(0.76, 0.24, 0.24, 0.76);
+        }
+        Icon::Alert => {
+            poly(&[(0.50, 0.12), (0.90, 0.84), (0.10, 0.84), (0.50, 0.12)]);
+            line(0.50, 0.37, 0.50, 0.58);
+            dot(0.50, 0.71, 0.035);
+        }
+        Icon::Bell => {
+            poly(&[(0.22, 0.68), (0.28, 0.56), (0.28, 0.42)]);
+            circle(0.50, 0.40, 0.24);
+            poly(&[(0.72, 0.42), (0.72, 0.56), (0.78, 0.68), (0.22, 0.68)]);
+            line(0.50, 0.10, 0.50, 0.17);
+            poly(&[(0.40, 0.80), (0.50, 0.88), (0.60, 0.80)]);
+        }
+        Icon::Clock => {
+            circle(0.50, 0.50, 0.38);
+            poly(&[(0.50, 0.27), (0.50, 0.50), (0.68, 0.60)]);
+        }
+        Icon::Play => poly(&[(0.30, 0.18), (0.78, 0.50), (0.30, 0.82), (0.30, 0.18)]),
+        Icon::Download => {
+            line(0.50, 0.14, 0.50, 0.62);
+            poly(&[(0.30, 0.44), (0.50, 0.64), (0.70, 0.44)]);
+            poly(&[(0.16, 0.76), (0.16, 0.86), (0.84, 0.86), (0.84, 0.76)]);
+        }
+        Icon::Upload => {
+            line(0.50, 0.66, 0.50, 0.16);
+            poly(&[(0.30, 0.36), (0.50, 0.16), (0.70, 0.36)]);
+            poly(&[(0.16, 0.76), (0.16, 0.86), (0.84, 0.86), (0.84, 0.76)]);
+        }
+        Icon::Copy => {
+            outline(0.34, 0.34, 0.84, 0.84, 0.07);
+            poly(&[(0.66, 0.34), (0.66, 0.16), (0.16, 0.16), (0.16, 0.66), (0.34, 0.66)]);
+        }
+        Icon::Trash => {
+            line(0.16, 0.26, 0.84, 0.26);
+            poly(&[(0.38, 0.26), (0.40, 0.14), (0.60, 0.14), (0.62, 0.26)]);
+            poly(&[(0.26, 0.26), (0.30, 0.86), (0.70, 0.86), (0.74, 0.26)]);
+            line(0.44, 0.42, 0.44, 0.72);
+            line(0.56, 0.42, 0.56, 0.72);
+        }
+        Icon::Calendar => {
+            outline(0.14, 0.22, 0.86, 0.86, 0.08);
+            line(0.14, 0.42, 0.86, 0.42);
+            line(0.32, 0.12, 0.32, 0.30);
+            line(0.68, 0.12, 0.68, 0.30);
+            line(0.34, 0.58, 0.44, 0.58);
+            line(0.54, 0.58, 0.64, 0.58);
+            line(0.34, 0.72, 0.44, 0.72);
+        }
+        Icon::Palette => {
+            circle(0.50, 0.50, 0.38);
+            dot(0.36, 0.40, 0.05);
+            dot(0.60, 0.34, 0.05);
+            dot(0.68, 0.56, 0.05);
+            poly(&[(0.50, 0.88), (0.50, 0.70), (0.40, 0.62)]);
+        }
+        Icon::Rail => {
+            outline(0.36, 0.12, 0.64, 0.88, 0.14);
+            circle(0.50, 0.30, 0.06);
+            circle(0.50, 0.46, 0.06);
+            circle(0.50, 0.62, 0.06);
+            dot(0.50, 0.78, 0.035);
+        }
+        Icon::Shield => {
+            poly(&[(0.50, 0.10), (0.82, 0.24), (0.78, 0.58), (0.50, 0.88), (0.22, 0.58), (0.18, 0.24), (0.50, 0.10)]);
+            poly(&[(0.36, 0.49), (0.47, 0.60), (0.66, 0.40)]);
+        }
+        Icon::Info => {
+            circle(0.50, 0.50, 0.38);
+            line(0.50, 0.46, 0.50, 0.68);
+            dot(0.50, 0.33, 0.04);
+        }
+        Icon::Music => {
+            poly(&[(0.38, 0.72), (0.38, 0.22), (0.76, 0.14), (0.76, 0.64)]);
+            dot(0.28, 0.72, 0.10);
+            dot(0.66, 0.64, 0.10);
+        }
+        Icon::Save => {
+            outline(0.14, 0.14, 0.86, 0.86, 0.08);
+            outline(0.30, 0.14, 0.68, 0.40, 0.03);
+            outline(0.26, 0.54, 0.74, 0.86, 0.03);
+            line(0.38, 0.66, 0.62, 0.66);
+        }
+        Icon::Sliders => {
+            line(0.16, 0.28, 0.84, 0.28);
+            line(0.16, 0.50, 0.84, 0.50);
+            line(0.16, 0.72, 0.84, 0.72);
+            dot(0.36, 0.28, 0.07);
+            dot(0.66, 0.50, 0.07);
+            dot(0.44, 0.72, 0.07);
+        }
+        Icon::ChevronLeft => poly(&[(0.62, 0.22), (0.34, 0.50), (0.62, 0.78)]),
+        Icon::ChevronRight => poly(&[(0.38, 0.22), (0.66, 0.50), (0.38, 0.78)]),
+        Icon::Brand => {
+            poly(&[(0.26, 0.78), (0.26, 0.22), (0.74, 0.78), (0.74, 0.22)]);
+        }
+    }
+}

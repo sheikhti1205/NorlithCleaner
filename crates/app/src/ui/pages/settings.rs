@@ -16,16 +16,20 @@ use crate::state::{
 };
 use crate::ui::charts;
 use crate::ui::focus::FocusId;
+use crate::ui::icons::{self, Icon};
 use crate::ui::motion;
 use crate::ui::tokens::{
     RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL,
 };
-use crate::ui::widgets::{brush_ref, height, rect, segment_rect, width, ButtonKind, Canvas};
+use crate::ui::widgets::{
+    brush_ref, height, rect, segment_rect, width, ButtonKind, Canvas, ChipTone,
+};
 
 use super::{
-    add_hit, alert_detail, alert_summary, clip_rect, command_hit, draw_command_button,
-    draw_page_heading, page_header_layout, paint_button_feedback, screen_rect, with_card_entrance,
-    Action, HitRegion, PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
+    add_hit, alert_detail, alert_summary, clip_rect, command_hit, draw_card_title,
+    draw_command_button_icon, draw_page_heading, page_header_layout, paint_button_feedback,
+    paint_icon_button_feedback, screen_rect, with_card_entrance, Action, HitRegion, PageContext,
+    PageOutput, BOTTOM_PADDING, SECTION_GAP,
 };
 
 const THEMES: [AppTheme; 4] = [
@@ -43,6 +47,7 @@ const PROTECTED_LABELS: [&str; 3] = [
 ];
 
 const THEME_FOCUS: FocusId = FocusId::new("settings-theme");
+const DARK_STYLE_FOCUS: FocusId = FocusId::new("settings-dark-style");
 const START_FOCUS: FocusId = FocusId::new("settings-start-with-windows");
 const TRAY_FOCUS: FocusId = FocusId::new("settings-close-to-tray");
 const RAIL_FOCUS: FocusId = FocusId::new("settings-rail");
@@ -77,10 +82,13 @@ const SCHEDULE_ADD_FOCUS: FocusId = FocusId::new("settings-schedule-add");
 const SCHEDULE_REMOVE_FOCUS: FocusId = FocusId::new("settings-schedule-remove");
 const SCHEDULE_ENABLED_FOCUS: FocusId = FocusId::new("settings-schedule-enabled");
 const SCHEDULE_NAME_FOCUS: FocusId = FocusId::new("settings-schedule-name");
-const SCHEDULE_TRIGGER_FOCUS: [FocusId; 3] = [
-    FocusId::new("settings-schedule-trigger-0"),
-    FocusId::new("settings-schedule-trigger-1"),
-    FocusId::new("settings-schedule-trigger-2"),
+const SCHEDULE_TRIGGER_FOCUS: [FocusId; 2] = [
+    FocusId::new("settings-schedule-kind-memory"),
+    FocusId::new("settings-schedule-kind-time"),
+];
+const SCHEDULE_TIME_FOCUS: [FocusId; 2] = [
+    FocusId::new("settings-schedule-time-sign-in"),
+    FocusId::new("settings-schedule-time-interval"),
 ];
 const SCHEDULE_VALUE_MINUS_FOCUS: FocusId = FocusId::new("settings-schedule-value-minus");
 const SCHEDULE_VALUE_PLUS_FOCUS: FocusId = FocusId::new("settings-schedule-value-plus");
@@ -101,15 +109,17 @@ const SCHEDULE_PROTECTED_FOCUS: [FocusId; 3] = [
     FocusId::new("settings-schedule-protected-1"),
     FocusId::new("settings-schedule-protected-2"),
 ];
-const SCHEDULE_TRIGGER_LABELS: [&str; 3] = ["Sign-in", "Interval", "Low-memory"];
+const SCHEDULE_TRIGGER_LABELS: [&str; 2] = ["Memory level", "Time-based"];
+const SCHEDULE_TIME_LABELS: [&str; 2] = ["At sign-in", "Every interval"];
 const SCHEDULE_DISCLOSURE: &str =
     "In-app interval and low-memory monitoring runs only while the cleaner is running.";
 
 const TOGGLE_ROW_HEIGHT: f32 = 56.0;
 const SEGMENT_ROW_HEIGHT: f32 = 64.0;
 const ADJUST_ROW_HEIGHT: f32 = 48.0;
+const RAIL_SIZE_ROW_HEIGHT: f32 = 78.0;
 const BUTTON_HEIGHT: f32 = 36.0;
-const RAIL_PREVIEW_HEIGHT: f32 = 140.0;
+const RAIL_PREVIEW_HEIGHT: f32 = 156.0;
 
 /// Content-space shape preview of the edge rail at one size and side.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -126,43 +136,35 @@ fn rail_preview_geometry(
     rail_size_dip: u32,
     edge: RailEdge,
 ) -> RailPreviewGeometry {
-    let rail_scale =
-        rail_size_dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP) as f32 / SLAB_WIDTH_DIP;
+    let size = rail_size_dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP);
+    let fraction = (size - RAIL_SIZE_MIN_DIP) as f32
+        / (RAIL_SIZE_MAX_DIP - RAIL_SIZE_MIN_DIP).max(1) as f32;
     let frame_height = height(frame).max(0.0);
-    let fit = if frame_height > 0.0 {
-        frame_height / (SLAB_HEIGHT_DIP + EDGE_GAP_DIP * 2.0)
-    } else {
-        0.0
+    let frame_width = width(frame).max(0.0);
+    let slab_height = (frame_height - 24.0).clamp(40.0, 160.0);
+    let slab_width = (14.0 + fraction * 28.0)
+        .min((frame_height * 0.34).max(12.0))
+        .min((frame_width * 0.25).max(12.0));
+    let gap = 20.0_f32.min((frame_width * 0.12).max(8.0));
+    let top = frame.top + (frame_height - slab_height) * 0.5;
+    let left = match edge {
+        RailEdge::Left => frame.left + gap,
+        RailEdge::Right => frame.right - gap - slab_width,
     };
-    let scale = fit * rail_scale;
-    let slab_width = SLAB_WIDTH_DIP * scale;
-    let slab_height = SLAB_HEIGHT_DIP * scale;
-    let edge_gap = EDGE_GAP_DIP * scale;
-    let slab_left = match edge {
-        RailEdge::Left => frame.left + edge_gap,
-        RailEdge::Right => frame.right - edge_gap - slab_width,
-    };
-    let slab_top = frame.top + (frame_height - slab_height) / 2.0;
-    let slab = rect(
-        slab_left,
-        slab_top,
-        slab_left + slab_width,
-        slab_top + slab_height,
-    );
-    let ring_x = slab_left + slab_width / 2.0;
-    let mut ring_centres = [(0.0, 0.0); RING_COUNT];
-    for (index, centre) in ring_centres.iter_mut().enumerate() {
-        *centre = (
-            ring_x,
-            slab_top + (FIRST_RING_DIP + RING_PITCH_DIP * index as f32) * scale,
-        );
-    }
+    let slab = rect(left, top, left + slab_width, top + slab_height);
+    let ring_radius = (slab_width * 0.25).clamp(4.0, 9.5);
+    let ring_stroke = (ring_radius * 0.30).clamp(1.2, 2.4);
+    let center_x = slab.left + slab_width * 0.5;
+    let first_center = slab.top + slab_height * 0.18;
+    let pitch = slab_height * 0.165;
+    let ring_centres =
+        std::array::from_fn(|index| (center_x, first_center + pitch * index as f32));
     RailPreviewGeometry {
         slab,
-        corner_radius: SLAB_CORNER_DIP * scale,
+        corner_radius: (slab_width * 0.40).clamp(5.0, 18.0),
         ring_centres,
-        ring_radius: RING_RADIUS_DIP * scale,
-        ring_stroke: RING_STROKE_DIP * scale,
+        ring_radius,
+        ring_stroke,
     }
 }
 
@@ -225,6 +227,7 @@ pub struct AdjustRowLayout {
     pub value: D2D_RECT_F,
     pub minus: D2D_RECT_F,
     pub plus: D2D_RECT_F,
+    pub slider: D2D_RECT_F,
 }
 
 /// Measured content-space geometry of the Settings page.
@@ -239,6 +242,7 @@ pub struct SettingsLayout {
     pub appearance_title: D2D_RECT_F,
     pub appearance_subtitle: D2D_RECT_F,
     pub theme_row: SegmentRowLayout,
+    pub dark_style_row: SegmentRowLayout,
     pub start_row: ToggleRowLayout,
     pub tray_row: ToggleRowLayout,
     pub rail_card: D2D_RECT_F,
@@ -274,7 +278,9 @@ pub struct SettingsLayout {
     pub schedule_name_field: Option<D2D_RECT_F>,
     pub schedule_validation: Option<D2D_RECT_F>,
     pub schedule_trigger_row: Option<SegmentRowLayout>,
+    pub schedule_time_row: Option<SegmentRowLayout>,
     pub schedule_value_row: Option<AdjustRowLayout>,
+    pub schedule_help: Option<D2D_RECT_F>,
     pub schedule_cooldown_row: Option<AdjustRowLayout>,
     pub schedule_operations_label: Option<D2D_RECT_F>,
     pub schedule_operation_rows: [ToggleRowLayout; 8],
@@ -339,6 +345,29 @@ fn adjust_row(y: f32, left: f32, right: f32) -> AdjustRowLayout {
         value,
         minus,
         plus,
+        slider: rect(0.0, 0.0, 0.0, 0.0),
+    }
+}
+
+fn rail_size_row(y: f32, left: f32, right: f32) -> AdjustRowLayout {
+    let row = rect(left, y, right, y + RAIL_SIZE_ROW_HEIGHT);
+    let label = rect(left, y + 2.0, right, y + 28.0);
+    let value = rect((right - 96.0).max(left), y + 2.0, right, y + 28.0);
+    let minus = rect(left, y + 36.0, left + 34.0, y + 70.0);
+    let plus = rect((right - 34.0).max(left), y + 36.0, right, y + 70.0);
+    let slider = rect(
+        (minus.right + SPACE_2).min(right),
+        y + 36.0,
+        (plus.left - SPACE_2).max(minus.right + SPACE_2),
+        y + 70.0,
+    );
+    AdjustRowLayout {
+        row,
+        label,
+        value,
+        minus,
+        plus,
+        slider,
     }
 }
 
@@ -386,6 +415,8 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
     let mut row_y = y + 64.0;
     let theme_row = segment_row(row_y, inner_left, inner_right);
     row_y += SEGMENT_ROW_HEIGHT;
+    let dark_style_row = segment_row(row_y, inner_left, inner_right);
+    row_y += SEGMENT_ROW_HEIGHT;
     let start_row = toggle_row(row_y, inner_left, inner_right);
     row_y += TOGGLE_ROW_HEIGHT;
     let tray_row = toggle_row(row_y, inner_left, inner_right);
@@ -400,8 +431,8 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
     row_y += TOGGLE_ROW_HEIGHT;
     let rail_edge_row = segment_row(row_y, inner_left, inner_right);
     row_y += SEGMENT_ROW_HEIGHT;
-    let rail_size_row = adjust_row(row_y, inner_left, inner_right);
-    row_y += ADJUST_ROW_HEIGHT;
+    let rail_size_row = rail_size_row(row_y, inner_left, inner_right);
+    row_y += RAIL_SIZE_ROW_HEIGHT;
     let rail_preview_heading = rect(
         inner_left,
         row_y + SPACE_2,
@@ -486,7 +517,9 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
     let schedule_name_field;
     let schedule_validation;
     let schedule_trigger_row;
+    let schedule_time_row;
     let schedule_value_row;
+    let schedule_help;
     let schedule_cooldown_row;
     let schedule_operations_label;
     let schedule_operation_rows;
@@ -506,6 +539,14 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
         schedule_trigger_row = Some(segment_row(schedule_y, inner_left, inner_right));
         schedule_y += SEGMENT_ROW_HEIGHT;
         let active_trigger = trigger.unwrap_or(ScheduleTrigger::SignIn);
+        schedule_time_row = match active_trigger {
+            ScheduleTrigger::SignIn | ScheduleTrigger::Interval { .. } => {
+                let row = segment_row(schedule_y, inner_left, inner_right);
+                schedule_y += SEGMENT_ROW_HEIGHT;
+                Some(row)
+            }
+            ScheduleTrigger::LowMemory { .. } => None,
+        };
         schedule_value_row = match active_trigger {
             ScheduleTrigger::SignIn => None,
             ScheduleTrigger::Interval { .. } | ScheduleTrigger::LowMemory { .. } => {
@@ -514,6 +555,9 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
                 Some(row)
             }
         };
+        let help = rect(inner_left, schedule_y + 2.0, inner_right, schedule_y + 20.0);
+        schedule_help = Some(help);
+        schedule_y += 24.0;
         let cooldown_row = adjust_row(schedule_y, inner_left, inner_right);
         schedule_y += ADJUST_ROW_HEIGHT;
         schedule_cooldown_row = Some(cooldown_row);
@@ -571,7 +615,9 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
         schedule_name_field = None;
         schedule_validation = None;
         schedule_trigger_row = None;
+        schedule_time_row = None;
         schedule_value_row = None;
+        schedule_help = None;
         schedule_cooldown_row = None;
         schedule_operations_label = None;
         schedule_protected_label = None;
@@ -663,6 +709,7 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
         appearance_title,
         appearance_subtitle,
         theme_row,
+        dark_style_row,
         start_row,
         tray_row,
         rail_card,
@@ -698,7 +745,9 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
         schedule_name_field,
         schedule_validation,
         schedule_trigger_row,
+        schedule_time_row,
         schedule_value_row,
+        schedule_help,
         schedule_cooldown_row,
         schedule_operations_label,
         schedule_operation_rows,
@@ -747,9 +796,27 @@ pub fn layout(context: &PageContext<'_>) -> SettingsLayout {
 
 fn schedule_trigger_index(trigger: ScheduleTrigger) -> usize {
     match trigger {
-        ScheduleTrigger::SignIn => 0,
+        ScheduleTrigger::LowMemory { .. } => 0,
+        ScheduleTrigger::SignIn | ScheduleTrigger::Interval { .. } => 1,
+    }
+}
+
+fn schedule_time_index(trigger: ScheduleTrigger) -> usize {
+    match trigger {
         ScheduleTrigger::Interval { .. } => 1,
-        ScheduleTrigger::LowMemory { .. } => 2,
+        _ => 0,
+    }
+}
+
+fn schedule_trigger_help(trigger: ScheduleTrigger) -> String {
+    match trigger {
+        ScheduleTrigger::LowMemory { threshold_percent } => {
+            format!("Runs when memory use reaches {threshold_percent:.0}% or more.")
+        }
+        ScheduleTrigger::Interval { minutes } => {
+            format!("Runs every {minutes} minutes while the app is running.")
+        }
+        ScheduleTrigger::SignIn => "Runs at sign-in while the app is running.".to_string(),
     }
 }
 
@@ -912,6 +979,20 @@ fn schedule_hit_regions(
                 if let Some(bounds) = clip_rect(segment, context.viewport) {
                     hits.push(HitRegion {
                         bounds,
+                        action: Action::Command(PageCommand::SetScheduleTriggerKind(index == 0)),
+                        focus: Some(*focus),
+                    });
+                }
+            }
+        }
+    }
+    if let Some(row) = &measured.schedule_time_row {
+        let control_screen = screen_rect(context.viewport, row.control, context.scroll_offset);
+        for (index, focus) in SCHEDULE_TIME_FOCUS.iter().enumerate() {
+            if let Some(segment) = segment_rect(control_screen, index, SCHEDULE_TIME_FOCUS.len()) {
+                if let Some(bounds) = clip_rect(segment, context.viewport) {
+                    hits.push(HitRegion {
+                        bounds,
                         action: Action::Command(PageCommand::SetSelectedScheduleTrigger(
                             index as u8,
                         )),
@@ -999,6 +1080,15 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         THEME_FOCUS,
         true,
     );
+    add_segment_hits(
+        &mut hits,
+        context,
+        measured.dark_style_row.control,
+        2,
+        |index| Action::Command(PageCommand::SetSystemDarkAmoled(index == 1)),
+        DARK_STYLE_FOCUS,
+        true,
+    );
     let start_enabled = start_with_windows_enabled(context);
     command_hit(
         &mut hits,
@@ -1055,6 +1145,24 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Action::Command(PageCommand::SetRailSize(next_rail_size(current_size))),
         Some(RAIL_SIZE_FOCUS),
     );
+    let slider_bounds = screen_rect(
+        context.viewport,
+        measured.rail_size_row.slider,
+        context.scroll_offset,
+    );
+    for (index, size) in crate::state::RAIL_SIZE_STEPS.iter().copied().enumerate() {
+        if let Some(segment) =
+            segment_rect(slider_bounds, index, crate::state::RAIL_SIZE_STEPS.len())
+        {
+            if let Some(bounds) = clip_rect(segment, context.viewport) {
+                hits.push(HitRegion {
+                    bounds,
+                    action: Action::Command(PageCommand::SetRailSize(size)),
+                    focus: Some(RAIL_SIZE_FOCUS),
+                });
+            }
+        }
+    }
 
     command_hit(
         &mut hits,
@@ -1281,25 +1389,74 @@ fn draw_adjust_row(
         brush_ref(&canvas.brushes.muted),
     );
     let minus_bounds = screen_rect(context.viewport, row.minus, context.scroll_offset);
-    paint_button_feedback(
+    paint_icon_button_feedback(
         canvas,
         context,
         minus_bounds,
-        "-",
-        ButtonKind::Ghost,
+        Icon::Minus,
+        ButtonKind::Secondary,
         minus_action,
         Some(minus_focus),
         true,
     );
     let plus_bounds = screen_rect(context.viewport, row.plus, context.scroll_offset);
-    paint_button_feedback(
+    paint_icon_button_feedback(
         canvas,
         context,
         plus_bounds,
-        "+",
-        ButtonKind::Ghost,
+        Icon::Plus,
+        ButtonKind::Secondary,
         plus_action,
         Some(plus_focus),
+        true,
+    );
+}
+
+fn draw_rail_size_slider(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    row: &AdjustRowLayout,
+    rail_size_dip: u32,
+    focus: FocusId,
+) {
+    let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
+    canvas.text_small("Rail size", label_bounds, brush_ref(&canvas.brushes.ink));
+    let value_bounds = screen_rect(context.viewport, row.value, context.scroll_offset);
+    let value_text = format!("{rail_size_dip} DIP");
+    let chip_width = charts::badge_width(&value_text).min(width(value_bounds));
+    let value_chip = rect(
+        value_bounds.right - chip_width,
+        value_bounds.top + 2.0,
+        value_bounds.right,
+        value_bounds.bottom - 2.0,
+    );
+    canvas.chip(value_chip, &value_text, ChipTone::Accent);
+    let slider = screen_rect(context.viewport, row.slider, context.scroll_offset);
+    let span = (RAIL_SIZE_MAX_DIP - RAIL_SIZE_MIN_DIP).max(1) as f32;
+    let fraction =
+        (rail_size_dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP) - RAIL_SIZE_MIN_DIP) as f32
+            / span;
+    canvas.slider(slider, fraction, context.focused == Some(focus));
+    let minus = screen_rect(context.viewport, row.minus, context.scroll_offset);
+    paint_icon_button_feedback(
+        canvas,
+        context,
+        minus,
+        Icon::Minus,
+        ButtonKind::Secondary,
+        Action::Command(PageCommand::SetRailSize(previous_rail_size(rail_size_dip))),
+        Some(focus),
+        true,
+    );
+    let plus = screen_rect(context.viewport, row.plus, context.scroll_offset);
+    paint_icon_button_feedback(
+        canvas,
+        context,
+        plus,
+        Icon::Plus,
+        ButtonKind::Secondary,
+        Action::Command(PageCommand::SetRailSize(next_rail_size(rail_size_dip))),
+        Some(focus),
         true,
     );
 }
@@ -1329,6 +1486,19 @@ fn draw_rail_preview(
     if width(frame) > 0.0 && height(frame) > 0.0 {
         canvas.fill_round(frame, RADIUS_SMALL, brush_ref(&canvas.brushes.card_alt));
         canvas.stroke_round(frame, RADIUS_SMALL, brush_ref(&canvas.brushes.border), 1.0);
+        let edge_inset = 8.0_f32.min(width(frame) * 0.06);
+        let edge_x = match edge {
+            RailEdge::Left => frame.left + edge_inset,
+            RailEdge::Right => frame.right - edge_inset,
+        };
+        canvas.line(
+            edge_x,
+            frame.top + SPACE_3,
+            edge_x,
+            frame.bottom - SPACE_3,
+            1.0,
+            brush_ref(&canvas.brushes.border),
+        );
         let reveal = context
             .motion
             .sample(motion::RAIL_PREVIEW, context.now_ms)
@@ -1358,19 +1528,54 @@ fn draw_rail_preview(
                 brush_ref(&canvas.brushes.border_strong),
                 1.0,
             );
-            let ring_brush = if suppressed {
-                brush_ref(&canvas.brushes.muted)
+            let ring_brushes = if suppressed {
+                [
+                    brush_ref(&canvas.brushes.muted),
+                    brush_ref(&canvas.brushes.muted),
+                    brush_ref(&canvas.brushes.muted),
+                    brush_ref(&canvas.brushes.muted),
+                ]
             } else {
-                brush_ref(&canvas.brushes.accent)
+                [
+                    brush_ref(&canvas.brushes.mint),
+                    brush_ref(&canvas.brushes.accent),
+                    brush_ref(&canvas.brushes.amber),
+                    brush_ref(&canvas.brushes.rose),
+                ]
             };
-            for (cx, cy) in geometry.ring_centres {
+            for (index, (cx, cy)) in geometry.ring_centres.iter().copied().enumerate() {
                 canvas.stroke_circle(
                     cx,
                     cy,
                     geometry.ring_radius,
-                    ring_brush,
+                    ring_brushes[index % ring_brushes.len()],
                     geometry.ring_stroke,
                 );
+            }
+            let control_size = (geometry.slab.right - geometry.slab.left) * 0.34;
+            if control_size >= 5.0 {
+                let centre_x = geometry.slab.left + width(geometry.slab) * 0.5;
+                let bottom = geometry.slab.bottom;
+                let slab_height = height(geometry.slab);
+                let settings_icon = rect(
+                    centre_x - control_size * 0.5,
+                    bottom - slab_height * 0.11 - control_size * 0.5,
+                    centre_x + control_size * 0.5,
+                    bottom - slab_height * 0.11 + control_size * 0.5,
+                );
+                let music_icon = rect(
+                    centre_x - control_size * 0.5,
+                    bottom - slab_height * 0.24 - control_size * 0.5,
+                    centre_x + control_size * 0.5,
+                    bottom - slab_height * 0.24 + control_size * 0.5,
+                );
+                let control_brush = if suppressed {
+                    brush_ref(&canvas.brushes.muted)
+                } else {
+                    brush_ref(&canvas.brushes.ink)
+                };
+                icons::draw(canvas, Icon::Music, music_icon, control_brush, 1.5);
+                icons::draw(canvas, Icon::Settings, settings_icon, control_brush, 1.5);
             }
         }
     }
@@ -1435,7 +1640,7 @@ fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: 
         measured.schedule_title,
         context.scroll_offset,
     );
-    canvas.text_section("Scheduled cleanup", title, brush_ref(&canvas.brushes.ink));
+    draw_card_title(canvas, Icon::Calendar, title, "Scheduled cleanup");
     let subtitle = screen_rect(
         context.viewport,
         measured.schedule_subtitle,
@@ -1450,21 +1655,21 @@ fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: 
 
     let (total, selected) = schedules_for_card(context);
     let can_switch = total > 1;
-    draw_command_button(
+    paint_icon_button_feedback(
         canvas,
         context,
-        measured.schedule_prev,
-        "<",
+        screen_rect(context.viewport, measured.schedule_prev, context.scroll_offset),
+        Icon::ChevronLeft,
         ButtonKind::Secondary,
         Action::Command(PageCommand::SelectSchedule(-1)),
         Some(SCHEDULE_PREV_FOCUS),
         can_switch,
     );
-    draw_command_button(
+    paint_icon_button_feedback(
         canvas,
         context,
-        measured.schedule_next,
-        ">",
+        screen_rect(context.viewport, measured.schedule_next, context.scroll_offset),
+        Icon::ChevronRight,
         ButtonKind::Secondary,
         Action::Command(PageCommand::SelectSchedule(1)),
         Some(SCHEDULE_NEXT_FOCUS),
@@ -1481,20 +1686,22 @@ fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: 
         position_bounds,
         brush_ref(&canvas.brushes.muted),
     );
-    draw_command_button(
+    draw_command_button_icon(
         canvas,
         context,
         measured.schedule_add,
+        Icon::Plus,
         "Add schedule",
         ButtonKind::Primary,
         Action::Command(PageCommand::AddSchedule),
         Some(SCHEDULE_ADD_FOCUS),
         true,
     );
-    draw_command_button(
+    draw_command_button_icon(
         canvas,
         context,
         measured.schedule_remove,
+        Icon::Trash,
         "Remove schedule",
         ButtonKind::Danger,
         Action::Command(PageCommand::RemoveSelectedSchedule),
@@ -1613,19 +1820,18 @@ fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: 
 
     if let Some(row) = &measured.schedule_trigger_row {
         let label = screen_rect(context.viewport, row.label, context.scroll_offset);
-        canvas.text_small("Trigger", label, brush_ref(&canvas.brushes.muted));
+        canvas.text_small("Trigger type", label, brush_ref(&canvas.brushes.muted));
         let control = screen_rect(context.viewport, row.control, context.scroll_offset);
         let hovered = (0..SCHEDULE_TRIGGER_LABELS.len()).find(|index| {
             context.hover
-                == Some(Action::Command(PageCommand::SetSelectedScheduleTrigger(
-                    *index as u8,
+                == Some(Action::Command(PageCommand::SetScheduleTriggerKind(
+                    *index == 0,
                 )))
         });
         let trigger_index = schedule_trigger_index(selected.trigger);
-        let key = "settings-schedule-trigger";
         let pill = context
             .motion
-            .control_spring(key, trigger_index as f32, context.now_ms);
+            .control_spring("settings-schedule-trigger", trigger_index as f32, context.now_ms);
         canvas.segmented(
             control,
             &SCHEDULE_TRIGGER_LABELS,
@@ -1641,11 +1847,42 @@ fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: 
         }
     }
 
+    if let Some(row) = &measured.schedule_time_row {
+        let label = screen_rect(context.viewport, row.label, context.scroll_offset);
+        canvas.text_small("Time trigger", label, brush_ref(&canvas.brushes.muted));
+        let control = screen_rect(context.viewport, row.control, context.scroll_offset);
+        let hovered = (0..SCHEDULE_TIME_LABELS.len()).find(|index| {
+            context.hover
+                == Some(Action::Command(PageCommand::SetSelectedScheduleTrigger(
+                    *index as u8,
+                )))
+        });
+        let time_index = schedule_time_index(selected.trigger);
+        let pill = context.motion.control_spring(
+            "settings-schedule-time-mode",
+            time_index as f32,
+            context.now_ms,
+        );
+        canvas.segmented(
+            control,
+            &SCHEDULE_TIME_LABELS,
+            time_index,
+            Some(pill),
+            hovered,
+        );
+        if context
+            .focused
+            .is_some_and(|id| SCHEDULE_TIME_FOCUS.contains(&id))
+        {
+            canvas.focus_ring(control, RADIUS_CONTROL);
+        }
+    }
+
     if let Some(row) = &measured.schedule_value_row {
         let (label, value) = match selected.trigger {
-            ScheduleTrigger::Interval { minutes } => ("Interval", format!("{minutes} min")),
+            ScheduleTrigger::Interval { minutes } => ("Run every", format!("{minutes} min")),
             ScheduleTrigger::LowMemory { threshold_percent } => {
-                ("Memory at or above", format!("{threshold_percent:.0}%"))
+                ("Memory threshold", format!("{threshold_percent:.0}%"))
             }
             ScheduleTrigger::SignIn => ("Trigger value", "Not needed".to_string()),
         };
@@ -1659,6 +1896,19 @@ fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: 
             Action::Command(PageCommand::AdjustScheduleTriggerValue(5)),
             SCHEDULE_VALUE_MINUS_FOCUS,
             SCHEDULE_VALUE_PLUS_FOCUS,
+        );
+    }
+
+    if let Some(help_bounds) = measured.schedule_help {
+        let bounds = screen_rect(context.viewport, help_bounds, context.scroll_offset);
+        canvas.text_caption(
+            &charts::fit_text(
+                &schedule_trigger_help(selected.trigger),
+                width(bounds),
+                TYPE_CAPTION,
+            ),
+            bounds,
+            brush_ref(&canvas.brushes.muted),
         );
     }
 
@@ -1772,10 +2022,11 @@ fn draw_alert_card(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Sett
             detail_bounds,
             brush_ref(&canvas.brushes.muted),
         );
-        draw_command_button(
+        draw_command_button_icon(
             canvas,
             context,
             layout.alert_ack,
+            Icon::Check,
             "Acknowledge alerts",
             ButtonKind::Secondary,
             Action::Command(PageCommand::AcknowledgeAlerts),
@@ -1812,7 +2063,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
                 measured.appearance_title,
                 context.scroll_offset,
             );
-            canvas.text_section("Appearance", title, brush_ref(&canvas.brushes.ink));
+            draw_card_title(canvas, Icon::Palette, title, "Appearance");
             let subtitle = screen_rect(
                 context.viewport,
                 measured.appearance_subtitle,
@@ -1835,6 +2086,22 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
                 theme_index(settings.theme),
                 hovered_theme,
                 THEME_FOCUS,
+            );
+            let hovered_dark_style = (0..2).find(|index| {
+                context.hover
+                    == Some(Action::Command(PageCommand::SetSystemDarkAmoled(
+                        *index == 1,
+                    )))
+            });
+            draw_segmented_row(
+                canvas,
+                context,
+                &measured.dark_style_row,
+                "Windows dark style",
+                &["Dark", "AMOLED"],
+                usize::from(settings.system_dark_amoled),
+                hovered_dark_style,
+                DARK_STYLE_FOCUS,
             );
             let start_enabled = start_with_windows_enabled(context);
             let start_detail = if let Some(message) = context.shell.sign_in_message() {
@@ -1873,7 +2140,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         let card = screen_rect(context.viewport, measured.rail_card, context.scroll_offset);
         canvas.card(card);
         let title = screen_rect(context.viewport, measured.rail_title, context.scroll_offset);
-        canvas.text_section("Edge rail", title, brush_ref(&canvas.brushes.ink));
+        draw_card_title(canvas, Icon::Rail, title, "Edge rail");
         let subtitle = screen_rect(
             context.viewport,
             measured.rail_subtitle,
@@ -1913,19 +2180,11 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             hovered_edge,
             RAIL_EDGE_FOCUS,
         );
-        draw_adjust_row(
+        draw_rail_size_slider(
             canvas,
             context,
             &measured.rail_size_row,
-            "Rail size",
-            &format!("{} DIP", settings.rail_size_dip),
-            Action::Command(PageCommand::SetRailSize(previous_rail_size(
-                settings.rail_size_dip,
-            ))),
-            Action::Command(PageCommand::SetRailSize(next_rail_size(
-                settings.rail_size_dip,
-            ))),
-            RAIL_SIZE_FOCUS,
+            settings.rail_size_dip,
             RAIL_SIZE_FOCUS,
         );
         draw_rail_preview(
@@ -1955,7 +2214,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
                 measured.alerts_title,
                 context.scroll_offset,
             );
-            canvas.text_section("Health alerts", title, brush_ref(&canvas.brushes.ink));
+            draw_card_title(canvas, Icon::Bell, title, "Health alerts");
             let subtitle = screen_rect(
                 context.viewport,
                 measured.alerts_subtitle,
@@ -2096,7 +2355,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         let card = screen_rect(context.viewport, measured.data_card, context.scroll_offset);
         canvas.card(card);
         let title = screen_rect(context.viewport, measured.data_title, context.scroll_offset);
-        canvas.text_section("Data & maintenance", title, brush_ref(&canvas.brushes.ink));
+        draw_card_title(canvas, Icon::Shield, title, "Data & maintenance");
         let subtitle = screen_rect(
             context.viewport,
             measured.data_subtitle,
@@ -2127,10 +2386,11 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             );
         }
         let clear_history_enabled = !context.history.is_empty();
-        draw_command_button(
+        draw_command_button_icon(
             canvas,
             context,
             measured.data_buttons[0],
+            Icon::Trash,
             "Clear metric history",
             ButtonKind::Danger,
             Action::Command(PageCommand::ClearHistory),
@@ -2138,20 +2398,22 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             clear_history_enabled,
         );
         let import_ready = import_enabled(context);
-        draw_command_button(
+        draw_command_button_icon(
             canvas,
             context,
             measured.data_buttons[1],
+            Icon::Upload,
             "Import legacy selection",
             ButtonKind::Secondary,
             Action::Command(PageCommand::ImportLegacy),
             Some(IMPORT_FOCUS),
             import_ready,
         );
-        draw_command_button(
+        draw_command_button_icon(
             canvas,
             context,
             measured.data_buttons[2],
+            Icon::Copy,
             "Copy diagnostics",
             ButtonKind::Secondary,
             Action::Command(PageCommand::CopyDiagnostics),
@@ -2213,7 +2475,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
                 measured.about_title,
                 context.scroll_offset,
             );
-            canvas.text_section("About", title, brush_ref(&canvas.brushes.ink));
+            draw_card_title(canvas, Icon::Info, title, "About");
             let version_bounds = screen_rect(
                 context.viewport,
                 measured.about_version,
@@ -2311,11 +2573,13 @@ mod tests {
 
         let sign_in = layout_with_schedule(720.0, true, Some(ScheduleTrigger::SignIn));
         assert!(sign_in.schedule_value_row.is_none());
+        assert!(sign_in.schedule_time_row.is_some());
         assert!(sign_in.schedule_message.is_none());
         assert!(sign_in.schedule_enabled_row.is_some());
 
         let interval =
             layout_with_schedule(720.0, true, Some(ScheduleTrigger::Interval { minutes: 60 }));
+        assert!(interval.schedule_time_row.is_some());
         assert!(interval.schedule_value_row.is_some());
         assert!(interval.schedule_card.bottom <= interval.data_card.top);
         assert!(interval.content_height > sign_in.content_height);
@@ -2327,13 +2591,14 @@ mod tests {
                 threshold_percent: 85.0,
             }),
         );
+        assert!(low.schedule_time_row.is_none());
         assert!(low.schedule_value_row.is_some());
         assert!(low.content_height > sign_in.content_height);
     }
 
     #[test]
     fn schedule_labels_and_validation_are_honest() {
-        assert_eq!(schedule_trigger_index(ScheduleTrigger::SignIn), 0);
+        assert_eq!(schedule_trigger_index(ScheduleTrigger::SignIn), 1);
         assert_eq!(
             schedule_trigger_index(ScheduleTrigger::Interval { minutes: 60 }),
             1
@@ -2342,8 +2607,17 @@ mod tests {
             schedule_trigger_index(ScheduleTrigger::LowMemory {
                 threshold_percent: 85.0,
             }),
-            2
+            0
         );
+        assert_eq!(schedule_time_index(ScheduleTrigger::SignIn), 0);
+        assert_eq!(
+            schedule_time_index(ScheduleTrigger::Interval { minutes: 60 }),
+            1
+        );
+        assert!(schedule_trigger_help(ScheduleTrigger::LowMemory {
+            threshold_percent: 85.0
+        })
+        .contains("85%"));
         assert_eq!(schedule_position_text(None, 0), "No schedules yet");
         assert_eq!(schedule_position_text(Some(1), 3), "Schedule 2 of 3");
         let summary = schedule_trigger_summary(ScheduleTrigger::Interval { minutes: 60 }, 15);
@@ -2424,17 +2698,22 @@ mod tests {
     }
 
     #[test]
-    fn rail_preview_geometry_uses_real_proportions_and_saved_edge() {
+    fn rail_preview_geometry_uses_comfortable_scale_and_saved_edge() {
         let frame = rect(16.0, 100.0, 776.0, 240.0);
-        let expected_scale =
-            height(frame) / (SLAB_HEIGHT_DIP + EDGE_GAP_DIP * 2.0) * 51.0 / SLAB_WIDTH_DIP;
         let left = rail_preview_geometry(frame, 51, RailEdge::Left);
         let right = rail_preview_geometry(frame, 51, RailEdge::Right);
-        assert!((width(left.slab) - SLAB_WIDTH_DIP * expected_scale).abs() < 1e-3);
-        assert!((height(left.slab) - SLAB_HEIGHT_DIP * expected_scale).abs() < 1e-3);
-        assert!((left.corner_radius - SLAB_CORNER_DIP * expected_scale).abs() < 1e-3);
-        assert!((left.slab.left - (frame.left + EDGE_GAP_DIP * expected_scale)).abs() < 1e-3);
-        assert!((frame.right - right.slab.right - EDGE_GAP_DIP * expected_scale).abs() < 1e-3);
+        let small = rail_preview_geometry(frame, 34, RailEdge::Left);
+        let large = rail_preview_geometry(frame, 68, RailEdge::Left);
+        assert!(width(small.slab) < width(left.slab));
+        assert!(width(left.slab) < width(large.slab));
+        assert!(width(left.slab) >= 18.0);
+        assert!(height(left.slab) >= 100.0);
+        assert!(left.slab.left >= frame.left);
+        assert!(left.slab.right <= frame.right);
+        assert!(right.slab.left >= frame.left);
+        assert!(right.slab.right <= frame.right);
+        assert!((frame.left + 20.0 - left.slab.left).abs() < 1e-3);
+        assert!((frame.right - 20.0 - right.slab.right).abs() < 1e-3);
         assert!((left.slab.top - right.slab.top).abs() < 1e-3);
         assert!(left.slab.top >= frame.top);
         assert!(left.slab.bottom <= frame.bottom);
@@ -2442,8 +2721,6 @@ mod tests {
             assert!(cx > left.slab.left && cx < left.slab.right);
             assert!(cy > left.slab.top && cy < left.slab.bottom);
         }
-        let small = rail_preview_geometry(frame, 34, RailEdge::Left);
-        assert!(width(small.slab) < width(left.slab));
     }
 
     #[test]

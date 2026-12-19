@@ -49,14 +49,16 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END,
-    VK_ESCAPE, VK_F5, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    VK_ESCAPE, VK_F5, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SNAPSHOT, VK_SPACE,
+    VK_TAB, VK_UP,
 };
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
     IsChild, IsIconic, IsWindowVisible, KillTimer, LoadCursorW, LoadIconW, PostMessageW,
     PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
     SystemParametersInfoW, TranslateMessage, WindowFromPoint, IDC_ARROW, IDI_APPLICATION, MSG,
-    SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW,
+    SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_EX_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
     WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE,
@@ -96,6 +98,23 @@ extern "system" {
         ex_style: u32,
         dpi: u32,
     ) -> i32;
+}
+
+/// Opens the Windows screen-snipping overlay from this elevated process so
+/// Print Screen still reaches a usable capture flow while the window is focused.
+fn open_screen_clip() {
+    let verb: Vec<u16> = "open\0".encode_utf16().collect();
+    let uri: Vec<u16> = "ms-screenclip:\0".encode_utf16().collect();
+    unsafe {
+        let _ = ShellExecuteW(
+            None,
+            PCWSTR::from_raw(verb.as_ptr()),
+            PCWSTR::from_raw(uri.as_ptr()),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        );
+    }
 }
 
 /// Brings the first window forward when a later launch asks for it.
@@ -424,7 +443,7 @@ impl App {
         }
         let viewport = ui::content_viewport(&self.layout);
         let system_light = theme::system_is_light();
-        let tokens = ui::tokens::for_theme(self.shell.current_theme(), system_light);
+        let tokens = ui::tokens::for_settings(&self.shell.current_settings(), system_light);
         let content_height = self.measured_content_height(page, &tokens);
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let offset = ui::widgets::clamp_scroll_offset(
@@ -850,7 +869,7 @@ impl App {
         let page = self.shell.current_page();
         let viewport = ui::content_viewport(&self.layout);
         let system_light = theme::system_is_light();
-        let tokens = ui::tokens::for_theme(self.shell.current_theme(), system_light);
+        let tokens = ui::tokens::for_settings(&self.shell.current_settings(), system_light);
         let content_height = self.measured_content_height(page, &tokens);
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let offset = ui::widgets::clamp_scroll_offset(
@@ -903,6 +922,11 @@ impl App {
                 self.open_dialog(dialog, DialogAction::StartCleanup);
                 return;
             }
+            PageCommand::EditSchedule(index) => {
+                self.shell.set_schedule_selection(index);
+                self.navigate(Page::Settings);
+                return;
+            }
             PageCommand::ClearActivity => {
                 let dialog = Dialog::confirmation(
                     "Clear activity runs?",
@@ -951,10 +975,13 @@ impl App {
                 self.shell.apply_page_command(command);
                 rail::apply_settings(self.window, &self.shell, self.rail_identity);
             }
-            PageCommand::SetTheme(_) | PageCommand::CycleTheme => {
+            PageCommand::SetTheme(_)
+            | PageCommand::SetSystemDarkAmoled(_)
+            | PageCommand::CycleSystemDarkAmoled
+            | PageCommand::CycleTheme => {
                 let system_light = theme::system_is_light();
-                self.theme_blend_from = Some(ui::tokens::for_theme(
-                    self.shell.current_theme(),
+                self.theme_blend_from = Some(ui::tokens::for_settings(
+                    &self.shell.current_settings(),
                     system_light,
                 ));
                 self.shell.apply_page_command(command);
@@ -1065,7 +1092,7 @@ impl App {
         let viewport = ui::content_viewport(&layout);
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let system_light = theme::system_is_light();
-        let target_tokens = ui::tokens::for_theme(self.shell.current_theme(), system_light);
+        let target_tokens = ui::tokens::for_settings(&self.shell.current_settings(), system_light);
         let tokens = match self.theme_blend_from {
             Some(from) if motion_frame.theme < 0.999 => {
                 ui::tokens::blend(from, target_tokens, motion_frame.theme)
@@ -1437,7 +1464,7 @@ impl App {
         let viewport = ui::content_viewport(&self.layout);
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let system_light = theme::system_is_light();
-        let tokens = ui::tokens::for_theme(self.shell.current_theme(), system_light);
+        let tokens = ui::tokens::for_settings(&self.shell.current_settings(), system_light);
         let mut scroll = ScrollContainer::new(viewport_height);
         scroll.set_content_height(self.measured_content_height(page, &tokens));
         scroll.set_offset(self.shell.scroll_offset(page));
@@ -1884,8 +1911,8 @@ impl App {
             SearchAction::OpenSettingsRow(row) => self.open_settings_row(row),
             SearchAction::SetTheme(theme_name) => {
                 let system_light = theme::system_is_light();
-                self.theme_blend_from = Some(ui::tokens::for_theme(
-                    self.shell.current_theme(),
+                self.theme_blend_from = Some(ui::tokens::for_settings(
+                    &self.shell.current_settings(),
                     system_light,
                 ));
                 self.shell.set_theme(theme_name);
@@ -2235,6 +2262,10 @@ impl App {
     }
 
     fn key_down(&mut self, key: u16, ctrl: bool, shift: bool) {
+        if key == VK_SNAPSHOT.0 {
+            open_screen_clip();
+            return;
+        }
         if self.dialog.is_some() {
             if key == VK_ESCAPE.0 {
                 self.dismiss_dialog(DialogCloseReason::Escape);

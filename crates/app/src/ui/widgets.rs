@@ -19,6 +19,7 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
 };
 
+use crate::ui::icons::{self, Icon};
 use crate::ui::tokens::{
     mix_color, Tokens, RADIUS_CARD, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_SMALL, SPACE_2, SPACE_3,
     TYPE_BODY, TYPE_CAPTION, TYPE_DISPLAY, TYPE_HEADING, TYPE_MICRO, TYPE_SECTION, TYPE_SMALL,
@@ -456,6 +457,53 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    pub fn icon(&self, bounds: D2D_RECT_F, icon: Icon, brush: &ID2D1Brush, stroke: f32) {
+        icons::draw(self, icon, bounds, brush, stroke);
+    }
+
+    /// A compact status chip with an icon instead of wrapped text.
+    pub fn icon_chip(&self, bounds: D2D_RECT_F, icon: Icon, tone: ChipTone) {
+        let (fill, icon_brush, border) = match tone {
+            ChipTone::Neutral => (
+                brush_ref(&self.brushes.card_alt),
+                brush_ref(&self.brushes.muted),
+                Some(brush_ref(&self.brushes.border)),
+            ),
+            ChipTone::Accent => (
+                brush_ref(&self.brushes.accent_soft),
+                brush_ref(&self.brushes.accent),
+                None,
+            ),
+            ChipTone::Success => (
+                brush_ref(&self.brushes.success_soft),
+                brush_ref(&self.brushes.mint),
+                None,
+            ),
+            ChipTone::Warning => (
+                brush_ref(&self.brushes.amber_soft),
+                brush_ref(&self.brushes.amber),
+                None,
+            ),
+            ChipTone::Danger => (
+                brush_ref(&self.brushes.danger_soft),
+                brush_ref(&self.brushes.rose),
+                None,
+            ),
+        };
+        self.fill_round(bounds, RADIUS_CHIP, fill);
+        if let Some(border) = border {
+            self.stroke_round(bounds, RADIUS_CHIP, border, 1.0);
+        }
+        let size = (height(bounds) * 0.62).min(width(bounds) * 0.72);
+        let inner = rect(
+            bounds.left + (width(bounds) - size) / 2.0,
+            bounds.top + (height(bounds) - size) / 2.0,
+            bounds.left + (width(bounds) + size) / 2.0,
+            bounds.top + (height(bounds) + size) / 2.0,
+        );
+        icons::draw(self, icon, inner, icon_brush, 1.9);
+    }
+
     pub fn chip(&self, bounds: D2D_RECT_F, label: &str, tone: ChipTone) {
         let (fill, label_brush, border) = match tone {
             ChipTone::Neutral => (
@@ -515,14 +563,123 @@ impl<'a> Canvas<'a> {
         press: f32,
         focus_ring: bool,
     ) {
+        let colors = self.feedback_colors(kind, hover_visual, hover, press);
+        self.paint_button(bounds, label, colors, focus_ring);
+    }
+
+    /// Draws a labelled button with a leading icon and the same Fast feedback.
+    pub fn button_feedback_icon(
+        &self,
+        bounds: D2D_RECT_F,
+        icon: Icon,
+        label: &str,
+        kind: ButtonKind,
+        hover_visual: ButtonVisual,
+        hover: f32,
+        press: f32,
+        focus_ring: bool,
+    ) {
+        let colors = self.feedback_colors(kind, hover_visual, hover, press);
+        if let Some(fill) = colors.0 {
+            if let Some(brush) = self.resolve_button_brush(fill) {
+                self.fill_round(bounds, RADIUS_CONTROL, brush.as_brush());
+            }
+        }
+        if let Some(stroke) = colors.2 {
+            if let Some(brush) = self.resolve_button_brush(stroke) {
+                self.stroke_round(bounds, RADIUS_CONTROL, brush.as_brush(), 1.0);
+            }
+        }
+        if let Some(content_brush) = self.resolve_button_brush(colors.1) {
+            let icon_size = 16.0_f32.min(height(bounds) * 0.5);
+            let text_width = (label.chars().count() as f32 * TYPE_BODY * 0.56)
+                .min(width(bounds) - icon_size - SPACE_2 - SPACE_3);
+            let text_width = text_width.max(0.0);
+            let total = icon_size + SPACE_2 + text_width;
+            let start = bounds.left + ((width(bounds) - total) * 0.5).max(SPACE_2);
+            let icon_bounds = rect(
+                start,
+                bounds.top + (height(bounds) - icon_size) * 0.5,
+                start + icon_size,
+                bounds.top + (height(bounds) + icon_size) * 0.5,
+            );
+            icons::draw(
+                self,
+                icon,
+                icon_bounds,
+                content_brush.as_brush(),
+                1.9,
+            );
+            let label_bounds = rect(
+                icon_bounds.right + SPACE_2,
+                bounds.top,
+                (icon_bounds.right + SPACE_2 + text_width).min(bounds.right),
+                bounds.bottom,
+            );
+            self.text_centered(
+                label,
+                label_bounds,
+                TYPE_BODY,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                content_brush.as_brush(),
+            );
+        }
+        if focus_ring {
+            self.focus_ring(bounds, RADIUS_CONTROL);
+        }
+    }
+
+    /// Draws an icon-only button with the same Fast hover and press feedback.
+    pub fn icon_button_feedback(
+        &self,
+        bounds: D2D_RECT_F,
+        icon: Icon,
+        kind: ButtonKind,
+        hover_visual: ButtonVisual,
+        hover: f32,
+        press: f32,
+        focus_ring: bool,
+    ) {
+        let colors = self.feedback_colors(kind, hover_visual, hover, press);
+        if let Some(fill) = colors.0 {
+            if let Some(brush) = self.resolve_button_brush(fill) {
+                self.fill_round(bounds, RADIUS_CONTROL, brush.as_brush());
+            }
+        }
+        if let Some(stroke) = colors.2 {
+            if let Some(brush) = self.resolve_button_brush(stroke) {
+                self.stroke_round(bounds, RADIUS_CONTROL, brush.as_brush(), 1.0);
+            }
+        }
+        if let Some(icon_brush) = self.resolve_button_brush(colors.1) {
+            let size = width(bounds).min(height(bounds)) * 0.46;
+            let inner = rect(
+                bounds.left + (width(bounds) - size) / 2.0,
+                bounds.top + (height(bounds) - size) / 2.0,
+                bounds.left + (width(bounds) + size) / 2.0,
+                bounds.top + (height(bounds) + size) / 2.0,
+            );
+            icons::draw(self, icon, inner, icon_brush.as_brush(), 2.0);
+        }
+        if focus_ring {
+            self.focus_ring(bounds, RADIUS_CONTROL);
+        }
+    }
+
+    fn feedback_colors(
+        &self,
+        kind: ButtonKind,
+        hover_visual: ButtonVisual,
+        hover: f32,
+        press: f32,
+    ) -> ButtonColorSet {
         let rest = button_colors(self.tokens, kind, ButtonVisual::Rest);
         let hovered = button_colors(self.tokens, kind, hover_visual);
         let pressed = button_colors(self.tokens, kind, ButtonVisual::Pressed);
         let hover = clamp01(hover);
         let press = clamp01(press);
         let base = blend_button_colors(rest, hovered, hover);
-        let colors = blend_button_colors(base, pressed, press);
-        self.paint_button(bounds, label, colors, focus_ring);
+        blend_button_colors(base, pressed, press)
     }
 
     fn paint_button(

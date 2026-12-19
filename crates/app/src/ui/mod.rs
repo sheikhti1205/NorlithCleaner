@@ -8,6 +8,7 @@ pub mod a11y;
 pub mod charts;
 pub mod dialogs;
 pub mod focus;
+pub mod icons;
 pub mod motion;
 pub mod pages;
 pub mod search;
@@ -23,6 +24,7 @@ use windows::Win32::Graphics::DirectWrite::{
 
 use crate::state::Page;
 use crate::ui::focus::FocusId;
+use crate::ui::icons::{self, Icon};
 use crate::ui::tokens::{
     RADIUS_CHIP, RADIUS_CONTROL, RADIUS_DIALOG, SIDEBAR_COLLAPSED, SIDEBAR_EXPANDED, SPACE_1,
     SPACE_2, SPACE_3, SPACE_4, SPACE_5, SPACE_6, TOPBAR_HEIGHT, TYPE_BODY, TYPE_CAPTION,
@@ -672,7 +674,11 @@ fn paint_sidebar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> R
 
         let geometry = sidebar_geometry(layout);
         let label_alpha = sidebar_label_alpha(layout.sidebar_expansion);
-        let short_alpha = 1.0 - label_alpha;
+        let expansion = if layout.sidebar_expansion.is_finite() {
+            layout.sidebar_expansion.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         paint_brand(canvas, layout, frame, label_alpha)?;
         let active_pos = frame.sidebar_active.unwrap_or(frame.page.index() as f32);
         let active_pos = if active_pos.is_finite() {
@@ -741,34 +747,52 @@ fn paint_sidebar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> R
             } else {
                 brush_ref(&canvas.brushes.muted)
             };
-            if short_alpha > 0.001 {
-                canvas.text_alpha(
-                    entry.short,
-                    bounds,
-                    TYPE_CAPTION,
-                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    TextAlign::Center,
-                    true,
-                    label_brush,
-                    short_alpha,
-                )?;
-            }
+            let icon_brush = if selected {
+                brush_ref(&canvas.brushes.accent)
+            } else if hovered || focused {
+                brush_ref(&canvas.brushes.ink)
+            } else {
+                brush_ref(&canvas.brushes.muted)
+            };
+            let icon_size = 18.0_f32.min(height(bounds));
+            let icon_left = bounds.left + 9.0 + 3.0 * expansion;
+            let icon_bounds = rect(
+                icon_left,
+                bounds.top + (height(bounds) - icon_size) / 2.0,
+                icon_left + icon_size,
+                bounds.top + (height(bounds) + icon_size) / 2.0,
+            );
+            icons::draw(
+                canvas,
+                icons::for_page(entry.page),
+                icon_bounds,
+                icon_brush,
+                1.8,
+            );
             if label_alpha > 0.001 {
-                let label_bounds = inset(bounds, SPACE_3, 0.0);
-                canvas.text_alpha(
-                    entry.label,
-                    label_bounds,
-                    TYPE_BODY,
-                    if selected {
-                        DWRITE_FONT_WEIGHT_SEMI_BOLD
-                    } else {
-                        DWRITE_FONT_WEIGHT_NORMAL
-                    },
-                    TextAlign::Leading,
-                    true,
-                    label_brush,
-                    label_alpha,
-                )?;
+                let label_left = icon_bounds.right + SPACE_2;
+                let label_bounds = rect(
+                    label_left,
+                    bounds.top,
+                    bounds.right - SPACE_2,
+                    bounds.bottom,
+                );
+                if width(label_bounds) > 4.0 {
+                    canvas.text_alpha(
+                        entry.label,
+                        label_bounds,
+                        TYPE_BODY,
+                        if selected {
+                            DWRITE_FONT_WEIGHT_SEMI_BOLD
+                        } else {
+                            DWRITE_FONT_WEIGHT_NORMAL
+                        },
+                        TextAlign::Leading,
+                        true,
+                        label_brush,
+                        label_alpha,
+                    )?;
+                }
             }
         }
         Ok(())
@@ -816,12 +840,12 @@ fn paint_brand(
         bounds.top + (height(bounds) + mark_size) / 2.0,
     );
     canvas.fill_round(mark, RADIUS_CHIP, brush_ref(&canvas.brushes.accent));
-    canvas.text_centered(
-        "N",
-        mark,
-        TYPE_SECTION,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+    icons::draw(
+        canvas,
+        Icon::Brand,
+        inset(mark, 6.0, 6.0),
         brush_ref(&canvas.brushes.on_accent),
+        2.2,
     );
     if label_alpha > 0.001 {
         let text_left = mark.right + SPACE_2;
@@ -867,9 +891,23 @@ fn paint_topbar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> Re
     );
     canvas.fill_rect(underline, brush_ref(&canvas.brushes.border));
 
-    let title_right = (layout.search_button.left - SPACE_3).max(layout.topbar.left);
-    let title_bounds = rect(
+    let title_icon_size = 18.0_f32.min(height(layout.topbar));
+    let title_icon = rect(
         layout.topbar.left + SPACE_5,
+        layout.topbar.top + (height(layout.topbar) - title_icon_size) / 2.0,
+        layout.topbar.left + SPACE_5 + title_icon_size,
+        layout.topbar.top + (height(layout.topbar) + title_icon_size) / 2.0,
+    );
+    icons::draw(
+        canvas,
+        icons::for_page(frame.page),
+        title_icon,
+        brush_ref(&canvas.brushes.accent),
+        1.8,
+    );
+    let title_right = (layout.search_button.left - SPACE_4).max(layout.topbar.left);
+    let title_bounds = rect(
+        title_icon.right + SPACE_2,
         layout.topbar.top,
         title_right,
         layout.topbar.bottom,
@@ -896,27 +934,38 @@ fn paint_topbar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> Re
         if frame.search_focused {
             canvas.focus_ring(search, RADIUS_CONTROL);
         }
-        let size = width(search).min(height(search));
-        let cx = search.left + width(search) * 0.44;
-        let cy = search.top + height(search) * 0.44;
-        let radius = size * 0.18;
-        let icon = brush_ref(&canvas.brushes.ink);
-        canvas.stroke_circle(cx, cy, radius, icon, 1.8);
-        let handle_start = radius * 0.72;
-        let handle_end = handle_start + size * 0.14;
-        canvas.line(
-            cx + handle_start,
-            cy + handle_start,
-            cx + handle_end,
-            cy + handle_end,
-            1.8,
-            icon,
+        let icon_size = 18.0_f32.min(width(search).min(height(search)));
+        let icon_bounds = rect(
+            search.left + (width(search) - icon_size) / 2.0,
+            search.top + (height(search) - icon_size) / 2.0,
+            search.left + (width(search) + icon_size) / 2.0,
+            search.top + (height(search) + icon_size) / 2.0,
         );
-        let hint_left = search.left - SPACE_3 - 46.0;
-        if hint_left > layout.topbar.left + 120.0 {
-            canvas.text_micro(
-                "Ctrl+K",
-                rect(hint_left, search.top, search.left - SPACE_2, search.bottom),
+        icons::draw(
+            canvas,
+            Icon::Search,
+            icon_bounds,
+            brush_ref(&canvas.brushes.ink),
+            1.9,
+        );
+        let hint_width = 50.0_f32;
+        let hint_height = 24.0_f32.min(height(layout.topbar));
+        if search.left - SPACE_3 - hint_width > title_bounds.right - 12.0
+            || search.left - SPACE_3 - hint_width > layout.topbar.left + 190.0
+        {
+            let hint = rect(
+                search.left - SPACE_3 - hint_width,
+                search.top + (height(search) - hint_height) / 2.0,
+                search.left - SPACE_3,
+                search.top + (height(search) + hint_height) / 2.0,
+            );
+            canvas.fill_round(hint, RADIUS_SMALL, brush_ref(&canvas.brushes.card_alt));
+            canvas.stroke_round(hint, RADIUS_SMALL, brush_ref(&canvas.brushes.border), 1.0);
+            canvas.text_centered(
+                "Ctrl K",
+                hint,
+                TYPE_MICRO,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
                 brush_ref(&canvas.brushes.muted),
             );
         }

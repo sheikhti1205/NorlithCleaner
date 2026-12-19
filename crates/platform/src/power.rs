@@ -8,8 +8,22 @@
 use std::ffi::c_void;
 use std::mem::size_of;
 
+use windows::core::PCWSTR;
+use windows::Win32::Devices::DeviceAndDriverInstallation::{
+    SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW,
+    SetupDiGetDeviceInterfaceDetailW, DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, SP_DEVICE_INTERFACE_DATA,
+    SP_DEVICE_INTERFACE_DETAIL_DATA_W,
+};
+use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE};
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    OPEN_EXISTING,
+};
+use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Power::{
-    CallNtPowerInformation, GetSystemPowerStatus, SystemBatteryState, SYSTEM_BATTERY_STATE,
+    CallNtPowerInformation, GetSystemPowerStatus, SystemBatteryState, BATTERY_INFORMATION,
+    BATTERY_QUERY_INFORMATION, BatteryInformation, GUID_DEVICE_BATTERY,
+    IOCTL_BATTERY_QUERY_INFORMATION, IOCTL_BATTERY_QUERY_TAG, SYSTEM_BATTERY_STATE,
     SYSTEM_POWER_STATUS,
 };
 
@@ -36,8 +50,17 @@ pub struct PowerSnapshot {
     pub full_charge_capacity_mwh: Option<f64>,
     /// Design capacity in milliwatt-hours, when a reliable API exposes it.
     pub design_capacity_mwh: Option<f64>,
+    /// Battery cycle count, when the battery device reports it.
+    pub cycle_count: Option<f64>,
     /// Why the power status call failed, if it did.
     pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct BatteryStaticInfo {
+    designed_capacity_mwh: Option<f64>,
+    full_charged_capacity_mwh: Option<f64>,
+    cycle_count: Option<f64>,
 }
 
 /// Reads the current AC, battery and charge state.
@@ -74,15 +97,12 @@ pub fn read_power() -> PowerSnapshot {
         );
     }
 
-    let rate_watts = if battery_state.Rate > 0 {
-        Some(battery_state.Rate as f64 / 1000.0)
-    } else {
-        None
-    };
+    let rate_watts = interpret_rate_watts(battery_state.Rate);
+    let static_info = query_battery_information();
     let full_charge_capacity_mwh = if battery_state.MaxCapacity > 0 {
         Some(battery_state.MaxCapacity as f64)
     } else {
-        None
+        static_info.full_charged_capacity_mwh
     };
 
     PowerSnapshot {
@@ -93,9 +113,150 @@ pub fn read_power() -> PowerSnapshot {
         rate_watts,
         remaining_seconds,
         full_charge_capacity_mwh,
-        // The standard power API does not expose the design capacity.
-        design_capacity_mwh: None,
+        design_capacity_mwh: static_info.designed_capacity_mwh,
+        cycle_count: static_info.cycle_count,
         error: None,
+    }
+}
+
+/// Windows reports the battery rate as a signed milliwatt value in a u32 field.
+/// Decode the sign, reject impossible powers, and return the magnitude in watts.
+fn interpret_rate_watts(raw_rate: u32) -> Option<f64> {
+    let signed = raw_rate as i32;
+    let watts = f64::from(signed.unsigned_abs()) / 1000.0;
+    if watts.is_finite() && watts > 0.01 && watts <= 500.0 {
+        Some(watts)
+    } else {
+        None
+    }
+}
+
+fn query_battery_information() -> BatteryStaticInfo {
+    unsafe {
+        let device_info_set = match SetupDiGetClassDevsW(
+            Some(&GUID_DEVICE_BATTERY),
+            None::<PCWSTR>,
+            None,
+            DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
+        ) {
+            Ok(handle) => handle,
+            Err(_) => return BatteryStaticInfo::default(),
+        };
+        let mut info = BatteryStaticInfo::default();
+        let mut interface_index = 0u32;
+        while info.designed_capacity_mwh.is_none()
+            && info.full_charged_capacity_mwh.is_none()
+            && info.cycle_count.is_none()
+        {
+            let mut interface_data = SP_DEVICE_INTERFACE_DATA {
+                cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
+                ..Default::default()
+            };
+            if SetupDiEnumDeviceInterfaces(
+                device_info_set,
+                None,
+                &GUID_DEVICE_BATTERY,
+                interface_index,
+                &mut interface_data,
+            )
+            .is_err()
+            {
+                break;
+            }
+            interface_index += 1;
+            let mut required = 0u32;
+            let _ = SetupDiGetDeviceInterfaceDetailW(
+                device_info_set,
+                &interface_data,
+                None,
+                0,
+                Some(&mut required),
+                None,
+            );
+            if required < size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32 {
+                continue;
+            }
+            let mut detail_buffer = vec![0u8; required as usize];
+            let detail = detail_buffer.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
+            (*detail).cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
+            if SetupDiGetDeviceInterfaceDetailW(
+                device_info_set,
+                &interface_data,
+                Some(detail),
+                required,
+                None,
+                None,
+            )
+            .is_err()
+            {
+                continue;
+            }
+            let path = PCWSTR::from_raw(detail_buffer.as_ptr().add(4) as *const u16);
+            let handle = match CreateFileW(
+                path,
+                GENERIC_READ.0 | GENERIC_WRITE.0,
+                FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0),
+                None,
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                None,
+            ) {
+                Ok(handle) => handle,
+                Err(_) => continue,
+            };
+            info = query_battery_device(handle);
+            let _ = CloseHandle(handle);
+        }
+        let _ = SetupDiDestroyDeviceInfoList(device_info_set);
+        info
+    }
+}
+
+unsafe fn query_battery_device(handle: windows::Win32::Foundation::HANDLE) -> BatteryStaticInfo {
+    let mut timeout = 0u32;
+    let mut tag = 0u32;
+    let mut returned = 0u32;
+    if DeviceIoControl(
+        handle,
+        IOCTL_BATTERY_QUERY_TAG,
+        Some(&timeout as *const u32 as *const c_void),
+        size_of::<u32>() as u32,
+        Some(&mut tag as *mut u32 as *mut c_void),
+        size_of::<u32>() as u32,
+        Some(&mut returned),
+        None,
+    )
+    .is_err()
+        || tag == 0
+    {
+        return BatteryStaticInfo::default();
+    }
+    let query = BATTERY_QUERY_INFORMATION {
+        BatteryTag: tag,
+        InformationLevel: BatteryInformation,
+        AtRate: 0,
+    };
+    let mut battery = BATTERY_INFORMATION::default();
+    if DeviceIoControl(
+        handle,
+        IOCTL_BATTERY_QUERY_INFORMATION,
+        Some(&query as *const BATTERY_QUERY_INFORMATION as *const c_void),
+        size_of::<BATTERY_QUERY_INFORMATION>() as u32,
+        Some(&mut battery as *mut BATTERY_INFORMATION as *mut c_void),
+        size_of::<BATTERY_INFORMATION>() as u32,
+        Some(&mut returned),
+        None,
+    )
+    .is_err()
+    {
+        return BatteryStaticInfo::default();
+    }
+    BatteryStaticInfo {
+        designed_capacity_mwh: (battery.DesignedCapacity > 0)
+            .then_some(f64::from(battery.DesignedCapacity)),
+        full_charged_capacity_mwh: (battery.FullChargedCapacity > 0)
+            .then_some(f64::from(battery.FullChargedCapacity)),
+        cycle_count: (battery.CycleCount > 0).then_some(f64::from(battery.CycleCount)),
     }
 }
 
@@ -127,7 +288,7 @@ fn interpret_percent(raw: u8) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{interpret_ac_line, interpret_battery_flag, interpret_percent};
+    use super::{interpret_ac_line, interpret_battery_flag, interpret_percent, interpret_rate_watts};
 
     #[test]
     fn ac_line_values_map_to_known_states_only() {
@@ -152,5 +313,14 @@ mod tests {
         assert_eq!(interpret_percent(100), Some(100.0));
         assert_eq!(interpret_percent(101), None);
         assert_eq!(interpret_percent(255), None);
+    }
+
+    #[test]
+    fn signed_battery_rate_is_decoded_in_watts_and_bounded() {
+        assert_eq!(interpret_rate_watts(12_500), Some(12.5));
+        assert_eq!(interpret_rate_watts(0xFFFF_D0C0), Some(12.096));
+        assert_eq!(interpret_rate_watts(0), None);
+        assert_eq!(interpret_rate_watts(u32::MAX), None);
+        assert_eq!(interpret_rate_watts(900_000), None);
     }
 }
