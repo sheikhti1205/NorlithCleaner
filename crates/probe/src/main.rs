@@ -1587,7 +1587,8 @@ fn check_uia_page(window: isize, client: &UiaClient, expected_page: &str) -> u32
             .collect();
         println!(
             "uia: {expected_page} has {} nodes, {controls} controls ({}) with bounds",
-            all.len(), roles.join(", ")
+            all.len(),
+            roles.join(", ")
         );
     }
     problems
@@ -2431,9 +2432,7 @@ fn check_idle_footprint(process: &mut std::process::Child) -> u32 {
         problems += 1;
     }
     if commit_growth > IDLE_MAX_COMMIT_GROWTH {
-        eprintln!(
-            "window: idle commit bytes grew by {commit_growth} > {IDLE_MAX_COMMIT_GROWTH}"
-        );
+        eprintln!("window: idle commit bytes grew by {commit_growth} > {IDLE_MAX_COMMIT_GROWTH}");
         problems += 1;
     }
     if handle_growth > IDLE_MAX_HANDLE_GROWTH {
