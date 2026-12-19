@@ -5,7 +5,7 @@
 //! proven without a screen. The app crate turns the placements into physical
 //! window rectangles and draws with the same numbers.
 
-use crate::settings::RailEdge;
+use crate::settings::{RailEdge, RAIL_POSITION_DEFAULT_PERCENT};
 
 /* ── The rail's measured geometry, in rail-DIPs ───────────────────────────── */
 
@@ -193,6 +193,24 @@ pub struct RailLayout {
 
 impl RailLayout {
     pub fn compute(work: RectF, dpi: f32, rail_size_dip: u32, edge: RailEdge) -> RailLayout {
+        Self::compute_at(
+            work,
+            dpi,
+            rail_size_dip,
+            edge,
+            RAIL_POSITION_DEFAULT_PERCENT,
+        )
+    }
+
+    /// Computes the rail layout at a persisted vertical position percentage
+    /// (0 top, 50 centred, 100 bottom of the available travel).
+    pub fn compute_at(
+        work: RectF,
+        dpi: f32,
+        rail_size_dip: u32,
+        edge: RailEdge,
+        rail_position_percent: u8,
+    ) -> RailLayout {
         let dpi_scale = (dpi / 96.0).max(0.5);
         let rail_scale = rail_size_dip.clamp(34, 68) as f32 / SLAB_WIDTH_DIP;
         let scale = dpi_scale * rail_scale;
@@ -209,8 +227,9 @@ impl RailLayout {
         let rail_top = if inboard_discs {
             PANEL_INK_PAD_DIP
         } else if fit >= 0.0 {
-            let half = (fit / 2.0).round();
-            half.min((fit - reserve).max(min_gap)).max(min_gap)
+            let position = rail_position_percent.min(100) as f32 / 100.0;
+            let raw = (fit * position).round();
+            raw.min((fit - reserve).max(min_gap)).max(min_gap)
         } else {
             0.0
         };
@@ -428,6 +447,21 @@ impl RailLayout {
             }
         }
         None
+    }
+
+    /// The drag grip at the top centre of the slab, in rail-DIPs.
+    pub fn grip_rect(&self) -> RectF {
+        RectF::new(
+            self.slab.left + SLAB_WIDTH_DIP / 2.0 - 14.0,
+            self.slab.top + 7.0,
+            28.0,
+            22.0,
+        )
+    }
+
+    /// Whether a rail-DIP point lands on the drag grip.
+    pub fn in_grip(&self, x: f32, y: f32) -> bool {
+        self.grip_rect().contains(x, y)
     }
 
     pub fn in_slab(&self, x: f32, y: f32) -> bool {

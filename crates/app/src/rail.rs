@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use norlith_core::rail::{
     Machine, Phase, PointerInput, RailLayout, RailPanel, RailVariant, RectF, FRAME_MS,
-    NEAR_EDGE_DIP, POLL_FAR_MS, POLL_NEAR_MS,
+    NEAR_EDGE_DIP, POLL_FAR_MS, POLL_NEAR_MS, STACK_HEIGHT_DIP,
 };
 use norlith_core::settings::{AppTheme, CleanerSettings, RailEdge};
 use windows::core::{Interface, PCWSTR};
@@ -78,7 +78,7 @@ const CAPTURE_DELAY_MS: u64 = 2600;
 const CAPTURE_TRACE_FILE: &str = "rail-window-timing.txt";
 const CAPTURE_TRACE_MAX_LINES: usize = 256;
 const ENTRANCE_MS: u64 = 1400;
-const SAMPLE_MS: u64 = 500;
+
 const HTTRANSPARENT: isize = -1;
 const HTCLIENT: isize = 1;
 
@@ -148,10 +148,11 @@ pub fn apply_settings(main: HWND, shell: &Arc<Shell>, identity: RailIdentity) {
     });
 }
 
-fn settings_key(settings: &CleanerSettings) -> (u32, RailEdge, RailVariant, AppTheme) {
+fn settings_key(settings: &CleanerSettings) -> (u32, u8, RailEdge, RailVariant, AppTheme) {
     let resolved = theme::resolved_theme(settings, theme::system_is_light());
     (
         settings.rail_size_dip,
+        settings.rail_position_percent,
         settings.rail_edge,
         settings.rail_variant,
         resolved,
@@ -397,7 +398,10 @@ struct RailRuntime {
     capture: Option<Capture>,
     resize_probe: Option<String>,
     resize_state: Option<ResizeProbeState>,
-    settings_key: (u32, RailEdge, RailVariant, AppTheme),
+    dragging_rail: bool,
+    drag_grab_offset: f32,
+    drag_percent: u8,
+    settings_key: (u32, u8, RailEdge, RailVariant, AppTheme),
 }
 
 struct ResizeProbeState {
@@ -577,7 +581,13 @@ impl RailRuntime {
         let settings = shell.current_settings();
         let point = cursor_point();
         let (work, dpi) = unsafe { monitor_work(point) };
-        let layout = RailLayout::compute(work, dpi, settings.rail_size_dip, settings.rail_edge);
+        let layout = RailLayout::compute_at(
+            work,
+            dpi,
+            settings.rail_size_dip,
+            settings.rail_edge,
+            settings.rail_position_percent,
+        );
         let width = layout.window.width.max(1.0) as i32;
         let height = layout.window.height.max(1.0) as i32;
 
@@ -653,6 +663,9 @@ impl RailRuntime {
             capture: None,
             resize_probe: None,
             resize_state: None,
+            dragging_rail: false,
+            drag_grab_offset: 0.0,
+            drag_percent: settings.rail_position_percent,
             settings_key: settings_key(&settings),
         };
         unsafe {
@@ -669,7 +682,9 @@ impl RailRuntime {
         if key == self.settings_key {
             return;
         }
-        let layout_changed = key.0 != self.settings_key.0 || key.1 != self.settings_key.1;
+        let layout_changed = key.0 != self.settings_key.0
+            || key.1 != self.settings_key.1
+            || key.2 != self.settings_key.2;
         self.settings_key = key;
         if layout_changed {
             self.rebuild_layout();
@@ -695,11 +710,12 @@ impl RailRuntime {
 
     fn rebuild_layout(&mut self) {
         let settings = self.shell.current_settings();
-        let next = RailLayout::compute(
+        let next = RailLayout::compute_at(
             self.work,
             self.dpi,
             settings.rail_size_dip,
             settings.rail_edge,
+            settings.rail_position_percent,
         );
         if next == self.layout {
             return;
@@ -986,6 +1002,54 @@ impl RailRuntime {
         ));
     }
 
+    /// Moves the rail vertically while the drag grip is held, clamped to the
+    /// available travel above the taskbar. Persisted when the button is released.
+    fn update_rail_drag(&mut self, point: POINT) {
+        let settings = self.shell.current_settings();
+        let scale = self.layout.scale.max(0.01);
+        let pointer_y = (point.y as f32 - self.work.top) / scale;
+        let desired_top = pointer_y - self.drag_grab_offset;
+        let fit = self.work_height_rail - STACK_HEIGHT_DIP;
+        let percent = if fit > 0.0 {
+            (((desired_top / fit) * 100.0).round() as i32).clamp(0, 100) as u8
+        } else {
+            settings.rail_position_percent
+        };
+        if percent == self.drag_percent {
+            return;
+        }
+        self.drag_percent = percent;
+        let next = RailLayout::compute_at(
+            self.work,
+            self.dpi,
+            settings.rail_size_dip,
+            settings.rail_edge,
+            percent,
+        );
+        if next == self.layout {
+            return;
+        }
+        self.layout = next;
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                None,
+                next.window.left as i32,
+                next.window.top as i32,
+                next.window.width.max(1.0) as i32,
+                next.window.height.max(1.0) as i32,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
+        }
+        if let Err(error) = self.composed.resize(
+            next.window.width.max(1.0) as u32,
+            next.window.height.max(1.0) as u32,
+        ) {
+            self.report(error);
+        }
+        self.dirty = true;
+    }
+
     fn redraw_now(&mut self) {
         self.mark_capture("redraw_now begin");
         let now = self.started.elapsed().as_millis() as u64;
@@ -1047,7 +1111,13 @@ impl RailRuntime {
         self.sync_settings();
         self.trace_due_tick();
         let now = self.started.elapsed().as_millis() as u64;
-        if now.saturating_sub(self.last_sample_ms) >= SAMPLE_MS {
+        let sample_ms = u64::from(
+            self.shell
+                .current_settings()
+                .update_latency_ms
+                .max(norlith_core::settings::UPDATE_LATENCY_MIN_MS),
+        );
+        if now.saturating_sub(self.last_sample_ms) >= sample_ms {
             self.last_sample_ms = now;
             let tracing = self
                 .capture
@@ -1091,7 +1161,18 @@ impl RailRuntime {
         let suppressed = fullscreen_suppressed() || self.shell.quiet_for_rail();
         let button_down = left_button_down();
 
-        let next_panel = if self.layout.in_slab(rx, ry) {
+        if self.dragging_rail {
+            if button_down {
+                self.update_rail_drag(point);
+            } else {
+                self.dragging_rail = false;
+                self.shell.set_rail_position_percent(self.drag_percent);
+            }
+        }
+
+        let next_panel = if self.dragging_rail {
+            RailPanel::None
+        } else if self.layout.in_slab(rx, ry) {
             self.layout
                 .ring_at(rx, ry)
                 .map(RailPanel::Card)
@@ -1112,7 +1193,7 @@ impl RailRuntime {
             self.dirty = true;
         }
 
-        let keep_open = self.layout.keeps_open(rx, ry, self.panel) || in_zone;
+        let keep_open = self.dragging_rail || self.layout.keeps_open(rx, ry, self.panel) || in_zone;
         let input = PointerInput {
             in_zone,
             button_down,
@@ -1310,6 +1391,17 @@ impl RailRuntime {
                 self.dirty = true;
             }
             WM_LBUTTONDOWN => {
+                if self.layout.in_grip(rx, ry) {
+                    let point = cursor_point();
+                    let scale = self.layout.scale.max(0.01);
+                    let pointer_y = (point.y as f32 - self.work.top) / scale;
+                    self.drag_grab_offset = pointer_y - self.layout.slab.top;
+                    self.drag_percent = self.shell.current_settings().rail_position_percent;
+                    self.dragging_rail = true;
+                    self.panel = RailPanel::None;
+                    self.dirty = true;
+                    return;
+                }
                 if self.layout.in_slab(rx, ry) {
                     match self.layout.ring_at(rx, ry) {
                         Some(2) => {

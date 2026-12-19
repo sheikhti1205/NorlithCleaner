@@ -90,6 +90,26 @@ pub const RAIL_SIZE_MIN_DIP: u32 = 34;
 pub const RAIL_SIZE_MAX_DIP: u32 = 68;
 /// The rail size a fresh install uses, in DIPs (0.75 of the reviewed size).
 pub const RAIL_SIZE_DEFAULT_DIP: u32 = 51;
+/// Vertical rail position as a percentage of the available travel: 0 top, 50
+/// centred, 100 bottom.
+pub const RAIL_POSITION_DEFAULT_PERCENT: u8 = 50;
+
+/// Selectable telemetry update intervals in milliseconds.
+pub const UPDATE_LATENCY_OPTIONS_MS: [u32; 5] = [500, 1000, 2000, 5000, 10000];
+/// Default and limits for the global telemetry update interval.
+pub const UPDATE_LATENCY_DEFAULT_MS: u32 = 1000;
+pub const UPDATE_LATENCY_MIN_MS: u32 = 500;
+pub const UPDATE_LATENCY_MAX_MS: u32 = 10000;
+
+/// Clamps a persisted or requested update interval to the supported range.
+pub fn clamp_update_latency_ms(value: u32) -> u32 {
+    value.clamp(UPDATE_LATENCY_MIN_MS, UPDATE_LATENCY_MAX_MS)
+}
+
+/// Clamps a rail vertical position to the supported percentage range.
+pub fn clamp_rail_position_percent(value: u32) -> u8 {
+    value.min(100) as u8
+}
 
 /// Thresholds, cooldown and quiet mode for the health alerts. Defaults match
 /// `core::alerts::AlertConfig`; tray notifications stay off until enabled.
@@ -179,7 +199,12 @@ pub struct CleanerSettings {
     pub rail_enabled: bool,
     pub rail_edge: RailEdge,
     pub rail_size_dip: u32,
+    /// Vertical position of the rail stack within its available travel.
+    pub rail_position_percent: u8,
     pub rail_variant: RailVariant,
+    /// Global telemetry interval, in milliseconds, shared by the main window
+    /// and the rail.
+    pub update_latency_ms: u32,
     pub health_alerts: HealthAlertSettings,
     /// Cleanup schedules, persisted with their last run so cooldowns survive a restart.
     pub schedules: Vec<CleanupSchedule>,
@@ -198,7 +223,9 @@ impl CleanerSettings {
             rail_enabled: true,
             rail_edge: RailEdge::Right,
             rail_size_dip: RAIL_SIZE_DEFAULT_DIP,
+            rail_position_percent: RAIL_POSITION_DEFAULT_PERCENT,
             rail_variant: RailVariant::Balloon,
+            update_latency_ms: UPDATE_LATENCY_DEFAULT_MS,
             health_alerts: HealthAlertSettings::default_settings(),
             schedules: Vec::new(),
             protected_process_names: Vec::new(),
@@ -414,10 +441,20 @@ impl SettingsStore for JsonSettingsStore {
             .unwrap_or(RAIL_SIZE_DEFAULT_DIP)
             .clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP);
 
+        let rail_position_percent = get_ci(&document, "railPositionPercent")
+            .and_then(Value::as_u64)
+            .map(|value| clamp_rail_position_percent(value as u32))
+            .unwrap_or(RAIL_POSITION_DEFAULT_PERCENT);
+
         let rail_variant = get_ci(&document, "railVariant")
             .and_then(Value::as_str)
             .map(RailVariant::parse)
             .unwrap_or(RailVariant::Balloon);
+
+        let update_latency_ms = get_ci(&document, "updateLatencyMs")
+            .and_then(Value::as_u64)
+            .map(|value| clamp_update_latency_ms(value as u32))
+            .unwrap_or(UPDATE_LATENCY_DEFAULT_MS);
 
         let health_alerts = parse_health_alerts(&document, &mut warnings);
         let schedules = parse_schedules(&document, &mut warnings);
@@ -438,7 +475,9 @@ impl SettingsStore for JsonSettingsStore {
                 rail_enabled,
                 rail_edge,
                 rail_size_dip,
+                rail_position_percent,
                 rail_variant,
+                update_latency_ms,
                 health_alerts,
                 schedules,
                 protected_process_names,
@@ -483,8 +522,18 @@ impl SettingsStore for JsonSettingsStore {
                 .clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP)),
         );
         document.insert(
+            "railPositionPercent".to_string(),
+            json!(clamp_rail_position_percent(
+                u32::from(settings.rail_position_percent)
+            )),
+        );
+        document.insert(
             "railVariant".to_string(),
             json!(settings.rail_variant.name()),
+        );
+        document.insert(
+            "updateLatencyMs".to_string(),
+            json!(clamp_update_latency_ms(settings.update_latency_ms)),
         );
         document.insert(
             "healthAlerts".to_string(),

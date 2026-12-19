@@ -28,8 +28,9 @@ use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 #[cfg(feature = "product")]
 use norlith_core::settings::JsonSettingsStore;
 use norlith_core::settings::{
-    AppTheme, CleanerSettings, HealthAlertSettings, RailEdge, SettingsSession, SettingsStore,
-    RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP,
+    clamp_rail_position_percent, clamp_update_latency_ms, AppTheme, CleanerSettings,
+    HealthAlertSettings, RailEdge, SettingsSession, SettingsStore, RAIL_SIZE_MAX_DIP,
+    RAIL_SIZE_MIN_DIP,
 };
 use norlith_core::startup::{
     capture_sign_in, reconcile_sign_in, AutoStartRegistration, AutoStartState,
@@ -220,6 +221,8 @@ pub enum PageCommand {
     CycleRailEdge,
     SetRailSize(u32),
     CycleRailSize,
+    SetRailPosition(u8),
+    SetUpdateLatency(u32),
     ToggleAlertsEnabled,
     AdjustAlertThreshold {
         field: AlertField,
@@ -1786,6 +1789,8 @@ impl Shell {
             PageCommand::CycleRailSize => {
                 self.set_rail_size(next_rail_size(self.settings.current().rail_size_dip));
             }
+            PageCommand::SetRailPosition(percent) => self.set_rail_position_percent(percent),
+            PageCommand::SetUpdateLatency(ms) => self.set_update_latency_ms(ms),
             PageCommand::ToggleAlertsEnabled => self.toggle_alerts_enabled(),
             PageCommand::AdjustAlertThreshold {
                 field,
@@ -2118,6 +2123,34 @@ impl Shell {
                     "Rail size: {dip} DIP ({:.2}×).",
                     dip as f32 / norlith_core::settings::RAIL_WIDTH_DIP as f32
                 ));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn set_rail_position_percent(&self, percent: u8) {
+        let percent = clamp_rail_position_percent(u32::from(percent));
+        match self.settings.change(|settings| CleanerSettings {
+            rail_position_percent: percent,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!("Rail position: {percent}%."));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn set_update_latency_ms(&self, ms: u32) {
+        let ms = clamp_update_latency_ms(ms);
+        match self.settings.change(|settings| CleanerSettings {
+            update_latency_ms: ms,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!("Update latency: {:.1} s.", ms as f32 / 1000.0));
                 self.post(WM_APP_SETTINGS_CHANGED);
             }
             Err(error) => self.set_status(format!("The change could not be saved: {error}")),

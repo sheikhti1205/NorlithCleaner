@@ -150,10 +150,8 @@ const TOAST_TIMER_ID: usize = 3;
 const VALUE_TIMER_ID: usize = 4;
 /// How long one status toast stays readable before fading.
 const TOAST_VISIBLE_MS: u32 = 2_400;
-/// Telemetry refresh cadence while the window is visible. This is a low-rate
-/// timer rather than a busy loop, and a hidden or minimized window skips the
-/// sample entirely.
-const TELEMETRY_REFRESH_MS: u32 = 1000;
+/// Telemetry cadence defaults to one second and follows the saved update
+/// latency setting.
 /// Number of telemetry ticks between periodic history flushes (one minute).
 const HISTORY_FLUSH_TICKS: u32 = 60;
 /// Vertical breathing room kept around a Settings row targeted by search.
@@ -3880,6 +3878,14 @@ unsafe extern "system" fn window_proc(
                 if let Some(app) = state.borrow_mut().as_mut() {
                     app.refresh_tooltip();
                     rail::apply_settings(hwnd, &app.shell, app.rail_identity);
+                    let interval = app
+                        .shell
+                        .current_settings()
+                        .update_latency_ms
+                        .max(norlith_core::settings::UPDATE_LATENCY_MIN_MS);
+                    unsafe {
+                        let _ = SetTimer(Some(hwnd), TELEMETRY_TIMER_ID, interval, None);
+                    }
                 }
             });
             invalidate(hwnd);
@@ -4230,7 +4236,11 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
     };
     let history_dirty = record_live_samples(&telemetry, &mut history);
     let telemetry_timer_on =
-        unsafe { SetTimer(Some(window), TELEMETRY_TIMER_ID, TELEMETRY_REFRESH_MS, None) != 0 };
+        let telemetry_interval = shell
+        .current_settings()
+        .update_latency_ms
+        .max(norlith_core::settings::UPDATE_LATENCY_MIN_MS);
+    unsafe { SetTimer(Some(window), TELEMETRY_TIMER_ID, telemetry_interval, None) != 0 };
 
     let a11y = a11y::provider_for(Arc::new(Mutex::new(A11yTree::new())));
     let run_schedules_at_startup = options.self_check.is_none();

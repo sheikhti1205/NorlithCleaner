@@ -906,6 +906,20 @@ fn draw_slab(target: &ID2D1RenderTarget, palette: &RailPalette, layout: &RailLay
     if let Ok(line_brush) = brush(target, palette.island_line) {
         stroke_rr(target, &slab, &line_brush, 1.0);
     }
+    if let Ok(grip) = brush(target, palette.ink) {
+        let area = layout.grip_rect();
+        for column in [0.3_f32, 0.7] {
+            for row in [0.25_f32, 0.5, 0.75] {
+                circle(
+                    target,
+                    area.left + area.width * column,
+                    area.top + area.height * row,
+                    1.15,
+                    &grip,
+                );
+            }
+        }
+    }
 }
 
 fn draw_discs(
