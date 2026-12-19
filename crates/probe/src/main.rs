@@ -924,9 +924,13 @@ fn check_window(executable: &str) -> u32 {
                 Ok(client) => {
                     problems += check_uia_exposure(window, &client);
                     problems += check_uia_actions(window, &client);
+                    problems += check_uia_pages(window, &client);
                     if matches!(process.try_wait(), Ok(None)) {
                         problems += check_keyboard(window, &client);
+                        problems += check_keyboard_focus_order(window, &client);
+                        problems += check_modal_focus_trap(window, &client);
                         problems += check_cleanup_dialog(window, &mut process, &client);
+                        problems += check_activity_clear_dialog(window, &client);
                     } else {
                         eprintln!("window: the program exited during the UI Automation checks");
                         problems += 1;
@@ -978,8 +982,21 @@ const WM_KEYUP: u32 = 0x0101;
 const WM_CHAR: u32 = 0x0102;
 const KEYEVENTF_KEYUP: u32 = 0x0002;
 const VK_CONTROL: u8 = 0x11;
+const VK_RETURN: u8 = 0x0d;
+const VK_TAB: u8 = 0x09;
 const VK_ESCAPE: u8 = 0x1b;
 const VK_K: u8 = 0x4b;
+const NAV_PAGES: [(&str, &str); 9] = [
+    ("nav-overview", "Overview"),
+    ("nav-cpu", "CPU"),
+    ("nav-memory", "Memory"),
+    ("nav-gpu", "GPU & devices"),
+    ("nav-storage", "Storage"),
+    ("nav-battery", "Battery"),
+    ("nav-cleanup", "Cleanup"),
+    ("nav-activity", "Activity"),
+    ("nav-settings", "Settings"),
+];
 const IDLE_MAX_PRIVATE_GROWTH: i64 = 16 * 1024 * 1024;
 const IDLE_MAX_HANDLE_GROWTH: i64 = 64;
 const IDLE_MAX_THREAD_GROWTH: i64 = 8;
@@ -1111,6 +1128,61 @@ fn element_bounds(element: &IUIAutomationElement) -> Option<RECT> {
     unsafe { element.CurrentBoundingRectangle() }.ok()
 }
 
+fn element_class_name(element: &IUIAutomationElement) -> Option<String> {
+    unsafe { element.CurrentClassName() }
+        .ok()
+        .map(|value| bstr_text(&value))
+}
+
+fn element_has_keyboard_focus(element: &IUIAutomationElement) -> bool {
+    unsafe { element.CurrentHasKeyboardFocus() }
+        .map(|value| value.as_bool())
+        .unwrap_or(false)
+}
+
+fn element_is_keyboard_focusable(element: &IUIAutomationElement) -> bool {
+    unsafe { element.CurrentIsKeyboardFocusable() }
+        .map(|value| value.as_bool())
+        .unwrap_or(false)
+}
+
+fn focused_id(client: &UiaClient) -> Option<String> {
+    client
+        .find_all()
+        .into_iter()
+        .find(|(_, element)| element_has_keyboard_focus(element))
+        .map(|(id, _)| id)
+}
+
+fn wait_for_focused_id(client: &UiaClient, expected: &str, timeout: Duration) -> Option<String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let current = focused_id(client);
+        if current.as_deref() == Some(expected) || Instant::now() >= deadline {
+            return current;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
+fn wait_for_focus_not(client: &UiaClient, previous: &str, timeout: Duration) -> Option<String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let current = focused_id(client);
+        if current.as_deref() != Some(previous) || Instant::now() >= deadline {
+            return current;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
+fn post_key(window: isize, key: u8) -> bool {
+    unsafe {
+        PostMessageW(window, WM_KEYDOWN, key as usize, 0) != 0
+            && PostMessageW(window, WM_KEYUP, key as usize, 0) != 0
+    }
+}
+
 fn invoke_pattern(element: &IUIAutomationElement) -> Option<IUIAutomationInvokePattern> {
     let unknown = unsafe { element.GetCurrentPattern(UIA_InvokePatternId) }.ok()?;
     unknown.cast::<IUIAutomationInvokePattern>().ok()
@@ -1235,19 +1307,8 @@ fn check_uia_exposure(window: isize, client: &UiaClient) -> u32 {
         all.len()
     );
     let by_id: BTreeMap<String, IUIAutomationElement> = all.into_iter().collect();
-    const NAV: [(&str, &str); 9] = [
-        ("nav-overview", "Overview"),
-        ("nav-cpu", "CPU"),
-        ("nav-memory", "Memory"),
-        ("nav-gpu", "GPU & devices"),
-        ("nav-storage", "Storage"),
-        ("nav-battery", "Battery"),
-        ("nav-cleanup", "Cleanup"),
-        ("nav-activity", "Activity"),
-        ("nav-settings", "Settings"),
-    ];
     let nav_start = problems;
-    for (id, expected_name) in NAV {
+    for (id, expected_name) in NAV_PAGES {
         let Some(element) = by_id.get(id) else {
             eprintln!("uia: missing navigation entry {id}");
             problems += 1;
@@ -1391,6 +1452,363 @@ fn check_uia_actions(window: isize, client: &UiaClient) -> u32 {
     problems
 }
 
+fn bounds_inside(inner: &RECT, outer: &RECT, margin: i32) -> bool {
+    inner.left >= outer.left - margin
+        && inner.top >= outer.top - margin
+        && inner.right <= outer.right + margin
+        && inner.bottom <= outer.bottom + margin
+}
+
+fn check_uia_page(window: isize, client: &UiaClient, expected_page: &str) -> u32 {
+    let mut problems = 0u32;
+    let mut window_rect = RECT::default();
+    if unsafe { GetWindowRect(window, &mut window_rect) } == 0 {
+        eprintln!("uia: the main window screen rectangle could not be read");
+        return 1;
+    }
+    let all = client.find_all();
+    if all.is_empty() {
+        eprintln!("uia: {expected_page} exposes no descendants");
+        return 1;
+    }
+    match all.iter().find(|(id, _)| id == "page") {
+        Some((_, element)) if element_name(element).as_deref() == Some(expected_page) => {}
+        Some((_, element)) => {
+            eprintln!(
+                "uia: {expected_page} page pane reports {:?}",
+                element_name(element)
+            );
+            problems += 1;
+        }
+        None => {
+            eprintln!("uia: {expected_page} is missing the page pane");
+            problems += 1;
+        }
+    }
+    let mut controls = 0u32;
+    for (id, element) in &all {
+        if id.is_empty() {
+            eprintln!("uia: {expected_page} has an element with an empty automation id");
+            problems += 1;
+        }
+        let role = element_class_name(element).unwrap_or_default();
+        let name = element_name(element).unwrap_or_default();
+        if role != "pane" && name.is_empty() {
+            eprintln!("uia: {expected_page} element {id} ({role}) has an empty name");
+            problems += 1;
+        }
+        match element_bounds(element) {
+            Some(bounds)
+                if bounds.right > bounds.left
+                    && bounds.bottom > bounds.top
+                    && bounds_inside(&bounds, &window_rect, 4) => {}
+            Some(_) => {
+                eprintln!(
+                    "uia: {expected_page} element {id} has empty bounds or lies outside the window"
+                );
+                problems += 1;
+            }
+            None => {
+                eprintln!("uia: {expected_page} element {id} has no bounding rectangle");
+                problems += 1;
+            }
+        }
+        if matches!(role.as_str(), "button" | "slider" | "edit") {
+            controls += 1;
+            if !element_is_enabled(element).unwrap_or(false) {
+                eprintln!("uia: {expected_page} control {id} is not enabled");
+                problems += 1;
+            }
+            if invoke_pattern(element).is_none() {
+                eprintln!("uia: {expected_page} control {id} does not expose Invoke");
+                problems += 1;
+            }
+            if !element_is_keyboard_focusable(element) {
+                eprintln!("uia: {expected_page} control {id} is not keyboard focusable");
+                problems += 1;
+            }
+        }
+    }
+    if controls == 0 {
+        eprintln!("uia: {expected_page} exposes no interactive controls");
+        problems += 1;
+    }
+    if problems == 0 {
+        println!(
+            "uia: {expected_page} exposes {} nodes and {controls} interactive controls with bounds",
+            all.len()
+        );
+    }
+    problems
+}
+
+fn check_uia_pages(window: isize, client: &UiaClient) -> u32 {
+    let mut problems = 0u32;
+    for (id, expected) in NAV_PAGES {
+        if !invoke_by_id(window, client, id) {
+            eprintln!("uia: could not invoke {id} for the page audit");
+            problems += 1;
+            continue;
+        }
+        if !wait_for_page_name(client, expected, Duration::from_secs(3)) {
+            eprintln!("uia: {id} did not make the page report {expected}");
+            problems += 1;
+            continue;
+        }
+        problems += check_uia_page(window, client, expected);
+    }
+    if !ensure_clean_overview(window, client) {
+        eprintln!("uia: could not restore Overview after the page audit");
+        problems += 1;
+    }
+    problems
+}
+
+fn check_keyboard_focus_order(window: isize, client: &UiaClient) -> u32 {
+    let mut problems = 0u32;
+    if !focus_window(window) {
+        eprintln!("keyboard: focus failed; focus order was not walked");
+        return 1;
+    }
+    let _ = ensure_clean_overview(window, client);
+    let mut seen: Vec<String> = Vec::new();
+    let mut last = focused_id(client);
+    for _ in 0..16 {
+        if !post_key(window, VK_TAB) {
+            eprintln!("keyboard: Tab could not be posted while walking focus order");
+            problems += 1;
+            break;
+        }
+        let next = match &last {
+            Some(previous) => wait_for_focus_not(client, previous, Duration::from_secs(1)),
+            None => wait_for_focused_id(client, "", Duration::from_millis(120)),
+        };
+        match next {
+            Some(id) => {
+                if !seen.contains(&id) {
+                    seen.push(id.clone());
+                }
+                last = Some(id);
+            }
+            None => {
+                eprintln!("keyboard: no focused control after Tab");
+                problems += 1;
+                break;
+            }
+        }
+    }
+    let mut expected = vec![
+        "sidebar-brand".to_string(),
+        "topbar-search".to_string(),
+        "page-overview-range".to_string(),
+        "page-overview-presentation".to_string(),
+    ];
+    expected.extend(NAV_PAGES.iter().map(|(id, _)| (*id).to_string()));
+    let missing: Vec<&str> = expected
+        .iter()
+        .filter(|id| !seen.contains(id))
+        .map(|id| id.as_str())
+        .collect();
+    if missing.is_empty() {
+        println!(
+            "keyboard: Tab walked {} focusable controls across shell, pages and chart controls",
+            seen.len()
+        );
+    } else {
+        eprintln!("keyboard: focus order missed {missing:?}; saw {seen:?}");
+        problems += 1;
+    }
+    let mut activated = false;
+    for _ in 0..20 {
+        match focused_id(client).as_deref() {
+            Some("nav-cpu") => {
+                if post_key(window, VK_RETURN)
+                    && wait_for_page_name(client, "CPU", Duration::from_secs(3))
+                {
+                    println!("keyboard: Enter activated nav-cpu and the page reports CPU");
+                    activated = true;
+                }
+                break;
+            }
+            Some(_) => {
+                if !post_key(window, VK_TAB) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            None => break,
+        }
+    }
+    if !activated {
+        eprintln!("keyboard: Tab and Enter could not activate nav-cpu");
+        problems += 1;
+    }
+    if !ensure_clean_overview(window, client) {
+        eprintln!("keyboard: could not return to Overview after the focus order check");
+        problems += 1;
+    }
+    problems
+}
+
+fn check_dialog_controls(
+    window: isize,
+    client: &UiaClient,
+    expected_title: &str,
+    confirm_label: &str,
+) -> u32 {
+    let mut problems = 0u32;
+    let mut window_rect = RECT::default();
+    if unsafe { GetWindowRect(window, &mut window_rect) } == 0 {
+        eprintln!("uia: the main window screen rectangle could not be read");
+        return 1;
+    }
+    let Some(dialog) = wait_for_id(client, "dialog", Duration::from_secs(2)) else {
+        eprintln!("uia: dialog {expected_title:?} is missing");
+        return 1;
+    };
+    let name = element_name(&dialog).unwrap_or_default();
+    if name != expected_title {
+        eprintln!("uia: dialog is named {name:?}, expected {expected_title:?}");
+        problems += 1;
+    }
+    if element_class_name(&dialog).as_deref() != Some("dialog") {
+        eprintln!(
+            "uia: dialog {expected_title:?} reports role {:?}, expected dialog",
+            element_class_name(&dialog)
+        );
+        problems += 1;
+    }
+    match element_bounds(&dialog) {
+        Some(bounds)
+            if bounds.right > bounds.left
+                && bounds.bottom > bounds.top
+                && bounds_inside(&bounds, &window_rect, 4) => {}
+        _ => {
+            eprintln!("uia: dialog {expected_title:?} has missing or out-of-window bounds");
+            problems += 1;
+        }
+    }
+    for (id, expected_name) in [
+        ("dialog-confirm", confirm_label),
+        ("dialog-cancel", "Cancel"),
+        ("dialog-close", "Close"),
+    ] {
+        let Some(button) = wait_for_id(client, id, Duration::from_secs(1)) else {
+            eprintln!("uia: dialog {expected_title:?} is missing {id}");
+            problems += 1;
+            continue;
+        };
+        let button_name = element_name(&button).unwrap_or_default();
+        if button_name != expected_name {
+            eprintln!(
+                "uia: {id} in {expected_title:?} is named {button_name:?}, expected {expected_name:?}"
+            );
+            problems += 1;
+        }
+        if element_class_name(&button).as_deref() != Some("button") {
+            eprintln!(
+                "uia: {id} in {expected_title:?} reports role {:?}, expected button",
+                element_class_name(&button)
+            );
+            problems += 1;
+        }
+        if !element_is_enabled(&button).unwrap_or(false)
+            || !element_is_keyboard_focusable(&button)
+            || invoke_pattern(&button).is_none()
+        {
+            eprintln!(
+                "uia: {id} in {expected_title:?} is not an enabled focusable Invoke button"
+            );
+            problems += 1;
+        }
+        match element_bounds(&button) {
+            Some(bounds)
+                if bounds.right > bounds.left
+                    && bounds.bottom > bounds.top
+                    && bounds_inside(&bounds, &window_rect, 4) => {}
+            _ => {
+                eprintln!("uia: {id} in {expected_title:?} has missing or out-of-window bounds");
+                problems += 1;
+            }
+        }
+    }
+    problems
+}
+
+fn check_modal_focus_trap(window: isize, client: &UiaClient) -> u32 {
+    let mut problems = 0u32;
+    if !ensure_clean_overview(window, client) {
+        eprintln!("keyboard: could not reach Overview before the dialog focus test");
+        return 1;
+    }
+    if !focus_window(window) {
+        eprintln!("keyboard: focus failed; the dialog focus test was not run");
+        return 1;
+    }
+    let before = match focused_id(client) {
+        Some(id) => id,
+        None => {
+            let _ = post_key(window, VK_TAB);
+            match wait_for_focused_id(client, "sidebar-brand", Duration::from_millis(300)) {
+                Some(id) => id,
+                None => {
+                    eprintln!("keyboard: no control held focus before the dialog opened");
+                    return 1;
+                }
+            }
+        }
+    };
+    send_ctrl_key(VK_RETURN);
+    if wait_for_id(client, "dialog", Duration::from_secs(3)).is_none() {
+        eprintln!("keyboard: Ctrl+Enter did not open the cleanup confirmation");
+        return 1;
+    }
+    let dialog_name = client
+        .find("dialog")
+        .and_then(|element| element_name(&element))
+        .unwrap_or_default();
+    if dialog_name != "Start cleanup?" {
+        eprintln!("keyboard: Ctrl+Enter opened {dialog_name:?}, expected Start cleanup?");
+        problems += 1;
+    }
+    let first = wait_for_focused_id(client, "dialog-confirm", Duration::from_secs(2));
+    if first.as_deref() != Some("dialog-confirm") {
+        eprintln!(
+            "keyboard: the dialog opened with {:?} focused instead of dialog-confirm",
+            first
+        );
+        problems += 1;
+    }
+    let mut current = first.unwrap_or_default();
+    for expected in ["dialog-cancel", "dialog-close", "dialog-confirm"] {
+        if !post_key(window, VK_TAB) {
+            eprintln!("keyboard: Tab could not be posted inside the dialog");
+            problems += 1;
+            break;
+        }
+        let next = wait_for_focus_not(client, &current, Duration::from_secs(1));
+        if next.as_deref() != Some(expected) {
+            eprintln!("keyboard: dialog Tab moved focus to {next:?}, expected {expected}");
+            problems += 1;
+        }
+        current = next.unwrap_or_default();
+    }
+    if !post_escape(window) || !wait_for_absent(client, "dialog", Duration::from_secs(3)) {
+        eprintln!("keyboard: Escape did not close the cleanup confirmation");
+        problems += 1;
+    }
+    let restored = wait_for_focused_id(client, &before, Duration::from_secs(2));
+    if restored.as_deref() != Some(before.as_str()) {
+        eprintln!("keyboard: closing the dialog restored {restored:?}, expected {before:?}");
+        problems += 1;
+    }
+    if problems == 0 {
+        println!("keyboard: dialog trapped Tab and restored {before} on Escape");
+    }
+    let _ = ensure_clean_overview(window, client);
+    problems
+}
+
 struct HeldKey(u8);
 
 impl Drop for HeldKey {
@@ -1514,6 +1932,24 @@ fn check_keyboard(window: isize, client: &UiaClient) -> u32 {
         eprintln!("keyboard: cpu filter failed: in={initial} out={final_count} cpu={cpu_result}");
         problems += 1;
     }
+    send_ctrl_key(VK_RETURN);
+    std::thread::sleep(Duration::from_millis(250));
+    if client.find("dialog").is_some() {
+        eprintln!("keyboard: Ctrl+Enter opened a dialog while typing in search");
+        problems += 1;
+        let _ = post_escape(window);
+        let _ = wait_for_absent(client, "dialog", Duration::from_secs(2));
+    } else {
+        println!("keyboard: Ctrl+Enter did not fire while typing in search");
+    }
+    send_ctrl_key(VK_K);
+    std::thread::sleep(Duration::from_millis(250));
+    if client.find("search-input").is_some() && client.find("dialog").is_none() {
+        println!("keyboard: Ctrl+K left the open search overlay in place while typing");
+    } else {
+        eprintln!("keyboard: search overlay did not stay open after Ctrl+K while typing");
+        problems += 1;
+    }
     if !post_escape(window) {
         eprintln!("keyboard: Escape could not be posted");
         problems += 1;
@@ -1551,34 +1987,11 @@ fn trigger_and_cancel_cleanup(
         eprintln!("uia: cleanup-start could not be invoked");
         return 1;
     }
-    let Some(dialog) = wait_for_id(client, "dialog", Duration::from_secs(3)) else {
+    if wait_for_id(client, "dialog", Duration::from_secs(3)).is_none() {
         eprintln!("uia: the cleanup confirmation dialog did not appear");
         return 1;
-    };
-    let dialog_name = element_name(&dialog).unwrap_or_default();
-    if dialog_name != "Start cleanup?" {
-        eprintln!("uia: confirmation dialog is named {dialog_name:?}, expected Start cleanup?");
-        problems += 1;
     }
-    for (id, expected_name) in [
-        ("dialog-confirm", "Clean"),
-        ("dialog-cancel", "Cancel"),
-        ("dialog-close", "Close"),
-    ] {
-        match wait_for_id(client, id, Duration::from_secs(1)) {
-            Some(button) => {
-                let button_name = element_name(&button).unwrap_or_default();
-                if button_name != expected_name {
-                    eprintln!("uia: {id} is named {button_name:?}, expected {expected_name}");
-                    problems += 1;
-                }
-            }
-            None => {
-                eprintln!("uia: the confirmation dialog is missing {id}");
-                problems += 1;
-            }
-        }
-    }
+    problems += check_dialog_controls(window, client, "Start cleanup?", "Clean");
     if !post_escape(window) {
         eprintln!("uia: Escape could not be posted to cancel the dialog");
         problems += 1;
@@ -1634,6 +2047,52 @@ fn check_cleanup_dialog(
         println!("uia: returned to Overview after the dialog check");
     } else {
         eprintln!("uia: could not return to Overview after the dialog check");
+        problems += 1;
+    }
+    problems
+}
+
+fn check_activity_clear_dialog(window: isize, client: &UiaClient) -> u32 {
+    let mut problems = 0u32;
+    if !invoke_by_id(window, client, "nav-activity") {
+        eprintln!("uia: could not invoke nav-activity for the clear dialog check");
+        return 1;
+    }
+    if !wait_for_page_name(client, "Activity", Duration::from_secs(3)) {
+        eprintln!("uia: nav-activity did not make the page report Activity");
+        return 1;
+    }
+    let Some(clear) = wait_for_id(client, "activity-clear", Duration::from_secs(2)) else {
+        eprintln!("uia: activity-clear did not appear on Activity");
+        return 1;
+    };
+    if element_name(&clear).as_deref() != Some("Clear activity runs") {
+        eprintln!(
+            "uia: activity-clear is named {:?}, expected Clear activity runs",
+            element_name(&clear)
+        );
+        problems += 1;
+    }
+    if !invoke_element(window, &clear) {
+        eprintln!("uia: activity-clear could not be invoked");
+        return 1;
+    }
+    if wait_for_id(client, "dialog", Duration::from_secs(3)).is_none() {
+        eprintln!("uia: the clear activity confirmation did not appear");
+        return 1;
+    }
+    problems += check_dialog_controls(window, client, "Clear activity runs?", "Clear");
+    if !post_escape(window) || !wait_for_absent(client, "dialog", Duration::from_secs(3)) {
+        eprintln!("uia: Escape did not cancel the clear activity dialog");
+        problems += 1;
+    } else if page_name(client).as_deref() != Some("Activity") {
+        eprintln!("uia: the page changed after cancelling the clear activity dialog");
+        problems += 1;
+    } else {
+        println!("uia: Escape cancelled the clear activity confirmation dialog");
+    }
+    if !ensure_clean_overview(window, client) {
+        eprintln!("uia: could not return to Overview after the clear dialog check");
         problems += 1;
     }
     problems
