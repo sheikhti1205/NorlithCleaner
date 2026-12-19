@@ -858,50 +858,82 @@ pub fn fit_text(value: &str, available_width: f32, font_size: f32) -> String {
     truncate_label(value, max_chars)
 }
 
-/// Wraps text into at most `max_lines` lines of `max_chars` characters.
+/// Wraps text into at most `max_lines` lines of `max_chars` characters without
+/// silently dropping the remainder of a long word. If text does not fit, the
+/// last line ends with an ellipsis.
 pub fn wrap_lines(value: &str, max_chars: usize, max_lines: usize) -> Vec<String> {
     if max_chars == 0 || max_lines == 0 {
         return Vec::new();
     }
-    let words: Vec<&str> = value.split_whitespace().collect();
+    let mut words: Vec<String> = value
+        .split_whitespace()
+        .map(ToString::to_string)
+        .collect();
     if words.is_empty() {
         return Vec::new();
     }
     let mut lines: Vec<String> = Vec::new();
+    let mut truncated = false;
     let mut index = 0;
     while index < words.len() && lines.len() < max_lines {
-        let word = words[index];
-        let word_len = word.chars().count();
+        let word_len = words[index].chars().count();
         if word_len > max_chars {
-            let chunk: String = word.chars().take(max_chars).collect();
+            let at_limit = lines.len() + 1 == max_lines;
+            if at_limit {
+                let chunk = if max_chars == 1 {
+                    "…".to_string()
+                } else {
+                    let kept: String = words[index].chars().take(max_chars - 1).collect();
+                    format!("{kept}…")
+                };
+                lines.push(chunk);
+                truncated = true;
+                break;
+            }
+            let chunk: String = words[index].chars().take(max_chars).collect();
+            let remainder: String = words[index].chars().skip(max_chars).collect();
             lines.push(chunk);
-            index += 1;
+            if lines.len() >= max_lines {
+                truncated = true;
+                break;
+            }
+            words[index] = remainder;
             continue;
         }
         let mut line = String::new();
         while index < words.len() {
-            let word = words[index];
             let extra = if line.is_empty() { 0 } else { 1 };
-            let needed = line.chars().count() + extra + word.chars().count();
+            let needed = line.chars().count() + extra + words[index].chars().count();
             if needed > max_chars {
                 break;
             }
             if !line.is_empty() {
                 line.push(' ');
             }
-            line.push_str(word);
+            line.push_str(&words[index]);
             index += 1;
         }
-        if !line.is_empty() {
+        if line.is_empty() {
+            lines.push(words[index].chars().take(max_chars).collect());
+            index += 1;
+        } else {
             lines.push(line);
         }
     }
     if index < words.len() {
+        truncated = true;
+    }
+    if truncated {
         if let Some(last) = lines.last_mut() {
-            let kept: String = last.chars().take(max_chars.saturating_sub(1)).collect();
-            *last = format!("{kept}…");
+            if max_chars == 1 {
+                *last = "…".to_string();
+            } else {
+                let kept: String = last.chars().take(max_chars - 1).collect();
+                *last = format!("{kept}…");
+            }
         }
     }
+    lines.truncate(max_lines);
     lines
 }
 
@@ -1324,13 +1356,16 @@ pub struct RingSpec<'a> {
     pub caption: &'a str,
 }
 
-/// Estimated tooltip size from its two lines.
+/// Estimated tooltip size from its two lines. The width uses the larger title
+/// font and a conservative average glyph width so `fit_text` never ellipsizes
+/// normal metric labels or values.
 pub fn tooltip_size(title: &str, detail: &str) -> (f32, f32) {
     let title_chars = title.chars().count() as f32;
     let detail_chars = detail.chars().count() as f32;
-    let chars = title_chars.max(detail_chars);
-    let width = (chars * TYPE_CAPTION * 0.62 + SPACE_4).clamp(96.0, 240.0);
-    let height = if detail.is_empty() { 30.0 } else { 46.0 };
+    let title_width = title_chars * TYPE_SMALL * 0.72;
+    let detail_width = detail_chars * TYPE_CAPTION * 0.72;
+    let width = (title_width.max(detail_width) + SPACE_4).clamp(104.0, 360.0);
+    let height = if detail.is_empty() { 32.0 } else { 50.0 };
     (width, height)
 }
 
@@ -2771,8 +2806,21 @@ mod tests {
         assert!(edge.right <= bounds.right && edge.bottom <= bounds.bottom);
         assert!(edge.left < 295.0);
         let size = tooltip_size("CPU 42%", "");
-        assert!(size.0 >= 96.0 && size.0 <= 240.0);
+        assert!(size.0 >= 104.0 && size.0 <= 360.0);
         assert!(tooltip_size("CPU 42%", "12:00").1 > size.1);
+        let memory = tooltip_size("Memory  75.97%", "18:41:41");
+        assert_eq!(
+            fit_text("Memory  75.97%", memory.0 - SPACE_4, TYPE_SMALL),
+            "Memory  75.97%"
+        );
+        assert_eq!(
+            fit_text("18:41:41", memory.0 - SPACE_4, TYPE_CAPTION),
+            "18:41:41"
+        );
+        let long_word = wrap_lines("abcdefghijklmnop", 6, 3);
+        assert_eq!(long_word, vec!["abcdef", "ghijkl", "mnop"]);
+        let clipped = wrap_lines("abcdefghijklmnop", 6, 2);
+        assert_eq!(clipped, vec!["abcdef", "ghijk…"]);
         assert_eq!(ChartMotion::SETTLED.reveal, 1.0);
         assert_eq!(ChartMotion::from_reveal(f32::NAN).reveal, 0.0);
         assert_eq!(ChartMotion::from_reveal(2.0).reveal, 1.0);
