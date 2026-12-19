@@ -754,6 +754,16 @@ impl Shell {
         self.running.load(Ordering::SeqCst)
     }
 
+    /// Capture-only: shows the cleanup page as running without starting work.
+    pub fn capture_set_running(&self, running: bool) {
+        self.running.store(running, Ordering::SeqCst);
+    }
+
+    /// Capture-only: supplies a synthetic last cleanup report for page captures.
+    pub fn capture_set_last_run(&self, report: Option<CleanupReport>) {
+        *self.last_run.lock().unwrap() = report;
+    }
+
     pub fn status_text(&self) -> String {
         self.status.lock().unwrap().clone()
     }

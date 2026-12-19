@@ -28,7 +28,10 @@ use windows::Win32::Graphics::Gdi::{
 
 use crate::history_store::HistoryStore;
 use crate::rail_paint::{self, Scene};
+use crate::sampler::telemetry::TelemetryBundle;
 use crate::state::Shell;
+use crate::ui::dialogs::Dialog;
+use crate::ui::focus::FocusId;
 use crate::ui::motion::MotionState;
 use crate::ui::pages::{self, PageContext, PageViewState};
 use crate::ui::search::SearchIndex;
@@ -172,6 +175,23 @@ pub fn capture_page(
     capture_page_with_theme(shell, path, width, height, None)
 }
 
+/// Capture-only state overrides for the self-check page images.
+#[derive(Default)]
+pub struct CaptureOptions {
+    /// Overrides the shell's theme for this capture only.
+    pub theme: Option<AppTheme>,
+    /// Replaces the sampled telemetry bundle for this capture.
+    pub telemetry: Option<TelemetryBundle>,
+    /// Content scroll offset; `None` keeps the shell's stored offset.
+    pub scroll_offset: Option<f32>,
+    /// Paints a modal dialog over the page.
+    pub dialog: Option<Dialog>,
+    /// Focus ring shown inside the painted dialog.
+    pub focused: Option<FocusId>,
+    /// Replaces the page view state.
+    pub view: Option<PageViewState>,
+}
+
 /// Draws one dashboard page through the shared shell paint path. `theme`
 /// overrides the shell's theme for this capture only and writes no settings.
 pub fn capture_page_with_theme(
@@ -181,6 +201,30 @@ pub fn capture_page_with_theme(
     height: u32,
     theme: Option<AppTheme>,
 ) -> Result<(u32, u64), String> {
+    let options = CaptureOptions {
+        theme,
+        ..CaptureOptions::default()
+    };
+    capture_page_with_options(shell, path, width, height, options)
+}
+
+/// Draws one dashboard page with capture-only state overrides. Nothing is
+/// written to the shell's settings or activity files.
+pub fn capture_page_with_options(
+    shell: &Shell,
+    path: &std::path::Path,
+    width: u32,
+    height: u32,
+    options: CaptureOptions,
+) -> Result<(u32, u64), String> {
+    let CaptureOptions {
+        theme,
+        telemetry,
+        scroll_offset,
+        dialog,
+        focused,
+        view,
+    } = options;
     let width_f = width as f32;
     let height_f = height as f32;
     let width_i = width as i32;
@@ -203,13 +247,16 @@ pub fn capture_page_with_theme(
     let system_light = crate::theme::system_is_light();
     let tokens =
         crate::ui::tokens::for_theme(theme.unwrap_or_else(|| shell.current_theme()), system_light);
-    let telemetry = crate::sampler::telemetry::TelemetryCollector::new()
-        .collect(&mut crate::sampler::Sampler::new());
+    let telemetry = telemetry.unwrap_or_else(|| {
+        crate::sampler::telemetry::TelemetryCollector::new()
+            .collect(&mut crate::sampler::Sampler::new())
+    });
     let history = HistoryStore::new_in_memory();
-    let view = PageViewState::default();
+    let view = view.unwrap_or_default();
     let mut motion = MotionState::new(true);
     motion.snap_all(0);
-    let stored_offset = shell.scroll_offset(page);
+    let override_scroll = scroll_offset.is_some();
+    let stored_offset = scroll_offset.unwrap_or_else(|| shell.scroll_offset(page));
     let measure_context = PageContext {
         page,
         shell,
@@ -232,7 +279,7 @@ pub fn capture_page_with_theme(
     let mut scroll = ScrollContainer::new(viewport_height);
     scroll.set_content_height(pages::content_height(&measure_context));
     scroll.set_offset(stored_offset);
-    if scroll.offset != stored_offset {
+    if scroll.offset != stored_offset && !override_scroll {
         shell.set_scroll_offset(page, scroll.offset);
     }
     let mut frame = ShellFrame::for_page(page, scroll);
@@ -291,6 +338,11 @@ pub fn capture_page_with_theme(
             if search_open {
                 ui::paint_search_overlay(&canvas, &layout, &frame)
                     .map_err(|error| format!("The search overlay could not be painted: {error}"))?;
+            }
+            if let Some(dialog) = dialog.as_ref() {
+                ui::paint_dialog_overlay(&canvas, &layout, dialog, focused, None).map_err(
+                    |error| format!("The dialog could not be painted: {error}"),
+                )?;
             }
             Ok(())
         })();

@@ -27,13 +27,18 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
-use std::time::SystemTime;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
-use norlith_core::memory::MemorySnapshotProvider;
-use norlith_core::operations::{CleanupCoordinator, MemoryOperationExecutor};
+use norlith_core::memory::{MemorySnapshot as CoreMemorySnapshot, MemorySnapshotProvider};
+use norlith_core::operations::{
+    CleanupCoordinator, CleanupReport, MemoryOperation, MemoryOperationExecutor, OperationOutcome,
+};
 use norlith_core::rail::{RailLayout, RailPanel, RailVariant, RectF};
-use norlith_core::settings::{AppTheme, RailEdge};
+use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
+use norlith_core::settings::{
+    AppTheme, CleanerSettings, RailEdge, SettingsLoadResult, SettingsStore, SettingsStoreError,
+};
 use norlith_core::startup::is_supported_windows_build;
 use norlith_platform::diagnostics::windows_version;
 use norlith_platform::memory::WindowsMemorySnapshotProvider;
@@ -52,8 +57,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::activity_store::system_time_to_unix_ms;
 use crate::host::{HostIdentity, HostOptions, TrayReport, WM_APP_BRING_TO_FRONT};
 use crate::rail::RailIdentity;
-use crate::state::{Page, Shell};
+use crate::sampler::telemetry::{
+    DriveKind, DriveSample, MachineSnapshot, MemorySnapshot as TelemetryMemorySnapshot,
+    PowerSnapshot, StorageSnapshot, TelemetryBundle, TelemetryCollector,
+};
+use crate::state::{AutoStart, Capabilities, Page, Shell};
 use crate::tray::TrayIdentity;
+use crate::ui::dialogs::Dialog;
+use crate::ui::pages;
 
 const PRODUCT_IDENTITY: HostIdentity = HostIdentity {
     name: "Norlith Cleaner",
@@ -324,6 +335,142 @@ fn run() -> u8 {
     )
 }
 
+struct CaptureSettingsStore {
+    current: Mutex<CleanerSettings>,
+}
+
+impl CaptureSettingsStore {
+    fn new(settings: CleanerSettings) -> Self {
+        Self {
+            current: Mutex::new(settings),
+        }
+    }
+}
+
+impl SettingsStore for CaptureSettingsStore {
+    fn load(&self) -> SettingsLoadResult {
+        SettingsLoadResult {
+            settings: self.current.lock().unwrap().clone(),
+            warning: None,
+        }
+    }
+
+    fn save(&self, settings: &CleanerSettings) -> Result<(), SettingsStoreError> {
+        *self.current.lock().unwrap() = settings.clone();
+        Ok(())
+    }
+}
+
+struct CaptureExecutor;
+
+impl MemoryOperationExecutor for CaptureExecutor {
+    fn execute(&self, operation: MemoryOperation) -> OperationOutcome {
+        OperationOutcome::failure(operation, 0, "The capture shell runs no memory operations.")
+    }
+}
+
+fn capture_shell(folder: &Path, settings: CleanerSettings) -> Arc<Shell> {
+    let settings_path = folder.join(".capture-state").join("settings.json");
+    let snapshots: Arc<dyn MemorySnapshotProvider> =
+        Arc::new(WindowsMemorySnapshotProvider::new());
+    Shell::with_capabilities(Capabilities {
+        settings_path,
+        store: Box::new(CaptureSettingsStore::new(settings)),
+        snapshots,
+        executor: Arc::new(CaptureExecutor),
+        auto_start: AutoStart::Unavailable(
+            "The capture shell does not read or change a sign-in task.".to_string(),
+        ),
+        import_preview: None,
+        cleanup_refusal: None,
+        import_refusal: Some(
+            "The capture shell does not read or import legacy settings.".to_string(),
+        ),
+    })
+}
+
+fn capture_bundle() -> TelemetryBundle {
+    let total = 16 * 1024 * 1024 * 1024u64;
+    let available = total / 10;
+    let disk_total = 512 * 1024 * 1024 * 1024u64;
+    let disk_free = disk_total / 25;
+    let snapshot = MachineSnapshot {
+        captured_at_unix: 100,
+        memory: TelemetryMemorySnapshot {
+            total_bytes: Some(total),
+            used_bytes: Some(total - available),
+            available_bytes: Some(available),
+            ..Default::default()
+        },
+        storage: StorageSnapshot {
+            drives: Some(vec![DriveSample {
+                letter: "C:".to_string(),
+                kind: DriveKind::Fixed,
+                total_bytes: Some(disk_total),
+                free_bytes: Some(disk_free),
+                used_bytes: Some(disk_total - disk_free),
+                error: None,
+            }]),
+            ..Default::default()
+        },
+        power: PowerSnapshot {
+            ac_online: Some(false),
+            battery_present: Some(true),
+            charging: Some(false),
+            percent: Some(12.0),
+            rate_watts: Some(10.0),
+            remaining_seconds: Some(3600.0),
+            full_charge_capacity_mwh: Some(49_000.0),
+            design_capacity_mwh: Some(70_000.0),
+            error: None,
+        },
+        ..Default::default()
+    };
+    TelemetryCollector::new().update(snapshot, 100)
+}
+
+fn capture_report() -> CleanupReport {
+    let started = SystemTime::UNIX_EPOCH + Duration::from_secs(1_760_000_000);
+    let finished = started + Duration::from_millis(620);
+    let total = 16 * 1024 * 1024 * 1024u64;
+    let before_available = total / 4;
+    let after_available = before_available + total / 8;
+    let operations = [
+        MemoryOperation::StandbyList,
+        MemoryOperation::WorkingSets,
+        MemoryOperation::CombinedPageList,
+    ];
+    let mut outcomes = Vec::new();
+    for (index, operation) in operations.into_iter().enumerate() {
+        let mut outcome = if index == 2 {
+            OperationOutcome::failure(operation, 5, "Access is denied.")
+        } else {
+            OperationOutcome::success(operation)
+        };
+        outcome.duration = Duration::from_millis(180 + index as u64 * 70);
+        outcomes.push(outcome);
+    }
+    CleanupReport {
+        before: CoreMemorySnapshot {
+            total_physical_bytes: total,
+            available_physical_bytes: before_available,
+            commit_limit_bytes: total * 3 / 2,
+            commit_charge_bytes: total * 3 / 4,
+            captured_at: started,
+        },
+        after: CoreMemorySnapshot {
+            total_physical_bytes: total,
+            available_physical_bytes: after_available,
+            commit_limit_bytes: total * 3 / 2,
+            commit_charge_bytes: total / 2,
+            captured_at: finished,
+        },
+        outcomes,
+        started_at: started,
+        finished_at: finished,
+    }
+}
+
 fn run_self_check(
     shell: &Arc<Shell>,
     folder: &Path,
@@ -370,29 +517,25 @@ fn run_self_check(
         failures += 1;
     }
 
-    fn capture(
+    fn capture_with(
         shell: &Shell,
         folder: &Path,
         name: &str,
-        theme: Option<AppTheme>,
+        width: u32,
+        height: u32,
+        options: render::CaptureOptions,
         summary: &mut String,
         failures: &mut u32,
     ) {
         let path = folder.join(format!("{name}.png"));
-        match render::capture_page_with_theme(
-            shell,
-            &path,
-            SELF_CHECK_WIDTH,
-            SELF_CHECK_HEIGHT,
-            theme,
-        ) {
+        match render::capture_page_with_options(shell, &path, width, height, options) {
             Ok((colours, bytes)) => {
                 summary.push_str(&format!(
-                    "page={name} width={SELF_CHECK_WIDTH} height={SELF_CHECK_HEIGHT} colours={colours} bytes={bytes}\n"
+                    "page={name} width={width} height={height} colours={colours} bytes={bytes}\n"
                 ));
                 if colours < 8 {
                     summary.push_str(&format!(
-                        "problem={name} rendered only {colours} colours at {SELF_CHECK_WIDTH}x{SELF_CHECK_HEIGHT}\n"
+                        "problem={name} rendered only {colours} colours at {width}x{height}\n"
                     ));
                     *failures += 1;
                 }
@@ -402,6 +545,30 @@ fn run_self_check(
                 *failures += 1;
             }
         }
+    }
+
+    fn capture(
+        shell: &Shell,
+        folder: &Path,
+        name: &str,
+        theme: Option<AppTheme>,
+        summary: &mut String,
+        failures: &mut u32,
+    ) {
+        let options = render::CaptureOptions {
+            theme,
+            ..render::CaptureOptions::default()
+        };
+        capture_with(
+            shell,
+            folder,
+            name,
+            SELF_CHECK_WIDTH,
+            SELF_CHECK_HEIGHT,
+            options,
+            summary,
+            failures,
+        );
     }
 
     for (name, page) in [
@@ -420,33 +587,34 @@ fn run_self_check(
         capture(shell, folder, name, None, &mut summary, &mut failures);
     }
 
-    shell.navigate(Page::Overview);
-    capture(
-        shell,
-        folder,
-        "overview-dark",
-        Some(AppTheme::Dark),
-        &mut summary,
-        &mut failures,
-    );
-    capture(
-        shell,
-        folder,
-        "overview-amoled",
-        Some(AppTheme::Amoled),
-        &mut summary,
-        &mut failures,
-    );
-
-    shell.navigate(Page::Settings);
-    capture(
-        shell,
-        folder,
-        "settings-dark",
-        Some(AppTheme::Dark),
-        &mut summary,
-        &mut failures,
-    );
+    for (theme_name, theme) in [
+        ("dark", AppTheme::Dark),
+        ("amoled", AppTheme::Amoled),
+    ] {
+        for (name, page) in [
+            ("overview", Page::Overview),
+            ("cpu", Page::Cpu),
+            ("memory", Page::Memory),
+            ("gpu", Page::Gpu),
+            ("storage", Page::Storage),
+            ("battery", Page::Battery),
+            ("cleanup", Page::Cleanup),
+            ("activity", Page::Activity),
+            ("settings", Page::Settings),
+        ] {
+            shell.navigate(page);
+            tray::pump_for(600);
+            let capture_name = format!("{name}-{theme_name}");
+            capture(
+                shell,
+                folder,
+                &capture_name,
+                Some(theme),
+                &mut summary,
+                &mut failures,
+            );
+        }
+    }
 
     let previous_collapsed = shell.sidebar_collapsed();
     shell.navigate(Page::Overview);
@@ -479,6 +647,25 @@ fn run_self_check(
         shell,
         folder,
         "search-filtered",
+        None,
+        &mut summary,
+        &mut failures,
+    );
+    shell.set_search_selection(1);
+    capture(
+        shell,
+        folder,
+        "search-selected",
+        None,
+        &mut summary,
+        &mut failures,
+    );
+    shell.set_search_query("export");
+    shell.set_search_selection(0);
+    capture(
+        shell,
+        folder,
+        "search-actions",
         None,
         &mut summary,
         &mut failures,
@@ -521,6 +708,213 @@ fn run_self_check(
         &mut failures,
     );
     shell.set_scroll_offset(Page::Settings, 0.0);
+
+    let settings_viewport = ui::content_viewport(&ui::shell_layout(
+        SELF_CHECK_WIDTH as f32,
+        SELF_CHECK_HEIGHT as f32,
+        false,
+    ));
+    let settings_content_width = pages::page_content_width(settings_viewport);
+    let base_settings_layout =
+        pages::settings::layout_with_schedule(settings_content_width, false, None);
+    let alerts_scroll = (base_settings_layout.alerts_card.top - 30.0).max(0.0);
+    let schedule_layout = pages::settings::layout_with_schedule(
+        settings_content_width,
+        true,
+        Some(ScheduleTrigger::Interval { minutes: 60 }),
+    );
+    let schedule_scroll = (schedule_layout.schedule_card.top - 24.0).max(0.0);
+    let rail_scroll = (schedule_layout.rail_preview.top - 70.0).max(0.0);
+    let bundle = capture_bundle();
+
+    let cleanup_shell = capture_shell(folder, CleanerSettings::default_settings());
+    cleanup_shell.navigate(Page::Cleanup);
+    capture_with(
+        &cleanup_shell,
+        folder,
+        "cleanup-idle",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(0.0),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+    cleanup_shell.capture_set_running(true);
+    capture_with(
+        &cleanup_shell,
+        folder,
+        "cleanup-running",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(0.0),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+    cleanup_shell.capture_set_running(false);
+    cleanup_shell.capture_set_last_run(Some(capture_report()));
+    capture_with(
+        &cleanup_shell,
+        folder,
+        "cleanup-result",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(1_000_000.0),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
+    let mut alert_settings = CleanerSettings::default_settings();
+    alert_settings.health_alerts.enabled = true;
+    alert_settings.health_alerts.tray_notifications = true;
+    let alerts_shell = capture_shell(folder, alert_settings.clone());
+    alerts_shell.navigate(Page::Settings);
+    alerts_shell.evaluate_alerts(&bundle, 0, 12 * 60);
+    capture_with(
+        &alerts_shell,
+        folder,
+        "settings-alerts",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(alerts_scroll),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+    let mut quiet_settings = alert_settings;
+    quiet_settings.health_alerts.quiet_mode_manual = true;
+    let quiet_shell = capture_shell(folder, quiet_settings);
+    quiet_shell.navigate(Page::Settings);
+    quiet_shell.evaluate_alerts(&bundle, 0, 12 * 60);
+    capture_with(
+        &quiet_shell,
+        folder,
+        "settings-quiet",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(alerts_scroll),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
+    let mut schedule_settings = CleanerSettings::default_settings();
+    let mut schedule = CleanupSchedule::new(
+        "schedule-1",
+        "Workstation cleanup",
+        ScheduleTrigger::Interval { minutes: 60 },
+        schedule_settings.operations.clone(),
+    );
+    schedule.enabled = true;
+    schedule.protected_process_names = vec!["explorer.exe".to_string()];
+    schedule_settings.schedules.push(schedule);
+    let schedule_shell = capture_shell(folder, schedule_settings);
+    schedule_shell.navigate(Page::Settings);
+    schedule_shell.set_schedule_selection(0);
+    capture_with(
+        &schedule_shell,
+        folder,
+        "settings-schedule",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(schedule_scroll),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+    capture_with(
+        &schedule_shell,
+        folder,
+        "settings-rail-preview",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(rail_scroll),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
+    shell.navigate(Page::Overview);
+    capture_with(
+        shell,
+        folder,
+        "overview-wide",
+        1060,
+        720,
+        render::CaptureOptions::default(),
+        &mut summary,
+        &mut failures,
+    );
+
+    shell.navigate(Page::Activity);
+    let export_dialog = Dialog::export(
+        "Export report?",
+        "Choose a local file with the Windows Save dialog. Nothing is uploaded.",
+        [
+            "Range: Today".to_string(),
+            "Format: CSV".to_string(),
+            "Only recorded cleanup runs are exported.".to_string(),
+        ],
+    );
+    capture_with(
+        shell,
+        folder,
+        "export-dialog",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            dialog: Some(export_dialog),
+            focused: Some(crate::ui::dialogs::DIALOG_CONFIRM_ID),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
+    shell.navigate(Page::Settings);
+    for (name, offset) in [
+        ("settings-top", 0.0),
+        ("settings-middle", 360.0),
+        ("settings-bottom", 1_000_000.0),
+    ] {
+        capture_with(
+            shell,
+            folder,
+            name,
+            SELF_CHECK_WIDTH,
+            SELF_CHECK_HEIGHT,
+            render::CaptureOptions {
+                telemetry: Some(bundle.clone()),
+                scroll_offset: Some(offset),
+                ..render::CaptureOptions::default()
+            },
+            &mut summary,
+            &mut failures,
+        );
+    }
 
     if failures == 0 {
         summary.push_str("result=ok\n");
