@@ -354,7 +354,11 @@ impl MotionState {
                 || (self.thumb.is_settled()
                     && self.pill.is_settled()
                     && self.check.is_settled()
-                    && self.fades.borrow().iter().all(|fade| fade.is_settled(now_ms))
+                    && self
+                        .fades
+                        .borrow()
+                        .iter()
+                        .all(|fade| fade.is_settled(now_ms))
                     && self
                         .controls
                         .borrow()
