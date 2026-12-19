@@ -953,20 +953,21 @@ mod motion_frame_tests {
         to: f32,
         at_ms: u64,
         reduced: bool,
-        options: impl FnOnce() -> render::CaptureOptions,
+        template: &render::CaptureOptions,
     ) -> Vec<u8> {
         let mut motion = MotionState::new(reduced);
         motion.set(channel, from);
-        motion.retarget(
-            channel,
-            to,
-            0,
-            FRAME_DURATION_MS as u32,
-            Easing::Standard,
-        );
-        let mut options = options();
-        options.motion = Some(motion);
-        options.now_ms = at_ms;
+        motion.retarget(channel, to, 0, FRAME_DURATION_MS as u32, Easing::Standard);
+        let options = render::CaptureOptions {
+            theme: template.theme,
+            telemetry: template.telemetry.clone(),
+            scroll_offset: template.scroll_offset,
+            dialog: template.dialog.clone(),
+            focused: template.focused,
+            view: template.view.clone(),
+            motion: Some(motion),
+            now_ms: at_ms,
+        };
         let path = folder.join(format!("{name}.png"));
         render::capture_page_with_options(
             shell,
@@ -986,7 +987,7 @@ mod motion_frame_tests {
         channel: &'static str,
         from: f32,
         to: f32,
-        options: impl Fn() -> render::CaptureOptions,
+        options: &render::CaptureOptions,
     ) {
         let start = frame(
             shell,
@@ -997,7 +998,7 @@ mod motion_frame_tests {
             to,
             0,
             false,
-            &options,
+            options,
         );
         let mid = frame(
             shell,
@@ -1008,7 +1009,7 @@ mod motion_frame_tests {
             to,
             FRAME_DURATION_MS / 2,
             false,
-            &options,
+            options,
         );
         let settled = frame(
             shell,
@@ -1019,7 +1020,7 @@ mod motion_frame_tests {
             to,
             FRAME_DURATION_MS,
             false,
-            &options,
+            options,
         );
         let reduced = frame(
             shell,
@@ -1030,11 +1031,14 @@ mod motion_frame_tests {
             to,
             FRAME_DURATION_MS / 2,
             true,
-            &options,
+            options,
         );
         assert_ne!(start, settled, "{label} start frame equals settled");
         assert_ne!(mid, settled, "{label} mid frame equals settled");
-        assert_eq!(reduced, settled, "{label} reduced frame differs from settled");
+        assert_eq!(
+            reduced, settled,
+            "{label} reduced frame differs from settled"
+        );
     }
 
     #[test]
@@ -1043,7 +1047,10 @@ mod motion_frame_tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("the motion folder should be created");
         let bundle = capture_bundle();
-        let telemetry = || Some(bundle.clone());
+        let options = render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            ..render::CaptureOptions::default()
+        };
 
         let shell = capture_shell(&root, CleanerSettings::default_settings());
         shell.navigate(Page::Overview);
@@ -1054,11 +1061,14 @@ mod motion_frame_tests {
             motion::PAGE,
             0.0,
             1.0,
-            || render::CaptureOptions {
-                telemetry: telemetry(),
-                ..render::CaptureOptions::default()
-            },
+            &options,
         );
+
+        let theme_options = render::CaptureOptions {
+            theme: Some(AppTheme::Light),
+            telemetry: Some(bundle.clone()),
+            ..render::CaptureOptions::default()
+        };
         assert_motion_frames(
             &shell,
             &root,
@@ -1066,11 +1076,7 @@ mod motion_frame_tests {
             motion::THEME,
             0.0,
             1.0,
-            || render::CaptureOptions {
-                theme: Some(AppTheme::Light),
-                telemetry: telemetry(),
-                ..render::CaptureOptions::default()
-            },
+            &theme_options,
         );
 
         shell.set_sidebar_collapsed(true);
@@ -1081,10 +1087,7 @@ mod motion_frame_tests {
             motion::SIDEBAR,
             1.0,
             0.0,
-            || render::CaptureOptions {
-                telemetry: telemetry(),
-                ..render::CaptureOptions::default()
-            },
+            &options,
         );
         shell.set_sidebar_collapsed(false);
 
@@ -1096,14 +1099,25 @@ mod motion_frame_tests {
             motion::SEARCH,
             0.0,
             1.0,
-            || render::CaptureOptions {
-                telemetry: telemetry(),
-                ..render::CaptureOptions::default()
-            },
+            &options,
         );
         shell.close_search();
 
         shell.navigate(Page::Activity);
+        let dialog = Dialog::export(
+            "Export report?",
+            "Choose a local file with the Windows Save dialog. Nothing is uploaded.",
+            [
+                "Range: Today".to_string(),
+                "Format: CSV".to_string(),
+                "Local cleanup runs and stored history samples are exported.".to_string(),
+            ],
+        );
+        let dialog_options = render::CaptureOptions {
+            dialog: Some(dialog),
+            telemetry: Some(bundle.clone()),
+            ..render::CaptureOptions::default()
+        };
         assert_motion_frames(
             &shell,
             &root,
@@ -1111,22 +1125,11 @@ mod motion_frame_tests {
             motion::DIALOG,
             0.0,
             1.0,
-            || render::CaptureOptions {
-                dialog: Some(Dialog::export(
-                    "Export report?",
-                    "Choose a local file with the Windows Save dialog. Nothing is uploaded.",
-                    [
-                        "Range: Today".to_string(),
-                        "Format: CSV".to_string(),
-                        "Local cleanup runs and stored history samples are exported.".to_string(),
-                    ],
-                )),
-                telemetry: telemetry(),
-                ..render::CaptureOptions::default()
-            },
+            &dialog_options,
         );
 
         shell.navigate(Page::Cpu);
+        shell.set_preview_data(true);
         assert_motion_frames(
             &shell,
             &root,
@@ -1134,11 +1137,25 @@ mod motion_frame_tests {
             motion::CHART,
             0.0,
             1.0,
-            || render::CaptureOptions {
-                telemetry: telemetry(),
-                ..render::CaptureOptions::default()
-            },
+            &options,
         );
+        let mut view = pages::PageViewState::default();
+        view.set_presentation(Page::Cpu, crate::ui::charts::ChartPresentation::Bars);
+        let bar_options = render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            view: Some(view),
+            ..render::CaptureOptions::default()
+        };
+        assert_motion_frames(
+            &shell,
+            &root,
+            "bar-reveal",
+            motion::BAR,
+            0.0,
+            1.0,
+            &bar_options,
+        );
+        shell.set_preview_data(false);
 
         let mut rail_settings = CleanerSettings::default_settings();
         rail_settings.rail_enabled = true;
@@ -1149,12 +1166,14 @@ mod motion_frame_tests {
             SELF_CHECK_HEIGHT as f32,
             false,
         ));
-        let settings_layout = pages::settings::layout_with_schedule(
-            pages::page_content_width(viewport),
-            false,
-            None,
-        );
+        let settings_layout =
+            pages::settings::layout_with_schedule(pages::page_content_width(viewport), false, None);
         let rail_scroll = (settings_layout.rail_preview.top - 70.0).max(0.0);
+        let rail_options = render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(rail_scroll),
+            ..render::CaptureOptions::default()
+        };
         assert_motion_frames(
             &rail_shell,
             &root,
@@ -1162,11 +1181,7 @@ mod motion_frame_tests {
             motion::RAIL_PREVIEW,
             0.0,
             1.0,
-            || render::CaptureOptions {
-                telemetry: telemetry(),
-                scroll_offset: Some(rail_scroll),
-                ..render::CaptureOptions::default()
-            },
+            &rail_options,
         );
 
         let _ = std::fs::remove_dir_all(&root);
