@@ -305,7 +305,7 @@ pub fn capture_page_with_options(
         now_ms,
         hover: None,
         mouse: None,
-        pointer_down: false,
+        pressed_action: None,
         focused: None,
         view: &view,
     };
@@ -379,7 +379,7 @@ pub fn capture_page_with_options(
             now_ms,
             hover: None,
             mouse: None,
-            pointer_down: false,
+            pressed_action: None,
             focused: None,
             view: &view,
         };

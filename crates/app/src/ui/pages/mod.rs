@@ -956,7 +956,7 @@ pub struct PageContext<'a> {
     pub now_ms: u64,
     pub hover: Option<Action>,
     pub mouse: Option<(f32, f32)>,
-    pub pointer_down: bool,
+    pub pressed_action: Option<Action>,
     pub focused: Option<FocusId>,
     pub view: &'a PageViewState,
 }
@@ -1408,7 +1408,7 @@ pub fn button_visual(
 ) -> ButtonVisual {
     if !enabled {
         ButtonVisual::Disabled
-    } else if context.pointer_down && context.hover == Some(action) {
+    } else if context.pressed_action == Some(action) {
         ButtonVisual::Pressed
     } else if focus.map_or(false, |id| Some(id) == context.focused) {
         ButtonVisual::Focused
@@ -3274,7 +3274,7 @@ mod tests {
                     now_ms: 0,
                     hover: None,
                     mouse: None,
-                    pointer_down: false,
+                    pressed_action: None,
                     focused: None,
                     view: &view,
                 };

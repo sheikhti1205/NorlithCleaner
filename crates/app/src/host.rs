@@ -290,7 +290,7 @@ struct App {
     closing_search: Option<SearchCloseSnapshot>,
     hover: HoverState,
     mouse: Option<(f32, f32)>,
-    pointer_down: bool,
+    pressed_action: Option<Action>,
     sampler: Sampler,
     telemetry_collector: TelemetryCollector,
     telemetry: TelemetryBundle,
@@ -400,7 +400,11 @@ impl App {
                 self.hover.page_action
             },
             mouse: if overlay_active { None } else { self.mouse },
-            pointer_down: self.pointer_down,
+            pressed_action: if overlay_active {
+                None
+            } else {
+                self.pressed_action
+            },
             focused: self.focus.active(),
             view: &self.page_view,
         }
@@ -3090,7 +3094,7 @@ unsafe extern "system" fn window_proc(
             let y = y_from_lparam(lparam);
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
-                    app.pointer_down = true;
+                    app.pressed_action = app.hover.page_action;
                     app.click(x, y);
                     invalidate(app.window);
                 }
@@ -3102,8 +3106,8 @@ unsafe extern "system" fn window_proc(
             let y = y_from_lparam(lparam);
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
-                    if app.pointer_down && (wparam.0 & 0x0001) == 0 {
-                        app.pointer_down = false;
+                    if app.pressed_action.is_some() && (wparam.0 & 0x0001) == 0 {
+                        app.pressed_action = None;
                         invalidate(app.window);
                     }
                     app.mouse_move(x, y);
@@ -3114,8 +3118,7 @@ unsafe extern "system" fn window_proc(
         WM_LBUTTONUP => {
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
-                    if app.pointer_down {
-                        app.pointer_down = false;
+                    if app.pressed_action.take().is_some() {
                         invalidate(app.window);
                     }
                     app.release_drag();
@@ -3126,8 +3129,7 @@ unsafe extern "system" fn window_proc(
         WM_CAPTURECHANGED => {
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
-                    if app.pointer_down {
-                        app.pointer_down = false;
+                    if app.pressed_action.take().is_some() {
                         invalidate(app.window);
                     }
                     app.dragging_scrollbar = false;
@@ -3612,7 +3614,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             closing_search: None,
             hover: HoverState::default(),
             mouse: None,
-            pointer_down: false,
+            pressed_action: None,
             sampler,
             telemetry_collector,
             telemetry,

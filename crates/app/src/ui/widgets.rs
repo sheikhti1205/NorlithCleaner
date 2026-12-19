@@ -740,9 +740,11 @@ fn blend_optional_color(
 ) -> Option<D2D1_COLOR_F> {
     match (from, to) {
         (Some(from), Some(to)) => Some(mix_color(from, to, progress)),
+        (None, Some(_)) if progress <= 0.0 => None,
         (None, Some(to)) if progress >= 1.0 => Some(to),
         (None, Some(to)) => Some(with_alpha_local(to, progress)),
         (Some(from), None) if progress <= 0.0 => Some(from),
+        (Some(_), None) if progress >= 1.0 => None,
         (Some(from), None) => Some(with_alpha_local(from, 1.0 - progress)),
         (None, None) => None,
     }
