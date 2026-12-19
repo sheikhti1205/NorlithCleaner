@@ -4235,12 +4235,12 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
         store
     };
     let history_dirty = record_live_samples(&telemetry, &mut history);
-    let telemetry_timer_on =
-        let telemetry_interval = shell
+    let telemetry_interval = shell
         .current_settings()
         .update_latency_ms
         .max(norlith_core::settings::UPDATE_LATENCY_MIN_MS);
-    unsafe { SetTimer(Some(window), TELEMETRY_TIMER_ID, telemetry_interval, None) != 0 };
+    let telemetry_timer_on =
+        unsafe { SetTimer(Some(window), TELEMETRY_TIMER_ID, telemetry_interval, None) != 0 };
 
     let a11y = a11y::provider_for(Arc::new(Mutex::new(A11yTree::new())));
     let run_schedules_at_startup = options.self_check.is_none();

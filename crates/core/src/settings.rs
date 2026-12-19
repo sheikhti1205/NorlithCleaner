@@ -523,9 +523,9 @@ impl SettingsStore for JsonSettingsStore {
         );
         document.insert(
             "railPositionPercent".to_string(),
-            json!(clamp_rail_position_percent(
-                u32::from(settings.rail_position_percent)
-            )),
+            json!(clamp_rail_position_percent(u32::from(
+                settings.rail_position_percent
+            ))),
         );
         document.insert(
             "railVariant".to_string(),
