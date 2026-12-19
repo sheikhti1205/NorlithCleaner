@@ -323,7 +323,10 @@ mod tests {
     /// Contrast check whose failure names the theme, the pair and the ratio.
     fn assert_pair(theme: &str, pair: &str, fg: D2D1_COLOR_F, bg: D2D1_COLOR_F, min: f32) {
         let ratio = contrast_ratio(fg, bg);
-        assert!(ratio >= min, "{theme} {pair} contrast {ratio:.2} is below {min:.1}");
+        assert!(
+            ratio >= min,
+            "{theme} {pair} contrast {ratio:.2} is below {min:.1}"
+        );
     }
 
     #[test]
@@ -363,7 +366,13 @@ mod tests {
     #[test]
     fn dialog_tooltip_and_toast_surfaces_meet_wcag_aa() {
         for (theme, t) in themes() {
-            assert_pair(theme, "tooltip_ink/tooltip_bg", t.tooltip_ink, t.tooltip_bg, 4.5);
+            assert_pair(
+                theme,
+                "tooltip_ink/tooltip_bg",
+                t.tooltip_ink,
+                t.tooltip_bg,
+                4.5,
+            );
             assert_pair(theme, "toast_ink/toast_bg", t.toast_ink, t.toast_bg, 4.5);
             assert_pair(theme, "ink/dialog_card", t.ink, t.card, 4.5);
             assert_pair(theme, "muted/dialog_card_alt", t.muted, t.card_alt, 4.5);

@@ -321,8 +321,14 @@ mod tests {
                 fraction > 0.0 && fraction < 1.0,
                 "{label} mid frame {mid} is not between {from} and {to}"
             );
-            assert!((mid - settled).abs() > 1e-3, "{label} mid frame equals settled");
-            assert!((settled - to).abs() < 1e-6, "{label} settled frame {settled}");
+            assert!(
+                (mid - settled).abs() > 1e-3,
+                "{label} mid frame equals settled"
+            );
+            assert!(
+                (settled - to).abs() < 1e-6,
+                "{label} settled frame {settled}"
+            );
             assert!(!motion.is_settled(mid_ms), "{label} still animating at mid");
             assert!(motion.is_settled(end_ms), "{label} settled at end");
 
@@ -330,7 +336,11 @@ mod tests {
             reduced.set(name, from);
             reduced.retarget(name, to, start_ms, duration_ms, Easing::Standard);
             for now in [0u64, start_ms, mid_ms, end_ms] {
-                assert_eq!(reduced.sample(name, now), Some(to), "{label} reduced frame at {now}");
+                assert_eq!(
+                    reduced.sample(name, now),
+                    Some(to),
+                    "{label} reduced frame at {now}"
+                );
             }
             assert!(reduced.is_settled(0), "{label} reduced must be settled");
         }
