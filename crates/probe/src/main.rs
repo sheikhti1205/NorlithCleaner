@@ -23,8 +23,14 @@ use norlith_platform::diagnostics::diagnostics_input;
 use norlith_platform::memory::{WindowsMemoryOperationExecutor, WindowsMemorySnapshotProvider};
 use norlith_platform::startup::{write_utf16_file, WindowsAutoStartRegistration};
 use norlith_platform::xml;
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::core::{BSTR, IUnknown, Interface, PCWSTR};
+use windows::Win32::Foundation::{
+    CloseHandle, FILETIME, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM,
+};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED,
+};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, Thread32First, Thread32Next,
     PROCESSENTRY32W, TH32CS_SNAPPROCESS, TH32CS_SNAPTHREAD, THREADENTRY32,
@@ -32,7 +38,13 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentProcessId, GetProcessHandleCount,
+    GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, GetProcessHandleCount,
+    GetProcessTimes,
+};
+use windows::Win32::UI::Accessibility::{
+    CUIAutomation, IUIAutomation, IUIAutomationCondition, IUIAutomationElement,
+    IUIAutomationInvokePattern, TreeScope_Descendants, UIA_EditControlTypeId,
+    UIA_InvokePatternId,
 };
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
@@ -736,6 +748,12 @@ extern "system" {
         result: *mut usize,
     ) -> isize;
     fn PostMessageW(window: isize, message: u32, wparam: usize, lparam: isize) -> i32;
+    fn GetWindowRect(window: isize, rect: *mut RECT) -> i32;
+    fn GetForegroundWindow() -> isize;
+    fn SetForegroundWindow(window: isize) -> i32;
+    fn AttachThreadInput(id_attach: u32, id_attach_to: u32, attach: i32) -> i32;
+    fn SetFocus(window: isize) -> isize;
+    fn keybd_event(vk: u8, scan: u8, flags: u32, extra: usize);
 }
 
 fn wide(value: &str) -> Vec<u16> {
@@ -901,26 +919,846 @@ fn check_window(executable: &str) -> u32 {
         }
         println!("window: rail window exists and starts hidden");
 
-        if unsafe { PostMessageW(window, 0x0010, 0, 0) } == 0 {
-            eprintln!("window: the close request could not be posted");
-            return 1;
+        let mut problems = 0u32;
+        if let Some(_com) = ComProbeGuard::initialize() {
+            match UiaClient::attach(window) {
+                Ok(client) => {
+                    problems += check_uia_exposure(window, &client);
+                    problems += check_uia_actions(window, &client);
+                    if matches!(process.try_wait(), Ok(None)) {
+                        problems += check_keyboard(window, &client);
+                        problems += check_cleanup_dialog(window, &mut process, &client);
+                    } else {
+                        eprintln!("window: the program exited during the UI Automation checks");
+                        problems += 1;
+                    }
+                }
+                Err(error) => {
+                    eprintln!("uia: UI Automation could not attach to the main window: {error}");
+                    problems += 1;
+                }
+            }
+        } else {
+            problems += 1;
+        }
+        if matches!(process.try_wait(), Ok(None)) {
+            problems += check_idle_footprint(&mut process);
+        } else {
+            eprintln!("window: the program exited before the idle footprint check");
+            problems += 1;
         }
 
-        let Some(status) = wait_for_exit(&mut process, Duration::from_secs(60)) else {
-            eprintln!("window: the program did not exit after being closed");
-            return 1;
-        };
-        let code = status.code().unwrap_or(-1);
-        if code != 0 {
-            eprintln!("window: the program exited with code {code} after being closed");
-            return 1;
+        if unsafe { PostMessageW(window, 0x0010, 0, 0) } == 0 {
+            eprintln!("window: the close request could not be posted");
+            problems += 1;
+        } else {
+            match wait_for_exit(&mut process, Duration::from_secs(60)) {
+                Some(status) if status.code() == Some(0) => {
+                    println!("window: closed and exited with code 0");
+                }
+                Some(status) => {
+                    let code = status.code().unwrap_or(-1);
+                    eprintln!("window: the program exited with code {code} after being closed");
+                    problems += 1;
+                }
+                None => {
+                    eprintln!("window: the program did not exit after being closed");
+                    problems += 1;
+                }
+            }
         }
-        println!("window: closed and exited with code 0");
-        0
+        problems
     })();
 
     kill_tree(&mut process);
     result
+}
+
+const WM_KEYDOWN: u32 = 0x0100;
+const WM_KEYUP: u32 = 0x0101;
+const WM_CHAR: u32 = 0x0102;
+const KEYEVENTF_KEYUP: u32 = 0x0002;
+const VK_CONTROL: u8 = 0x11;
+const VK_ESCAPE: u8 = 0x1b;
+const VK_K: u8 = 0x4b;
+const IDLE_MAX_PRIVATE_GROWTH: i64 = 16 * 1024 * 1024;
+const IDLE_MAX_HANDLE_GROWTH: i64 = 64;
+const IDLE_MAX_THREAD_GROWTH: i64 = 8;
+const IDLE_MAX_CPU_MS: u64 = 1500;
+const RPC_E_CHANGED_MODE: i32 = 0x8001_0106u32 as i32;
+
+struct ComProbeGuard {
+    uninitialize: bool,
+}
+
+impl ComProbeGuard {
+    fn initialize() -> Option<Self> {
+        let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let code = result.0;
+        if code >= 0 {
+            Some(Self { uninitialize: true })
+        } else if code == RPC_E_CHANGED_MODE {
+            Some(Self { uninitialize: false })
+        } else {
+            eprintln!("uia: COM could not be initialized (0x{:08X})", code as u32);
+            None
+        }
+    }
+}
+
+impl Drop for ComProbeGuard {
+    fn drop(&mut self) {
+        if self.uninitialize {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+struct UiaClient {
+    _automation: IUIAutomation,
+    root: IUIAutomationElement,
+    condition: IUIAutomationCondition,
+}
+
+impl UiaClient {
+    fn attach(window: isize) -> windows::core::Result<Self> {
+        let automation: IUIAutomation = unsafe {
+            CoCreateInstance(&CUIAutomation, None::<&IUnknown>, CLSCTX_INPROC_SERVER)?
+        };
+        let root = unsafe { automation.ElementFromHandle(HWND(window as *mut _))? };
+        let condition = unsafe { automation.CreateTrueCondition()? };
+        Ok(Self {
+            _automation: automation,
+            root,
+            condition,
+        })
+    }
+
+    fn find_all(&self) -> Vec<(String, IUIAutomationElement)> {
+        let mut found: Vec<(String, IUIAutomationElement)> = Vec::new();
+        let array = match unsafe { self.root.FindAll(TreeScope_Descendants, &self.condition) } {
+            Ok(array) => array,
+            Err(_) => return found,
+        };
+        let length = match unsafe { array.Length() } {
+            Ok(length) => length,
+            Err(_) => return found,
+        };
+        for index in 0..length {
+            let element = match unsafe { array.GetElement(index) } {
+                Ok(element) => element,
+                Err(_) => continue,
+            };
+            let id = match unsafe { element.CurrentAutomationId() } {
+                Ok(id) => bstr_text(&id),
+                Err(_) => continue,
+            };
+            found.push((id, element));
+        }
+        found
+    }
+
+    fn find(&self, wanted: &str) -> Option<IUIAutomationElement> {
+        self.find_all()
+            .into_iter()
+            .find(|(id, _)| id == wanted)
+            .map(|(_, element)| element)
+    }
+}
+
+fn bstr_text(value: &BSTR) -> String {
+    String::from_utf16_lossy(value)
+}
+
+fn element_name(element: &IUIAutomationElement) -> Option<String> {
+    unsafe { element.CurrentName() }
+        .ok()
+        .map(|value| bstr_text(&value))
+}
+
+fn element_is_enabled(element: &IUIAutomationElement) -> Option<bool> {
+    unsafe { element.CurrentIsEnabled() }
+        .ok()
+        .map(|value| value.as_bool())
+}
+
+fn element_bounds(element: &IUIAutomationElement) -> Option<RECT> {
+    unsafe { element.CurrentBoundingRectangle() }.ok()
+}
+
+fn invoke_pattern(element: &IUIAutomationElement) -> Option<IUIAutomationInvokePattern> {
+    let unknown = unsafe { element.GetCurrentPattern(UIA_InvokePatternId) }.ok()?;
+    unknown.cast::<IUIAutomationInvokePattern>().ok()
+}
+
+fn invoke_element(window: isize, element: &IUIAutomationElement) -> bool {
+    let Some(pattern) = invoke_pattern(element) else {
+        return false;
+    };
+    if unsafe { pattern.Invoke() }.is_err() {
+        return false;
+    }
+    let _ = unsafe { PostMessageW(window, 0, 0, 0) };
+    true
+}
+
+fn invoke_by_id(window: isize, client: &UiaClient, id: &str) -> bool {
+    match client.find(id) {
+        Some(element) => invoke_element(window, &element),
+        None => false,
+    }
+}
+
+fn wait_for_id(
+    client: &UiaClient,
+    id: &str,
+    timeout: Duration,
+) -> Option<IUIAutomationElement> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(element) = client.find(id) {
+            return Some(element);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn wait_for_absent(client: &UiaClient, id: &str, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if client.find(id).is_none() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn page_name(client: &UiaClient) -> Option<String> {
+    client
+        .find("page")
+        .and_then(|element| element_name(&element))
+}
+
+fn wait_for_page_name(client: &UiaClient, expected: &str, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if page_name(client).as_deref() == Some(expected) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn rects_overlap(first: &RECT, second: &RECT) -> bool {
+    let left = first.left.max(second.left);
+    let top = first.top.max(second.top);
+    let right = first.right.min(second.right);
+    let bottom = first.bottom.min(second.bottom);
+    right > left && bottom > top
+}
+
+fn ensure_clean_overview(window: isize, client: &UiaClient) -> bool {
+    if client.find("dialog").is_some() {
+        let _ = post_escape(window);
+        let _ = wait_for_absent(client, "dialog", Duration::from_secs(2));
+    }
+    if client.find("search-input").is_some() || client.find("search-overlay").is_some() {
+        if invoke_by_id(window, client, "search-close") {
+            let _ = wait_for_absent(client, "search-input", Duration::from_secs(1));
+        }
+        if client.find("search-input").is_some() || client.find("search-overlay").is_some() {
+            let _ = post_escape(window);
+            let _ = wait_for_absent(client, "search-overlay", Duration::from_secs(2));
+        }
+    }
+    if page_name(client).as_deref() != Some("Overview") {
+        if !invoke_by_id(window, client, "nav-overview") {
+            return false;
+        }
+        if !wait_for_page_name(client, "Overview", Duration::from_secs(3)) {
+            return false;
+        }
+    }
+    client.find("dialog").is_none()
+        && client.find("search-input").is_none()
+        && client.find("search-overlay").is_none()
+        && page_name(client).as_deref() == Some("Overview")
+}
+
+fn check_uia_exposure(window: isize, client: &UiaClient) -> u32 {
+    let mut problems = 0u32;
+    let mut window_rect = RECT::default();
+    if unsafe { GetWindowRect(window, &mut window_rect) } == 0 {
+        eprintln!("uia: the main window screen rectangle could not be read");
+        problems += 1;
+    }
+    let by_id: BTreeMap<String, IUIAutomationElement> =
+        client.find_all().into_iter().collect();
+    const NAV: [(&str, &str); 9] = [
+        ("nav-overview", "Overview"),
+        ("nav-cpu", "CPU"),
+        ("nav-memory", "Memory"),
+        ("nav-gpu", "GPU & devices"),
+        ("nav-storage", "Storage"),
+        ("nav-battery", "Battery"),
+        ("nav-cleanup", "Cleanup"),
+        ("nav-activity", "Activity"),
+        ("nav-settings", "Settings"),
+    ];
+    let nav_start = problems;
+    for (id, expected_name) in NAV {
+        let Some(element) = by_id.get(id) else {
+            eprintln!("uia: missing navigation entry {id}");
+            problems += 1;
+            continue;
+        };
+        let name = element_name(element).unwrap_or_default();
+        if name.is_empty() {
+            eprintln!("uia: {id} has an empty accessible name");
+            problems += 1;
+        } else if name != expected_name {
+            eprintln!("uia: {id} is named {name:?}, expected {expected_name:?}");
+            problems += 1;
+        }
+        if !element_is_enabled(element).unwrap_or(false) {
+            eprintln!("uia: {id} is not enabled");
+            problems += 1;
+        }
+        match element_bounds(element) {
+            Some(bounds)
+                if bounds.right > bounds.left
+                    && bounds.bottom > bounds.top
+                    && rects_overlap(&bounds, &window_rect) => {}
+            Some(_) => {
+                eprintln!("uia: {id} has empty bounds or lies outside the main window");
+                problems += 1;
+            }
+            None => {
+                eprintln!("uia: {id} does not report a bounding rectangle");
+                problems += 1;
+            }
+        }
+        if invoke_pattern(element).is_none() {
+            eprintln!("uia: {id} does not expose the Invoke pattern");
+            problems += 1;
+        }
+    }
+    if problems == nav_start {
+        println!("uia: nine navigation entries are named, enabled, on screen and expose Invoke");
+    }
+    let mut topbar_ok = false;
+    match by_id.get("topbar-search") {
+        Some(element) => {
+            let name = element_name(element).unwrap_or_default();
+            let enabled = element_is_enabled(element).unwrap_or(false);
+            let invokes = invoke_pattern(element).is_some();
+            if enabled && invokes && name == "Search" {
+                topbar_ok = true;
+            }
+            if !enabled || !invokes {
+                eprintln!("uia: topbar-search is not an enabled Search button with Invoke");
+                problems += 1;
+            } else if name != "Search" {
+                eprintln!("uia: topbar-search is named {name:?}, expected Search");
+                problems += 1;
+            }
+        }
+        None => {
+            eprintln!("uia: missing topbar-search button");
+            problems += 1;
+        }
+    }
+    if topbar_ok {
+        println!("uia: topbar-search is named Search and exposes Invoke");
+    }
+    let mut page_ok = false;
+    match by_id.get("page") {
+        Some(element) => {
+            let name = element_name(element).unwrap_or_default();
+            if name == "Overview" {
+                page_ok = true;
+            } else {
+                eprintln!("uia: the page pane reports {name:?}, expected Overview");
+                problems += 1;
+            }
+        }
+        None => {
+            eprintln!("uia: missing page pane element");
+            problems += 1;
+        }
+    }
+    if page_ok {
+        println!("uia: page pane reports the startup page Overview");
+    }
+    problems
+}
+
+fn check_uia_actions(window: isize, client: &UiaClient) -> u32 {
+    let mut problems = 0u32;
+    const NAV_STEPS: [(&str, &str); 3] = [
+        ("nav-cpu", "CPU"),
+        ("nav-settings", "Settings"),
+        ("nav-overview", "Overview"),
+    ];
+    for (id, expected) in NAV_STEPS {
+        if !invoke_by_id(window, client, id) {
+            eprintln!("uia: could not invoke {id}");
+            problems += 1;
+            continue;
+        }
+        if wait_for_page_name(client, expected, Duration::from_secs(3)) {
+            println!("uia: invoked {id}; page now reports {expected}");
+        } else {
+            eprintln!("uia: invoking {id} did not make the page report {expected}");
+            problems += 1;
+        }
+    }
+    if !invoke_by_id(window, client, "topbar-search") {
+        eprintln!("uia: could not invoke topbar-search");
+        problems += 1;
+    } else if let Some(input) = wait_for_id(client, "search-input", Duration::from_secs(3)) {
+        let name = element_name(&input).unwrap_or_default();
+        let control_type = unsafe { input.CurrentControlType() }.ok();
+        if name == "Search" && control_type == Some(UIA_EditControlTypeId) {
+            println!("uia: search opened with search-input as an Edit named Search");
+        } else {
+            eprintln!(
+                "uia: search-input is not an Edit named Search (name {name:?}, type {control_type:?})"
+            );
+            problems += 1;
+        }
+        if !invoke_by_id(window, client, "search-close") {
+            eprintln!("uia: could not invoke search-close");
+            problems += 1;
+        } else if wait_for_absent(client, "search-input", Duration::from_secs(3))
+            && wait_for_absent(client, "search-overlay", Duration::from_secs(3))
+        {
+            println!("uia: search-close dismissed the search overlay");
+        } else {
+            eprintln!("uia: the search overlay did not disappear after search-close");
+            problems += 1;
+        }
+    } else {
+        eprintln!("uia: search-input did not appear after invoking topbar-search");
+        problems += 1;
+        let _ = invoke_by_id(window, client, "search-close");
+    }
+    if !ensure_clean_overview(window, client) {
+        eprintln!("uia: could not restore a clean Overview page");
+        problems += 1;
+    }
+    problems
+}
+
+struct HeldKey(u8);
+
+impl Drop for HeldKey {
+    fn drop(&mut self) {
+        unsafe {
+            keybd_event(self.0, 0, KEYEVENTF_KEYUP, 0);
+        }
+    }
+}
+
+fn focus_window(window: isize) -> bool {
+    unsafe {
+        if GetForegroundWindow() == window {
+            return true;
+        }
+        let target_thread = GetWindowThreadProcessId(window, std::ptr::null_mut());
+        let current_thread = GetCurrentThreadId();
+        let attached = target_thread != 0
+            && target_thread != current_thread
+            && AttachThreadInput(current_thread, target_thread, 1) != 0;
+        let _ = SetForegroundWindow(window);
+        if attached {
+            let _ = SetFocus(window);
+        }
+        if attached {
+            let _ = AttachThreadInput(current_thread, target_thread, 0);
+        }
+        GetForegroundWindow() == window
+    }
+}
+
+fn send_ctrl_key(vk: u8) {
+    unsafe {
+        keybd_event(VK_CONTROL, 0, 0, 0);
+        let held = HeldKey(VK_CONTROL);
+        std::thread::sleep(Duration::from_millis(80));
+        keybd_event(vk, 0, 0, 0);
+        std::thread::sleep(Duration::from_millis(40));
+        keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+        drop(held);
+    }
+}
+
+fn post_escape(window: isize) -> bool {
+    unsafe {
+        PostMessageW(window, WM_KEYDOWN, VK_ESCAPE as usize, 0) != 0
+            && PostMessageW(window, WM_KEYUP, VK_ESCAPE as usize, 0) != 0
+    }
+}
+
+fn search_result_names(client: &UiaClient) -> Vec<String> {
+    client
+        .find_all()
+        .into_iter()
+        .filter(|(id, _)| id.starts_with("search-result-"))
+        .filter_map(|(_, element)| element_name(&element))
+        .collect()
+}
+
+fn check_keyboard(window: isize, client: &UiaClient) -> u32 {
+    let mut problems = 0u32;
+    if !focus_window(window) {
+        eprintln!("keyboard: focus failed; Ctrl+K was not sent");
+        return 1;
+    }
+    send_ctrl_key(VK_K);
+    let input = match wait_for_id(client, "search-input", Duration::from_secs(3)) {
+        Some(input) => input,
+        None => {
+            eprintln!("keyboard: Ctrl+K did not open search");
+            let _ = ensure_clean_overview(window, client);
+            return 1;
+        }
+    };
+    if element_name(&input).as_deref() != Some("Search") {
+        eprintln!("keyboard: search-input is not named Search after Ctrl+K");
+        problems += 1;
+    }
+    let initial = {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let count = search_result_names(client).len();
+            if count > 0 || Instant::now() >= deadline {
+                break count;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    for character in "cpu".chars() {
+        if unsafe { PostMessageW(window, WM_CHAR, character as u32 as usize, 0) } == 0 {
+            eprintln!("keyboard: WM_CHAR for {character:?} could not be posted");
+            problems += 1;
+        }
+    }
+    let (filtered, final_count, cpu_result) = {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let names = search_result_names(client);
+            let final_count = names.len();
+            let cpu_result = names
+                .iter()
+                .any(|name| name.to_lowercase().contains("cpu"));
+            let filtered =
+                final_count > 0 && cpu_result && (initial == 0 || final_count < initial);
+            if filtered || Instant::now() >= deadline {
+                break (filtered, final_count, cpu_result);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    if filtered {
+        println!("keyboard: Ctrl+K and WM_CHAR 'cpu' filtered results {initial} -> {final_count}");
+    } else {
+        eprintln!(
+            "keyboard: typing 'cpu' did not filter results (initial {initial}, final {final_count}, cpu {cpu_result})"
+        );
+        problems += 1;
+    }
+    if !post_escape(window) {
+        eprintln!("keyboard: Escape could not be posted");
+        problems += 1;
+    } else if wait_for_absent(client, "search-input", Duration::from_secs(3))
+        && wait_for_absent(client, "search-overlay", Duration::from_secs(3))
+    {
+        println!("keyboard: Escape closed the search overlay");
+    } else {
+        eprintln!("keyboard: Escape did not close the search overlay");
+        problems += 1;
+    }
+    if !ensure_clean_overview(window, client) {
+        eprintln!("keyboard: could not return to a clean Overview page");
+        problems += 1;
+    }
+    problems
+}
+
+fn trigger_and_cancel_cleanup(
+    window: isize,
+    process: &mut std::process::Child,
+    client: &UiaClient,
+) -> u32 {
+    let mut problems = 0u32;
+    let Some(start) = wait_for_id(client, "cleanup-start", Duration::from_secs(3)) else {
+        eprintln!("uia: cleanup-start control did not appear");
+        return 1;
+    };
+    let name = element_name(&start).unwrap_or_default();
+    if name != "Start cleanup" || !element_is_enabled(&start).unwrap_or(false) {
+        eprintln!("uia: cleanup-start is not an enabled Start cleanup control (name {name:?})");
+        return 1;
+    }
+    if !invoke_element(window, &start) {
+        eprintln!("uia: cleanup-start could not be invoked");
+        return 1;
+    }
+    let Some(dialog) = wait_for_id(client, "dialog", Duration::from_secs(3)) else {
+        eprintln!("uia: the cleanup confirmation dialog did not appear");
+        return 1;
+    };
+    let dialog_name = element_name(&dialog).unwrap_or_default();
+    if dialog_name != "Start cleanup?" {
+        eprintln!("uia: confirmation dialog is named {dialog_name:?}, expected Start cleanup?");
+        problems += 1;
+    }
+    for (id, expected_name) in [
+        ("dialog-confirm", "Clean"),
+        ("dialog-cancel", "Cancel"),
+        ("dialog-close", "Close"),
+    ] {
+        match wait_for_id(client, id, Duration::from_secs(1)) {
+            Some(button) => {
+                let button_name = element_name(&button).unwrap_or_default();
+                if button_name != expected_name {
+                    eprintln!("uia: {id} is named {button_name:?}, expected {expected_name}");
+                    problems += 1;
+                }
+            }
+            None => {
+                eprintln!("uia: the confirmation dialog is missing {id}");
+                problems += 1;
+            }
+        }
+    }
+    if !post_escape(window) {
+        eprintln!("uia: Escape could not be posted to cancel the dialog");
+        problems += 1;
+    } else if wait_for_absent(client, "dialog", Duration::from_secs(3))
+        && wait_for_absent(client, "dialog-confirm", Duration::from_secs(1))
+    {
+        println!("uia: Escape cancelled the cleanup confirmation dialog");
+    } else {
+        eprintln!("uia: the cleanup confirmation dialog did not close on Escape");
+        problems += 1;
+    }
+    match process.try_wait() {
+        Ok(None) => {
+            if wait_for_page_name(client, "Cleanup", Duration::from_secs(2)) {
+                println!("uia: process is alive and the page still reports Cleanup");
+            } else {
+                eprintln!("uia: the page did not remain on Cleanup after cancelling");
+                problems += 1;
+            }
+        }
+        Ok(Some(status)) => {
+            eprintln!(
+                "uia: the process exited with code {} after the dialog was cancelled",
+                status.code().unwrap_or(-1)
+            );
+            problems += 1;
+        }
+        Err(_) => {
+            eprintln!("uia: the process state could not be read after cancelling");
+            problems += 1;
+        }
+    }
+    problems
+}
+
+fn check_cleanup_dialog(
+    window: isize,
+    process: &mut std::process::Child,
+    client: &UiaClient,
+) -> u32 {
+    let mut problems = 0u32;
+    if !invoke_by_id(window, client, "nav-cleanup") {
+        eprintln!("uia: could not invoke nav-cleanup");
+        problems += 1;
+    } else if wait_for_page_name(client, "Cleanup", Duration::from_secs(3)) {
+        println!("uia: invoked nav-cleanup; page now reports Cleanup");
+        problems += trigger_and_cancel_cleanup(window, process, client);
+    } else {
+        eprintln!("uia: invoking nav-cleanup did not make the page report Cleanup");
+        problems += 1;
+    }
+    if ensure_clean_overview(window, client) {
+        println!("uia: returned to Overview after the dialog check");
+    } else {
+        eprintln!("uia: could not return to Overview after the dialog check");
+        problems += 1;
+    }
+    problems
+}
+
+struct ChildIdleSample {
+    private_bytes: usize,
+    handles: u32,
+    threads: u32,
+    cpu_ms: u64,
+}
+
+fn child_process_handle(process: &std::process::Child) -> HANDLE {
+    use std::os::windows::io::AsRawHandle;
+    HANDLE(process.as_raw_handle())
+}
+
+fn child_private_bytes(process: &std::process::Child) -> Option<usize> {
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX {
+        cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        ..Default::default()
+    };
+    let result = unsafe {
+        GetProcessMemoryInfo(
+            child_process_handle(process),
+            &mut counters as *mut PROCESS_MEMORY_COUNTERS_EX
+                as *mut windows::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS,
+            size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        )
+    };
+    if result.is_ok() {
+        Some(counters.PrivateUsage)
+    } else {
+        None
+    }
+}
+
+fn child_handle_count(process: &std::process::Child) -> Option<u32> {
+    let mut count = 0u32;
+    let result = unsafe { GetProcessHandleCount(child_process_handle(process), &mut count) };
+    if result.is_ok() {
+        Some(count)
+    } else {
+        None
+    }
+}
+
+fn process_thread_count(pid: u32) -> Option<u32> {
+    unsafe {
+        let snapshot = match CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) {
+            Ok(snapshot) => snapshot,
+            Err(_) => return None,
+        };
+        let mut entry = THREADENTRY32 {
+            dwSize: size_of::<THREADENTRY32>() as u32,
+            ..Default::default()
+        };
+        let mut count = 0u32;
+        if Thread32First(snapshot, &mut entry).is_ok() {
+            loop {
+                if entry.th32OwnerProcessID == pid {
+                    count += 1;
+                }
+                if Thread32Next(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+        Some(count)
+    }
+}
+
+fn filetime_milliseconds(value: &FILETIME) -> u64 {
+    let ticks = ((value.dwHighDateTime as u64) << 32) | value.dwLowDateTime as u64;
+    ticks / 10_000
+}
+
+fn child_cpu_ms(process: &std::process::Child) -> Option<u64> {
+    let mut creation = FILETIME::default();
+    let mut exit = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    let result = unsafe {
+        GetProcessTimes(
+            child_process_handle(process),
+            &mut creation,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    if result.is_err() {
+        return None;
+    }
+    Some(filetime_milliseconds(&kernel).saturating_add(filetime_milliseconds(&user)))
+}
+
+fn sample_child_idle(process: &std::process::Child) -> Option<ChildIdleSample> {
+    Some(ChildIdleSample {
+        private_bytes: child_private_bytes(process)?,
+        handles: child_handle_count(process)?,
+        threads: process_thread_count(process.id())?,
+        cpu_ms: child_cpu_ms(process)?,
+    })
+}
+
+fn child_exit_description(process: &mut std::process::Child) -> Option<String> {
+    match process.try_wait() {
+        Ok(None) => None,
+        Ok(Some(status)) => Some(format!("code {}", status.code().unwrap_or(-1))),
+        Err(error) => Some(format!("state error {error}")),
+    }
+}
+
+fn check_idle_footprint(process: &mut std::process::Child) -> u32 {
+    std::thread::sleep(Duration::from_millis(1500));
+    if let Some(exit) = child_exit_description(process) {
+        eprintln!("window: program stopped before the idle sample ({exit})");
+        return 1;
+    }
+    let Some(before) = sample_child_idle(process) else {
+        eprintln!("window: the idle footprint baseline could not be sampled");
+        return 1;
+    };
+    std::thread::sleep(Duration::from_millis(2000));
+    if let Some(exit) = child_exit_description(process) {
+        eprintln!("window: program stopped during the idle sample ({exit})");
+        return 1;
+    }
+    let Some(after) = sample_child_idle(process) else {
+        eprintln!("window: the idle footprint could not be sampled after settling");
+        return 1;
+    };
+    let cpu_delta = after.cpu_ms.saturating_sub(before.cpu_ms);
+    println!(
+        "window: idle private_bytes={} handles={} threads={} cpu_ms={}",
+        after.private_bytes, after.handles, after.threads, cpu_delta
+    );
+    let mut problems = 0u32;
+    let private_growth = after.private_bytes as i64 - before.private_bytes as i64;
+    let handle_growth = after.handles as i64 - before.handles as i64;
+    let thread_growth = after.threads as i64 - before.threads as i64;
+    if private_growth > IDLE_MAX_PRIVATE_GROWTH {
+        eprintln!(
+            "window: idle private bytes grew by {private_growth} > {IDLE_MAX_PRIVATE_GROWTH}"
+        );
+        problems += 1;
+    }
+    if handle_growth > IDLE_MAX_HANDLE_GROWTH {
+        eprintln!("window: idle handles grew by {handle_growth} > {IDLE_MAX_HANDLE_GROWTH}");
+        problems += 1;
+    }
+    if thread_growth > IDLE_MAX_THREAD_GROWTH {
+        eprintln!("window: idle threads grew by {thread_growth} > {IDLE_MAX_THREAD_GROWTH}");
+        problems += 1;
+    }
+    if cpu_delta > IDLE_MAX_CPU_MS {
+        eprintln!("window: idle CPU time grew by {cpu_delta} ms > {IDLE_MAX_CPU_MS} ms");
+        problems += 1;
+    }
+    problems
 }
 
 fn check_diagnostic_ui(executable: &str) -> u8 {
