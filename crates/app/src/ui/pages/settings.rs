@@ -8,7 +8,9 @@ use norlith_core::rail::{
     SLAB_WIDTH_DIP,
 };
 use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
-use norlith_core::settings::{AppTheme, RailEdge, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP};
+use norlith_core::settings::{
+    AppTheme, RailEdge, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP, UPDATE_LATENCY_OPTIONS_MS,
+};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use crate::state::{
@@ -73,6 +75,7 @@ const TRAY_FOCUS: FocusId = FocusId::new("settings-close-to-tray");
 const RAIL_FOCUS: FocusId = FocusId::new("settings-rail");
 const RAIL_EDGE_FOCUS: FocusId = FocusId::new("settings-rail-edge");
 const RAIL_SIZE_FOCUS: FocusId = FocusId::new("settings-rail-size");
+const UPDATE_LATENCY_FOCUS: FocusId = FocusId::new("settings-update-latency");
 const ALERTS_FOCUS: FocusId = FocusId::new("settings-alerts-enabled");
 const MEMORY_MINUS_FOCUS: FocusId = FocusId::new("settings-alert-memory-minus");
 const MEMORY_PLUS_FOCUS: FocusId = FocusId::new("settings-alert-memory-plus");
@@ -138,6 +141,8 @@ const TOGGLE_ROW_HEIGHT: f32 = 56.0;
 const SEGMENT_ROW_HEIGHT: f32 = 64.0;
 const ADJUST_ROW_HEIGHT: f32 = 48.0;
 const RAIL_SIZE_ROW_HEIGHT: f32 = 78.0;
+const UPDATE_LATENCY_ROW_HEIGHT: f32 = 78.0;
+const UPDATE_LATENCY_OPTION_HEIGHT: f32 = 30.0;
 const BUTTON_HEIGHT: f32 = 36.0;
 const RAIL_PREVIEW_HEIGHT: f32 = 260.0;
 
@@ -297,6 +302,7 @@ pub struct SettingsLayout {
     pub rail_enabled_row: ToggleRowLayout,
     pub rail_edge_row: SegmentRowLayout,
     pub rail_size_row: AdjustRowLayout,
+    pub update_latency_row: UpdateLatencyRowLayout,
     pub rail_preview_heading: D2D_RECT_F,
     pub rail_preview: D2D_RECT_F,
     pub rail_preview_note: D2D_RECT_F,
@@ -345,6 +351,52 @@ pub struct SettingsLayout {
     pub about_note: D2D_RECT_F,
     pub about_lines: Vec<D2D_RECT_F>,
     pub content_height: f32,
+}
+
+/// Layout of the update-latency dropdown row and its open option list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UpdateLatencyRowLayout {
+    pub row: D2D_RECT_F,
+    pub label: D2D_RECT_F,
+    pub field: D2D_RECT_F,
+    pub options: [D2D_RECT_F; 5],
+}
+
+fn update_latency_row(y: f32, left: f32, right: f32) -> UpdateLatencyRowLayout {
+    let row = rect(left, y, right, y + UPDATE_LATENCY_ROW_HEIGHT);
+    let label = rect(left, y + 2.0, right, y + 26.0);
+    let field = rect(left, y + 30.0, (left + 200.0).min(right), y + 64.0);
+    let mut options = [rect(0.0, 0.0, 0.0, 0.0); 5];
+    for (index, option) in options.iter_mut().enumerate() {
+        let top = y + 66.0 + index as f32 * UPDATE_LATENCY_OPTION_HEIGHT;
+        *option = rect(
+            field.left,
+            top,
+            field.right,
+            top + UPDATE_LATENCY_OPTION_HEIGHT,
+        );
+    }
+    UpdateLatencyRowLayout {
+        row,
+        label,
+        field,
+        options,
+    }
+}
+
+fn latency_label(ms: u32) -> String {
+    if ms % 1000 == 0 {
+        format!("{} s", ms / 1000)
+    } else {
+        format!("{:.1} s", ms as f32 / 1000.0)
+    }
+}
+
+fn latency_index(ms: u32) -> usize {
+    UPDATE_LATENCY_OPTIONS_MS
+        .iter()
+        .position(|option| *option == ms)
+        .unwrap_or(1)
 }
 
 fn toggle_row(y: f32, left: f32, right: f32) -> ToggleRowLayout {
@@ -478,6 +530,8 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
     row_y += SEGMENT_ROW_HEIGHT;
     let rail_size_row = rail_size_row(row_y, inner_left, inner_right);
     row_y += RAIL_SIZE_ROW_HEIGHT;
+    let update_latency_row = update_latency_row(row_y, inner_left, inner_right);
+    row_y += UPDATE_LATENCY_ROW_HEIGHT;
     let rail_preview_heading = rect(
         inner_left,
         row_y + SPACE_2,
@@ -767,6 +821,7 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
         rail_enabled_row,
         rail_edge_row,
         rail_size_row,
+        update_latency_row,
         rail_preview_heading,
         rail_preview,
         rail_preview_note,
@@ -1212,6 +1267,26 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         }
     }
 
+    add_hit(
+        &mut hits,
+        context,
+        measured.update_latency_row.field,
+        Action::Command(PageCommand::ToggleUpdateLatencyMenu),
+        Some(UPDATE_LATENCY_FOCUS),
+    );
+    if context.shell.update_latency_open() {
+        for (index, option) in UPDATE_LATENCY_OPTIONS_MS.iter().copied().enumerate() {
+            if let Some(bounds) = measured.update_latency_row.options.get(index).copied() {
+                add_hit(
+                    &mut hits,
+                    context,
+                    bounds,
+                    Action::Command(PageCommand::SetUpdateLatency(option)),
+                    Some(UPDATE_LATENCY_FOCUS),
+                );
+            }
+        }
+    }
     command_hit(
         &mut hits,
         context,
@@ -1458,6 +1533,103 @@ fn draw_adjust_row(
         Some(plus_focus),
         true,
     );
+}
+
+fn draw_update_latency_row(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    row: &UpdateLatencyRowLayout,
+    selected_ms: u32,
+) {
+    let label = screen_rect(context.viewport, row.label, context.scroll_offset);
+    canvas.text_small("Update latency", label, brush_ref(&canvas.brushes.ink));
+    let field = screen_rect(context.viewport, row.field, context.scroll_offset);
+    if width(field) <= 0.0 || height(field) <= 0.0 {
+        return;
+    }
+    let open = context.shell.update_latency_open();
+    let hovered = context.hover == Some(Action::Command(PageCommand::ToggleUpdateLatencyMenu));
+    let fill = if open || hovered {
+        &canvas.brushes.card_hover
+    } else {
+        &canvas.brushes.card_alt
+    };
+    canvas.fill_round(field, RADIUS_CONTROL, brush_ref(fill));
+    canvas.stroke_round(
+        field,
+        RADIUS_CONTROL,
+        brush_ref(if open {
+            &canvas.brushes.accent
+        } else {
+            &canvas.brushes.border
+        }),
+        1.0,
+    );
+    let text_bounds = rect(
+        field.left + SPACE_2,
+        field.top,
+        (field.right - 24.0).max(field.left),
+        field.bottom,
+    );
+    canvas.text_small(
+        &latency_label(selected_ms),
+        text_bounds,
+        brush_ref(&canvas.brushes.ink),
+    );
+    let cx = (field.right - 14.0).max(field.left + 8.0);
+    let cy = field.top + height(field) * 0.5;
+    let chevron = if open { -1.0 } else { 1.0 };
+    let muted = brush_ref(&canvas.brushes.muted);
+    canvas.line(cx - 4.0, cy - 2.0 * chevron, cx, cy + 2.0 * chevron, 1.5, muted);
+    canvas.line(cx, cy + 2.0 * chevron, cx + 4.0, cy - 2.0 * chevron, 1.5, muted);
+    if context.focused == Some(UPDATE_LATENCY_FOCUS) {
+        canvas.focus_ring(field, RADIUS_CONTROL);
+    }
+}
+
+fn draw_update_latency_menu(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    row: &UpdateLatencyRowLayout,
+    selected_ms: u32,
+) {
+    if !context.shell.update_latency_open() {
+        return;
+    }
+    for (index, ms) in UPDATE_LATENCY_OPTIONS_MS.iter().copied().enumerate() {
+        let Some(bounds) = row.options.get(index).copied() else {
+            continue;
+        };
+        let bounds = screen_rect(context.viewport, bounds, context.scroll_offset);
+        if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+            continue;
+        }
+        let hovered = context.hover == Some(Action::Command(PageCommand::SetUpdateLatency(ms)));
+        let fill = if hovered {
+            &canvas.brushes.card_hover
+        } else if ms == selected_ms {
+            &canvas.brushes.accent_soft
+        } else {
+            &canvas.brushes.card
+        };
+        canvas.fill_round(bounds, RADIUS_SMALL, brush_ref(fill));
+        canvas.stroke_round(bounds, RADIUS_SMALL, brush_ref(&canvas.brushes.border), 1.0);
+        let text_bounds = rect(
+            bounds.left + SPACE_2,
+            bounds.top,
+            bounds.right - SPACE_2,
+            bounds.bottom,
+        );
+        canvas.text_small(
+            &latency_label(ms),
+            text_bounds,
+            brush_ref(if ms == selected_ms {
+                &canvas.brushes.accent
+            } else {
+                &canvas.brushes.ink
+            }),
+        );
+    }
 }
 
 fn draw_rail_size_slider(
@@ -2262,6 +2434,12 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             settings.rail_size_dip,
             RAIL_SIZE_FOCUS,
         );
+        draw_update_latency_row(
+            canvas,
+            context,
+            &measured.update_latency_row,
+            settings.update_latency_ms,
+        );
         draw_rail_preview(
             canvas,
             context,
@@ -2269,6 +2447,12 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             settings.rail_enabled,
             settings.rail_edge,
             settings.rail_size_dip,
+        );
+        draw_update_latency_menu(
+            canvas,
+            context,
+            &measured.update_latency_row,
+            settings.update_latency_ms,
         );
     });
 

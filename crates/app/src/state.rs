@@ -223,6 +223,7 @@ pub enum PageCommand {
     CycleRailSize,
     SetRailPosition(u8),
     SetUpdateLatency(u32),
+    ToggleUpdateLatencyMenu,
     ToggleAlertsEnabled,
     AdjustAlertThreshold {
         field: AlertField,
@@ -274,6 +275,7 @@ pub struct UiSessionState {
     pub schedule_name_editing: bool,
     pub schedule_name_draft: String,
     pub schedule_name_caret: usize,
+    pub update_latency_open: bool,
 }
 
 impl Default for UiSessionState {
@@ -292,6 +294,7 @@ impl Default for UiSessionState {
             schedule_name_editing: false,
             schedule_name_draft: String::new(),
             schedule_name_caret: 0,
+            update_latency_open: false,
         }
     }
 }
@@ -1791,6 +1794,7 @@ impl Shell {
             }
             PageCommand::SetRailPosition(percent) => self.set_rail_position_percent(percent),
             PageCommand::SetUpdateLatency(ms) => self.set_update_latency_ms(ms),
+            PageCommand::ToggleUpdateLatencyMenu => self.toggle_update_latency_open(),
             PageCommand::ToggleAlertsEnabled => self.toggle_alerts_enabled(),
             PageCommand::AdjustAlertThreshold {
                 field,
@@ -2143,8 +2147,22 @@ impl Shell {
         }
     }
 
+    pub fn update_latency_open(&self) -> bool {
+        self.ui.lock().unwrap().update_latency_open
+    }
+
+    pub fn set_update_latency_open(&self, open: bool) {
+        self.ui.lock().unwrap().update_latency_open = open;
+    }
+
+    pub fn toggle_update_latency_open(&self) {
+        let mut ui = self.ui.lock().unwrap();
+        ui.update_latency_open = !ui.update_latency_open;
+    }
+
     pub fn set_update_latency_ms(&self, ms: u32) {
         let ms = clamp_update_latency_ms(ms);
+        self.set_update_latency_open(false);
         match self.settings.change(|settings| CleanerSettings {
             update_latency_ms: ms,
             ..settings.clone()
