@@ -522,7 +522,7 @@ pub const ACTIVITY_FOCUS: [FocusEntry; 5] = [
     },
 ];
 
-pub const SETTINGS_FOCUS: [FocusEntry; 50] = [
+pub const SETTINGS_FOCUS: [FocusEntry; 51] = [
     FocusEntry {
         focus: FocusId::new("settings-theme"),
         page: Page::Settings,
@@ -834,6 +834,12 @@ pub const SETTINGS_FOCUS: [FocusEntry; 50] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::AcknowledgeAlerts),
         label: "Acknowledge all alerts",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-clear-history"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ClearHistory),
+        label: "Clear metric history",
     },
     FocusEntry {
         focus: FocusId::new("settings-import-legacy"),
@@ -1356,6 +1362,19 @@ pub struct MetricCardData<'a> {
     pub detail: Option<String>,
 }
 
+/// Visible provenance badge for one metric reading: live, stale, preview,
+/// estimate, history or unavailable. Every non-live value carries a badge.
+fn metric_badge(entry: &MetricEntry) -> (&'static str, ChipTone) {
+    let provenance = entry.provenance();
+    if provenance == Provenance::Live && !entry.is_live() {
+        ("Stale", ChipTone::Warning)
+    } else if provenance == Provenance::Unavailable {
+        ("Unavailable", ChipTone::Danger)
+    } else {
+        charts::provenance_badge(provenance).unwrap_or(("Unavailable", ChipTone::Danger))
+    }
+}
+
 /// Draws one shared summary metric card.
 pub fn draw_metric_card(
     canvas: &Canvas<'_>,
@@ -1387,14 +1406,7 @@ pub fn draw_metric_card(
     );
     let bottom_top = (inner.bottom - 18.0).max(inner.top + 48.0);
     let bottom_bounds = rect(inner.left, bottom_top, inner.right, inner.bottom);
-    let provenance = entry.provenance();
-    let (badge_label, badge_tone) = if provenance == Provenance::Live && !entry.is_live() {
-        ("Stale", ChipTone::Warning)
-    } else if provenance == Provenance::Unavailable {
-        ("Unavailable", ChipTone::Danger)
-    } else {
-        charts::provenance_badge(provenance).unwrap_or(("Unavailable", ChipTone::Danger))
-    };
+    let (badge_label, badge_tone) = metric_badge(entry);
     let chip_width = charts::badge_width(badge_label).min(width(bottom_bounds));
     let chip_height = 18.0_f32.min(height(bottom_bounds));
     let chip_bounds = rect(
@@ -2207,6 +2219,122 @@ pub fn hit_test(context: &PageContext<'_>, x: f32, y: f32) -> Option<Action> {
 mod tests {
     use super::*;
 
+    struct LayoutSettingsStore {
+        current: std::sync::Mutex<norlith_core::settings::CleanerSettings>,
+    }
+
+    impl norlith_core::settings::SettingsStore for LayoutSettingsStore {
+        fn load(&self) -> norlith_core::settings::SettingsLoadResult {
+            norlith_core::settings::SettingsLoadResult {
+                settings: self.current.lock().unwrap().clone(),
+                warning: None,
+            }
+        }
+
+        fn save(
+            &self,
+            settings: &norlith_core::settings::CleanerSettings,
+        ) -> Result<(), norlith_core::settings::SettingsStoreError> {
+            *self.current.lock().unwrap() = settings.clone();
+            Ok(())
+        }
+    }
+
+    struct LayoutSnapshots;
+
+    impl norlith_core::memory::MemorySnapshotProvider for LayoutSnapshots {
+        fn get_snapshot(
+            &self,
+        ) -> Result<
+            norlith_core::memory::MemorySnapshot,
+            norlith_core::memory::MemorySnapshotUnavailable,
+        > {
+            Err(norlith_core::memory::MemorySnapshotUnavailable::new(
+                1,
+                "layout audit fixture",
+            ))
+        }
+    }
+
+    struct LayoutExecutor;
+
+    impl norlith_core::operations::MemoryOperationExecutor for LayoutExecutor {
+        fn execute(
+            &self,
+            operation: norlith_core::operations::MemoryOperation,
+        ) -> norlith_core::operations::OperationOutcome {
+            norlith_core::operations::OperationOutcome::failure(
+                operation,
+                1,
+                "layout audit fixture",
+            )
+        }
+    }
+
+    fn layout_shell() -> std::sync::Arc<crate::state::Shell> {
+        crate::state::Shell::with_capabilities(crate::state::Capabilities {
+            settings_path: std::env::temp_dir()
+                .join("norlith-layout-audit-missing")
+                .join("state.json"),
+            store: Box::new(LayoutSettingsStore {
+                current: std::sync::Mutex::new(
+                    norlith_core::settings::CleanerSettings::default_settings(),
+                ),
+            }),
+            snapshots: std::sync::Arc::new(LayoutSnapshots),
+            executor: std::sync::Arc::new(LayoutExecutor),
+            auto_start: crate::state::AutoStart::Unavailable("layout audit fixture".to_string()),
+            import_preview: None,
+            cleanup_refusal: None,
+            import_refusal: Some("layout audit fixture".to_string()),
+        })
+    }
+
+    fn layout_telemetry() -> crate::sampler::telemetry::TelemetryBundle {
+        use crate::sampler::telemetry::{
+            DriveKind, DriveSample, MachineSnapshot, MemorySnapshot as TelemetryMemorySnapshot,
+            StorageSnapshot, TelemetryCollector,
+        };
+        use norlith_platform::power::PowerSnapshot;
+        let total = 16 * 1024 * 1024 * 1024u64;
+        let available = total / 10;
+        let disk_total = 512 * 1024 * 1024 * 1024u64;
+        let disk_free = disk_total / 25;
+        let snapshot = MachineSnapshot {
+            captured_at_unix: 100,
+            memory: TelemetryMemorySnapshot {
+                total_bytes: Some(total),
+                used_bytes: Some(total - available),
+                available_bytes: Some(available),
+                ..Default::default()
+            },
+            storage: StorageSnapshot {
+                drives: Some(vec![DriveSample {
+                    letter: "C:".to_string(),
+                    kind: DriveKind::Fixed,
+                    total_bytes: Some(disk_total),
+                    free_bytes: Some(disk_free),
+                    used_bytes: Some(disk_total - disk_free),
+                    error: None,
+                }]),
+                ..Default::default()
+            },
+            power: PowerSnapshot {
+                ac_online: Some(false),
+                battery_present: Some(true),
+                charging: Some(false),
+                percent: Some(12.0),
+                rate_watts: Some(10.0),
+                remaining_seconds: Some(3600.0),
+                full_charge_capacity_mwh: Some(49_000.0),
+                design_capacity_mwh: Some(70_000.0),
+                error: None,
+            },
+            ..Default::default()
+        };
+        TelemetryCollector::new().update(snapshot, 100)
+    }
+
     fn close(actual: f32, expected: f32) {
         assert!(
             (actual - expected).abs() < 1e-3,
@@ -2346,7 +2474,7 @@ mod tests {
         for (page, len) in [
             (Page::Cleanup, 10),
             (Page::Activity, 5),
-            (Page::Settings, 50),
+            (Page::Settings, 51),
         ] {
             assert_eq!(focus_order(page).len(), len);
             assert_eq!(surface(page), PageSurface::Rich);
@@ -2419,5 +2547,166 @@ mod tests {
         assert_eq!(composition.rows.len(), 6);
         assert!(composition.rows.last().unwrap().bottom < composition.card.bottom);
         assert!(composition.title.bottom < composition.rows[0].top);
+    }
+
+    #[test]
+    fn non_live_metric_values_always_show_a_provenance_badge() {
+        let make = |provenance: Provenance, stale: bool| {
+            let value = if provenance == Provenance::Unavailable {
+                norlith_core::metrics::MetricValue::unavailable(
+                    MetricId("cpu.total"),
+                    MetricUnit::Percent,
+                    "no sensor",
+                )
+            } else {
+                norlith_core::metrics::MetricValue::new(
+                    MetricId("cpu.total"),
+                    42.0,
+                    MetricUnit::Percent,
+                    provenance,
+                )
+            };
+            MetricEntry {
+                value,
+                captured_at: 100,
+                stale,
+                error: None,
+            }
+        };
+        let expected = [
+            (Provenance::Live, false, "Live", ChipTone::Success),
+            (Provenance::Live, true, "Stale", ChipTone::Warning),
+            (Provenance::Preview, false, "Preview", ChipTone::Warning),
+            (Provenance::Estimate, false, "Estimate", ChipTone::Accent),
+            (Provenance::History, false, "History", ChipTone::Neutral),
+            (Provenance::Unavailable, false, "Unavailable", ChipTone::Danger),
+        ];
+        for (provenance, stale, label, tone) in expected {
+            assert_eq!(metric_badge(&make(provenance, stale)), (label, tone));
+            if provenance != Provenance::Live || stale {
+                assert!(!label.is_empty() && label != "Live");
+            }
+        }
+    }
+
+    #[test]
+    fn page_hit_regions_stay_inside_the_viewport_and_cover_visible_controls() {
+        let shell = layout_shell();
+        let telemetry = layout_telemetry();
+        let mut history = crate::history_store::HistoryStore::new_in_memory();
+        assert!(history.record_live(1_000, "cpu.total", "percent", 12.5));
+        let tokens = crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
+        let view = PageViewState::default();
+        let mut motion = MotionState::new(true);
+        motion.snap_all(0);
+        for (window_width, window_height) in [(760.0, 620.0), (1280.0, 900.0)] {
+            let layout = crate::ui::shell_layout(window_width, window_height, false);
+            let viewport = crate::ui::content_viewport(&layout);
+            let content_width = page_content_width(viewport);
+            for page in Page::ALL {
+                let context_for = |scroll_offset: f32| PageContext {
+                    page,
+                    shell: &shell,
+                    telemetry: &telemetry,
+                    history: &history,
+                    tokens: &tokens,
+                    layout: &layout,
+                    viewport,
+                    viewport_width: width(viewport),
+                    viewport_height: height(viewport),
+                    content_width,
+                    scroll_offset,
+                    motion: &motion,
+                    now_ms: 0,
+                    hover: None,
+                    mouse: None,
+                    focused: None,
+                    view: &view,
+                };
+                let measured = content_height(&context_for(0.0));
+                assert!(
+                    measured.is_finite() && measured > 0.0,
+                    "{page:?} reports an invalid content height {measured}"
+                );
+                let max_scroll = (measured - height(viewport)).max(0.0);
+                let focus_order = focus_order(page);
+                let mut seen_focus = Vec::new();
+                for offset in [0.0, max_scroll * 0.5, max_scroll] {
+                    let context = context_for(offset);
+                    let hits = hit_regions(&context);
+                    for (index, hit) in hits.iter().enumerate() {
+                        let b = hit.bounds;
+                        assert!(
+                            b.left.is_finite()
+                                && b.top.is_finite()
+                                && b.right.is_finite()
+                                && b.bottom.is_finite(),
+                            "{page:?} hit {:?} at offset {offset} has non-finite bounds",
+                            hit.action
+                        );
+                        assert!(
+                            b.right - b.left > 0.5 && b.bottom - b.top > 0.5,
+                            "{page:?} hit {:?} at offset {offset} has no usable area: {b:?}",
+                            hit.action
+                        );
+                        assert!(
+                            b.left >= viewport.left - 0.01
+                                && b.top >= viewport.top - 0.01
+                                && b.right <= viewport.right + 0.01
+                                && b.bottom <= viewport.bottom + 0.01,
+                            "{page:?} hit {:?} at {offset} leaves viewport {viewport:?}: {b:?}",
+                            hit.action
+                        );
+                        assert!(
+                            b.left >= viewport.left - 0.01
+                                && b.right <= viewport.left + content_width + 0.01,
+                            "{page:?} hit {:?} at {offset} leaves content: {b:?}",
+                            hit.action
+                        );
+                        if let Some(focus) = hit.focus {
+                            assert!(
+                                focus_order.contains(&focus),
+                                "{page:?} hit {:?} names focus {focus:?} outside its focus order",
+                                hit.action
+                            );
+                            if !seen_focus.contains(&focus) {
+                                seen_focus.push(focus);
+                            }
+                        }
+                        for other in &hits[index + 1..] {
+                            let overlap_right = b.right.min(other.bounds.right);
+                            let overlap_left = b.left.max(other.bounds.left);
+                            let overlap_bottom = b.bottom.min(other.bounds.bottom);
+                            let overlap_top = b.top.max(other.bounds.top);
+                            let overlap_x = overlap_right - overlap_left;
+                            let overlap_y = overlap_bottom - overlap_top;
+                            assert!(
+                                !(overlap_x > 0.5 && overlap_y > 0.5),
+                                "{page:?} hits {:?} and {:?} overlap at offset {offset}",
+                                hit.action,
+                                other.action
+                            );
+                        }
+                        let center_x = (b.left + b.right) * 0.5;
+                        let center_y = (b.top + b.bottom) * 0.5;
+                        assert_eq!(
+                            hit_test(&context, center_x, center_y),
+                            Some(hit.action),
+                            "{page:?} center of hit {:?} resolves to another action",
+                            hit.action
+                        );
+                    }
+                }
+                assert!(
+                    !seen_focus.is_empty(),
+                    "{page:?} exposes no visible focusable hit regions across its scroll range"
+                );
+                let beyond = context_for(measured + height(viewport));
+                assert!(
+                    hit_regions(&beyond).is_empty(),
+                    "{page:?} still exposes hit regions past its content height"
+                );
+            }
+        }
     }
 }
