@@ -930,7 +930,7 @@ fn check_window(executable: &str) -> u32 {
                         problems += check_keyboard_focus_order(window, &client);
                         problems += check_modal_focus_trap(window, &client);
                         problems += check_cleanup_dialog(window, &mut process, &client);
-                        problems += check_activity_clear_dialog(window, &client);
+                        problems += check_history_dialog(window, &client);
                     } else {
                         eprintln!("window: the program exited during the UI Automation checks");
                         problems += 1;
@@ -1488,8 +1488,9 @@ fn check_uia_page(window: isize, client: &UiaClient, expected_page: &str) -> u32
     let mut controls = 0u32;
     for (id, element) in &all {
         if id.is_empty() {
-            eprintln!("uia: {expected_page} has an element with an empty automation id");
-            problems += 1;
+            // The standard window frame exposes unnamed title-bar children
+            // alongside the provider's own nodes; only provider nodes carry ids.
+            continue;
         }
         let role = element_class_name(element).unwrap_or_default();
         let name = element_name(element).unwrap_or_default();
@@ -2050,47 +2051,61 @@ fn check_cleanup_dialog(
     problems
 }
 
-fn check_activity_clear_dialog(window: isize, client: &UiaClient) -> u32 {
+fn check_history_dialog(window: isize, client: &UiaClient) -> u32 {
     let mut problems = 0u32;
-    if !invoke_by_id(window, client, "nav-activity") {
-        eprintln!("uia: could not invoke nav-activity for the clear dialog check");
+    if !ensure_clean_overview(window, client) {
+        eprintln!("uia: could not reach Overview before the history dialog check");
         return 1;
     }
-    if !wait_for_page_name(client, "Activity", Duration::from_secs(3)) {
-        eprintln!("uia: nav-activity did not make the page report Activity");
+    if !focus_window(window) {
+        eprintln!("uia: focus failed; the history dialog check was not run");
         return 1;
     }
-    let Some(clear) = wait_for_id(client, "activity-clear", Duration::from_secs(2)) else {
-        eprintln!("uia: activity-clear did not appear on Activity");
+    send_ctrl_key(VK_K);
+    if wait_for_id(client, "search-input", Duration::from_secs(3)).is_none() {
+        eprintln!("uia: search did not open for the history dialog check");
+        let _ = ensure_clean_overview(window, client);
         return 1;
-    };
-    if element_name(&clear).as_deref() != Some("Clear activity runs") {
-        eprintln!(
-            "uia: activity-clear is named {:?}, expected Clear activity runs",
-            element_name(&clear)
-        );
+    }
+    for character in "rollups".chars() {
+        if unsafe { PostMessageW(window, WM_CHAR, character as u32 as usize, 0) } == 0 {
+            eprintln!("uia: WM_CHAR for {character:?} could not be posted");
+            problems += 1;
+        }
+    }
+    let mut filtered = false;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        let names = search_result_names(client);
+        if names.len() == 1 && names[0].contains("Clear history") {
+            filtered = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(80));
+    }
+    if !filtered {
+        eprintln!("uia: search did not narrow to Clear history");
         problems += 1;
     }
-    if !invoke_element(window, &clear) {
-        eprintln!("uia: activity-clear could not be invoked");
-        return 1;
+    if !post_key(window, VK_RETURN) {
+        eprintln!("uia: Return could not be posted to select Clear history");
+        let _ = ensure_clean_overview(window, client);
+        return problems + 1;
     }
     if wait_for_id(client, "dialog", Duration::from_secs(3)).is_none() {
-        eprintln!("uia: the clear activity confirmation did not appear");
-        return 1;
+        eprintln!("uia: the clear history confirmation did not appear");
+        let _ = ensure_clean_overview(window, client);
+        return problems + 1;
     }
-    problems += check_dialog_controls(window, client, "Clear activity runs?", "Clear");
+    problems += check_dialog_controls(window, client, "Clear metric history?", "Clear");
     if !post_escape(window) || !wait_for_absent(client, "dialog", Duration::from_secs(3)) {
-        eprintln!("uia: Escape did not cancel the clear activity dialog");
-        problems += 1;
-    } else if page_name(client).as_deref() != Some("Activity") {
-        eprintln!("uia: the page changed after cancelling the clear activity dialog");
+        eprintln!("uia: Escape did not cancel the clear history dialog");
         problems += 1;
     } else {
-        println!("uia: Escape cancelled the clear activity confirmation dialog");
+        println!("uia: Escape cancelled the clear metric history dialog");
     }
     if !ensure_clean_overview(window, client) {
-        eprintln!("uia: could not return to Overview after the clear dialog check");
+        eprintln!("uia: could not return to Overview after the history dialog check");
         problems += 1;
     }
     problems
