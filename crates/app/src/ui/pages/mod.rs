@@ -1296,13 +1296,12 @@ pub fn draw_chart_card(
         motion::DURATION_FAST,
         Easing::Decelerate,
     );
-    let donut_hover = (input.presentation == ChartPresentation::Donut).then_some(
-        charts::DonutHover {
+    let donut_hover =
+        (input.presentation == ChartPresentation::Donut).then_some(charts::DonutHover {
             motion: context.motion,
             now_ms: context.now_ms,
             key,
-        },
-    );
+        });
     let _ = crate::host::paint_with_alpha(canvas.target, chart_bounds, progress, || {
         charts::draw_chart_with_hover_at(
             canvas,

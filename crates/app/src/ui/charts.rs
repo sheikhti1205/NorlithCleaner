@@ -1781,7 +1781,7 @@ fn donut_hit_at(fractions: &[f64], bounds: D2D_RECT_F, x: f32, y: f32) -> Option
             return Some(index);
         }
     }
-    chart::donut_hit(
+    donut_hit(
         fractions,
         layout.center,
         layout.outer_radius,
@@ -1910,11 +1910,9 @@ pub fn draw_donut_chart(
                 true,
                 brush_ref(&canvas.brushes.ink),
             );
-        } else if let Ok(brush) = canvas.brush(mix_color(
-            canvas.tokens.muted,
-            canvas.tokens.ink,
-            weight,
-        )) {
+        } else if let Ok(brush) =
+            canvas.brush(mix_color(canvas.tokens.muted, canvas.tokens.ink, weight))
+        {
             draw_text_fit(
                 canvas,
                 &text,
@@ -2188,7 +2186,14 @@ pub fn draw_chart_with_hover(
     hover_alpha: f32,
 ) {
     draw_chart_with_hover_at(
-        canvas, bounds, input, motion, hover, hover_alpha, None, None,
+        canvas,
+        bounds,
+        input,
+        motion,
+        hover,
+        hover_alpha,
+        None,
+        None,
     );
 }
 
@@ -2823,10 +2828,7 @@ mod tests {
             )
         };
         let (first_x, first_y) = point(0.25, midpoint);
-        assert_eq!(
-            donut_hit_at(&fractions, bounds, first_x, first_y),
-            Some(0)
-        );
+        assert_eq!(donut_hit_at(&fractions, bounds, first_x, first_y), Some(0));
         let (second_x, second_y) = point(0.8, midpoint);
         assert_eq!(
             donut_hit_at(&fractions, bounds, second_x, second_y),
@@ -2842,10 +2844,7 @@ mod tests {
             None
         );
         let (outside_x, outside_y) = point(0.25, layout.outer_radius + 1.0);
-        assert_eq!(
-            donut_hit_at(&fractions, bounds, outside_x, outside_y),
-            None
-        );
+        assert_eq!(donut_hit_at(&fractions, bounds, outside_x, outside_y), None);
         let rows = stacked_slots(layout.legend, slices.len());
         let row = rows[1];
         assert_eq!(

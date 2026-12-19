@@ -313,7 +313,11 @@ pub fn paint(
 
     let close = measured.close_button;
     if width(close) > 0.0 && height(close) > 0.0 {
-        let close_target = if hovered == Some(DialogHit::Close) { 1.0 } else { 0.0 };
+        let close_target = if hovered == Some(DialogHit::Close) {
+            1.0
+        } else {
+            0.0
+        };
         let close_weight = motion.map_or(close_target, |(motion, now_ms)| {
             motion.control_fade_str(
                 "dialog-close-hover",
@@ -424,15 +428,7 @@ pub fn paint(
         } else {
             ButtonVisual::Hover
         };
-        canvas.button_feedback(
-            bounds,
-            label,
-            kind,
-            hover_visual,
-            weight,
-            0.0,
-            focused_now,
-        );
+        canvas.button_feedback(bounds, label, kind, hover_visual, weight, 0.0, focused_now);
     }
     if let (true, Some(label)) = (dialog.has_cancel(), dialog.cancel_label.as_deref()) {
         let bounds = measured.cancel_button;
