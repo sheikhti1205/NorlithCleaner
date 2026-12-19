@@ -212,15 +212,44 @@ pub fn unavailable_reason<'a>(input: &'a ChartInput<'_>) -> &'a str {
     }
 }
 
-/// Chart state derived from provenance and finite sample presence.
+/// Message shown when a range does not yet hold enough samples for a chart.
+pub fn empty_range_message(range: Range) -> &'static str {
+    match range {
+        Range::Live => "No live samples yet.",
+        Range::Day => "Not enough history for 1D yet.",
+        Range::Week => "Not enough history for 1W yet.",
+        Range::Month => "Not enough history for 1M yet.",
+        Range::Lifetime => "Not enough history for All yet.",
+    }
+}
+
+/// Chart state derived from provenance and finite sample presence. A non-live
+/// range needs at least two finite points to count as ready; one point is
+/// reported as insufficient history rather than drawing a misleading chart.
 pub fn chart_state(input: &ChartInput<'_>) -> chart::ChartState {
     if input.series.is_empty() {
         return chart::ChartState::Empty;
     }
+    let minimum_points = if input.range == Range::Live { 1 } else { 2 };
     let mut any_usable = false;
     let mut any_ready = false;
     for series in input.series {
-        match chart::classify_series(series) {
+        let classified = match chart::classify_series(series) {
+            chart::ChartState::Ready => {
+                let usable = series
+                    .points
+                    .iter()
+                    .filter(|point| point.value.is_finite())
+                    .count();
+                if usable >= minimum_points {
+                    chart::ChartState::Ready
+                } else {
+                    chart::ChartState::Empty
+                }
+            }
+            other => other,
+        };
+        match classified {
             chart::ChartState::Ready => {
                 any_usable = true;
                 any_ready = true;
@@ -1582,7 +1611,7 @@ fn draw_line_body(
     }
     let domains = line_domains(input.series);
     if domains.x.is_empty() || domains.y.is_empty() {
-        draw_empty_state(canvas, plot_bounds, "No samples for this range.");
+        draw_empty_state(canvas, plot_bounds, empty_range_message(input.range));
         return;
     }
     draw_y_axis(canvas, layout, domains.y, input.unit, true);
@@ -1650,7 +1679,7 @@ fn draw_bar_body(
 ) {
     let geometry = bar_geometry(input, layout.plot);
     if geometry.domain.is_empty() || geometry.segments.is_empty() {
-        draw_empty_state(canvas, layout.plot, "No samples for this range.");
+        draw_empty_state(canvas, layout.plot, empty_range_message(input.range));
         return;
     }
     draw_y_axis(canvas, layout, geometry.domain, input.unit, true);
@@ -2247,7 +2276,7 @@ pub fn draw_chart_with_hover_at(
             return;
         }
         chart::ChartState::Empty => {
-            draw_empty_state(canvas, state_bounds, "No samples for this range.");
+            draw_empty_state(canvas, state_bounds, empty_range_message(input.range));
             return;
         }
         chart::ChartState::Ready => {}
@@ -2283,7 +2312,7 @@ pub fn draw_chart_with_hover_at(
                 break;
             }
             if !drawn {
-                draw_empty_state(canvas, layout.plot, "No samples for this range.");
+                draw_empty_state(canvas, layout.plot, empty_range_message(input.range));
             }
         }
         ChartPresentation::Donut => {
@@ -2328,7 +2357,7 @@ pub fn draw_chart_with_hover_at(
                 break;
             }
             if !drawn {
-                draw_empty_state(canvas, layout.plot, "No samples for this range.");
+                draw_empty_state(canvas, layout.plot, empty_range_message(input.range));
             }
         }
     }
@@ -2471,11 +2500,37 @@ mod tests {
     }
 
     #[test]
-    fn chart_state_marks_unavailable_empty_and_preview_ready() {
-        let preview = [series(Provenance::Preview, &[(0, 1.0)])];
+    fn chart_state_marks_unavailable_empty_and_enough_points_ready() {
+        let live_one = [series(Provenance::Live, &[(0, 1.0)])];
+        let mut live_input = input(&live_one, ChartPresentation::Line);
+        live_input.range = Range::Live;
+        assert_eq!(chart_state(&live_input), chart::ChartState::Ready);
+
+        let preview_one = [series(Provenance::Preview, &[(0, 1.0)])];
+        assert_eq!(
+            chart_state(&input(&preview_one, ChartPresentation::Line)),
+            chart::ChartState::Empty
+        );
+        let preview = [series(Provenance::Preview, &[(0, 1.0), (5, 2.0)])];
         assert_eq!(
             chart_state(&input(&preview, ChartPresentation::Line)),
             chart::ChartState::Ready
+        );
+        assert_eq!(
+            empty_range_message(Range::Day),
+            "Not enough history for 1D yet."
+        );
+        assert_eq!(
+            empty_range_message(Range::Week),
+            "Not enough history for 1W yet."
+        );
+        assert_eq!(
+            empty_range_message(Range::Month),
+            "Not enough history for 1M yet."
+        );
+        assert_eq!(
+            empty_range_message(Range::Lifetime),
+            "Not enough history for All yet."
         );
         let hidden = [series(Provenance::Unavailable, &[(0, 1.0)])];
         let hidden_input = input(&hidden, ChartPresentation::Line);

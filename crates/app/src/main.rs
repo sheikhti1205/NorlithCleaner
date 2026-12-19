@@ -751,6 +751,53 @@ fn run_self_check(
     );
     shell.set_preview_data(previous_preview);
 
+    shell.navigate(Page::Overview);
+    shell.set_preview_data(true);
+    for (name, range) in [
+        ("overview-1w-preview", norlith_core::metrics::Range::Week),
+        ("overview-1m-preview", norlith_core::metrics::Range::Month),
+        (
+            "overview-all-preview",
+            norlith_core::metrics::Range::Lifetime,
+        ),
+    ] {
+        let mut view = pages::PageViewState::default();
+        view.set_range(Page::Overview, range);
+        capture_with(
+            shell,
+            folder,
+            name,
+            SELF_CHECK_WIDTH,
+            SELF_CHECK_HEIGHT,
+            render::CaptureOptions {
+                view: Some(view),
+                ..render::CaptureOptions::default()
+            },
+            &mut summary,
+            &mut failures,
+        );
+    }
+    shell.set_preview_data(previous_preview);
+
+    let insufficient_shell = capture_shell(folder, CleanerSettings::default_settings());
+    insufficient_shell.navigate(Page::Overview);
+    let mut insufficient_view = pages::PageViewState::default();
+    insufficient_view.set_range(Page::Overview, norlith_core::metrics::Range::Month);
+    capture_with(
+        &insufficient_shell,
+        folder,
+        "overview-1m-insufficient",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            view: Some(insufficient_view),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
     shell.navigate(Page::Settings);
     shell.set_scroll_offset(Page::Settings, 360.0);
     capture(

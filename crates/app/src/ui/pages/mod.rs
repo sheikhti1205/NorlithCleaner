@@ -3489,6 +3489,131 @@ mod tests {
     }
 
     #[test]
+    fn history_range_series_show_enough_data_and_report_insufficient_short_data() {
+        let shell = layout_shell();
+        shell.set_preview_data(false);
+        let telemetry = layout_telemetry();
+        let theme = norlith_core::settings::AppTheme::Light;
+        let tokens = crate::ui::tokens::for_theme(theme, true);
+        let layout = crate::ui::shell_layout(760.0, 620.0, false);
+        let viewport = crate::ui::content_viewport(&layout);
+        let mut motion = MotionState::new(true);
+        motion.snap_all(0);
+        let base: i64 = 1_800_000_000;
+
+        let mut short_history = crate::history_store::HistoryStore::new_in_memory();
+        for step in 0..7 {
+            assert!(short_history.record_live(
+                (base + step * 1_800) * 1000,
+                "cpu.total",
+                "percent",
+                20.0 + step as f64
+            ));
+        }
+        let mut long_history = crate::history_store::HistoryStore::new_in_memory();
+        for day in 0..=45 {
+            assert!(long_history.record_live(
+                (base + day * 86_400) * 1000,
+                "cpu.total",
+                "percent",
+                20.0 + day as f64
+            ));
+        }
+
+        let series_for = |history: &crate::history_store::HistoryStore, range: Range| {
+            let mut view = PageViewState::default();
+            view.set_range(Page::Overview, range);
+            let context = PageContext {
+                page: Page::Overview,
+                shell: &shell,
+                telemetry: &telemetry,
+                previous_telemetry: None,
+                value_tween: 1.0,
+                history,
+                tokens: &tokens,
+                layout: &layout,
+                viewport,
+                viewport_width: width(viewport),
+                viewport_height: height(viewport),
+                content_width: page_content_width(viewport),
+                scroll_offset: 0.0,
+                motion: &motion,
+                now_ms: 0,
+                hover: None,
+                mouse: None,
+                pressed_action: None,
+                focused: None,
+                view: &view,
+            };
+            series_for_metric(&context, MetricId("cpu.total"), MetricUnit::Percent, 11)
+        };
+        let state_for = |series: &Series, range: Range| {
+            let input = ChartInput {
+                title: "CPU",
+                unit: MetricUnit::Percent,
+                range,
+                series: std::slice::from_ref(series),
+                labels: &[],
+                colors: &[],
+                presentation: ChartPresentation::Line,
+                baseline: 0.0,
+                full_scale: Some(100.0),
+                unavailable_reason: None,
+            };
+            crate::ui::charts::chart_state(&input)
+        };
+
+        let short_day = series_for(&short_history, Range::Day);
+        assert_eq!(short_day.provenance, Provenance::History);
+        assert_eq!(
+            state_for(&short_day, Range::Day),
+            norlith_core::chart::ChartState::Ready
+        );
+        assert!(short_day.len() >= 2);
+        let short_week = series_for(&short_history, Range::Week);
+        assert_eq!(
+            state_for(&short_week, Range::Week),
+            norlith_core::chart::ChartState::Ready
+        );
+        assert!(short_week.len() >= 2);
+        let short_month = series_for(&short_history, Range::Month);
+        assert!(short_month.len() < 2);
+        assert_eq!(
+            state_for(&short_month, Range::Month),
+            norlith_core::chart::ChartState::Empty
+        );
+        let short_all = series_for(&short_history, Range::Lifetime);
+        assert!(short_all.len() < 2);
+        assert_eq!(
+            state_for(&short_all, Range::Lifetime),
+            norlith_core::chart::ChartState::Empty
+        );
+
+        for range in [Range::Day, Range::Week, Range::Month, Range::Lifetime] {
+            let series = series_for(&long_history, range);
+            assert_eq!(
+                state_for(&series, range),
+                norlith_core::chart::ChartState::Ready,
+                "long history should be ready for {range:?}"
+            );
+            assert!(series.len() >= 2, "long history points for {range:?}");
+        }
+
+        shell.set_preview_data(true);
+        for range in Range::ALL {
+            let series = series_for(&short_history, range);
+            assert_eq!(series.provenance, Provenance::Preview);
+            assert_eq!(series.len(), 48);
+            assert_eq!(
+                state_for(&series, range),
+                norlith_core::chart::ChartState::Ready,
+                "demo preview should be ready for {range:?}"
+            );
+        }
+        shell.set_preview_data(false);
+    }
+
+    #[test]
     fn process_and_composition_layouts_keep_rows_inside_cards() {
         let processes = process_table_layout(640.0, 50.0, 3);
         assert_eq!(processes.rows.len(), 3);
