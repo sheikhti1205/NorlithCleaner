@@ -305,6 +305,38 @@ impl<'a> Canvas<'a> {
         Ok(())
     }
 
+    /// Draws text at a partial opacity and restores the brush opacity after.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_alpha(
+        &self,
+        value: &str,
+        bounds: D2D_RECT_F,
+        size: f32,
+        weight: DWRITE_FONT_WEIGHT,
+        align: TextAlign,
+        vertical_center: bool,
+        brush: &ID2D1Brush,
+        alpha: f32,
+    ) -> Result<()> {
+        let alpha = clamp01(alpha);
+        if alpha <= 0.001 {
+            return Ok(());
+        }
+        let partial = alpha < 0.999;
+        if partial {
+            unsafe {
+                brush.SetOpacity(alpha);
+            }
+        }
+        let result = self.text(value, bounds, size, weight, align, vertical_center, brush);
+        if partial {
+            unsafe {
+                brush.SetOpacity(1.0);
+            }
+        }
+        result
+    }
+
     pub fn text_centered(
         &self,
         value: &str,

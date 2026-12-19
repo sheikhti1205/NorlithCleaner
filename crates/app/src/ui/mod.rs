@@ -16,6 +16,7 @@ pub mod widgets;
 
 use windows::core::Result;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
 };
@@ -25,7 +26,7 @@ use crate::ui::focus::FocusId;
 use crate::ui::tokens::{
     RADIUS_CHIP, RADIUS_CONTROL, RADIUS_DIALOG, SIDEBAR_COLLAPSED, SIDEBAR_EXPANDED, SPACE_1,
     SPACE_2, SPACE_3, SPACE_4, SPACE_5, SPACE_6, TOPBAR_HEIGHT, TYPE_BODY, TYPE_CAPTION,
-    TYPE_HEADING, TYPE_SECTION, TYPE_SMALL,
+    TYPE_HEADING, TYPE_MICRO, TYPE_SECTION, TYPE_SMALL,
 };
 use crate::ui::widgets::{
     brush_ref, contains, height, inset, rect, width, Canvas, ScrollbarGeometry, TextAlign,
@@ -172,6 +173,8 @@ pub struct ShellLayout {
     pub width: f32,
     pub height: f32,
     pub sidebar_collapsed: bool,
+    /// Sidebar expansion progress, 0 collapsed and 1 expanded.
+    pub sidebar_expansion: f32,
     pub sidebar: D2D_RECT_F,
     pub topbar: D2D_RECT_F,
     pub content: D2D_RECT_F,
@@ -183,6 +186,17 @@ pub struct ShellLayout {
 
 /// Computes the shell layout once from the real client bounds.
 pub fn shell_layout(width: f32, height: f32, sidebar_collapsed: bool) -> ShellLayout {
+    let expansion = if sidebar_collapsed { 0.0 } else { 1.0 };
+    shell_layout_with_expansion(width, height, sidebar_collapsed, expansion)
+}
+
+/// Computes the measured shell layout at a sidebar expansion progress.
+pub fn shell_layout_with_expansion(
+    width: f32,
+    height: f32,
+    sidebar_collapsed: bool,
+    sidebar_expansion: f32,
+) -> ShellLayout {
     let width = if width.is_finite() {
         width.max(0.0)
     } else {
@@ -193,22 +207,23 @@ pub fn shell_layout(width: f32, height: f32, sidebar_collapsed: bool) -> ShellLa
     } else {
         0.0
     };
-    let sidebar_width = if sidebar_collapsed {
-        SIDEBAR_COLLAPSED
+    let expansion = if sidebar_expansion.is_finite() {
+        sidebar_expansion.clamp(0.0, 1.0)
+    } else if sidebar_collapsed {
+        0.0
     } else {
-        SIDEBAR_EXPANDED
-    }
-    .min(width);
+        1.0
+    };
+    let sidebar_span = SIDEBAR_EXPANDED - SIDEBAR_COLLAPSED;
+    let sidebar_width = (SIDEBAR_COLLAPSED + sidebar_span * expansion).min(width);
     let sidebar = rect(0.0, 0.0, sidebar_width, height);
     let topbar_height = TOPBAR_HEIGHT.min(height);
     let topbar = rect(sidebar_width, 0.0, width, topbar_height);
     let content = rect(sidebar_width, topbar_height, width, height);
 
-    let brand_width = if sidebar_collapsed {
-        36.0_f32.min(sidebar_width)
-    } else {
-        (sidebar_width - SPACE_6).max(36.0_f32.min(sidebar_width))
-    };
+    let collapsed_brand = 36.0_f32.min(sidebar_width);
+    let expanded_brand = (sidebar_width - SPACE_6).max(collapsed_brand);
+    let brand_width = collapsed_brand + (expanded_brand - collapsed_brand) * expansion;
     let brand_left = ((sidebar_width - brand_width) / 2.0).max(0.0);
     let brand_top = 10.0_f32.min(height);
     let brand_bottom = 46.0_f32.min(height).max(brand_top);
@@ -255,6 +270,7 @@ pub fn shell_layout(width: f32, height: f32, sidebar_collapsed: bool) -> ShellLa
         width,
         height,
         sidebar_collapsed,
+        sidebar_expansion: expansion,
         sidebar,
         topbar,
         content,
@@ -285,42 +301,65 @@ const SIDEBAR_HEADER_HEIGHT: f32 = 18.0;
 pub fn sidebar_geometry(layout: &ShellLayout) -> SidebarGeometry {
     let empty = rect(0.0, 0.0, 0.0, 0.0);
     let mut headers = [empty; 3];
-    let mut items = [empty; PAGE_COUNT];
+    let mut collapsed_items = [empty; PAGE_COUNT];
+    let mut expanded_items = [empty; PAGE_COUNT];
     let brand = layout.brand_button;
-    if layout.sidebar_collapsed {
-        let left = brand
-            .left
-            .min((layout.sidebar.right - brand.left - SPACE_2).max(0.0));
-        let right = (layout.sidebar.right - left).max(left);
-        let mut y = brand.bottom + SPACE_3;
-        for entry in PAGE_REGISTRY.iter() {
-            let item = rect(left, y, right, y + SIDEBAR_ITEM_HEIGHT);
-            items[entry.page.index()] = item;
-            y = item.bottom + SPACE_1;
-        }
-    } else {
-        let left = (brand.left + SPACE_2).max(SPACE_3);
-        let right = (layout.sidebar.right - SPACE_3).max(left);
-        let header_left = left + SPACE_1;
-        let header_right = right;
-        let mut y = brand.bottom + SPACE_3 + SPACE_1;
-        let mut current_group: Option<PageGroup> = None;
-        let mut header_index = 0usize;
-        for entry in PAGE_REGISTRY.iter() {
-            if current_group != Some(entry.group) {
-                if current_group.is_some() {
-                    y += SPACE_2;
-                }
-                headers[header_index] =
-                    rect(header_left, y, header_right, y + SIDEBAR_HEADER_HEIGHT);
-                header_index += 1;
-                y += SIDEBAR_HEADER_HEIGHT + SPACE_1;
-                current_group = Some(entry.group);
+
+    let collapsed_left = brand
+        .left
+        .min((layout.sidebar.right - brand.left - SPACE_2).max(0.0));
+    let collapsed_right = (layout.sidebar.right - collapsed_left).max(collapsed_left);
+    let mut collapsed_y = brand.bottom + SPACE_3;
+    for entry in PAGE_REGISTRY.iter() {
+        let item = rect(
+            collapsed_left,
+            collapsed_y,
+            collapsed_right,
+            collapsed_y + SIDEBAR_ITEM_HEIGHT,
+        );
+        collapsed_items[entry.page.index()] = item;
+        collapsed_y = item.bottom + SPACE_1;
+    }
+
+    let left = (brand.left + SPACE_2).max(SPACE_3);
+    let right = (layout.sidebar.right - SPACE_3).max(left);
+    let header_left = left + SPACE_1;
+    let header_right = right;
+    let mut y = brand.bottom + SPACE_3 + SPACE_1;
+    let mut current_group: Option<PageGroup> = None;
+    let mut header_index = 0usize;
+    for entry in PAGE_REGISTRY.iter() {
+        if current_group != Some(entry.group) {
+            if current_group.is_some() {
+                y += SPACE_2;
             }
-            let item = rect(left, y, right, y + SIDEBAR_ITEM_HEIGHT);
-            items[entry.page.index()] = item;
-            y = item.bottom + SPACE_1;
+            headers[header_index] =
+                rect(header_left, y, header_right, y + SIDEBAR_HEADER_HEIGHT);
+            header_index += 1;
+            y += SIDEBAR_HEADER_HEIGHT + SPACE_1;
+            current_group = Some(entry.group);
         }
+        let item = rect(left, y, right, y + SIDEBAR_ITEM_HEIGHT);
+        expanded_items[entry.page.index()] = item;
+        y = item.bottom + SPACE_1;
+    }
+
+    let expansion = if layout.sidebar_expansion.is_finite() {
+        layout.sidebar_expansion.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let mix = |from: D2D_RECT_F, to: D2D_RECT_F| {
+        rect(
+            from.left + (to.left - from.left) * expansion,
+            from.top + (to.top - from.top) * expansion,
+            from.right + (to.right - from.right) * expansion,
+            from.bottom + (to.bottom - from.bottom) * expansion,
+        )
+    };
+    let mut items = [empty; PAGE_COUNT];
+    for index in 0..PAGE_COUNT {
+        items[index] = mix(collapsed_items[index], expanded_items[index]);
     }
     SidebarGeometry {
         brand,
@@ -331,6 +370,9 @@ pub fn sidebar_geometry(layout: &ShellLayout) -> SidebarGeometry {
 
 /// Returns the sidebar page under a point, if any.
 pub fn sidebar_hit(layout: &ShellLayout, x: f32, y: f32) -> Option<Page> {
+    if !contains(layout.sidebar, x, y) {
+        return None;
+    }
     let geometry = sidebar_geometry(layout);
     PAGE_REGISTRY
         .iter()
@@ -567,8 +609,40 @@ pub fn paint_shell(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) ->
     paint_topbar(canvas, layout, frame)
 }
 
+fn paint_clipped(
+    canvas: &Canvas,
+    bounds: D2D_RECT_F,
+    draw: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return Ok(());
+    }
+    unsafe {
+        canvas
+            .target
+            .PushAxisAlignedClip(&bounds, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    }
+    let result = draw();
+    unsafe {
+        canvas.target.PopAxisAlignedClip();
+    }
+    result
+}
+
+fn sidebar_label_alpha(expansion: f32) -> f32 {
+    let expansion = if expansion.is_finite() {
+        expansion.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    ((expansion - 0.35) / 0.55).clamp(0.0, 1.0)
+}
+
 fn paint_sidebar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> Result<()> {
-    if width(layout.sidebar) > 0.0 && height(layout.sidebar) > 0.0 {
+    if width(layout.sidebar) <= 0.0 || height(layout.sidebar) <= 0.0 {
+        return Ok(());
+    }
+    paint_clipped(canvas, layout.sidebar, || {
         canvas.fill_rect(layout.sidebar, brush_ref(&canvas.brushes.sidebar));
         if layout.sidebar.right < layout.width {
             let divider = rect(
@@ -579,85 +653,106 @@ fn paint_sidebar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> R
             );
             canvas.fill_rect(divider, brush_ref(&canvas.brushes.border));
         }
-    }
 
-    let geometry = sidebar_geometry(layout);
-    paint_brand(canvas, layout, frame)?;
+        let geometry = sidebar_geometry(layout);
+        let label_alpha = sidebar_label_alpha(layout.sidebar_expansion);
+        let short_alpha = 1.0 - label_alpha;
+        paint_brand(canvas, layout, frame, label_alpha)?;
 
-    if !layout.sidebar_collapsed {
-        for (index, group) in PageGroup::ALL.iter().enumerate() {
-            let header = geometry.headers[index];
-            if width(header) > 0.0 && height(header) > 0.0 {
-                canvas.text_micro(group.label(), header, brush_ref(&canvas.brushes.muted));
+        if label_alpha > 0.001 {
+            for (index, group) in PageGroup::ALL.iter().enumerate() {
+                let header = geometry.headers[index];
+                if width(header) > 0.0 && height(header) > 0.0 {
+                    canvas.text_alpha(
+                        group.label(),
+                        header,
+                        TYPE_MICRO,
+                        DWRITE_FONT_WEIGHT_NORMAL,
+                        TextAlign::Leading,
+                        false,
+                        brush_ref(&canvas.brushes.muted),
+                        label_alpha,
+                    )?;
+                }
             }
         }
-    }
 
-    for entry in PAGE_REGISTRY.iter() {
-        let bounds = geometry.items[entry.page.index()];
-        if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
-            continue;
+        for entry in PAGE_REGISTRY.iter() {
+            let bounds = geometry.items[entry.page.index()];
+            if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+                continue;
+            }
+            let selected = entry.page == frame.page;
+            let hovered = frame.hovered_page == Some(entry.page);
+            let focused = frame.focused_page == Some(entry.page);
+            if selected {
+                canvas.fill_round(
+                    bounds,
+                    RADIUS_CONTROL,
+                    brush_ref(&canvas.brushes.sidebar_active),
+                );
+                let bar = rect(
+                    bounds.left,
+                    bounds.top + SPACE_2,
+                    bounds.left + 3.0,
+                    bounds.bottom - SPACE_2,
+                );
+                canvas.fill_round(bar, 1.5, brush_ref(&canvas.brushes.accent));
+            } else if hovered {
+                canvas.fill_round(
+                    bounds,
+                    RADIUS_CONTROL,
+                    brush_ref(&canvas.brushes.card_hover),
+                );
+            }
+            if focused {
+                canvas.focus_ring(bounds, RADIUS_CONTROL);
+            }
+            let label_brush = if selected {
+                brush_ref(&canvas.brushes.ink)
+            } else {
+                brush_ref(&canvas.brushes.muted)
+            };
+            if short_alpha > 0.001 {
+                canvas.text_alpha(
+                    entry.short,
+                    bounds,
+                    TYPE_CAPTION,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    TextAlign::Center,
+                    true,
+                    label_brush,
+                    short_alpha,
+                )?;
+            }
+            if label_alpha > 0.001 {
+                let label_bounds = inset(bounds, SPACE_3, 0.0);
+                canvas.text_alpha(
+                    entry.label,
+                    label_bounds,
+                    TYPE_BODY,
+                    if selected {
+                        DWRITE_FONT_WEIGHT_SEMI_BOLD
+                    } else {
+                        DWRITE_FONT_WEIGHT_NORMAL
+                    },
+                    TextAlign::Leading,
+                    true,
+                    label_brush,
+                    label_alpha,
+                )?;
+            }
         }
-        let selected = entry.page == frame.page;
-        let hovered = frame.hovered_page == Some(entry.page);
-        let focused = frame.focused_page == Some(entry.page);
-        if selected {
-            canvas.fill_round(
-                bounds,
-                RADIUS_CONTROL,
-                brush_ref(&canvas.brushes.sidebar_active),
-            );
-            let bar = rect(
-                bounds.left,
-                bounds.top + SPACE_2,
-                bounds.left + 3.0,
-                bounds.bottom - SPACE_2,
-            );
-            canvas.fill_round(bar, 1.5, brush_ref(&canvas.brushes.accent));
-        } else if hovered {
-            canvas.fill_round(
-                bounds,
-                RADIUS_CONTROL,
-                brush_ref(&canvas.brushes.card_hover),
-            );
-        }
-        if focused {
-            canvas.focus_ring(bounds, RADIUS_CONTROL);
-        }
-        let label_brush = if selected {
-            brush_ref(&canvas.brushes.ink)
-        } else {
-            brush_ref(&canvas.brushes.muted)
-        };
-        if layout.sidebar_collapsed {
-            canvas.text_centered(
-                entry.short,
-                bounds,
-                TYPE_CAPTION,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                label_brush,
-            );
-        } else {
-            let label_bounds = inset(bounds, SPACE_3, 0.0);
-            canvas.text(
-                entry.label,
-                label_bounds,
-                TYPE_BODY,
-                if selected {
-                    DWRITE_FONT_WEIGHT_SEMI_BOLD
-                } else {
-                    DWRITE_FONT_WEIGHT_NORMAL
-                },
-                TextAlign::Leading,
-                true,
-                label_brush,
-            )?;
-        }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
-fn paint_brand(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> Result<()> {
+fn paint_brand(
+    canvas: &Canvas,
+    layout: &ShellLayout,
+    frame: &ShellFrame,
+    label_alpha: f32,
+) -> Result<()> {
     let bounds = layout.brand_button;
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return Ok(());
@@ -673,11 +768,14 @@ fn paint_brand(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> Res
         canvas.focus_ring(bounds, RADIUS_CONTROL);
     }
     let mark_size = 28.0_f32.min(width(bounds)).min(height(bounds));
-    let mark_left = if layout.sidebar_collapsed {
-        bounds.left + (width(bounds) - mark_size) / 2.0
+    let expansion = if layout.sidebar_expansion.is_finite() {
+        layout.sidebar_expansion.clamp(0.0, 1.0)
     } else {
-        bounds.left + SPACE_2
+        0.0
     };
+    let centered = bounds.left + (width(bounds) - mark_size) / 2.0;
+    let leading = bounds.left + SPACE_2;
+    let mark_left = centered + (leading - centered) * expansion;
     let mark = rect(
         mark_left,
         bounds.top + (height(bounds) - mark_size) / 2.0,
@@ -692,13 +790,13 @@ fn paint_brand(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> Res
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
         brush_ref(&canvas.brushes.on_accent),
     );
-    if !layout.sidebar_collapsed {
+    if label_alpha > 0.001 {
         let text_left = mark.right + SPACE_2;
         if text_left < bounds.right - SPACE_1 {
             let middle = bounds.top + height(bounds) / 2.0;
             let line_bounds =
                 |top: f32, bottom: f32| rect(text_left, top, bounds.right - SPACE_1, bottom);
-            canvas.text(
+            canvas.text_alpha(
                 "Norlith",
                 line_bounds(bounds.top, middle),
                 TYPE_BODY,
@@ -706,8 +804,9 @@ fn paint_brand(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> Res
                 TextAlign::Leading,
                 true,
                 brush_ref(&canvas.brushes.ink),
+                label_alpha,
             )?;
-            canvas.text(
+            canvas.text_alpha(
                 "Cleaner",
                 line_bounds(middle, bounds.bottom),
                 TYPE_SMALL,
@@ -715,6 +814,7 @@ fn paint_brand(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> Res
                 TextAlign::Leading,
                 true,
                 brush_ref(&canvas.brushes.muted),
+                label_alpha,
             )?;
         }
     }

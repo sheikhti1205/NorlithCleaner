@@ -1,6 +1,7 @@
 //! App-side motion adapter: named channels sampled once per paint, a single
 //! reduced-motion gate, and a settle query the host uses to stop its timer.
 
+use std::cell::RefCell;
 use std::ffi::c_void;
 
 use norlith_core::motion::{Easing, Spring, Timeline};
@@ -118,10 +119,17 @@ impl MotionFrame {
     }
 }
 
+/// One keyed spring for a visible control such as a switch or pill.
+struct ControlSpring {
+    key: &'static str,
+    spring: Spring,
+}
+
 /// All animation state the shell owns. Time is passed in so captures can pin it.
 pub struct MotionState {
     reduced: bool,
     timeline: Timeline,
+    controls: RefCell<Vec<ControlSpring>>,
     thumb: Spring,
     pill: Spring,
     check: Spring,
@@ -133,6 +141,7 @@ impl MotionState {
         Self {
             reduced,
             timeline: Timeline::new(),
+            controls: RefCell::new(Vec::new()),
             thumb: Spring::with_default(0.0),
             pill: Spring::with_default(0.0),
             check: Spring::with_default(0.0),
@@ -221,10 +230,42 @@ impl MotionState {
         }
     }
 
+    /// Current spring value for one stable control key, retargeting when the
+    /// control's selected state changes. First use starts settled at `target`.
+    pub fn control_spring(&self, key: &'static str, target: f32, now_ms: u64) -> f32 {
+        let target = if target.is_finite() { target } else { 0.0 };
+        let _ = now_ms;
+        let mut controls = self.controls.borrow_mut();
+        if self.reduced {
+            if let Some(entry) = controls.iter_mut().find(|entry| entry.key == key) {
+                entry.spring.snap(target);
+            } else {
+                controls.push(ControlSpring {
+                    key,
+                    spring: Spring::with_default(target),
+                });
+            }
+            return target;
+        }
+        if let Some(entry) = controls.iter_mut().find(|entry| entry.key == key) {
+            entry.spring.set_target(target);
+            entry.spring.value()
+        } else {
+            controls.push(ControlSpring {
+                key,
+                spring: Spring::with_default(target),
+            });
+            target
+        }
+    }
+
     pub fn is_settled(&self, now_ms: u64) -> bool {
         self.timeline.all_settled_with_reduced(self.reduced, now_ms)
             && (self.reduced
-                || (self.thumb.is_settled() && self.pill.is_settled() && self.check.is_settled()))
+                || (self.thumb.is_settled()
+                    && self.pill.is_settled()
+                    && self.check.is_settled()
+                    && self.controls.borrow().iter().all(|entry| entry.spring.is_settled())))
     }
 
     /// Advances the springs by the elapsed time since the last tick.
@@ -249,6 +290,13 @@ impl MotionState {
         }
         if !self.check.is_settled() {
             self.check.step(dt, check_target);
+        }
+        let mut controls = self.controls.borrow_mut();
+        for entry in controls.iter_mut() {
+            if !entry.spring.is_settled() {
+                let target = entry.spring.target();
+                entry.spring.step(dt, target);
+            }
         }
     }
 
@@ -280,6 +328,10 @@ impl MotionState {
         self.pill.snap(pill);
         let check = self.check.target();
         self.check.snap(check);
+        for entry in self.controls.borrow_mut().iter_mut() {
+            let target = entry.spring.target();
+            entry.spring.snap(target);
+        }
     }
 
     /// Switch/checkbox thumb position, 0 = off, 1 = on.
@@ -490,5 +542,25 @@ mod tests {
         }
         assert!(motion.is_settled(now), "switch toggle did not settle");
         assert_eq!(motion.thumb(), 1.0);
+    }
+
+    #[test]
+    fn keyed_control_springs_animate_separately_and_settle() {
+        let mut motion = MotionState::new(false);
+        assert_eq!(motion.control_spring("control-a", 0.0, 0), 0.0);
+        assert_eq!(motion.control_spring("control-b", 1.0, 0), 1.0);
+        assert_eq!(motion.control_spring("control-a", 1.0, 0), 0.0);
+        let mut now = 16u64;
+        while now < 5_000 && !motion.is_settled(now) {
+            motion.tick(now);
+            now += 16;
+        }
+        assert!(motion.is_settled(now));
+        assert!((motion.control_spring("control-a", 1.0, now) - 1.0).abs() < 1e-3);
+        assert_eq!(motion.control_spring("control-b", 1.0, now), 1.0);
+
+        let reduced = MotionState::new(true);
+        assert_eq!(reduced.control_spring("control-a", 1.0, 0), 1.0);
+        assert!(reduced.is_settled(0));
     }
 }

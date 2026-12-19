@@ -312,11 +312,14 @@ fn draw_controls(
     let selected_preset = preset_index(CleanupPresetCatalog::name_for(settings_operations));
     let hovered_preset = (0..PRESET_LABELS.len())
         .find(|index| context.hover == Some(Action::Command(PageCommand::ApplyPreset(*index))));
+    let key = PRESET_FOCUS.as_str();
+    let preset_pill =
+        context.motion.control_spring(key, selected_preset as f32, context.now_ms);
     canvas.segmented(
         preset_bounds,
         &PRESET_LABELS,
         selected_preset,
-        None,
+        Some(preset_pill),
         hovered_preset,
     );
     if context.focused == Some(PRESET_FOCUS) {
@@ -413,7 +416,12 @@ fn draw_operations(
             operation_toggle_bounds(row),
             context.scroll_offset,
         );
-        canvas.toggle(toggle, selected, if selected { 1.0 } else { 0.0 }, focused);
+        let target = if selected { 1.0 } else { 0.0 };
+        let thumb = match focus {
+            Some(id) => context.motion.control_spring(id.as_str(), target, context.now_ms),
+            None => target,
+        };
+        canvas.toggle(toggle, selected, thumb, focused);
 
         let inner_left = row_bounds.left + SPACE_3;
         let inner_right = (toggle.left - SPACE_3).max(inner_left);

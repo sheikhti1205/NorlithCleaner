@@ -581,7 +581,9 @@ fn draw_export(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activity
         layout.range_control,
         context.scroll_offset,
     );
-    canvas.segmented(range_bounds, &labels, selected, None, hovered);
+    let key = RANGE_FOCUS.as_str();
+    let pill = context.motion.control_spring(key, selected as f32, context.now_ms);
+    canvas.segmented(range_bounds, &labels, selected, Some(pill), hovered);
     if context.focused == Some(RANGE_FOCUS) {
         canvas.focus_ring(range_bounds, RADIUS_CONTROL);
     }

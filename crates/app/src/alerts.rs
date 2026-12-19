@@ -973,7 +973,10 @@ mod tests {
         assert_eq!(output.events.len(), 1);
         assert!(!output.events[0].notify);
         assert!(output.notifications.is_empty());
-        assert_eq!(quiet_state(&manual, 12 * 60).active, manual.is_quiet_at(12 * 60));
+        assert_eq!(
+            quiet_state(&manual, 12 * 60).active,
+            manual.is_quiet_at(12 * 60)
+        );
 
         let mut windowed = settings();
         windowed.quiet_window = Some(QuietWindow {

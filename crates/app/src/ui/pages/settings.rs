@@ -1201,7 +1201,9 @@ fn draw_segmented_row(
     let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
     canvas.text_small(label, label_bounds, brush_ref(&canvas.brushes.muted));
     let control_bounds = screen_rect(context.viewport, row.control, context.scroll_offset);
-    canvas.segmented(control_bounds, labels, selected, None, hovered);
+    let key = focus.as_str();
+    let pill = context.motion.control_spring(key, selected as f32, context.now_ms);
+    canvas.segmented(control_bounds, labels, selected, Some(pill), hovered);
     if context.focused == Some(focus) {
         canvas.focus_ring(control_bounds, RADIUS_CONTROL);
     }
@@ -1247,7 +1249,10 @@ fn draw_toggle_row(
     );
     let toggle_bounds = screen_rect(context.viewport, row.toggle, context.scroll_offset);
     let focused = enabled && context.focused == Some(focus);
-    canvas.toggle(toggle_bounds, on, if on { 1.0 } else { 0.0 }, focused);
+    let key = focus.as_str();
+    let target = if on { 1.0 } else { 0.0 };
+    let thumb = context.motion.control_spring(key, target, context.now_ms);
+    canvas.toggle(toggle_bounds, on, thumb, focused);
 }
 
 fn draw_adjust_row(
@@ -1606,11 +1611,14 @@ fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: 
                     *index as u8,
                 )))
         });
+        let trigger_index = schedule_trigger_index(selected.trigger);
+        let key = "settings-schedule-trigger";
+        let pill = context.motion.control_spring(key, trigger_index as f32, context.now_ms);
         canvas.segmented(
             control,
             &SCHEDULE_TRIGGER_LABELS,
-            schedule_trigger_index(selected.trigger),
-            None,
+            trigger_index,
+            Some(pill),
             hovered,
         );
         if context

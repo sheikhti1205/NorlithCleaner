@@ -2538,9 +2538,7 @@ fn check_idle_footprint(process: &mut std::process::Child, window: isize) -> u32
         problems += 1;
     }
     if non_telemetry_delta > 0 {
-        eprintln!(
-            "window: idle non-telemetry paints grew by {non_telemetry_delta} after settling"
-        );
+        eprintln!("window: idle non-telemetry paints grew by {non_telemetry_delta} after settling");
         problems += 1;
     }
     problems

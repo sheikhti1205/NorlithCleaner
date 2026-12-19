@@ -1199,11 +1199,17 @@ pub fn draw_chart_controls(
     controls: &ChartControlsLayout,
 ) {
     let range_bounds = screen_rect(context.viewport, controls.range, context.scroll_offset);
-    charts::draw_range_chips(
+    let range_pill = range_focus_id(context.page).map(|id| {
+        let key = id.as_str();
+        let target = charts::range_chip_index(context.range()) as f32;
+        context.motion.control_spring(key, target, context.now_ms)
+    });
+    charts::draw_range_chips_at(
         canvas,
         range_bounds,
         context.range(),
         context.hovered_range(),
+        range_pill,
     );
     if context.range_focused() {
         canvas.focus_ring(range_bounds, RADIUS_CONTROL);
@@ -1213,12 +1219,23 @@ pub fn draw_chart_controls(
         controls.presentation,
         context.scroll_offset,
     );
-    charts::draw_presentation_selector(
+    let presentation_index = PAGE_PRESENTATIONS
+        .iter()
+        .position(|&item| item == context.presentation())
+        .unwrap_or(0);
+    let presentation_pill = presentation_focus_id(context.page).map(|id| {
+        let key = id.as_str();
+        context
+            .motion
+            .control_spring(key, presentation_index as f32, context.now_ms)
+    });
+    charts::draw_presentation_selector_at(
         canvas,
         presentation_bounds,
         &PAGE_PRESENTATIONS,
         context.presentation(),
         context.hovered_presentation(),
+        presentation_pill,
     );
     if context.presentation_focused() {
         canvas.focus_ring(presentation_bounds, RADIUS_CONTROL);

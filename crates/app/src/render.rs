@@ -323,8 +323,7 @@ pub fn capture_page_with_options(
         target.BeginDraw();
         let base: &ID2D1RenderTarget = &target;
         let motion_frame = motion.sample_frame(now_ms);
-        let alphas =
-            crate::host::motion_alphas_from_frame(&motion_frame, shell.sidebar_collapsed());
+        let alphas = crate::host::motion_alphas_from_frame(&motion_frame);
         let window_alpha = crate::host::clamp_alpha(motion_frame.window);
         let page_alpha = crate::host::clamp_alpha(motion_frame.page);
         let window_offset = (1.0 - window_alpha) * motion::WINDOW_RISE_DIP;
@@ -365,9 +364,7 @@ pub fn capture_page_with_options(
         let draw_result: windows::core::Result<()> = (|| {
             let canvas = Canvas::new(base, &write, &tokens)?;
             crate::host::paint_with_alpha(base, bounds, alphas.theme * window_alpha, || {
-                crate::host::paint_with_alpha(base, bounds, alphas.sidebar, || {
-                    ui::paint_shell(&canvas, &layout, &frame)
-                })?;
+                ui::paint_shell(&canvas, &layout, &frame)?;
                 crate::host::paint_with_alpha(base, bounds, alphas.page, || {
                     let _page_output = pages::draw(&canvas, &layout, &context);
                     ui::paint_scrollbar(&canvas, &layout, &frame);

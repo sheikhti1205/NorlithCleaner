@@ -905,6 +905,20 @@ pub fn range_chip_hit(bounds: D2D_RECT_F, x: f32, y: f32) -> Option<Range> {
     range_chip_at(index)
 }
 
+/// Draws the shared range chip row with an optional sampled pill position.
+pub fn draw_range_chips_at(
+    canvas: &Canvas<'_>,
+    bounds: D2D_RECT_F,
+    selected: Range,
+    hovered: Option<Range>,
+    pill_position: Option<f32>,
+) {
+    let labels = range_chip_labels();
+    let selected_index = range_chip_index(selected);
+    let hovered_index = hovered.map(range_chip_index);
+    canvas.segmented(bounds, &labels, selected_index, pill_position, hovered_index);
+}
+
 /// Draws the shared range chip row.
 pub fn draw_range_chips(
     canvas: &Canvas<'_>,
@@ -912,10 +926,7 @@ pub fn draw_range_chips(
     selected: Range,
     hovered: Option<Range>,
 ) {
-    let labels = range_chip_labels();
-    let selected_index = range_chip_index(selected);
-    let hovered_index = hovered.map(range_chip_index);
-    canvas.segmented(bounds, &labels, selected_index, None, hovered_index);
+    draw_range_chips_at(canvas, bounds, selected, hovered, None);
 }
 
 /// Which presentation a pointer selects inside a selector of `presentations`.
@@ -929,13 +940,14 @@ pub fn presentation_selector_hit(
     presentations.get(index).copied()
 }
 
-/// Draws a presentation selector over the supplied presentations.
-pub fn draw_presentation_selector(
+/// Draws a presentation selector with an optional sampled pill position.
+pub fn draw_presentation_selector_at(
     canvas: &Canvas<'_>,
     bounds: D2D_RECT_F,
     presentations: &[ChartPresentation],
     selected: ChartPresentation,
     hovered: Option<ChartPresentation>,
+    pill_position: Option<f32>,
 ) {
     if presentations.is_empty() {
         return;
@@ -950,7 +962,31 @@ pub fn draw_presentation_selector(
         .unwrap_or(0);
     let hovered_index =
         hovered.and_then(|value| presentations.iter().position(|&item| item == value));
-    canvas.segmented(bounds, &labels, selected_index, None, hovered_index);
+    canvas.segmented(
+        bounds,
+        &labels,
+        selected_index,
+        pill_position,
+        hovered_index,
+    );
+}
+
+/// Draws a presentation selector over the supplied presentations.
+pub fn draw_presentation_selector(
+    canvas: &Canvas<'_>,
+    bounds: D2D_RECT_F,
+    presentations: &[ChartPresentation],
+    selected: ChartPresentation,
+    hovered: Option<ChartPresentation>,
+) {
+    draw_presentation_selector_at(
+        canvas,
+        bounds,
+        presentations,
+        selected,
+        hovered,
+        None,
+    );
 }
 
 /// Default badge width estimate for a short provenance label.

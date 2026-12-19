@@ -208,7 +208,6 @@ struct SearchCloseSnapshot {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct MotionAlphas {
     pub(crate) page: f32,
-    pub(crate) sidebar: f32,
     pub(crate) search: f32,
     pub(crate) dialog: f32,
     pub(crate) theme: f32,
@@ -751,12 +750,14 @@ impl App {
         match action {
             pages::Action::SetRange(page, range) => {
                 self.page_view.set_range(page, range);
+                self.restart_chart_motion();
                 self.hover.page_action = None;
                 self.sync_a11y();
                 invalidate(self.window);
             }
             pages::Action::SetPresentation(page, presentation) => {
                 self.page_view.set_presentation(page, presentation);
+                self.restart_chart_motion();
                 self.hover.page_action = None;
                 self.sync_a11y();
                 invalidate(self.window);
@@ -837,18 +838,34 @@ impl App {
             PageCommand::SetTheme(_) => {
                 self.shell.apply_page_command(command);
                 self.motion.set(motion::THEME, 0.0);
-                self.start_motion(
-                    motion::THEME,
-                    1.0,
-                    motion::DURATION_BLEND,
-                    Easing::Standard,
-                );
+                self.start_motion(motion::THEME, 1.0, motion::DURATION_BLEND, Easing::Standard);
             }
             _ => self.shell.apply_page_command(command),
         }
         self.refresh_tooltip();
         self.sync_a11y();
         invalidate(self.window);
+    }
+
+    fn sidebar_expansion_now(&self) -> f32 {
+        let fallback = if self.shell.sidebar_collapsed() {
+            0.0
+        } else {
+            1.0
+        };
+        self.motion
+            .sample(motion::SIDEBAR, self.now_ms())
+            .filter(|value| value.is_finite())
+            .map(|value| value.clamp(0.0, 1.0))
+            .unwrap_or(fallback)
+    }
+
+    fn sync_sidebar_layout(&mut self) {
+        let collapsed = self.shell.sidebar_collapsed();
+        let expansion = self.sidebar_expansion_now();
+        let width = self.layout.width;
+        let height = self.layout.height;
+        self.layout = ui::shell_layout_with_expansion(width, height, collapsed, expansion);
     }
 
     fn relayout(&mut self) {
@@ -863,10 +880,12 @@ impl App {
         let _ = unsafe { self.target.Resize(&size) };
         let _ = unsafe { self.target.SetDpi(self.dpi as f32, self.dpi as f32) };
         let scale = 96.0 / self.dpi as f32;
-        self.layout = ui::shell_layout(
+        let expansion = self.sidebar_expansion_now();
+        self.layout = ui::shell_layout_with_expansion(
             width as f32 * scale,
             height as f32 * scale,
             self.shell.sidebar_collapsed(),
+            expansion,
         );
         self.sync_a11y();
     }
@@ -888,7 +907,9 @@ impl App {
                 WINDOW_SHOW_DURATION_MS,
                 Easing::Decelerate,
             );
+            self.restart_chart_motion();
         }
+        self.sync_sidebar_layout();
         self.sync_a11y();
         let now = self.now_ms();
         self.paint_count = self.paint_count.saturating_add(1);
@@ -959,7 +980,7 @@ impl App {
             search_close_hovered: self.hover.search_close,
         };
 
-        let alphas = motion_alphas_from_frame(&motion_frame, layout.sidebar_collapsed);
+        let alphas = motion_alphas_from_frame(&motion_frame);
         let window_alpha = clamp_alpha(motion_frame.window);
         let page_alpha = clamp_alpha(motion_frame.page);
         let window_offset = (1.0 - window_alpha) * motion::WINDOW_RISE_DIP;
@@ -982,15 +1003,10 @@ impl App {
                 target.SetTransform(&matrix);
             }
         }
-        let paint_result: Result<()> = paint_with_alpha(
-            target,
-            bounds,
-            alphas.theme * window_alpha,
-            || {
+        let paint_result: Result<()> =
+            paint_with_alpha(target, bounds, alphas.theme * window_alpha, || {
                 let canvas = Canvas::new(target, &self.write, &tokens)?;
-                paint_with_alpha(target, bounds, alphas.sidebar, || {
-                    ui::paint_shell(&canvas, &layout, &frame)
-                })?;
+                ui::paint_shell(&canvas, &layout, &frame)?;
                 let context = self.page_context(
                     page,
                     &tokens,
@@ -1037,8 +1053,7 @@ impl App {
                     })?;
                 }
                 Ok(())
-            },
-        );
+            });
         if window_offset > MOTION_ALPHA_EPSILON {
             unsafe {
                 target.SetTransform(&Matrix3x2::identity());
@@ -1046,6 +1061,7 @@ impl App {
         }
         let _ = paint_result;
         let _ = unsafe { self.target.EndDraw(None, None) };
+        self.ensure_timer();
     }
 
     fn refresh_tooltip(&self) {
@@ -1133,6 +1149,25 @@ impl App {
         self.ensure_timer();
     }
 
+    /// Replays the chart reveal for a page show or a range/presentation change.
+    /// Telemetry refreshes never call this, so live ticks do not replay it.
+    fn restart_chart_motion(&mut self) {
+        self.motion.set(motion::CHART, 0.0);
+        self.motion.set(motion::BAR, 0.0);
+        self.start_motion(
+            motion::CHART,
+            1.0,
+            motion::DURATION_EMPHASIZED,
+            Easing::Decelerate,
+        );
+        self.start_motion(
+            motion::BAR,
+            1.0,
+            motion::DURATION_EMPHASIZED,
+            Easing::Decelerate,
+        );
+    }
+
     fn on_timer(&mut self) {
         self.drain_a11y_actions();
         let now = self.now_ms();
@@ -1197,6 +1232,7 @@ impl App {
     }
 
     fn begin_scroll_drag(&mut self, y: f32) {
+        self.sync_sidebar_layout();
         let scroll = self.scroll_container();
         if scroll.scrollbar(self.layout.scrollbar_track).is_none() {
             return;
@@ -1236,6 +1272,7 @@ impl App {
         if self.dialog.is_some() || self.shell.search_open() {
             return;
         }
+        self.sync_sidebar_layout();
         let page = self.shell.current_page();
         let mut scroll = self.scroll_container();
         let notches = -(delta as f32) / 120.0;
@@ -1263,21 +1300,20 @@ impl App {
             motion::DURATION_EMPHASIZED,
             Easing::Decelerate,
         );
+        self.restart_chart_motion();
         invalidate(self.window);
     }
 
     fn toggle_sidebar(&mut self) {
         let collapsed = self.shell.toggle_sidebar();
-        self.relayout();
         self.hover = HoverState::default();
-        self.motion
-            .set(motion::SIDEBAR, if collapsed { 1.0 } else { 0.0 });
         self.start_motion(
             motion::SIDEBAR,
             if collapsed { 0.0 } else { 1.0 },
             motion::DURATION_STANDARD,
             Easing::Standard,
         );
+        self.sync_sidebar_layout();
         invalidate(self.window);
     }
 
@@ -1527,12 +1563,7 @@ impl App {
             SearchAction::SetTheme(theme_name) => {
                 self.shell.set_theme(theme_name);
                 self.motion.set(motion::THEME, 0.0);
-                self.start_motion(
-                    motion::THEME,
-                    1.0,
-                    motion::DURATION_BLEND,
-                    Easing::Standard,
-                );
+                self.start_motion(motion::THEME, 1.0, motion::DURATION_BLEND, Easing::Standard);
                 invalidate(self.window);
             }
             SearchAction::ToggleSidebar => self.toggle_sidebar(),
@@ -1965,6 +1996,7 @@ impl App {
     }
 
     fn click(&mut self, px: f32, py: f32) {
+        self.sync_sidebar_layout();
         let (x, y) = self.dip_point(px, py);
         if self.dialog.is_some() {
             let (hit, has_confirm, has_cancel) = {
@@ -2067,6 +2099,7 @@ impl App {
     }
 
     fn mouse_move(&mut self, px: f32, py: f32) {
+        self.sync_sidebar_layout();
         let (x, y) = self.dip_point(px, py);
         self.mouse = Some((x, y));
         if self.dragging_scrollbar {
@@ -2238,13 +2271,9 @@ fn motion_timer_action(settled: bool, timer_on: bool) -> MotionTimerAction {
 }
 
 /// Builds paint-layer alphas from one sampled frame.
-pub(crate) fn motion_alphas_from_frame(
-    frame: &MotionFrame,
-    sidebar_collapsed: bool,
-) -> MotionAlphas {
+pub(crate) fn motion_alphas_from_frame(frame: &MotionFrame) -> MotionAlphas {
     MotionAlphas {
         page: clamp_alpha(frame.page),
-        sidebar: sidebar_layer_alpha(frame.sidebar, sidebar_collapsed),
         search: clamp_alpha(frame.search),
         dialog: clamp_alpha(frame.dialog),
         theme: clamp_alpha(frame.theme),
@@ -2252,30 +2281,9 @@ pub(crate) fn motion_alphas_from_frame(
 }
 
 /// Samples every motion channel the host paint path consumes, once per frame.
-pub(crate) fn motion_alphas(
-    motion: &MotionState,
-    now: u64,
-    sidebar_collapsed: bool,
-) -> MotionAlphas {
+pub(crate) fn motion_alphas(motion: &MotionState, now: u64) -> MotionAlphas {
     let frame = motion.sample_frame(now);
-    motion_alphas_from_frame(&frame, sidebar_collapsed)
-}
-
-/// The sidebar channel is expansion progress: 1 when expanded and 0 when
-/// collapsed. When the layout flips, the new shell fades in over the old frame;
-/// both settled states paint at full opacity, and a missing track is settled.
-fn sidebar_layer_alpha(sidebar: Option<f32>, collapsed: bool) -> f32 {
-    match sidebar {
-        Some(value) if value.is_finite() => {
-            let value = ui::widgets::clamp01(value);
-            if collapsed {
-                1.0 - value
-            } else {
-                value
-            }
-        }
-        _ => 1.0,
-    }
+    motion_alphas_from_frame(&frame)
 }
 
 fn alpha_draw(alpha: f32) -> AlphaDraw {
@@ -3170,6 +3178,9 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
     shell.set_focused_control(initial_focus);
     let reduced = motion::system_reduced_motion();
     shell.set_motion_reduced(reduced);
+    let mut motion_state = MotionState::new(reduced);
+    let initial_expansion = if shell.sidebar_collapsed() { 0.0 } else { 1.0 };
+    motion_state.set(motion::SIDEBAR, initial_expansion);
     let search_index = SearchIndex::build(shell.diagnostic, shell.import_preview.is_some());
     let scale = 96.0 / window_dpi as f32;
     let layout = ui::shell_layout(
@@ -3210,7 +3221,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             dragging_scrollbar: false,
             rail_identity: identity.rail,
             focus,
-            motion: MotionState::new(reduced),
+            motion: motion_state,
             a11y,
             timer_on: false,
             window_shown: false,
@@ -3630,15 +3641,30 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_layer_alpha_tracks_expansion_and_collapse() {
-        assert_eq!(sidebar_layer_alpha(None, false), 1.0);
-        assert_eq!(sidebar_layer_alpha(None, true), 1.0);
-        assert_eq!(sidebar_layer_alpha(Some(f32::NAN), false), 1.0);
-        assert_eq!(sidebar_layer_alpha(Some(0.25), false), 0.25);
-        assert_eq!(sidebar_layer_alpha(Some(0.25), true), 0.75);
-        assert_eq!(sidebar_layer_alpha(Some(1.0), true), 0.0);
-        assert_eq!(sidebar_layer_alpha(Some(2.0), false), 1.0);
-        assert_eq!(sidebar_layer_alpha(Some(-1.0), true), 1.0);
+    fn sidebar_geometry_uses_animated_width_for_rows_and_clipping() {
+        let layout = ui::shell_layout_with_expansion(760.0, 620.0, true, 0.5);
+        assert_eq!(layout.sidebar_expansion, 0.5);
+        assert_eq!(ui::widgets::width(layout.sidebar), 124.0);
+        let geometry = ui::sidebar_geometry(&layout);
+        for entry in ui::PAGE_REGISTRY.iter() {
+            let item = geometry.items[entry.page.index()];
+            assert!(item.left >= layout.sidebar.left);
+            assert!(item.right <= layout.sidebar.right);
+        }
+        let first = geometry.items[0];
+        assert_eq!(
+            ui::sidebar_hit(&layout, first.left + 4.0, first.top + 4.0),
+            Some(Page::Overview)
+        );
+        assert_eq!(
+            ui::sidebar_hit(&layout, layout.sidebar.right + 4.0, first.top + 4.0),
+            None
+        );
+        let collapsed = ui::shell_layout_with_expansion(760.0, 620.0, true, 0.0);
+        let middle = ui::shell_layout_with_expansion(760.0, 620.0, true, 0.5);
+        let collapsed_brand = ui::widgets::width(collapsed.brand_button);
+        let middle_brand = ui::widgets::width(middle.brand_button);
+        assert!(collapsed_brand < middle_brand);
     }
 
     #[test]
@@ -3680,12 +3706,11 @@ mod tests {
     #[test]
     fn motion_alphas_sample_channels_and_settle_when_reduced() {
         let mut motion = MotionState::new(false);
-        let defaults = motion_alphas(&motion, 0, false);
+        let defaults = motion_alphas(&motion, 0);
         assert_eq!(
             defaults,
             MotionAlphas {
                 page: 1.0,
-                sidebar: 1.0,
                 search: 1.0,
                 dialog: 1.0,
                 theme: 1.0,
@@ -3693,22 +3718,18 @@ mod tests {
         );
 
         motion.set(motion::PAGE, 0.5);
-        motion.set(motion::SIDEBAR, 0.25);
         motion.set(motion::SEARCH, 0.25);
         motion.set(motion::DIALOG, 0.75);
         motion.set(motion::THEME, 1.0);
-        let expanded = motion_alphas(&motion, 10, false);
-        assert_eq!(expanded.page, 0.5);
-        assert_eq!(expanded.sidebar, 0.25);
-        assert_eq!(expanded.search, 0.25);
-        assert_eq!(expanded.dialog, 0.75);
-        assert_eq!(expanded.theme, 1.0);
-        let collapsed = motion_alphas(&motion, 10, true);
-        assert_eq!(collapsed.sidebar, 0.75);
+        let sampled = motion_alphas(&motion, 10);
+        assert_eq!(sampled.page, 0.5);
+        assert_eq!(sampled.search, 0.25);
+        assert_eq!(sampled.dialog, 0.75);
+        assert_eq!(sampled.theme, 1.0);
 
         let mut reduced = MotionState::new(true);
         reduced.retarget(motion::PAGE, 0.25, 0, 200, Easing::Linear);
-        assert_eq!(motion_alphas(&reduced, 0, false).page, 0.25);
+        assert_eq!(motion_alphas(&reduced, 0).page, 0.25);
     }
 
     #[test]
