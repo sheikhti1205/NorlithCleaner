@@ -3499,7 +3499,13 @@ mod tests {
         // After a transition settles, repeated idle frames leave the timer off.
         let mut motion = MotionState::new(false);
         motion.set(motion::PAGE, 0.0);
-        motion.retarget(motion::PAGE, 1.0, 0, motion::DURATION_QUICK, Easing::Standard);
+        motion.retarget(
+            motion::PAGE,
+            1.0,
+            0,
+            motion::DURATION_QUICK,
+            Easing::Standard,
+        );
         assert_eq!(
             motion_timer_action(motion.is_settled(0), false),
             MotionTimerAction::Start
