@@ -11,14 +11,12 @@ use crate::ui::focus::FocusId;
 use crate::ui::tokens::{
     RADIUS_CONTROL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL,
 };
-use crate::ui::widgets::{
-    brush_ref, rect, segment_rect, width, ButtonKind, Canvas, ChipTone,
-};
+use crate::ui::widgets::{brush_ref, rect, segment_rect, width, ButtonKind, Canvas, ChipTone};
 
 use super::{
     add_hit, button_visual, clip_rect, command_hit, draw_command_button, draw_message,
-    draw_page_heading, page_header_layout, screen_rect, Action, HitRegion, PageContext,
-    PageOutput, BOTTOM_PADDING, SECTION_GAP,
+    draw_page_heading, page_header_layout, screen_rect, Action, HitRegion, PageContext, PageOutput,
+    BOTTOM_PADDING, SECTION_GAP,
 };
 
 const RANGE_FOCUS: FocusId = FocusId::new("page-activity-range");
@@ -114,7 +112,12 @@ pub fn layout_for(
     let range_control = rect(inner_left, y + 82.0, range_right, y + 114.0);
     let mut export_cursor = range_control.bottom + SPACE_2;
     let export_note = if export_blocked {
-        let bounds = rect(inner_left, export_cursor, inner_right, export_cursor + NOTE_HEIGHT);
+        let bounds = rect(
+            inner_left,
+            export_cursor,
+            inner_right,
+            export_cursor + NOTE_HEIGHT,
+        );
         export_cursor = bounds.bottom + SPACE_2;
         Some(bounds)
     } else {
@@ -239,9 +242,9 @@ fn history_note_text(context: &PageContext<'_>) -> Option<String> {
     let persistent = context.shell.activity_is_persistent();
     match (warning, persistent) {
         (Some(warning), true) => Some(format!("Activity file warning: {warning}")),
-        (Some(warning), false) => {
-            Some(format!("Memory-only activity ({warning}); runs are not saved."))
-        }
+        (Some(warning), false) => Some(format!(
+            "Memory-only activity ({warning}); runs are not saved."
+        )),
         (None, false) => {
             Some("Memory-only activity: the diagnostic build does not save runs.".to_string())
         }
@@ -275,8 +278,7 @@ fn schedule_control_bounds(row: D2D_RECT_F) -> (D2D_RECT_F, D2D_RECT_F, D2D_RECT
     let gap = SPACE_2;
     let toggle_width = 78.0_f32.min(inner_width * 0.32);
     let remove_width = 74.0_f32.min(inner_width * 0.30);
-    let trigger_width =
-        (inner_width - toggle_width - remove_width - gap * 2.0).max(0.0);
+    let trigger_width = (inner_width - toggle_width - remove_width - gap * 2.0).max(0.0);
     let toggle = rect(inner_left, top, inner_left + toggle_width, bottom);
     let trigger = rect(
         (toggle.right + gap).min(inner_right),
@@ -285,7 +287,9 @@ fn schedule_control_bounds(row: D2D_RECT_F) -> (D2D_RECT_F, D2D_RECT_F, D2D_RECT
         bottom,
     );
     let remove = rect(
-        (inner_right - remove_width).max(trigger.right + gap).min(inner_right),
+        (inner_right - remove_width)
+            .max(trigger.right + gap)
+            .min(inner_right),
         top,
         inner_right,
         bottom,
@@ -297,7 +301,11 @@ fn schedule_control_bounds(row: D2D_RECT_F) -> (D2D_RECT_F, D2D_RECT_F, D2D_RECT
 pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
     let measured = layout(context);
     let mut hits = Vec::new();
-    let range_screen = screen_rect(context.viewport, measured.range_control, context.scroll_offset);
+    let range_screen = screen_rect(
+        context.viewport,
+        measured.range_control,
+        context.scroll_offset,
+    );
     for (index, range) in Range::ALL.iter().copied().enumerate() {
         if let Some(segment) = segment_rect(range_screen, index, Range::ALL.len()) {
             if let Some(bounds) = clip_rect(segment, context.viewport) {
@@ -380,7 +388,10 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
 
 fn signed_bytes(change: i64) -> String {
     if change >= 0 {
-        format!("+{}", norlith_core::memory::MemoryDisplay::format_bytes(change as u64))
+        format!(
+            "+{}",
+            norlith_core::memory::MemoryDisplay::format_bytes(change as u64)
+        )
     } else {
         format!(
             "-{}",
@@ -453,7 +464,11 @@ fn schedule_summary(schedule: &CleanupSchedule) -> String {
 fn draw_history(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &ActivityLayout) {
     let card = screen_rect(context.viewport, layout.history_card, context.scroll_offset);
     canvas.card(card);
-    let title = screen_rect(context.viewport, layout.history_title, context.scroll_offset);
+    let title = screen_rect(
+        context.viewport,
+        layout.history_title,
+        context.scroll_offset,
+    );
     canvas.text_section("Cleanup runs", title, brush_ref(&canvas.brushes.ink));
     let subtitle = screen_rect(
         context.viewport,
@@ -550,11 +565,7 @@ fn draw_export(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activity
         subtitle,
         brush_ref(&canvas.brushes.muted),
     );
-    let range_title = screen_rect(
-        context.viewport,
-        layout.range_label,
-        context.scroll_offset,
-    );
+    let range_title = screen_rect(context.viewport, layout.range_label, context.scroll_offset);
     canvas.text_small("Range", range_title, brush_ref(&canvas.brushes.muted));
 
     let selected = Range::ALL
@@ -562,9 +573,9 @@ fn draw_export(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activity
         .position(|range| *range == context.range())
         .unwrap_or(0);
     let labels: Vec<&str> = Range::ALL.iter().map(|range| range.short_label()).collect();
-    let hovered = Range::ALL.iter().position(|range| {
-        context.hover == Some(Action::SetRange(context.page, *range))
-    });
+    let hovered = Range::ALL
+        .iter()
+        .position(|range| context.hover == Some(Action::SetRange(context.page, *range)));
     let range_bounds = screen_rect(
         context.viewport,
         layout.range_control,
@@ -673,7 +684,11 @@ fn draw_schedules(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activ
             continue;
         };
         let row_bounds = screen_rect(context.viewport, row, context.scroll_offset);
-        let status = if schedule.enabled { "Enabled" } else { "Disabled" };
+        let status = if schedule.enabled {
+            "Enabled"
+        } else {
+            "Disabled"
+        };
         let tone = if schedule.enabled {
             ChipTone::Success
         } else {
@@ -717,7 +732,11 @@ fn draw_schedules(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activ
         let toggle_action = Action::Command(PageCommand::ToggleSchedule(index));
         let trigger_action = Action::Command(PageCommand::CycleScheduleTrigger(index));
         let remove_action = Action::Command(PageCommand::RemoveSchedule(index));
-        let toggle_label = if schedule.enabled { "Disable" } else { "Enable" };
+        let toggle_label = if schedule.enabled {
+            "Disable"
+        } else {
+            "Enable"
+        };
         let toggle_visual = button_visual(context, toggle_action, None, true);
         canvas.button(
             screen_rect(context.viewport, toggle, context.scroll_offset),

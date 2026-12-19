@@ -50,13 +50,10 @@ const MEMORY_MINUS_FOCUS: FocusId = FocusId::new("settings-alert-memory-minus");
 const MEMORY_PLUS_FOCUS: FocusId = FocusId::new("settings-alert-memory-plus");
 const DISK_MINUS_FOCUS: FocusId = FocusId::new("settings-alert-disk-minus");
 const DISK_PLUS_FOCUS: FocusId = FocusId::new("settings-alert-disk-plus");
-const BATTERY_LOW_MINUS_FOCUS: FocusId =
-    FocusId::new("settings-alert-battery-low-minus");
+const BATTERY_LOW_MINUS_FOCUS: FocusId = FocusId::new("settings-alert-battery-low-minus");
 const BATTERY_LOW_PLUS_FOCUS: FocusId = FocusId::new("settings-alert-battery-low-plus");
-const BATTERY_HEALTH_MINUS_FOCUS: FocusId =
-    FocusId::new("settings-alert-battery-health-minus");
-const BATTERY_HEALTH_PLUS_FOCUS: FocusId =
-    FocusId::new("settings-alert-battery-health-plus");
+const BATTERY_HEALTH_MINUS_FOCUS: FocusId = FocusId::new("settings-alert-battery-health-minus");
+const BATTERY_HEALTH_PLUS_FOCUS: FocusId = FocusId::new("settings-alert-battery-health-plus");
 const COOLDOWN_MINUS_FOCUS: FocusId = FocusId::new("settings-alert-cooldown-minus");
 const COOLDOWN_PLUS_FOCUS: FocusId = FocusId::new("settings-alert-cooldown-plus");
 const TRAY_NOTIFY_FOCUS: FocusId = FocusId::new("settings-tray-notifications");
@@ -93,8 +90,8 @@ fn rail_preview_geometry(
     rail_size_dip: u32,
     edge: RailEdge,
 ) -> RailPreviewGeometry {
-    let rail_scale = rail_size_dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP) as f32
-        / SLAB_WIDTH_DIP;
+    let rail_scale =
+        rail_size_dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP) as f32 / SLAB_WIDTH_DIP;
     let frame_height = height(frame).max(0.0);
     let fit = if frame_height > 0.0 {
         frame_height / (SLAB_HEIGHT_DIP + EDGE_GAP_DIP * 2.0)
@@ -259,12 +256,7 @@ fn adjust_row(y: f32, left: f32, right: f32) -> AdjustRowLayout {
         value.left - SPACE_1,
         y + 40.0,
     );
-    let label = rect(
-        left,
-        y + 8.0,
-        (minus.left - SPACE_2).max(left),
-        y + 40.0,
-    );
+    let label = rect(left, y + 8.0, (minus.left - SPACE_2).max(left), y + 40.0);
     AdjustRowLayout {
         row,
         label,
@@ -335,8 +327,12 @@ pub fn layout_for(width: f32) -> SettingsLayout {
     row_y += SEGMENT_ROW_HEIGHT;
     let rail_size_row = adjust_row(row_y, inner_left, inner_right);
     row_y += ADJUST_ROW_HEIGHT;
-    let rail_preview_heading =
-        rect(inner_left, row_y + SPACE_2, inner_right, row_y + SPACE_2 + 18.0);
+    let rail_preview_heading = rect(
+        inner_left,
+        row_y + SPACE_2,
+        inner_right,
+        row_y + SPACE_2 + 18.0,
+    );
     row_y = rail_preview_heading.bottom + SPACE_1;
     let rail_preview = rect(inner_left, row_y, inner_right, row_y + RAIL_PREVIEW_HEIGHT);
     row_y = rail_preview.bottom + SPACE_1;
@@ -639,17 +635,27 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         true,
     );
     let threshold_specs: [(AlertField, FocusId, FocusId); 4] = [
-        (AlertField::MemoryUsed, MEMORY_MINUS_FOCUS, MEMORY_PLUS_FOCUS),
+        (
+            AlertField::MemoryUsed,
+            MEMORY_MINUS_FOCUS,
+            MEMORY_PLUS_FOCUS,
+        ),
         (AlertField::DiskFree, DISK_MINUS_FOCUS, DISK_PLUS_FOCUS),
-        (AlertField::BatteryLow, BATTERY_LOW_MINUS_FOCUS, BATTERY_LOW_PLUS_FOCUS),
+        (
+            AlertField::BatteryLow,
+            BATTERY_LOW_MINUS_FOCUS,
+            BATTERY_LOW_PLUS_FOCUS,
+        ),
         (
             AlertField::BatteryHealth,
             BATTERY_HEALTH_MINUS_FOCUS,
             BATTERY_HEALTH_PLUS_FOCUS,
         ),
     ];
-    for (row, (field, minus_focus, plus_focus)) in
-        measured.threshold_rows.iter().zip(threshold_specs.into_iter())
+    for (row, (field, minus_focus, plus_focus)) in measured
+        .threshold_rows
+        .iter()
+        .zip(threshold_specs.into_iter())
     {
         add_hit(
             &mut hits,
@@ -1027,17 +1033,9 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         true,
     );
 
-    let card = screen_rect(
-        context.viewport,
-        measured.rail_card,
-        context.scroll_offset,
-    );
+    let card = screen_rect(context.viewport, measured.rail_card, context.scroll_offset);
     canvas.card(card);
-    let title = screen_rect(
-        context.viewport,
-        measured.rail_title,
-        context.scroll_offset,
-    );
+    let title = screen_rect(context.viewport, measured.rail_title, context.scroll_offset);
     canvas.text_section("Edge rail", title, brush_ref(&canvas.brushes.ink));
     let subtitle = screen_rect(
         context.viewport,
@@ -1238,17 +1236,9 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         QUIET_WINDOW_FOCUS,
     );
 
-    let card = screen_rect(
-        context.viewport,
-        measured.data_card,
-        context.scroll_offset,
-    );
+    let card = screen_rect(context.viewport, measured.data_card, context.scroll_offset);
     canvas.card(card);
-    let title = screen_rect(
-        context.viewport,
-        measured.data_title,
-        context.scroll_offset,
-    );
+    let title = screen_rect(context.viewport, measured.data_title, context.scroll_offset);
     canvas.text_section("Data & maintenance", title, brush_ref(&canvas.brushes.ink));
     let subtitle = screen_rect(
         context.viewport,
@@ -1352,11 +1342,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         }),
     );
 
-    let card = screen_rect(
-        context.viewport,
-        measured.about_card,
-        context.scroll_offset,
-    );
+    let card = screen_rect(context.viewport, measured.about_card, context.scroll_offset);
     canvas.card(card);
     let title = screen_rect(
         context.viewport,
@@ -1374,11 +1360,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         version_bounds,
         brush_ref(&canvas.brushes.ink),
     );
-    let note_bounds = screen_rect(
-        context.viewport,
-        measured.about_note,
-        context.scroll_offset,
-    );
+    let note_bounds = screen_rect(context.viewport, measured.about_note, context.scroll_offset);
     let note = if context.shell.diagnostic {
         "Diagnostic build: settings changes stay in memory."
     } else {
@@ -1390,7 +1372,10 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         brush_ref(&canvas.brushes.muted),
     );
     for (bounds, text) in [
-        (measured.about_stub_updates, "Automatic updates: Not built yet."),
+        (
+            measured.about_stub_updates,
+            "Automatic updates: Not built yet.",
+        ),
         (measured.about_stub_cloud, "Cloud sync: Not built yet."),
     ] {
         let stub_bounds = screen_rect(context.viewport, bounds, context.scroll_offset);
@@ -1475,21 +1460,15 @@ mod tests {
     #[test]
     fn rail_preview_geometry_uses_real_proportions_and_saved_edge() {
         let frame = rect(16.0, 100.0, 776.0, 240.0);
-        let expected_scale = height(frame)
-            / (SLAB_HEIGHT_DIP + EDGE_GAP_DIP * 2.0)
-            * 51.0
-            / SLAB_WIDTH_DIP;
+        let expected_scale =
+            height(frame) / (SLAB_HEIGHT_DIP + EDGE_GAP_DIP * 2.0) * 51.0 / SLAB_WIDTH_DIP;
         let left = rail_preview_geometry(frame, 51, RailEdge::Left);
         let right = rail_preview_geometry(frame, 51, RailEdge::Right);
         assert!((width(left.slab) - SLAB_WIDTH_DIP * expected_scale).abs() < 1e-3);
         assert!((height(left.slab) - SLAB_HEIGHT_DIP * expected_scale).abs() < 1e-3);
         assert!((left.corner_radius - SLAB_CORNER_DIP * expected_scale).abs() < 1e-3);
-        assert!(
-            (left.slab.left - (frame.left + EDGE_GAP_DIP * expected_scale)).abs() < 1e-3
-        );
-        assert!(
-            (frame.right - right.slab.right - EDGE_GAP_DIP * expected_scale).abs() < 1e-3
-        );
+        assert!((left.slab.left - (frame.left + EDGE_GAP_DIP * expected_scale)).abs() < 1e-3);
+        assert!((frame.right - right.slab.right - EDGE_GAP_DIP * expected_scale).abs() < 1e-3);
         assert!((left.slab.top - right.slab.top).abs() < 1e-3);
         assert!(left.slab.top >= frame.top);
         assert!(left.slab.bottom <= frame.bottom);

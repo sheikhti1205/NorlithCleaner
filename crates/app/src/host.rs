@@ -588,9 +588,9 @@ impl App {
 
     fn evaluate_live_alerts(&mut self) {
         let now_ms = self.now_ms();
-        let output =
-            self.shell
-                .evaluate_alerts(&self.telemetry, now_ms, local_minute_of_day());
+        let output = self
+            .shell
+            .evaluate_alerts(&self.telemetry, now_ms, local_minute_of_day());
         self.deliver_alert_notifications(&output.notifications);
     }
 
@@ -598,8 +598,7 @@ impl App {
         let requests = self.shell.acknowledge_all_alerts();
         self.deliver_alert_notifications(&requests);
         if requests.is_empty() {
-            self.shell
-                .set_status("No active alerts to acknowledge.");
+            self.shell.set_status("No active alerts to acknowledge.");
         } else {
             self.shell.set_status("Alerts acknowledged.");
         }
@@ -629,9 +628,8 @@ impl App {
         if snapshot.total_physical_bytes == 0 {
             return None;
         }
-        let percent = snapshot.used_physical_bytes() as f32
-            / snapshot.total_physical_bytes as f32
-            * 100.0;
+        let percent =
+            snapshot.used_physical_bytes() as f32 / snapshot.total_physical_bytes as f32 * 100.0;
         if percent.is_finite() {
             Some(percent.clamp(0.0, 100.0))
         } else {
@@ -888,8 +886,7 @@ impl App {
             paint_with_alpha(target, bounds, alphas.sidebar, || {
                 ui::paint_shell(&canvas, &layout, &frame)
             })?;
-            let context =
-                self.page_context(page, &tokens, &layout, viewport, frame.scroll.offset);
+            let context = self.page_context(page, &tokens, &layout, viewport, frame.scroll.offset);
             paint_with_alpha(target, bounds, alphas.page, || {
                 let _page_output = pages::draw(&canvas, &layout, &context);
                 ui::paint_scrollbar(&canvas, &layout, &frame);
@@ -1444,16 +1441,12 @@ impl App {
             .map(|alert| alert.message.clone())
             .collect();
         if messages.is_empty() {
-            self.shell
-                .set_status("No active alerts to acknowledge.");
+            self.shell.set_status("No active alerts to acknowledge.");
             self.sync_a11y();
             invalidate(self.window);
             return;
         }
-        let dialog = Dialog::alert(
-            "Acknowledge health alerts?",
-            messages.join("\n"),
-        );
+        let dialog = Dialog::alert("Acknowledge health alerts?", messages.join("\n"));
         self.open_dialog(dialog, DialogAction::AcknowledgeAlerts);
     }
 
@@ -1804,19 +1797,14 @@ fn dialog_effect(choice: DialogChoice, action: DialogAction, kind: DialogKind) -
             DialogAction::Export { range, json } => {
                 export_only(kind, DialogEffect::Export { range, json })
             }
-            DialogAction::AcknowledgeAlerts => {
-                alert_only(kind, DialogEffect::AcknowledgeAlerts)
-            }
+            DialogAction::AcknowledgeAlerts => alert_only(kind, DialogEffect::AcknowledgeAlerts),
         },
         DialogChoice::Cancel | DialogChoice::Dismiss => DialogEffect::None,
     }
 }
 
 /// Content-space rectangle of one Settings row targeted by search.
-fn settings_row_bounds(
-    layout: &pages::settings::SettingsLayout,
-    row: SettingsRow,
-) -> D2D_RECT_F {
+fn settings_row_bounds(layout: &pages::settings::SettingsLayout, row: SettingsRow) -> D2D_RECT_F {
     match row {
         SettingsRow::Theme => layout.theme_row.control,
         SettingsRow::StartWithWindows => layout.start_row.row,
@@ -1939,10 +1927,7 @@ fn paint_with_alpha(
                 ..Default::default()
             };
             unsafe {
-                target.PushLayer(
-                    &parameters as *const D2D1_LAYER_PARAMETERS,
-                    &layer,
-                );
+                target.PushLayer(&parameters as *const D2D1_LAYER_PARAMETERS, &layer);
             }
             let result = draw();
             let _ = unsafe { target.PopLayer() };
@@ -2105,11 +2090,8 @@ fn build_a11y_tree(frame: &A11yFrame<'_>, dpi: u32, origin: (i32, i32)) -> A11yT
         close.state.focused = focused(close_id);
         search_order.push(tree.add_child(overlay_node, close));
         let capacity = ui::search_result_capacity(frame.layout);
-        let (start, visible) = search::visible_result_range(
-            search.results.len(),
-            search.selection,
-            capacity,
-        );
+        let (start, visible) =
+            search::visible_result_range(search.results.len(), search.selection, capacity);
         for slot in 0..visible {
             let index = start + slot;
             let Some(item) = search.results.get(index).copied() else {
@@ -2119,11 +2101,8 @@ fn build_a11y_tree(frame: &A11yFrame<'_>, dpi: u32, origin: (i32, i32)) -> A11yT
                 continue;
             };
             let id = search::result_node_id(index);
-            let mut result = a11y::search_result_node(
-                id.as_str(),
-                item.title,
-                bounds(result_bounds),
-            );
+            let mut result =
+                a11y::search_result_node(id.as_str(), item.title, bounds(result_bounds));
             result.help_text = Some(item.subtitle.to_string());
             result.state.selected = Some(index == search.selection);
             result.state.focused = focused(id.as_str());
@@ -2135,11 +2114,8 @@ fn build_a11y_tree(frame: &A11yFrame<'_>, dpi: u32, origin: (i32, i32)) -> A11yT
     if let Some(dialog_view) = &frame.dialog {
         let dialog = dialog_view.dialog;
         let measured = dialog_view.layout;
-        let mut container = a11y::dialog_node(
-            "dialog",
-            dialog.title.as_str(),
-            bounds(measured.bounds),
-        );
+        let mut container =
+            a11y::dialog_node("dialog", dialog.title.as_str(), bounds(measured.bounds));
         container.help_text = Some(dialog.body.clone());
         let dialog_node = tree.add_child(root, container);
         for focus in dialogs::focus_order(dialog) {
@@ -2975,7 +2951,12 @@ mod tests {
             assert_eq!(node.state.selected, Some(entry.page == Page::Overview));
         }
         let active_id = ui::PAGE_REGISTRY[0].focus.as_str();
-        assert!(tree.node_by_id(active_id).expect("active nav").state.focused);
+        assert!(
+            tree.node_by_id(active_id)
+                .expect("active nav")
+                .state
+                .focused
+        );
 
         let search_button = tree.node_by_id("topbar-search").expect("search button");
         assert_eq!(search_button.name, "Search");
@@ -3447,8 +3428,7 @@ mod tests {
         assert!(above < 100.0);
         let below = settings_row_scroll_offset(0.0, 520.0, 560.0, 400.0, 1000.0);
         assert_eq!(below, 172.0);
-        let clamped =
-            settings_row_scroll_offset(0.0, 950.0, 1020.0, 400.0, 1000.0);
+        let clamped = settings_row_scroll_offset(0.0, 950.0, 1020.0, 400.0, 1000.0);
         assert_eq!(clamped, 600.0);
     }
 

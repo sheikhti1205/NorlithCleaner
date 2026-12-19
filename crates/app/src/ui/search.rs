@@ -553,10 +553,7 @@ mod tests {
             SearchAction::AcknowledgeAlerts,
             SearchAction::AddSchedule,
         ] {
-            assert!(product
-                .items()
-                .iter()
-                .any(|item| item.action == action));
+            assert!(product.items().iter().any(|item| item.action == action));
         }
     }
 
@@ -564,11 +561,15 @@ mod tests {
     fn product_actions_are_filterable_without_displacing_existing_results() {
         let index = SearchIndex::build(false, true);
         assert_eq!(
-            index.selected_item("clear history", 0).map(|item| item.action),
+            index
+                .selected_item("clear history", 0)
+                .map(|item| item.action),
             Some(SearchAction::ClearHistory)
         );
         assert_eq!(
-            index.selected_item("export report json", 0).map(|item| item.action),
+            index
+                .selected_item("export report json", 0)
+                .map(|item| item.action),
             Some(SearchAction::ExportJson)
         );
         assert_eq!(
@@ -576,7 +577,9 @@ mod tests {
             Some(SearchAction::ToggleQuietMode)
         );
         assert_eq!(
-            index.selected_item("start cleanup", 0).map(|item| item.action),
+            index
+                .selected_item("start cleanup", 0)
+                .map(|item| item.action),
             Some(SearchAction::StartCleanup)
         );
         assert_eq!(

@@ -11,20 +11,18 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use norlith_core::alerts::{AlertKind, QuietWindow};
-use norlith_core::cleanup_plan::{
-    CleanupPreviewRow, CleanupPreviewSnapshot, CleanupReceipt,
-};
+use norlith_core::cleanup_plan::{CleanupPreviewRow, CleanupPreviewSnapshot, CleanupReceipt};
 use norlith_core::diagnostics::build_report;
 #[cfg(feature = "product")]
 use norlith_core::import::try_read as read_legacy;
 use norlith_core::import::LegacyImportPreview;
 use norlith_core::memory::{MemoryDisplay, MemorySnapshot, MemorySnapshotProvider};
 use norlith_core::metrics::Range;
+use norlith_core::operations::MemoryOperationExecutor;
 use norlith_core::operations::{
     CleanupCoordinator, CleanupPreset, CleanupPresetCatalog, CleanupReport, MemoryOperation,
     MemoryOperationCatalog,
 };
-use norlith_core::operations::MemoryOperationExecutor;
 use norlith_core::report::{ReportDocument, ReportRow};
 use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 #[cfg(feature = "product")]
@@ -175,8 +173,7 @@ pub enum AlertField {
 }
 
 /// Process names offered as quick protected-process choices in Settings.
-pub const PROTECTED_PROCESS_CANDIDATES: [&str; 3] =
-    ["explorer.exe", "csrss.exe", "dwm.exe"];
+pub const PROTECTED_PROCESS_CANDIDATES: [&str; 3] = ["explorer.exe", "csrss.exe", "dwm.exe"];
 
 /// Selectable rail sizes, in DIP, used by the Settings slider steps.
 pub const RAIL_SIZE_STEPS: [u32; 7] = [34, 40, 46, 51, 57, 62, 68];
@@ -201,7 +198,10 @@ pub enum PageCommand {
     StartCleanup,
     ClearActivity,
     ClearHistory,
-    Export { range: Range, json: bool },
+    Export {
+        range: Range,
+        json: bool,
+    },
     SetTheme(AppTheme),
     CycleTheme,
     ToggleAutoStart,
@@ -212,7 +212,10 @@ pub enum PageCommand {
     SetRailSize(u32),
     CycleRailSize,
     ToggleAlertsEnabled,
-    AdjustAlertThreshold { field: AlertField, delta_percent: i32 },
+    AdjustAlertThreshold {
+        field: AlertField,
+        delta_percent: i32,
+    },
     AdjustAlertCooldown(i32),
     ToggleTrayNotifications,
     ToggleQuietMode,
@@ -623,10 +626,7 @@ impl Shell {
     }
 
     /// Preview rows for an explicit operation list, labelled Estimate or Unavailable.
-    pub fn cleanup_preview_for(
-        &self,
-        operations: &[MemoryOperation],
-    ) -> Vec<CleanupPreviewRow> {
+    pub fn cleanup_preview_for(&self, operations: &[MemoryOperation]) -> Vec<CleanupPreviewRow> {
         let snapshot = match self.memory.lock().unwrap().snapshot {
             Some(memory) => CleanupPreviewSnapshot::new()
                 .with_available_physical_bytes(memory.available_physical_bytes)
@@ -796,12 +796,7 @@ impl Shell {
         }
         self.change_health_alerts(
             |health| health.quiet_mode_manual = manual,
-            |_| {
-                format!(
-                    "Quiet mode is {}.",
-                    if manual { "on" } else { "off" }
-                )
-            },
+            |_| format!("Quiet mode is {}.", if manual { "on" } else { "off" }),
         );
     }
 
@@ -965,8 +960,7 @@ impl Shell {
             self.set_status(format!("The schedule could not be saved: {message}"));
             return Err(message);
         }
-        if let Err(message) = self.apply_schedule_task_transition(Some(&schedule), Some(&updated))
-        {
+        if let Err(message) = self.apply_schedule_task_transition(Some(&schedule), Some(&updated)) {
             let restore = self.restore_schedule_enabled(&id, schedule.enabled);
             let text = match restore {
                 Ok(()) => format!(
@@ -983,7 +977,11 @@ impl Shell {
         }
         self.set_status(format!(
             "Schedule {}.",
-            if target_enabled { "enabled" } else { "disabled" }
+            if target_enabled {
+                "enabled"
+            } else {
+                "disabled"
+            }
         ));
         Ok(())
     }
@@ -1038,9 +1036,9 @@ impl Shell {
         };
         schedule.trigger = match schedule.trigger {
             ScheduleTrigger::SignIn => ScheduleTrigger::Interval { minutes: 60 },
-            ScheduleTrigger::Interval { .. } => {
-                ScheduleTrigger::LowMemory { threshold_percent: 85.0 }
-            }
+            ScheduleTrigger::Interval { .. } => ScheduleTrigger::LowMemory {
+                threshold_percent: 85.0,
+            },
             ScheduleTrigger::LowMemory { .. } => ScheduleTrigger::SignIn,
         };
         if let Err(error) = schedule.validate() {
@@ -1053,9 +1051,7 @@ impl Shell {
             self.set_status(format!("The schedule could not be saved: {message}"));
             return Err(message);
         }
-        if let Err(message) =
-            self.apply_schedule_task_transition(Some(&previous), Some(&updated))
-        {
+        if let Err(message) = self.apply_schedule_task_transition(Some(&previous), Some(&updated)) {
             let restore = self.save_schedule_list(current.schedules.clone());
             let text = match restore {
                 Ok(()) => format!("Schedule could not be changed: {message}"),
@@ -1077,7 +1073,10 @@ impl Shell {
         }
         let current = self.settings.current();
         let mut names = current.protected_process_names.clone();
-        if let Some(position) = names.iter().position(|item| item.eq_ignore_ascii_case(trimmed)) {
+        if let Some(position) = names
+            .iter()
+            .position(|item| item.eq_ignore_ascii_case(trimmed))
+        {
             names.remove(position);
         } else {
             names.push(trimmed.to_string());
@@ -1270,9 +1269,7 @@ impl Shell {
         #[cfg(feature = "product")]
         {
             use norlith_platform::export::{save_report, ExportFormat};
-            let now = crate::activity_store::system_time_to_unix_ms(
-                std::time::SystemTime::now(),
-            );
+            let now = crate::activity_store::system_time_to_unix_ms(std::time::SystemTime::now());
             let document = self.export_document(range, now);
             let format = if json {
                 ExportFormat::Json
@@ -1337,9 +1334,8 @@ impl Shell {
                 self.apply_preset(preset);
             }
             PageCommand::CyclePreset => {
-                let next = match CleanupPresetCatalog::name_for(
-                    &self.settings.current().operations,
-                ) {
+                let next = match CleanupPresetCatalog::name_for(&self.settings.current().operations)
+                {
                     CleanupPreset::Conservative => CleanupPreset::Advanced,
                     CleanupPreset::Advanced => CleanupPreset::Custom,
                     CleanupPreset::Custom => CleanupPreset::Conservative,
@@ -1757,8 +1753,10 @@ impl Shell {
                 return false;
             }
             let executor: Arc<dyn MemoryOperationExecutor> = Arc::new(due.executor());
-            let coordinator =
-                Arc::new(CleanupCoordinator::new(Arc::clone(&self.snapshots), executor));
+            let coordinator = Arc::new(CleanupCoordinator::new(
+                Arc::clone(&self.snapshots),
+                executor,
+            ));
             let shell = Arc::clone(self);
             let started = std::thread::Builder::new()
                 .name("Norlith Cleaner scheduled cleanup".to_string())

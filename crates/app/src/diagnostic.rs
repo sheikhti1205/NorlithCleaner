@@ -224,10 +224,11 @@ fn run_self_check(folder: &Path) -> u8 {
 
 fn run() -> u8 {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    if arguments.iter().any(|argument| argument == "--run-schedule") {
-        eprintln!(
-            "NorlithCleanerDiagnostic does not run memory cleanup or scheduled tasks."
-        );
+    if arguments
+        .iter()
+        .any(|argument| argument == "--run-schedule")
+    {
+        eprintln!("NorlithCleanerDiagnostic does not run memory cleanup or scheduled tasks.");
         return 2;
     }
     if let Some(folder) = named_folder(&arguments, "--self-check") {

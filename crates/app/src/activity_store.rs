@@ -527,10 +527,8 @@ mod tests {
     #[cfg(feature = "product")]
     #[test]
     fn persistent_store_round_trips_and_reloads() {
-        let dir = std::env::temp_dir().join(format!(
-            "norlith-activity-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("norlith-activity-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let settings_path = dir.join("settings.json");

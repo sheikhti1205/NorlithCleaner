@@ -201,10 +201,8 @@ pub fn capture_page_with_theme(
     let viewport_width = (viewport.right - viewport.left).max(0.0);
     let viewport_height = (viewport.bottom - viewport.top).max(0.0);
     let system_light = crate::theme::system_is_light();
-    let tokens = crate::ui::tokens::for_theme(
-        theme.unwrap_or_else(|| shell.current_theme()),
-        system_light,
-    );
+    let tokens =
+        crate::ui::tokens::for_theme(theme.unwrap_or_else(|| shell.current_theme()), system_light);
     let telemetry = crate::sampler::telemetry::TelemetryCollector::new()
         .collect(&mut crate::sampler::Sampler::new());
     let history = HistoryStore::new_in_memory();

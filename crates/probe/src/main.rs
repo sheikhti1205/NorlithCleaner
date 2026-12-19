@@ -23,7 +23,7 @@ use norlith_platform::diagnostics::diagnostics_input;
 use norlith_platform::memory::{WindowsMemoryOperationExecutor, WindowsMemorySnapshotProvider};
 use norlith_platform::startup::{write_utf16_file, WindowsAutoStartRegistration};
 use norlith_platform::xml;
-use windows::core::{BSTR, IUnknown, Interface, PCWSTR};
+use windows::core::{IUnknown, Interface, BSTR, PCWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, FILETIME, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM,
 };
@@ -43,8 +43,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationCondition, IUIAutomationElement,
-    IUIAutomationInvokePattern, TreeScope_Descendants, UIA_EditControlTypeId,
-    UIA_InvokePatternId,
+    IUIAutomationInvokePattern, TreeScope_Descendants, UIA_EditControlTypeId, UIA_InvokePatternId,
 };
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
@@ -998,7 +997,9 @@ impl ComProbeGuard {
         if code >= 0 {
             Some(Self { uninitialize: true })
         } else if code == RPC_E_CHANGED_MODE {
-            Some(Self { uninitialize: false })
+            Some(Self {
+                uninitialize: false,
+            })
         } else {
             eprintln!("uia: COM could not be initialized (0x{:08X})", code as u32);
             None
@@ -1022,10 +1023,10 @@ struct UiaClient {
 
 impl UiaClient {
     fn attach(window: isize) -> windows::core::Result<Self> {
-        let automation: IUIAutomation = unsafe {
-            CoCreateInstance(&CUIAutomation, None::<&IUnknown>, CLSCTX_INPROC_SERVER)?
-        };
-        let root = unsafe { automation.ElementFromHandle(HWND(window as *mut _))? };
+        let automation: IUIAutomation =
+            unsafe { CoCreateInstance(&CUIAutomation, None::<&IUnknown>, CLSCTX_INPROC_SERVER)? };
+        let handle = HWND(window as *mut std::ffi::c_void);
+        let root = unsafe { automation.ElementFromHandle(handle)? };
         let condition = unsafe { automation.CreateTrueCondition()? };
         Ok(Self {
             _automation: automation,
@@ -1035,23 +1036,47 @@ impl UiaClient {
     }
 
     fn find_all(&self) -> Vec<(String, IUIAutomationElement)> {
+        static FIND_ALL_ERROR: AtomicBool = AtomicBool::new(false);
+        static LENGTH_ERROR: AtomicBool = AtomicBool::new(false);
+        static ELEMENT_ERROR: AtomicBool = AtomicBool::new(false);
+        static ID_ERROR: AtomicBool = AtomicBool::new(false);
         let mut found: Vec<(String, IUIAutomationElement)> = Vec::new();
         let array = match unsafe { self.root.FindAll(TreeScope_Descendants, &self.condition) } {
             Ok(array) => array,
-            Err(_) => return found,
+            Err(error) => {
+                if !FIND_ALL_ERROR.swap(true, Ordering::Relaxed) {
+                    eprintln!("uia: FindAll failed: {error}");
+                }
+                return found;
+            }
         };
         let length = match unsafe { array.Length() } {
             Ok(length) => length,
-            Err(_) => return found,
+            Err(error) => {
+                if !LENGTH_ERROR.swap(true, Ordering::Relaxed) {
+                    eprintln!("uia: element array length failed: {error}");
+                }
+                return found;
+            }
         };
         for index in 0..length {
             let element = match unsafe { array.GetElement(index) } {
                 Ok(element) => element,
-                Err(_) => continue,
+                Err(error) => {
+                    if !ELEMENT_ERROR.swap(true, Ordering::Relaxed) {
+                        eprintln!("uia: element {index} could not be read: {error}");
+                    }
+                    continue;
+                }
             };
             let id = match unsafe { element.CurrentAutomationId() } {
                 Ok(id) => bstr_text(&id),
-                Err(_) => continue,
+                Err(error) => {
+                    if !ID_ERROR.swap(true, Ordering::Relaxed) {
+                        eprintln!("uia: automation id for element {index} failed: {error}");
+                    }
+                    continue;
+                }
             };
             found.push((id, element));
         }
@@ -1109,11 +1134,7 @@ fn invoke_by_id(window: isize, client: &UiaClient, id: &str) -> bool {
     }
 }
 
-fn wait_for_id(
-    client: &UiaClient,
-    id: &str,
-    timeout: Duration,
-) -> Option<IUIAutomationElement> {
+fn wait_for_id(client: &UiaClient, id: &str, timeout: Duration) -> Option<IUIAutomationElement> {
     let deadline = Instant::now() + timeout;
     loop {
         if let Some(element) = client.find(id) {
@@ -1201,8 +1222,19 @@ fn check_uia_exposure(window: isize, client: &UiaClient) -> u32 {
         eprintln!("uia: the main window screen rectangle could not be read");
         problems += 1;
     }
-    let by_id: BTreeMap<String, IUIAutomationElement> =
-        client.find_all().into_iter().collect();
+    let root_name = unsafe { client.root.CurrentName() }
+        .map(|value| bstr_text(&value))
+        .unwrap_or_else(|error| format!("<{error}>"));
+    let root_class = unsafe { client.root.CurrentClassName() }
+        .map(|value| bstr_text(&value))
+        .unwrap_or_else(|error| format!("<{error}>"));
+    let all = client.find_all();
+    let ids: Vec<&str> = all.iter().take(12).map(|(id, _)| id.as_str()).collect();
+    println!(
+        "uia: root name={root_name:?} class={root_class:?}; {} descendants, first {ids:?}",
+        all.len()
+    );
+    let by_id: BTreeMap<String, IUIAutomationElement> = all.into_iter().collect();
     const NAV: [(&str, &str); 9] = [
         ("nav-overview", "Overview"),
         ("nav-cpu", "CPU"),
@@ -1328,11 +1360,13 @@ fn check_uia_actions(window: isize, client: &UiaClient) -> u32 {
     } else if let Some(input) = wait_for_id(client, "search-input", Duration::from_secs(3)) {
         let name = element_name(&input).unwrap_or_default();
         let control_type = unsafe { input.CurrentControlType() }.ok();
-        if name == "Search" && control_type == Some(UIA_EditControlTypeId) {
+        if name == "Search"
+            && control_type.map(|value| value.0) == Some(UIA_EditControlTypeId.0)
+        {
             println!("uia: search opened with search-input as an Edit named Search");
         } else {
             eprintln!(
-                "uia: search-input is not an Edit named Search (name {name:?}, type {control_type:?})"
+                "uia: search-input must be an Edit named Search (got {name:?}, {control_type:?})"
             );
             problems += 1;
         }
@@ -1374,16 +1408,26 @@ fn focus_window(window: isize) -> bool {
         if GetForegroundWindow() == window {
             return true;
         }
-        let target_thread = GetWindowThreadProcessId(window, std::ptr::null_mut());
         let current_thread = GetCurrentThreadId();
-        let attached = target_thread != 0
+        let target_thread = GetWindowThreadProcessId(window, std::ptr::null_mut());
+        let foreground = GetForegroundWindow();
+        let foreground_thread = if foreground != 0 {
+            GetWindowThreadProcessId(foreground, std::ptr::null_mut())
+        } else {
+            0
+        };
+        let foreground_attached = foreground_thread != 0
+            && foreground_thread != current_thread
+            && AttachThreadInput(current_thread, foreground_thread, 1) != 0;
+        let _ = SetForegroundWindow(window);
+        if foreground_attached {
+            let _ = AttachThreadInput(current_thread, foreground_thread, 0);
+        }
+        let target_attached = target_thread != 0
             && target_thread != current_thread
             && AttachThreadInput(current_thread, target_thread, 1) != 0;
-        let _ = SetForegroundWindow(window);
-        if attached {
+        if target_attached {
             let _ = SetFocus(window);
-        }
-        if attached {
             let _ = AttachThreadInput(current_thread, target_thread, 0);
         }
         GetForegroundWindow() == window
@@ -1458,11 +1502,8 @@ fn check_keyboard(window: isize, client: &UiaClient) -> u32 {
         loop {
             let names = search_result_names(client);
             let final_count = names.len();
-            let cpu_result = names
-                .iter()
-                .any(|name| name.to_lowercase().contains("cpu"));
-            let filtered =
-                final_count > 0 && cpu_result && (initial == 0 || final_count < initial);
+            let cpu_result = names.iter().any(|name| name.to_lowercase().contains("cpu"));
+            let filtered = final_count > 0 && cpu_result && (initial == 0 || final_count < initial);
             if filtered || Instant::now() >= deadline {
                 break (filtered, final_count, cpu_result);
             }
@@ -1472,9 +1513,7 @@ fn check_keyboard(window: isize, client: &UiaClient) -> u32 {
     if filtered {
         println!("keyboard: Ctrl+K and WM_CHAR 'cpu' filtered results {initial} -> {final_count}");
     } else {
-        eprintln!(
-            "keyboard: typing 'cpu' did not filter results (initial {initial}, final {final_count}, cpu {cpu_result})"
-        );
+        eprintln!("keyboard: cpu filter failed: in={initial} out={final_count} cpu={cpu_result}");
         problems += 1;
     }
     if !post_escape(window) {
@@ -2679,15 +2718,7 @@ fn read_summary(folder: &std::path::Path) -> u32 {
     }
 
     let standard_pages = [
-        "overview",
-        "cpu",
-        "memory",
-        "gpu",
-        "storage",
-        "battery",
-        "cleanup",
-        "activity",
-        "settings",
+        "overview", "cpu", "memory", "gpu", "storage", "battery", "cleanup", "activity", "settings",
     ];
     let state_captures = [
         "overview-dark",

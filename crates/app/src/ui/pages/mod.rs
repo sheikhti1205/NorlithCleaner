@@ -322,7 +322,9 @@ pub enum PageControl {
     Presentation,
     Command(PageCommand),
     /// Export uses the page's selected range, read when focus activates it.
-    Export { json: bool },
+    Export {
+        json: bool,
+    },
 }
 
 /// Static focus metadata for one page control.
@@ -752,11 +754,7 @@ pub fn presentation_focus_id(page: Page) -> Option<FocusId> {
 }
 
 /// Action produced by activating a focused page control with the keyboard.
-pub fn focus_action(
-    page: Page,
-    focus: FocusId,
-    state: &PageViewState,
-) -> Option<Action> {
+pub fn focus_action(page: Page, focus: FocusId, state: &PageViewState) -> Option<Action> {
     let entry = focus_entry(page, focus)?;
     match entry.control {
         PageControl::Range => {
@@ -846,11 +844,7 @@ impl PageContext<'_> {
 }
 
 /// Converts content-space bounds into client DIPs for the current scroll.
-pub fn screen_rect(
-    viewport: D2D_RECT_F,
-    world: D2D_RECT_F,
-    scroll_offset: f32,
-) -> D2D_RECT_F {
+pub fn screen_rect(viewport: D2D_RECT_F, world: D2D_RECT_F, scroll_offset: f32) -> D2D_RECT_F {
     rect(
         viewport.left + world.left,
         viewport.top + world.top - scroll_offset,
@@ -962,8 +956,7 @@ pub fn grid_layout(
             height,
         };
     }
-    let card_width = ((width - gap * (columns.saturating_sub(1)) as f32) / columns as f32)
-        .max(0.0);
+    let card_width = ((width - gap * (columns.saturating_sub(1)) as f32) / columns as f32).max(0.0);
     let mut cards = Vec::with_capacity(count);
     for index in 0..count {
         let column = index % columns;
@@ -1065,8 +1058,11 @@ pub fn draw_chart_controls(
     if context.range_focused() {
         canvas.focus_ring(range_bounds, RADIUS_CONTROL);
     }
-    let presentation_bounds =
-        screen_rect(context.viewport, controls.presentation, context.scroll_offset);
+    let presentation_bounds = screen_rect(
+        context.viewport,
+        controls.presentation,
+        context.scroll_offset,
+    );
     charts::draw_presentation_selector(
         canvas,
         presentation_bounds,
@@ -1129,11 +1125,7 @@ pub fn alert_detail(status: &AlertStatus) -> String {
     }
     if let Some(first) = status.active.first() {
         if status.active.len() > 1 {
-            return format!(
-                "{} (+{} more)",
-                first.message,
-                status.active.len() - 1
-            );
+            return format!("{} (+{} more)", first.message, status.active.len() - 1);
         }
         return first.message.clone();
     }
@@ -1273,8 +1265,12 @@ pub fn draw_metric_card(
     let note_left = (chip_bounds.right + SPACE_2).min(bottom_bounds.right);
     let note = entry.reason().or(detail).unwrap_or("");
     if !note.is_empty() && bottom_bounds.right > note_left {
-        let note_bounds =
-            rect(note_left, bottom_bounds.top, bottom_bounds.right, bottom_bounds.bottom);
+        let note_bounds = rect(
+            note_left,
+            bottom_bounds.top,
+            bottom_bounds.right,
+            bottom_bounds.bottom,
+        );
         canvas.text_small(
             &charts::fit_text(note, width(note_bounds), TYPE_SMALL),
             note_bounds,
@@ -1284,11 +1280,7 @@ pub fn draw_metric_card(
 }
 
 /// Draws one summary card from its shared content struct.
-pub fn draw_metric_card_data(
-    canvas: &Canvas<'_>,
-    bounds: D2D_RECT_F,
-    data: &MetricCardData<'_>,
-) {
+pub fn draw_metric_card_data(canvas: &Canvas<'_>, bounds: D2D_RECT_F, data: &MetricCardData<'_>) {
     draw_metric_card(
         canvas,
         bounds,
@@ -1299,12 +1291,7 @@ pub fn draw_metric_card_data(
 }
 
 /// Paints wrapped small text inside a message region.
-pub fn draw_message(
-    canvas: &Canvas<'_>,
-    bounds: D2D_RECT_F,
-    message: &str,
-    unavailable: bool,
-) {
+pub fn draw_message(canvas: &Canvas<'_>, bounds: D2D_RECT_F, message: &str, unavailable: bool) {
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return;
     }
@@ -1349,12 +1336,21 @@ pub fn draw_bar_row(
     let value_width = (width(bounds) * 0.22)
         .clamp(56.0, 110.0)
         .min((width(bounds) - label_width).max(0.0));
-    let label_bounds = rect(bounds.left, bounds.top, bounds.left + label_width, bounds.bottom);
-    let value_bounds = rect(bounds.right - value_width, bounds.top, bounds.right, bounds.bottom);
+    let label_bounds = rect(
+        bounds.left,
+        bounds.top,
+        bounds.left + label_width,
+        bounds.bottom,
+    );
+    let value_bounds = rect(
+        bounds.right - value_width,
+        bounds.top,
+        bounds.right,
+        bounds.bottom,
+    );
     let text_top = bounds.top + ((height(bounds) - 16.0) * 0.5).max(0.0);
-    let line_bounds = |left: f32, right: f32| {
-        rect(left, text_top, right, (text_top + 16.0).min(bounds.bottom))
-    };
+    let line_bounds =
+        |left: f32, right: f32| rect(left, text_top, right, (text_top + 16.0).min(bounds.bottom));
     canvas.text_small(
         &charts::fit_text(label, width(label_bounds), TYPE_SMALL),
         line_bounds(label_bounds.left, label_bounds.right),
@@ -1424,12 +1420,7 @@ pub fn process_table_layout(width: f32, y: f32, rows: usize) -> ProcessTableLayo
     let mut row_rects = Vec::with_capacity(rows);
     for index in 0..rows {
         let top = body_top + index as f32 * PROCESS_ROW_HEIGHT;
-        row_rects.push(rect(
-            inner_left,
-            top,
-            inner_right,
-            top + PROCESS_ROW_HEIGHT,
-        ));
+        row_rects.push(rect(inner_left, top, inner_right, top + PROCESS_ROW_HEIGHT));
     }
     let message = if rows == 0 {
         Some(rect(
@@ -1465,15 +1456,18 @@ pub enum ProcessEmphasis {
 }
 
 /// Splits a process row into name, primary value and secondary value bounds.
-pub fn process_columns(
-    bounds: D2D_RECT_F,
-) -> (D2D_RECT_F, D2D_RECT_F, D2D_RECT_F) {
+pub fn process_columns(bounds: D2D_RECT_F) -> (D2D_RECT_F, D2D_RECT_F, D2D_RECT_F) {
     let available = width(bounds);
     let gap = SPACE_3;
     let primary_width = (available * 0.20).clamp(56.0, 120.0);
     let secondary_width = (available * 0.24).clamp(68.0, 140.0);
     let name_width = (available - primary_width - secondary_width - gap * 2.0).max(0.0);
-    let name = rect(bounds.left, bounds.top, bounds.left + name_width, bounds.bottom);
+    let name = rect(
+        bounds.left,
+        bounds.top,
+        bounds.left + name_width,
+        bounds.bottom,
+    );
     let primary = rect(
         name.right + gap,
         bounds.top,
@@ -1510,7 +1504,11 @@ pub fn draw_process_table(
         title_bounds,
         brush_ref(&canvas.brushes.ink),
     );
-    let header_bounds = screen_rect(context.viewport, layout.column_header, context.scroll_offset);
+    let header_bounds = screen_rect(
+        context.viewport,
+        layout.column_header,
+        context.scroll_offset,
+    );
     let (header_name, header_primary, header_secondary) = process_columns(header_bounds);
     let primary_label = match emphasis {
         ProcessEmphasis::Cpu => "CPU",
@@ -1523,8 +1521,16 @@ pub fn draw_process_table(
         ProcessEmphasis::Gpu => "CPU",
     };
     canvas.text_caption("Process", header_name, brush_ref(&canvas.brushes.muted));
-    canvas.text_caption(primary_label, header_primary, brush_ref(&canvas.brushes.muted));
-    canvas.text_caption(secondary_label, header_secondary, brush_ref(&canvas.brushes.muted));
+    canvas.text_caption(
+        primary_label,
+        header_primary,
+        brush_ref(&canvas.brushes.muted),
+    );
+    canvas.text_caption(
+        secondary_label,
+        header_secondary,
+        brush_ref(&canvas.brushes.muted),
+    );
     if entries.is_empty() {
         let message_bounds = layout
             .message
@@ -1661,7 +1667,11 @@ pub fn draw_composition_card(
     }
     canvas.card(card);
     let title_bounds = screen_rect(context.viewport, layout.title, context.scroll_offset);
-    canvas.text_section("Memory composition", title_bounds, brush_ref(&canvas.brushes.ink));
+    canvas.text_section(
+        "Memory composition",
+        title_bounds,
+        brush_ref(&canvas.brushes.ink),
+    );
     if rows.is_empty() {
         let message_bounds = layout
             .message
@@ -1681,13 +1691,7 @@ pub fn draw_composition_card(
     }
     for (row, bounds) in rows.iter().zip(layout.rows.iter()) {
         let row_bounds = screen_rect(context.viewport, *bounds, context.scroll_offset);
-        draw_bar_row(
-            canvas,
-            row_bounds,
-            row.label,
-            &row.value,
-            row.fraction,
-        );
+        draw_bar_row(canvas, row_bounds, row.label, &row.value, row.fraction);
     }
 }
 
@@ -1746,12 +1750,7 @@ pub fn core_section_layout(width: f32, y: f32, count: usize) -> CoreSectionLayou
     let title = rect(0.0, y, width, y + 24.0);
     let body_top = title.bottom + SPACE_2;
     if count == 0 {
-        let message = rect(
-            0.0,
-            body_top,
-            width,
-            body_top + CORE_MESSAGE_HEIGHT,
-        );
+        let message = rect(0.0, body_top, width, body_top + CORE_MESSAGE_HEIGHT);
         return CoreSectionLayout {
             title,
             cards: Vec::new(),
@@ -1786,7 +1785,11 @@ pub fn draw_core_section(
 ) {
     let title_bounds = screen_rect(context.viewport, layout.title, context.scroll_offset);
     if width(title_bounds) > 0.0 {
-        canvas.text_section("Per-core activity", title_bounds, brush_ref(&canvas.brushes.ink));
+        canvas.text_section(
+            "Per-core activity",
+            title_bounds,
+            brush_ref(&canvas.brushes.ink),
+        );
     }
     if cores.is_empty() {
         let message_bounds = layout
@@ -1820,11 +1823,7 @@ pub fn draw_core_section(
         }
         let title = rect(inner.left, inner.top, inner.right, inner.top + 16.0);
         canvas.text_small(
-            &charts::fit_text(
-                &format!("Core {}", core.index),
-                width(title),
-                TYPE_SMALL,
-            ),
+            &charts::fit_text(&format!("Core {}", core.index), width(title), TYPE_SMALL),
             title,
             brush_ref(&canvas.brushes.muted),
         );
@@ -1856,14 +1855,8 @@ pub fn draw_core_section(
 }
 
 /// Looks up one metric entry across the assembled page metric maps.
-pub fn metric_entry<'a>(
-    bundle: &'a TelemetryBundle,
-    metric: MetricId,
-) -> Option<&'a MetricEntry> {
-    bundle
-        .pages
-        .iter()
-        .find_map(|page| page.metric(metric))
+pub fn metric_entry<'a>(bundle: &'a TelemetryBundle, metric: MetricId) -> Option<&'a MetricEntry> {
+    bundle.pages.iter().find_map(|page| page.metric(metric))
 }
 
 /// Builds a deterministic preview series through `norlith_core::preview`.
@@ -1987,11 +1980,7 @@ pub fn ratio_fraction(part: &MetricEntry, whole: &MetricEntry) -> f32 {
 }
 
 /// Paints one page and returns its measured content height and hit regions.
-pub fn draw(
-    canvas: &Canvas<'_>,
-    layout: &ShellLayout,
-    context: &PageContext<'_>,
-) -> PageOutput {
+pub fn draw(canvas: &Canvas<'_>, layout: &ShellLayout, context: &PageContext<'_>) -> PageOutput {
     let viewport = context.viewport;
     if width(viewport) <= 0.0 || height(viewport) <= 0.0 {
         return PageOutput {
@@ -2000,12 +1989,7 @@ pub fn draw(
         };
     }
     if surface(context.page) == PageSurface::Placeholder {
-        ui::paint_placeholder_page_scrolled(
-            canvas,
-            layout,
-            context.page,
-            context.scroll_offset,
-        );
+        ui::paint_placeholder_page_scrolled(canvas, layout, context.page, context.scroll_offset);
         return PageOutput {
             content_height: ui::placeholder_content_height(layout),
             hits: Vec::new(),
@@ -2064,11 +2048,7 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
 }
 
 /// Page hit region under a client DIP point, if any.
-pub fn hit_region(
-    context: &PageContext<'_>,
-    x: f32,
-    y: f32,
-) -> Option<HitRegion> {
+pub fn hit_region(context: &PageContext<'_>, x: f32, y: f32) -> Option<HitRegion> {
     hit_regions(context)
         .into_iter()
         .find(|region| contains(region.bounds, x, y))
@@ -2102,13 +2082,7 @@ mod tests {
             6,
         );
         assert_eq!(grid.cards.len(), 5);
-        let columns = grid_columns(
-            720.0,
-            5,
-            SUMMARY_CARD_MIN_WIDTH,
-            SPACE_3,
-            6,
-        );
+        let columns = grid_columns(720.0, 5, SUMMARY_CARD_MIN_WIDTH, SPACE_3, 6);
         assert_eq!(columns, 4);
         let rows = 2;
         let expected_height = rows as f32 * SUMMARY_CARD_HEIGHT + SPACE_3;
@@ -2197,15 +2171,12 @@ mod tests {
             _ => panic!("expected range action"),
         }
         let presentation_focus = presentation_focus_id(Page::Cpu).expect("presentation focus");
-        let action = focus_action(Page::Cpu, presentation_focus, &state)
-            .expect("presentation action");
+        let action =
+            focus_action(Page::Cpu, presentation_focus, &state).expect("presentation action");
         match action {
             Action::SetPresentation(page, presentation) => {
                 state.set_presentation(page, presentation);
-                assert_eq!(
-                    state.presentation(Page::Cpu),
-                    ChartPresentation::Area
-                );
+                assert_eq!(state.presentation(Page::Cpu), ChartPresentation::Area);
             }
             _ => panic!("expected presentation action"),
         }
@@ -2272,8 +2243,10 @@ mod tests {
         assert_eq!(series.provenance, Provenance::Preview);
         assert_eq!(series.len(), 48);
         assert_eq!(series.metric, MetricId("cpu.total"));
-        assert!(series.points.iter().all(|point| point.value >= 0.0
-            && point.value <= 100.0));
+        assert!(series
+            .points
+            .iter()
+            .all(|point| point.value >= 0.0 && point.value <= 100.0));
         let other = preview_series(
             MetricId("cpu.total"),
             MetricUnit::Percent,

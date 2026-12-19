@@ -86,11 +86,7 @@ fn compact_alert_bounds(width: f32) -> Option<D2D_RECT_F> {
     ))
 }
 
-fn draw_compact_alert(
-    canvas: &Canvas<'_>,
-    context: &PageContext<'_>,
-    status: &AlertStatus,
-) {
+fn draw_compact_alert(canvas: &Canvas<'_>, context: &PageContext<'_>, status: &AlertStatus) {
     let Some(world) = compact_alert_bounds(context.content_width) else {
         return;
     };
@@ -141,10 +137,7 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         &measured.controls,
     );
     let status = context.shell.alert_status();
-    let has_unacknowledged = status
-        .active
-        .iter()
-        .any(|alert| !alert.acknowledged);
+    let has_unacknowledged = status.active.iter().any(|alert| !alert.acknowledged);
     if has_unacknowledged {
         if let Some(world) = compact_alert_bounds(context.content_width) {
             add_hit(

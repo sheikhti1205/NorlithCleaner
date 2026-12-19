@@ -758,6 +758,14 @@ impl A11yProvider {
     }
 }
 
+/// True when `WM_GETOBJECT` asks for the UI Automation root provider.
+///
+/// UI Automation sends `UiaRootObjectId` in the low 32 bits of `lParam`; the
+/// upper bits are not part of the object identifier on 64-bit Windows.
+fn is_root_object_request(lparam: LPARAM) -> bool {
+    lparam.0 as i32 == UiaRootObjectId
+}
+
 /// Answers `WM_GETOBJECT` for `UiaRootObjectId` with this tree's root
 /// provider. Other object ids are left to `DefWindowProcW`.
 ///
@@ -771,7 +779,7 @@ pub unsafe fn handle_wm_getobject(
     lparam: LPARAM,
     provider: &A11yProvider,
 ) -> Option<LRESULT> {
-    if lparam.0 != UiaRootObjectId as isize {
+    if !is_root_object_request(lparam) {
         return None;
     }
     let root_provider = provider.node_provider(provider.root_index());
@@ -1454,5 +1462,14 @@ mod tests {
             provider.snapshot().node_by_id("root").unwrap().bounds,
             A11yBounds::new(0.0, 0.0, 5.0, 5.0)
         );
+    }
+
+    #[test]
+    fn wm_getobject_root_id_matches_low_32_bits() {
+        assert!(is_root_object_request(LPARAM(UiaRootObjectId as isize)));
+        let zero_extended = (UiaRootObjectId as u32) as usize as isize;
+        assert!(is_root_object_request(LPARAM(zero_extended)));
+        assert!(!is_root_object_request(LPARAM(-4)));
+        assert!(!is_root_object_request(LPARAM(0)));
     }
 }

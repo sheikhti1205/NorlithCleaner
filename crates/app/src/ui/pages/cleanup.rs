@@ -68,11 +68,7 @@ pub struct CleanupLayout {
 }
 
 /// Lays out the Cleanup page for a content width, preview rows and receipt rows.
-pub fn layout_for(
-    width: f32,
-    preview_count: usize,
-    receipt_count: Option<usize>,
-) -> CleanupLayout {
+pub fn layout_for(width: f32, preview_count: usize, receipt_count: Option<usize>) -> CleanupLayout {
     let width = width.max(0.0);
     let header = page_header_layout(width);
     let mut y = header.bottom + SECTION_GAP;
@@ -123,12 +119,7 @@ pub fn layout_for(
     let preview_rows: Vec<D2D_RECT_F> = (0..preview_count)
         .map(|index| {
             let top = preview_body_top + index as f32 * PREVIEW_ROW_HEIGHT;
-            rect(
-                controls_left,
-                top,
-                controls_right,
-                top + PREVIEW_ROW_HEIGHT,
-            )
+            rect(controls_left, top, controls_right, top + PREVIEW_ROW_HEIGHT)
         })
         .collect();
     let preview_message = if preview_count == 0 {
@@ -164,12 +155,7 @@ pub fn layout_for(
     let receipt_rows: Vec<D2D_RECT_F> = (0..receipt_rows_count)
         .map(|index| {
             let top = receipt_body_top + index as f32 * RECEIPT_ROW_HEIGHT;
-            rect(
-                controls_left,
-                top,
-                controls_right,
-                top + RECEIPT_ROW_HEIGHT,
-            )
+            rect(controls_left, top, controls_right, top + RECEIPT_ROW_HEIGHT)
         })
         .collect();
     let receipt_message = if receipt_count.is_none() || receipt_rows_count == 0 {
@@ -218,7 +204,10 @@ pub fn layout_for(
 /// Measures the Cleanup page from the shell's current state.
 pub fn layout(context: &PageContext<'_>) -> CleanupLayout {
     let preview = context.shell.cleanup_preview();
-    let receipt_rows = context.shell.latest_receipt().map(|receipt| receipt.rows.len());
+    let receipt_rows = context
+        .shell
+        .latest_receipt()
+        .map(|receipt| receipt.rows.len());
     layout_for(context.content_width, preview.len(), receipt_rows)
 }
 
@@ -306,7 +295,11 @@ fn draw_controls(
     layout: &CleanupLayout,
     settings_operations: &[MemoryOperation],
 ) {
-    let card = screen_rect(context.viewport, layout.controls_card, context.scroll_offset);
+    let card = screen_rect(
+        context.viewport,
+        layout.controls_card,
+        context.scroll_offset,
+    );
     canvas.card(card);
     let title = screen_rect(
         context.viewport,
@@ -441,8 +434,12 @@ fn draw_operations(
         );
         let name_width = (chip_bounds.left - SPACE_2 - line_one.left).max(0.0);
         if name_width > 0.0 {
-            let name_bounds =
-                rect(line_one.left, line_one.top, line_one.left + name_width, line_one.bottom);
+            let name_bounds = rect(
+                line_one.left,
+                line_one.top,
+                line_one.left + name_width,
+                line_one.bottom,
+            );
             canvas.text_small(
                 &charts::fit_text(info.display_name, width(name_bounds), TYPE_SMALL),
                 name_bounds,

@@ -246,7 +246,10 @@ fn run() -> u8 {
     }
 
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    if arguments.iter().any(|argument| argument == "--run-schedule") {
+    if arguments
+        .iter()
+        .any(|argument| argument == "--run-schedule")
+    {
         let Some(schedule_id) = named_value(&arguments, "--run-schedule") else {
             eprintln!("Norlith Cleaner schedule: --run-schedule needs a schedule id.");
             return 2;
@@ -418,29 +421,78 @@ fn run_self_check(
     }
 
     shell.navigate(Page::Overview);
-    capture(shell, folder, "overview-dark", Some(AppTheme::Dark), &mut summary, &mut failures);
-    capture(shell, folder, "overview-amoled", Some(AppTheme::Amoled), &mut summary, &mut failures);
+    capture(
+        shell,
+        folder,
+        "overview-dark",
+        Some(AppTheme::Dark),
+        &mut summary,
+        &mut failures,
+    );
+    capture(
+        shell,
+        folder,
+        "overview-amoled",
+        Some(AppTheme::Amoled),
+        &mut summary,
+        &mut failures,
+    );
 
     shell.navigate(Page::Settings);
-    capture(shell, folder, "settings-dark", Some(AppTheme::Dark), &mut summary, &mut failures);
+    capture(
+        shell,
+        folder,
+        "settings-dark",
+        Some(AppTheme::Dark),
+        &mut summary,
+        &mut failures,
+    );
 
     let previous_collapsed = shell.sidebar_collapsed();
     shell.navigate(Page::Overview);
     shell.set_sidebar_collapsed(true);
-    capture(shell, folder, "overview-collapsed", None, &mut summary, &mut failures);
+    capture(
+        shell,
+        folder,
+        "overview-collapsed",
+        None,
+        &mut summary,
+        &mut failures,
+    );
     shell.set_sidebar_collapsed(previous_collapsed);
 
     let previous_query = shell.search_query();
     let previous_selection = shell.search_selection();
     shell.navigate(Page::Overview);
     shell.open_search();
-    capture(shell, folder, "search-open", None, &mut summary, &mut failures);
+    capture(
+        shell,
+        folder,
+        "search-open",
+        None,
+        &mut summary,
+        &mut failures,
+    );
     shell.set_search_query("memory");
     shell.set_search_selection(0);
-    capture(shell, folder, "search-filtered", None, &mut summary, &mut failures);
+    capture(
+        shell,
+        folder,
+        "search-filtered",
+        None,
+        &mut summary,
+        &mut failures,
+    );
     shell.set_search_query("zzzzzz");
     shell.set_search_selection(0);
-    capture(shell, folder, "search-empty", None, &mut summary, &mut failures);
+    capture(
+        shell,
+        folder,
+        "search-empty",
+        None,
+        &mut summary,
+        &mut failures,
+    );
     shell.close_search();
     shell.set_search_query(previous_query);
     shell.set_search_selection(previous_selection);
@@ -448,12 +500,26 @@ fn run_self_check(
     let previous_preview = shell.preview_data();
     shell.navigate(Page::Cleanup);
     shell.set_preview_data(true);
-    capture(shell, folder, "cleanup-preview", None, &mut summary, &mut failures);
+    capture(
+        shell,
+        folder,
+        "cleanup-preview",
+        None,
+        &mut summary,
+        &mut failures,
+    );
     shell.set_preview_data(previous_preview);
 
     shell.navigate(Page::Settings);
     shell.set_scroll_offset(Page::Settings, 360.0);
-    capture(shell, folder, "settings-scrolled", None, &mut summary, &mut failures);
+    capture(
+        shell,
+        folder,
+        "settings-scrolled",
+        None,
+        &mut summary,
+        &mut failures,
+    );
     shell.set_scroll_offset(Page::Settings, 0.0);
 
     if failures == 0 {
