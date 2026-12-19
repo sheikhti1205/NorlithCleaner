@@ -1347,7 +1347,9 @@ impl Shell {
                 ScheduleTrigger::SignIn => ScheduleTrigger::SignIn,
                 ScheduleTrigger::Interval { minutes } => {
                     let next = (i64::from(minutes) + i64::from(delta)).clamp(5, 1440);
-                    ScheduleTrigger::Interval { minutes: next as u32 }
+                    ScheduleTrigger::Interval {
+                        minutes: next as u32,
+                    }
                 }
                 ScheduleTrigger::LowMemory { threshold_percent } => {
                     let next = (threshold_percent.round() as i64 + i64::from(delta)).clamp(5, 100);

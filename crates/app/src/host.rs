@@ -3237,6 +3237,7 @@ mod tests {
             page_hits: &[],
             search: None,
             dialog: None,
+            schedule_name: None,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         let brand = tree.node_by_id("sidebar-brand").expect("brand");
@@ -3293,6 +3294,7 @@ mod tests {
                 selection: 1,
             }),
             dialog: None,
+            schedule_name: None,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         let overlay = tree.node_by_id("search-overlay").expect("search overlay");
@@ -3354,6 +3356,7 @@ mod tests {
                 dialog: &dialog,
                 layout: measured,
             }),
+            schedule_name: None,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         let container = tree.node_by_id("dialog").expect("dialog surface");

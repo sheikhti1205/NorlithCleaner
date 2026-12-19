@@ -2,11 +2,11 @@
 //! maintenance actions and an honest About section.
 
 use norlith_core::operations::{MemoryOperation, MemoryOperationCatalog};
-use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 use norlith_core::rail::{
     EDGE_GAP_DIP, FIRST_RING_DIP, RING_COUNT, RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP,
     SLAB_CORNER_DIP, SLAB_HEIGHT_DIP, SLAB_WIDTH_DIP,
 };
+use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 use norlith_core::settings::{AppTheme, RailEdge, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
@@ -342,11 +342,7 @@ fn adjust_row(y: f32, left: f32, right: f32) -> AdjustRowLayout {
     }
 }
 
-fn layout_with(
-    width: f32,
-    has_schedule: bool,
-    trigger: Option<ScheduleTrigger>,
-) -> SettingsLayout {
+fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>) -> SettingsLayout {
     let width = width.max(0.0);
     let header = page_header_layout(width);
     let inner_left = SPACE_4.min(width);
@@ -501,19 +497,9 @@ fn layout_with(
         schedule_y += SPACE_2;
         schedule_enabled_row = Some(toggle_row(schedule_y, inner_left, inner_right));
         schedule_y += TOGGLE_ROW_HEIGHT;
-        schedule_name_label = Some(rect(
-            inner_left,
-            schedule_y,
-            inner_right,
-            schedule_y + 18.0,
-        ));
+        schedule_name_label = Some(rect(inner_left, schedule_y, inner_right, schedule_y + 18.0));
         schedule_y += 20.0;
-        schedule_name_field = Some(rect(
-            inner_left,
-            schedule_y,
-            inner_right,
-            schedule_y + 34.0,
-        ));
+        schedule_name_field = Some(rect(inner_left, schedule_y, inner_right, schedule_y + 34.0));
         schedule_y += 38.0;
         schedule_validation = Some(rect(
             inner_left,
@@ -794,10 +780,7 @@ fn schedule_trigger_summary(trigger: ScheduleTrigger, cooldown_minutes: u32) -> 
     }
 }
 
-fn schedule_validation_message(
-    schedule: &CleanupSchedule,
-    draft: Option<&str>,
-) -> Option<String> {
+fn schedule_validation_message(schedule: &CleanupSchedule, draft: Option<&str>) -> Option<String> {
     let mut candidate = schedule.clone();
     if let Some(draft) = draft {
         candidate.name = draft.to_string();
@@ -1420,18 +1403,17 @@ fn draw_schedule_disclosure(canvas: &Canvas<'_>, context: &PageContext<'_>, worl
 fn schedules_for_card(context: &PageContext<'_>) -> (usize, Option<(usize, CleanupSchedule)>) {
     let settings = context.shell.current_settings();
     let total = settings.schedules.len();
-    let selected = context
-        .shell
-        .selected_schedule_index()
-        .and_then(|index| settings.schedules.get(index).cloned().map(|item| (index, item)));
+    let selected = context.shell.selected_schedule_index().and_then(|index| {
+        settings
+            .schedules
+            .get(index)
+            .cloned()
+            .map(|item| (index, item))
+    });
     (total, selected)
 }
 
-fn draw_schedule_card(
-    canvas: &Canvas<'_>,
-    context: &PageContext<'_>,
-    measured: &SettingsLayout,
-) {
+fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &SettingsLayout) {
     let card = screen_rect(
         context.viewport,
         measured.schedule_card,
@@ -1567,7 +1549,12 @@ fn draw_schedule_card(
         } else {
             brush_ref(&canvas.brushes.border)
         };
-        canvas.stroke_round(field, RADIUS_CONTROL, border, if editing { 2.0 } else { 1.0 });
+        canvas.stroke_round(
+            field,
+            RADIUS_CONTROL,
+            border,
+            if editing { 2.0 } else { 1.0 },
+        );
         let text_bounds = rect(
             field.left + SPACE_3,
             field.top + SPACE_2,
@@ -1589,11 +1576,7 @@ fn draw_schedule_card(
     }
 
     if let Some(validation_bounds) = measured.schedule_validation {
-        let bounds = screen_rect(
-            context.viewport,
-            validation_bounds,
-            context.scroll_offset,
-        );
+        let bounds = screen_rect(context.viewport, validation_bounds, context.scroll_offset);
         let draft = context.shell.schedule_name_draft();
         match schedule_validation_message(&selected, draft.as_deref()) {
             Some(message) => {
@@ -1623,9 +1606,10 @@ fn draw_schedule_card(
         canvas.text_small("Trigger", label, brush_ref(&canvas.brushes.muted));
         let control = screen_rect(context.viewport, row.control, context.scroll_offset);
         let hovered = (0..SCHEDULE_TRIGGER_LABELS.len()).find(|index| {
-            context.hover == Some(Action::Command(PageCommand::SetSelectedScheduleTrigger(
-                *index as u8,
-            )))
+            context.hover
+                == Some(Action::Command(PageCommand::SetSelectedScheduleTrigger(
+                    *index as u8,
+                )))
         });
         canvas.segmented(
             control,
