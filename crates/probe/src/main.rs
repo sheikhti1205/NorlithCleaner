@@ -43,7 +43,9 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationCondition, IUIAutomationElement,
-    IUIAutomationInvokePattern, TreeScope_Descendants, UIA_EditControlTypeId, UIA_InvokePatternId,
+    IUIAutomationInvokePattern, IUIAutomationTogglePattern, TreeScope_Descendants,
+    UIA_ButtonControlTypeId, UIA_EditControlTypeId, UIA_InvokePatternId, UIA_SliderControlTypeId,
+    UIA_TogglePatternId,
 };
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
@@ -980,6 +982,7 @@ fn check_window(executable: &str) -> u32 {
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_KEYUP: u32 = 0x0101;
 const WM_CHAR: u32 = 0x0102;
+const WM_LBUTTONDOWN: u32 = 0x0201;
 const KEYEVENTF_KEYUP: u32 = 0x0002;
 const VK_CONTROL: u8 = 0x11;
 const VK_RETURN: u8 = 0x0d;
@@ -998,6 +1001,7 @@ const NAV_PAGES: [(&str, &str); 9] = [
     ("nav-settings", "Settings"),
 ];
 const IDLE_MAX_PRIVATE_GROWTH: i64 = 16 * 1024 * 1024;
+const IDLE_MAX_COMMIT_GROWTH: i64 = 16 * 1024 * 1024;
 const IDLE_MAX_HANDLE_GROWTH: i64 = 64;
 const IDLE_MAX_THREAD_GROWTH: i64 = 8;
 const IDLE_MAX_CPU_MS: u64 = 1500;
@@ -1124,6 +1128,12 @@ fn element_is_enabled(element: &IUIAutomationElement) -> Option<bool> {
         .map(|value| value.as_bool())
 }
 
+fn element_control_type(element: &IUIAutomationElement) -> Option<i32> {
+    unsafe { element.CurrentControlType() }
+        .ok()
+        .map(|value| value.0)
+}
+
 fn element_bounds(element: &IUIAutomationElement) -> Option<RECT> {
     unsafe { element.CurrentBoundingRectangle() }.ok()
 }
@@ -1186,6 +1196,16 @@ fn post_key(window: isize, key: u8) -> bool {
 fn invoke_pattern(element: &IUIAutomationElement) -> Option<IUIAutomationInvokePattern> {
     let unknown = unsafe { element.GetCurrentPattern(UIA_InvokePatternId) }.ok()?;
     unknown.cast::<IUIAutomationInvokePattern>().ok()
+}
+
+fn toggle_pattern(element: &IUIAutomationElement) -> Option<IUIAutomationTogglePattern> {
+    let unknown = unsafe { element.GetCurrentPattern(UIA_TogglePatternId) }.ok()?;
+    unknown.cast::<IUIAutomationTogglePattern>().ok()
+}
+
+fn post_click(window: isize, x: i32, y: i32) -> bool {
+    let lparam = ((y as isize & 0xFFFF) << 16) | (x as isize & 0xFFFF);
+    unsafe { PostMessageW(window, WM_LBUTTONDOWN, 0x0001, lparam) != 0 }
 }
 
 fn invoke_element(window: isize, element: &IUIAutomationElement) -> bool {
@@ -1486,6 +1506,7 @@ fn check_uia_page(window: isize, client: &UiaClient, expected_page: &str) -> u32
         }
     }
     let mut controls = 0u32;
+    let mut role_counts: BTreeMap<String, u32> = BTreeMap::new();
     for (id, element) in &all {
         if id.is_empty() {
             // The standard window frame exposes unnamed title-bar children
@@ -1514,8 +1535,22 @@ fn check_uia_page(window: isize, client: &UiaClient, expected_page: &str) -> u32
                 problems += 1;
             }
         }
-        if matches!(role.as_str(), "button" | "slider" | "edit") {
+        let expected_type = match role.as_str() {
+            "button" => Some(UIA_ButtonControlTypeId.0),
+            "slider" => Some(UIA_SliderControlTypeId.0),
+            "edit" => Some(UIA_EditControlTypeId.0),
+            _ => None,
+        };
+        if let Some(expected_type) = expected_type {
             controls += 1;
+            *role_counts.entry(role.clone()).or_insert(0) += 1;
+            let actual_type = element_control_type(element);
+            if actual_type != Some(expected_type) {
+                eprintln!(
+                    "uia: {expected_page} {id} ({role}) control type {actual_type:?} != {expected_type}"
+                );
+                problems += 1;
+            }
             if !element_is_enabled(element).unwrap_or(false) {
                 eprintln!("uia: {expected_page} control {id} is not enabled");
                 problems += 1;
@@ -1528,6 +1563,17 @@ fn check_uia_page(window: isize, client: &UiaClient, expected_page: &str) -> u32
                 eprintln!("uia: {expected_page} control {id} is not keyboard focusable");
                 problems += 1;
             }
+        } else if role == "toggle" || role == "checkbox" {
+            controls += 1;
+            *role_counts.entry(role.clone()).or_insert(0) += 1;
+            if toggle_pattern(element).is_none() {
+                eprintln!("uia: {expected_page} {role} {id} does not expose Toggle");
+                problems += 1;
+            }
+            if !element_is_keyboard_focusable(element) {
+                eprintln!("uia: {expected_page} {role} {id} is not keyboard focusable");
+                problems += 1;
+            }
         }
     }
     if controls == 0 {
@@ -1535,9 +1581,13 @@ fn check_uia_page(window: isize, client: &UiaClient, expected_page: &str) -> u32
         problems += 1;
     }
     if problems == 0 {
+        let roles: Vec<String> = role_counts
+            .iter()
+            .map(|(role, count)| format!("{role}={count}"))
+            .collect();
         println!(
-            "uia: {expected_page} exposes {} nodes and {controls} interactive controls with bounds",
-            all.len()
+            "uia: {expected_page} has {} nodes, {controls} controls ({}) with bounds",
+            all.len(), roles.join(", ")
         );
     }
     problems
@@ -1960,6 +2010,54 @@ fn check_keyboard(window: isize, client: &UiaClient) -> u32 {
         eprintln!("keyboard: Escape did not close the search overlay");
         problems += 1;
     }
+    if unsafe { PostMessageW(window, WM_CHAR, b'/' as usize, 0) } == 0 {
+        eprintln!("keyboard: WM_CHAR '/' could not be posted");
+        problems += 1;
+    } else if wait_for_id(client, "search-input", Duration::from_secs(2)).is_some() {
+        println!("keyboard: / opened the search overlay while not typing");
+        if unsafe { PostMessageW(window, WM_CHAR, b'/' as usize, 0) } == 0 {
+            eprintln!("keyboard: WM_CHAR '/' in search could not be posted");
+            problems += 1;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        if client.find("search-input").is_some() && client.find("dialog").is_none() {
+            println!("keyboard: / typed inside search stays in the search overlay");
+        } else {
+            eprintln!("keyboard: search did not stay open after typing / inside it");
+            problems += 1;
+        }
+        if !post_escape(window) {
+            eprintln!("keyboard: Escape could not close the / search overlay");
+            problems += 1;
+        } else if wait_for_absent(client, "search-input", Duration::from_secs(3))
+            && wait_for_absent(client, "search-overlay", Duration::from_secs(3))
+        {
+            println!("keyboard: Escape closed the / search overlay");
+        } else {
+            eprintln!("keyboard: Escape did not close the / search overlay");
+            problems += 1;
+        }
+    } else {
+        eprintln!("keyboard: / did not open search while not typing");
+        problems += 1;
+    }
+    send_ctrl_key(VK_K);
+    if wait_for_id(client, "search-input", Duration::from_secs(2)).is_none() {
+        eprintln!("keyboard: search did not open for the outside-click check");
+        problems += 1;
+    } else if !post_click(window, 4, 4) {
+        eprintln!("keyboard: the outside click could not be posted for search");
+        problems += 1;
+    } else if wait_for_absent(client, "search-input", Duration::from_secs(3))
+        && wait_for_absent(client, "search-overlay", Duration::from_secs(3))
+    {
+        println!("keyboard: clicking outside the palette closed search");
+    } else {
+        eprintln!("keyboard: clicking outside the palette did not close search");
+        problems += 1;
+        let _ = post_escape(window);
+        let _ = wait_for_absent(client, "search-overlay", Duration::from_secs(2));
+    }
     if !ensure_clean_overview(window, client) {
         eprintln!("keyboard: could not return to a clean Overview page");
         problems += 1;
@@ -2038,6 +2136,7 @@ fn check_cleanup_dialog(
     } else if wait_for_page_name(client, "Cleanup", Duration::from_secs(3)) {
         println!("uia: invoked nav-cleanup; page now reports Cleanup");
         problems += trigger_and_cancel_cleanup(window, process, client);
+        problems += check_cleanup_outside_click(window, client);
     } else {
         eprintln!("uia: invoking nav-cleanup did not make the page report Cleanup");
         problems += 1;
@@ -2047,6 +2146,43 @@ fn check_cleanup_dialog(
     } else {
         eprintln!("uia: could not return to Overview after the dialog check");
         problems += 1;
+    }
+    problems
+}
+
+fn check_cleanup_outside_click(window: isize, client: &UiaClient) -> u32 {
+    let mut problems = 0u32;
+    let Some(start) = wait_for_id(client, "cleanup-start", Duration::from_secs(2)) else {
+        eprintln!("uia: cleanup-start is missing for the outside-click dialog check");
+        return 1;
+    };
+    if !invoke_element(window, &start) {
+        eprintln!("uia: cleanup-start could not be invoked for the outside-click check");
+        return 1;
+    }
+    if wait_for_id(client, "dialog", Duration::from_secs(3)).is_none() {
+        eprintln!("uia: the cleanup confirmation did not open for the outside-click check");
+        return 1;
+    }
+    if !post_click(window, 4, 4) {
+        eprintln!("uia: the outside click could not be posted");
+        problems += 1;
+    } else if wait_for_absent(client, "dialog", Duration::from_secs(3)) {
+        println!("uia: clicking outside the dialog dismissed the cleanup confirmation");
+    } else {
+        eprintln!("uia: clicking outside the dialog did not dismiss it");
+        problems += 1;
+        let _ = post_escape(window);
+        let _ = wait_for_absent(client, "dialog", Duration::from_secs(2));
+    }
+    match wait_for_focused_id(client, "cleanup-start", Duration::from_secs(2)) {
+        Some(current) if current == "cleanup-start" => {
+            println!("uia: outside click restored focus to cleanup-start");
+        }
+        other => {
+            eprintln!("uia: outside click restored focus to {other:?}, expected cleanup-start");
+            problems += 1;
+        }
     }
     problems
 }
@@ -2112,7 +2248,9 @@ fn check_history_dialog(window: isize, client: &UiaClient) -> u32 {
 }
 
 struct ChildIdleSample {
+    working_set_bytes: usize,
     private_bytes: usize,
+    commit_bytes: usize,
     handles: u32,
     threads: u32,
     cpu_ms: u64,
@@ -2123,7 +2261,7 @@ fn child_process_handle(process: &std::process::Child) -> HANDLE {
     HANDLE(process.as_raw_handle())
 }
 
-fn child_private_bytes(process: &std::process::Child) -> Option<usize> {
+fn child_memory_counters(process: &std::process::Child) -> Option<(usize, usize, usize)> {
     let mut counters = PROCESS_MEMORY_COUNTERS_EX {
         cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
         ..Default::default()
@@ -2137,7 +2275,11 @@ fn child_private_bytes(process: &std::process::Child) -> Option<usize> {
         )
     };
     if result.is_ok() {
-        Some(counters.PrivateUsage)
+        Some((
+            counters.WorkingSetSize,
+            counters.PrivateUsage,
+            counters.PagefileUsage,
+        ))
     } else {
         None
     }
@@ -2205,8 +2347,11 @@ fn child_cpu_ms(process: &std::process::Child) -> Option<u64> {
 }
 
 fn sample_child_idle(process: &std::process::Child) -> Option<ChildIdleSample> {
+    let (working_set_bytes, private_bytes, commit_bytes) = child_memory_counters(process)?;
     Some(ChildIdleSample {
-        private_bytes: child_private_bytes(process)?,
+        working_set_bytes,
+        private_bytes,
+        commit_bytes,
         handles: child_handle_count(process)?,
         threads: process_thread_count(process.id())?,
         cpu_ms: child_cpu_ms(process)?,
@@ -2241,17 +2386,53 @@ fn check_idle_footprint(process: &mut std::process::Child) -> u32 {
         return 1;
     };
     let cpu_delta = after.cpu_ms.saturating_sub(before.cpu_ms);
+    println!("window: idle pid={}", process.id());
+    println!(
+        "window: idle baseline working_set={} private_bytes={} commit_bytes={}",
+        before.working_set_bytes, before.private_bytes, before.commit_bytes
+    );
+    println!(
+        "window: idle baseline handles={} threads={} cpu_ms={}",
+        before.handles, before.threads, before.cpu_ms
+    );
+    println!(
+        "window: idle settled working_set={} private_bytes={} commit_bytes={}",
+        after.working_set_bytes, after.private_bytes, after.commit_bytes
+    );
+    println!(
+        "window: idle settled handles={} threads={} cpu_ms={}",
+        after.handles, after.threads, after.cpu_ms
+    );
+    println!(
+        "window: idle runner_limits max_private_growth={} max_commit_growth={}",
+        IDLE_MAX_PRIVATE_GROWTH, IDLE_MAX_COMMIT_GROWTH
+    );
+    println!(
+        "window: idle runner_limits max_handle_growth={} max_thread_growth={}",
+        IDLE_MAX_HANDLE_GROWTH, IDLE_MAX_THREAD_GROWTH
+    );
+    println!(
+        "window: idle runner_limits max_cpu_ms={} (runner numbers, not a laptop baseline)",
+        IDLE_MAX_CPU_MS
+    );
     println!(
         "window: idle private_bytes={} handles={} threads={} cpu_ms={}",
         after.private_bytes, after.handles, after.threads, cpu_delta
     );
     let mut problems = 0u32;
     let private_growth = after.private_bytes as i64 - before.private_bytes as i64;
+    let commit_growth = after.commit_bytes as i64 - before.commit_bytes as i64;
     let handle_growth = after.handles as i64 - before.handles as i64;
     let thread_growth = after.threads as i64 - before.threads as i64;
     if private_growth > IDLE_MAX_PRIVATE_GROWTH {
         eprintln!(
             "window: idle private bytes grew by {private_growth} > {IDLE_MAX_PRIVATE_GROWTH}"
+        );
+        problems += 1;
+    }
+    if commit_growth > IDLE_MAX_COMMIT_GROWTH {
+        eprintln!(
+            "window: idle commit bytes grew by {commit_growth} > {IDLE_MAX_COMMIT_GROWTH}"
         );
         problems += 1;
     }
