@@ -1194,6 +1194,11 @@ mod motion_frame_tests {
         );
         cleanup_shell.capture_set_running(false);
         cleanup_shell.capture_set_last_run(Some(capture_report()));
+        let cleanup_result_options = render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(1_000_000.0),
+            ..render::CaptureOptions::default()
+        };
         assert_motion_frames(
             &cleanup_shell,
             &root,
@@ -1201,7 +1206,7 @@ mod motion_frame_tests {
             motion::RESULT,
             0.0,
             1.0,
-            &cleanup_options,
+            &cleanup_result_options,
         );
         assert_motion_frames(
             &cleanup_shell,
@@ -1210,7 +1215,7 @@ mod motion_frame_tests {
             motion::NUMBER,
             0.0,
             1.0,
-            &cleanup_options,
+            &cleanup_result_options,
         );
 
         let activity_shell = capture_shell(&root, CleanerSettings::default_settings());
