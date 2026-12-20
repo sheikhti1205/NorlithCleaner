@@ -18,7 +18,7 @@ pub const HISTORY_SCHEMA_VERSION: u32 = 1;
 /// Raw samples are kept for this recent window, in seconds.
 pub const RAW_RETENTION_SECONDS: i64 = 10 * 60;
 /// Hard cap on raw points per metric, bounding memory when samples arrive quickly.
-pub const RAW_RETENTION_MAX_SAMPLES: usize = 240;
+pub const RAW_RETENTION_MAX_SAMPLES: usize = 1200;
 
 pub const MINUTE_BUCKET_SECONDS: i64 = 60;
 pub const HOUR_BUCKET_SECONDS: i64 = 60 * 60;
@@ -988,14 +988,17 @@ mod tests {
     #[test]
     fn raw_retention_window_and_cap_are_bounded() {
         let mut history = History::new();
-        for index in 0_i64..300 {
-            assert!(history.record(sample(index, index as f64)));
+        for index in 0..RAW_RETENTION_MAX_SAMPLES + 60 {
+            assert!(history.record(sample(1000, index as f64)));
         }
         let snapshot = history.snapshot();
         let metric = &snapshot.metrics[0];
         assert_eq!(metric.raw.len(), RAW_RETENTION_MAX_SAMPLES);
-        assert_eq!(metric.raw.first().unwrap().at, 60);
-        assert_eq!(metric.raw.last().unwrap().at, 299);
+        assert_eq!(metric.raw.first().unwrap().value, 60.0);
+        assert_eq!(
+            metric.raw.last().unwrap().value,
+            (RAW_RETENTION_MAX_SAMPLES + 59) as f64
+        );
 
         let mut windowed = History::new();
         windowed.record(sample(0, 1.0));

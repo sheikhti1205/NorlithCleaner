@@ -33,7 +33,7 @@ use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
 
 use crate::alerts::{AlertSeverity, AlertStatus};
 use crate::history_store::HistoryStore;
-use crate::sampler::telemetry::{CoreReading, MetricEntry, ProcessReading, TelemetryBundle};
+use crate::sampler::telemetry::{\n    CoreReading, MetricEntry, ProcessActionMask, ProcessReading, TelemetryBundle,\n};
 use crate::state::{Page, PageCommand, ProcessSort, ProcessSortKey, Shell};
 use crate::ui::charts::{self, ChartInput, ChartMotion, ChartPresentation};
 use crate::ui::focus::FocusId;
@@ -110,10 +110,31 @@ pub struct PageViewState {
     selections: [ChartSelection; Page::COUNT],
 }
 
+/// Pages whose chart has genuine multiple series and therefore opens on Combo.
+/// Single-series pages open on Line so the selector shows an honest default.
+pub fn page_has_multi_series(page: Page) -> bool {
+    matches!(page, Page::Overview | Page::Cpu | Page::Memory)
+}
+
+impl PageViewState {
+    pub fn default_selection(page: Page) -> ChartSelection {
+        ChartSelection {
+            range: Range::Live,
+            presentation: if page_has_multi_series(page) {
+                ChartPresentation::Combo
+            } else {
+                ChartPresentation::Line
+            },
+        }
+    }
+}
+
 impl Default for PageViewState {
     fn default() -> Self {
         Self {
-            selections: [ChartSelection::default(); Page::COUNT],
+            selections: std::array::from_fn(|index| {
+                PageViewState::default_selection(Page::from_u8(index as u8))
+            }),
         }
     }
 }
@@ -294,7 +315,7 @@ pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 18] = [
         title: "Usage history",
         subtitle: "Recorded metrics, days and cleanup runs",
         group: "Pages",
-        keywords: "usage history archive recorded metrics days data export calendar",
+        keywords: "usage history archive recorded metrics days data export calendar search sort timeline foreground sessions battery apps",
         action: Action::Navigate(Page::Usage),
     },
     SearchEntry {
@@ -322,7 +343,7 @@ pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 18] = [
         title: "Settings",
         subtitle: "Theme, rail, alerts and maintenance",
         group: "Pages",
-        keywords: "settings preferences theme amoled alerts quiet rail schedules version",
+        keywords: "settings preferences theme amoled alerts quiet rail style ring bar graph items order scroll update latency schedule link version",
         action: Action::Navigate(Page::Settings),
     },
     SearchEntry {
@@ -2142,6 +2163,7 @@ fn draw_metric_card_text(
     entry: &MetricEntry,
     detail: Option<&str>,
     hovered: bool,
+    sparkline: Option<&Series>,
 ) {
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return;
@@ -2151,18 +2173,38 @@ fn draw_metric_card_text(
     if width(inner) <= 0.0 || height(inner) <= 0.0 {
         return;
     }
-    let title_bounds = rect(inner.left, inner.top, inner.right, inner.top + 16.0);
+    let has_trend = sparkline.is_some_and(|series| series.points.len() >= 2);
+    let trend_width = if has_trend && width(inner) >= 190.0 {
+        (width(inner) * 0.32).clamp(58.0, 88.0)
+    } else {
+        0.0
+    };
+    let text_right = if trend_width > 0.0 {
+        (inner.right - trend_width - SPACE_2).max(inner.left)
+    } else {
+        inner.right
+    };
+    let title_bounds = rect(inner.left, inner.top, text_right, inner.top + 16.0);
     canvas.text_small(
-        &charts::fit_text(title, width(inner), TYPE_SMALL),
+        &charts::fit_text(title, width(title_bounds), TYPE_SMALL),
         title_bounds,
         brush_ref(&canvas.brushes.muted),
     );
-    let value_bounds = rect(inner.left, inner.top + 18.0, inner.right, inner.top + 48.0);
+    let value_bounds = rect(inner.left, inner.top + 18.0, text_right, inner.top + 48.0);
     canvas.text_heading(
-        &charts::fit_text(value_text, width(inner), TYPE_HEADING),
+        &charts::fit_text(value_text, width(value_bounds), TYPE_HEADING),
         value_bounds,
         brush_ref(&canvas.brushes.ink),
     );
+    if let Some(series) = sparkline.filter(|_| has_trend && trend_width > 0.0) {
+        let spark_bounds = rect(
+            inner.right - trend_width,
+            inner.top + 20.0,
+            inner.right,
+            inner.top + 48.0,
+        );
+        charts::draw_sparkline(canvas, spark_bounds, series, SeriesColor::Blue, 1.0);
+    }
     let bottom_top = (inner.bottom - 18.0).max(inner.top + 48.0);
     let bottom_bounds = rect(inner.left, bottom_top, inner.right, inner.bottom);
     let (badge_label, badge_tone) = metric_badge(entry);
@@ -2203,7 +2245,7 @@ pub fn draw_metric_card(
     detail: Option<&str>,
 ) {
     let value_text = entry.value.display_value();
-    draw_metric_card_text(canvas, bounds, title, &value_text, entry, detail, false);
+    draw_metric_card_text(canvas, bounds, title, &value_text, entry, detail, false, None);
 }
 
 /// Per-card entrance progress with a capped 26 ms stagger over 320 ms.
@@ -2248,7 +2290,7 @@ pub fn draw_metric_card_entrance(
     );
     let value_text = tweened_metric_text(context, entry);
     let _ = crate::host::paint_with_alpha(canvas.target, shifted, progress, || {
-        draw_metric_card_text(canvas, shifted, title, &value_text, entry, detail, false);
+        draw_metric_card_text(canvas, shifted, title, &value_text, entry, detail, false, None);
         Ok(())
     });
 }
@@ -2264,6 +2306,7 @@ pub fn draw_nav_metric_card_entrance(
     entry: &MetricEntry,
     detail: Option<&str>,
     action: Action,
+    sparkline: Option<&Series>,
 ) {
     let progress = card_entrance(context, index);
     if progress <= 0.001 || width(bounds) <= 0.0 || height(bounds) <= 0.0 {
@@ -2279,7 +2322,7 @@ pub fn draw_nav_metric_card_entrance(
     let value_text = tweened_metric_text(context, entry);
     let hovered = context.hover == Some(action);
     let _ = crate::host::paint_with_alpha(canvas.target, shifted, progress, || {
-        draw_metric_card_text(canvas, shifted, title, &value_text, entry, detail, hovered);
+        draw_metric_card_text(canvas, shifted, title, &value_text, entry, detail, hovered, sparkline);
         Ok(())
     });
 }
@@ -2526,7 +2569,22 @@ pub fn process_action_buttons(
     let Some(pid) = entry.pid else {
         return Vec::new();
     };
-    const CRITICAL_NAMES: [&str; 15] = [
+    let specs: Vec<(&'static str, PageCommand)> = if entry.actions.restart_explorer {
+        vec![("Restart Explorer", PageCommand::RestartExplorer)]
+    } else {
+        let mut specs = Vec::with_capacity(2);
+        if entry.actions.stop {
+            specs.push(("Stop", PageCommand::StopProcess(pid)));
+        }
+        if entry.actions.restart {
+            specs.push(("Restart", PageCommand::RestartProcess(pid)));
+        }
+        specs
+    };
+    if specs.is_empty() {
+        return Vec::new();
+    }
+    /*
         "system",
         "registry",
         "memory compression",
@@ -2547,16 +2605,7 @@ pub fn process_action_buttons(
     if CRITICAL_NAMES.contains(&lower.as_str()) || pid == 4 {
         return Vec::new();
     }
-    let single = [("Restart Explorer", PageCommand::RestartExplorer)];
-    let pair = [
-        ("Stop", PageCommand::StopProcess(pid)),
-        ("Restart", PageCommand::RestartProcess(pid)),
-    ];
-    let specs: &[(&'static str, PageCommand)] = if lower == "explorer.exe" {
-        &single[..]
-    } else {
-        &pair[..]
-    };
+    */
     let gap = SPACE_1;
     let mut widths = [0.0_f32; 2];
     let mut natural_total = 0.0_f32;
@@ -2903,7 +2952,23 @@ fn draw_process_table_body(
     for (entry, row) in entries.iter().zip(layout.rows.iter()) {
         let row_bounds = screen_rect(context.viewport, *row, context.scroll_offset);
         if let Some(pid) = entry.pid {
-            if context.shell.selected_process() == Some(pid) {
+            let selected = context
+                .shell
+                .selected_process_identity()
+                .is_some_and(|selected| {
+                    selected.matches(
+                        pid,
+                        entry
+                            .identity
+                            .as_ref()
+                            .map(|identity| identity.creation_time_100ns),
+                        entry
+                            .identity
+                            .as_ref()
+                            .map(|identity| identity.executable_path.as_str()),
+                    )
+                });
+            if selected {
                 canvas.fill_round(
                     row_bounds,
                     RADIUS_CONTROL,
@@ -3825,12 +3890,26 @@ mod tests {
             stale: false,
             error: None,
         };
+        let actions = if name.eq_ignore_ascii_case("explorer.exe") {
+            ProcessActionMask {
+                restart_explorer: true,
+                ..Default::default()
+            }
+        } else {
+            ProcessActionMask {
+                stop: true,
+                restart: true,
+                ..Default::default()
+            }
+        };
         ProcessReading {
             pid,
             name: name.to_string(),
             cpu: entry("cpu.total", MetricUnit::Percent),
             working_set: entry("memory.used", MetricUnit::Bytes),
             gpu: entry("gpu.engine", MetricUnit::Percent),
+            identity: None,
+            actions,
         }
     }
 
@@ -4102,6 +4181,7 @@ mod tests {
                 baseline: 0.0,
                 full_scale: Some(100.0),
                 unavailable_reason: None,
+                composition: false,
             };
             crate::ui::charts::chart_state(&input)
         };

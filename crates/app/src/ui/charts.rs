@@ -249,6 +249,9 @@ pub struct ChartInput<'a> {
     pub full_scale: Option<f64>,
     /// Reason shown when the series reports `Provenance::Unavailable`.
     pub unavailable_reason: Option<&'a str>,
+    /// Whether the series are disjoint parts of one whole, so Petals can
+    /// honestly show composition instead of double-counted or unrelated values.
+    pub composition: bool,
 }
 
 impl ChartInput<'_> {
@@ -1836,19 +1839,50 @@ pub struct RingSpec<'a> {
     pub caption: &'a str,
 }
 
-/// Estimated tooltip size from its two lines. The width uses the larger title
-/// font and a conservative average glyph width so `fit_text` never ellipsizes
-/// normal metric labels or values.
-pub fn tooltip_size(title: &str, detail: &str) -> (f32, f32) {
-    let title_chars = title.chars().count() as f32;
-    let detail_chars = detail.chars().count() as f32;
-    let title_width = title_chars * TYPE_SMALL * 0.72;
-    let detail_width = detail_chars * TYPE_CAPTION * 0.72;
-    let width = (title_width.max(detail_width) + SPACE_4).clamp(104.0, 360.0);
-    let height = if detail.is_empty() { 32.0 } else { 50.0 };
-    (width, height)
+/// Estimated pixel width of one line using the shared glyph estimate.
+fn estimated_text_width(value: &str, font_size: f32) -> f32 {
+    value
+        .chars()
+        .map(|character| estimated_glyph_width(character, font_size))
+        .sum()
 }
 
+/// Wraps tooltip lines to the tooltip's inner width so long values and
+/// details stay complete instead of ending in an ellipsis. At most four lines
+/// per row keep a tooltip bounded inside the chart.
+fn tooltip_wrapped(title: &str, detail: &str, tooltip_width: f32) -> (Vec<String>, Vec<String>) {
+    let inner = (tooltip_width - SPACE_4).max(40.0);
+    let title_chars = ((inner / (TYPE_SMALL * 0.62)).floor() as usize).max(8);
+    let detail_chars = ((inner / (TYPE_CAPTION * 0.62)).floor() as usize).max(8);
+    let title_lines = if title.is_empty() {
+        Vec::new()
+    } else {
+        wrap_lines(title, title_chars, 4)
+    };
+    let detail_lines = if detail.is_empty() {
+        Vec::new()
+    } else {
+        wrap_lines(detail, detail_chars, 4)
+    };
+    (title_lines, detail_lines)
+}
+
+/// Tooltip size from its two lines. Width grows up to 360 DIP and then wraps;
+/// height grows with the wrapped line count so nothing is cut off.
+pub fn tooltip_size(title: &str, detail: &str) -> (f32, f32) {
+    let title_width = estimated_text_width(title, TYPE_SMALL);
+    let detail_width = estimated_text_width(detail, TYPE_CAPTION);
+    let width = (title_width.max(detail_width) + SPACE_4).clamp(104.0, 360.0);
+    let (title_lines, detail_lines) = tooltip_wrapped(title, detail, width);
+    let title_height = title_lines.len().max(1) as f32 * 18.0;
+    let detail_height = if detail_lines.is_empty() {
+        0.0
+    } else {
+        2.0 + detail_lines.len() as f32 * 16.0
+    };
+    let height = (SPACE_2 + title_height + detail_height).max(32.0);
+    (width, height)
+}
 /// Places a tooltip near an anchor, flipping and clamping inside `bounds`.
 pub fn place_tooltip(bounds: D2D_RECT_F, anchor: chart::Point, size: (f32, f32)) -> D2D_RECT_F {
     let bounds_width = width(bounds);
@@ -3029,30 +3063,44 @@ pub fn draw_tooltip(
         1.0,
     );
     let inner = inset(placed, SPACE_2, SPACE_1);
-    let title_bottom = (inner.top + 18.0).min(inner.bottom);
-    let title_bounds = rect(inner.left, inner.top, inner.right, title_bottom);
-    draw_text_fit(
-        canvas,
-        title,
-        title_bounds,
-        TYPE_SMALL,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        TextAlign::Leading,
-        true,
-        brush_ref(&canvas.brushes.tooltip_ink),
-    );
-    if !detail.is_empty() && inner.bottom > title_bottom + 2.0 {
-        let detail_bounds = rect(inner.left, title_bottom, inner.right, inner.bottom);
+    let (title_lines, detail_lines) = tooltip_wrapped(title, detail, width(placed));
+    let mut top = inner.top;
+    for line in &title_lines {
+        let line_bottom = (top + 17.0).min(inner.bottom);
+        if line_bottom <= top {
+            break;
+        }
         draw_text_fit(
             canvas,
-            detail,
-            detail_bounds,
+            line,
+            rect(inner.left, top, inner.right, line_bottom),
+            TYPE_SMALL,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            TextAlign::Leading,
+            true,
+            brush_ref(&canvas.brushes.tooltip_ink),
+        );
+        top = line_bottom;
+    }
+    if !detail_lines.is_empty() {
+        top += 2.0;
+    }
+    for line in &detail_lines {
+        let line_bottom = (top + 15.0).min(inner.bottom);
+        if line_bottom <= top {
+            break;
+        }
+        draw_text_fit(
+            canvas,
+            line,
+            rect(inner.left, top, inner.right, line_bottom),
             TYPE_CAPTION,
             DWRITE_FONT_WEIGHT_NORMAL,
             TextAlign::Leading,
             true,
             brush_ref(&canvas.brushes.tooltip_ink),
         );
+        top = line_bottom;
     }
 }
 
@@ -3173,6 +3221,13 @@ pub fn draw_chart_with_hover_at(
                 draw_empty_state(canvas, layout.plot, empty_range_message(input.range));
             }
         }
+        ChartPresentation::Donut if !input.composition => {
+            draw_empty_state(
+                canvas,
+                layout.plot,
+                "Petals need parts-of-a-whole data; choose Line, Area, Bars, Dotted, Combo or Spark here.",
+            );
+        }
         ChartPresentation::Donut => {
             let mut slices = Vec::new();
             for (index, series) in input.series.iter().enumerate() {
@@ -3287,6 +3342,7 @@ mod tests {
             baseline: 0.0,
             full_scale: None,
             unavailable_reason: None,
+            composition: false,
         }
     }
 

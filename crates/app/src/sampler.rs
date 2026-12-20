@@ -31,7 +31,8 @@ use crate::rail_paint::{CardMetric, CardRow};
 use self::telemetry::{
     CoreSample, CpuSnapshot, DriveKind, DriveSample, GpuAdapterSample, GpuEngineSample,
     GpuProcessSample, GpuSnapshot, MachineSnapshot, MemoryComposition, MemorySnapshot,
-    NetworkAdapterSample, NetworkSnapshot, NpuSnapshot, ProcessSample, StorageSnapshot,
+    NetworkAdapterSample, NetworkSnapshot, NpuSnapshot, ProcessActionMask, ProcessIdentity,
+    ProcessSample, StorageSnapshot,
 };
 
 #[path = "telemetry.rs"]
@@ -608,7 +609,7 @@ impl Sampler {
 
         match self.process_samples(logical_processors) {
             Ok((samples, error)) => {
-                snapshot.processes = Some(samples);
+                snapshot.processes = Some(enrich_process_identities(samples));
                 snapshot.processes_error = error;
             }
             Err(error) => snapshot.processes_error = Some(error),
@@ -1212,9 +1213,66 @@ fn process_samples_from_values(
             name,
             cpu_share,
             working_set_bytes,
+            identity: None,
+            actions: ProcessActionMask::default(),
         });
     }
     samples.sort_by(|left, right| left.name.cmp(&right.name));
+    samples
+}
+
+/// Queries real identity and policy for the busiest CPU and memory candidates
+/// only, so the process table can key selection by PID, creation time and path
+/// without opening every process on each refresh.
+fn enrich_process_identities(mut samples: Vec<ProcessSample>) -> Vec<ProcessSample> {
+    use std::collections::BTreeSet;
+
+    let mut candidates: BTreeSet<u32> = BTreeSet::new();
+    let mut indices: Vec<usize> = (0..samples.len()).collect();
+    indices.sort_by(|left, right| {
+        samples[*right]
+            .cpu_share
+            .unwrap_or(0.0)
+            .total_cmp(&samples[*left].cpu_share.unwrap_or(0.0))
+    });
+    for index in indices.iter().take(24) {
+        if let Some(pid) = samples[*index].pid {
+            candidates.insert(pid);
+        }
+    }
+    indices.sort_by(|left, right| {
+        samples[*right]
+            .working_set_bytes
+            .unwrap_or(0)
+            .cmp(&samples[*left].working_set_bytes.unwrap_or(0))
+    });
+    for index in indices.iter().take(24) {
+        if let Some(pid) = samples[*index].pid {
+            candidates.insert(pid);
+        }
+    }
+    for sample in &mut samples {
+        let Some(pid) = sample.pid else {
+            continue;
+        };
+        if !candidates.contains(&pid) {
+            continue;
+        }
+        let Ok(facts) = norlith_platform::process::query_process_facts(pid) else {
+            continue;
+        };
+        let allowed = norlith_platform::process::allowed_process_actions(&facts);
+        sample.identity = Some(ProcessIdentity {
+            pid,
+            creation_time_100ns: facts.creation_time_100ns,
+            executable_path: facts.executable_path.clone(),
+        });
+        sample.actions = ProcessActionMask {
+            stop: allowed.stop,
+            restart: allowed.restart,
+            restart_explorer: allowed.restart_explorer,
+        };
+    }
     samples
 }
 

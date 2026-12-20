@@ -194,28 +194,27 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         card_index += 1;
     }
 
-    let series = [series_for_metric(
-        context,
-        ids::MEMORY_UTILIZATION,
-        MetricUnit::Percent,
-        23,
-    )];
-    let labels = ["Memory"];
-    let colors = [SeriesColor::Teal];
-    let reason = metric_entry(context.telemetry, ids::MEMORY_UTILIZATION)
+    let series = [
+        series_for_metric(context, ids::MEMORY_USED, MetricUnit::Bytes, 23),
+        series_for_metric(context, ids::MEMORY_AVAILABLE, MetricUnit::Bytes, 24),
+    ];
+    let labels = ["Used", "Available"];
+    let colors = [SeriesColor::Blue, SeriesColor::Teal];
+    let reason = metric_entry(context.telemetry, ids::MEMORY_AVAILABLE)
         .and_then(|entry| entry.reason())
-        .unwrap_or("No live memory load reading is available.");
+        .unwrap_or("No live memory availability reading is available.");
     let input = ChartInput {
-        title: "Memory load",
-        unit: MetricUnit::Percent,
+        title: "Memory used and available",
+        unit: MetricUnit::Bytes,
         range: context.range(),
         series: &series,
         labels: &labels,
         colors: &colors,
         presentation: context.presentation(),
         baseline: 0.0,
-        full_scale: Some(100.0),
+        full_scale: None,
         unavailable_reason: Some(reason),
+        composition: true,
     };
     draw_chart_card(
         canvas,

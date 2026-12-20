@@ -155,7 +155,7 @@ const TOAST_VISIBLE_MS: u32 = 2_400;
 /// Telemetry cadence defaults to one second and follows the saved update
 /// latency setting.
 /// Number of telemetry ticks between periodic history flushes (one minute).
-const HISTORY_FLUSH_TICKS: u32 = 60;
+const HISTORY_FLUSH_TICKS: u32 = 5;
 /// Seconds without user input after which foreground sessions stop accruing.
 const IDLE_FOREGROUND_CUTOFF_SECONDS: u64 = 300;
 /// Longest single sample gap credited to a foreground app.
@@ -1188,6 +1188,27 @@ impl App {
                 self.navigate(Page::Schedule);
                 return;
             }
+            PageCommand::SelectProcess(pid) => {
+                let identity = self
+                    .telemetry
+                    .cpu
+                    .top_processes
+                    .iter()
+                    .find(|entry| entry.pid == Some(pid))
+                    .and_then(|entry| entry.identity.clone());
+                match identity {
+                    Some(identity) => self.shell.select_process_identity(
+                        pid,
+                        Some(identity.creation_time_100ns),
+                        Some(&identity.executable_path),
+                    ),
+                    None => self.shell.select_process(pid),
+                }
+                self.refresh_tooltip();
+                self.sync_a11y();
+                invalidate(self.window);
+                return;
+            }
             PageCommand::ClearActivity => {
                 let dialog = Dialog::confirmation(
                     "Clear activity runs?",
@@ -2049,11 +2070,32 @@ impl App {
             self.shell.set_process_order_snapshot(None);
         }
         self.refresh_telemetry_with_paint(self.window_motion_allowed());
+        self.reconcile_selected_process();
         self.telemetry_ticks = self.telemetry_ticks.wrapping_add(1);
         if self.telemetry_ticks % HISTORY_FLUSH_TICKS == 0 {
             self.flush_history_periodic();
         }
         self.run_schedule_tick(false);
+    }
+
+    fn reconcile_selected_process(&mut self) {
+        let Some(selected) = self.shell.selected_process_identity() else {
+            return;
+        };
+        let (Some(created), Some(path)) =
+            (selected.creation_time_100ns, selected.executable_path.as_deref())
+        else {
+            return;
+        };
+        let alive = norlith_platform::process::query_process_facts(selected.pid)
+            .map(|facts| {
+                facts.creation_time_100ns == created
+                    && facts.executable_path.eq_ignore_ascii_case(path)
+            })
+            .unwrap_or(false);
+        if !alive {
+            self.shell.clear_selected_process();
+        }
     }
 
     fn refresh_system_settings(&mut self) {

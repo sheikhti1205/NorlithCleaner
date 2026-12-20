@@ -1529,6 +1529,8 @@ fn draw_rail_preview(
     rail_enabled: bool,
     edge: RailEdge,
     rail_size_dip: u32,
+    style: RailVisualStyle,
+    items: &[RailMetric],
 ) {
     let heading_bounds = screen_rect(
         context.viewport,
@@ -1614,14 +1616,56 @@ fn draw_rail_preview(
                     brush_ref(&canvas.brushes.rose),
                 ]
             };
-            for (index, (cx, cy)) in geometry.ring_centres.iter().copied().enumerate() {
-                canvas.stroke_circle(
-                    cx,
-                    cy,
-                    geometry.ring_radius,
-                    ring_brushes[index % ring_brushes.len()],
-                    geometry.ring_stroke,
-                );
+            let visible = items.len().min(RING_COUNT);
+            for slot in 0..visible {
+                let (cx, cy) = geometry.ring_centres[slot];
+                let brush = ring_brushes[items[slot].index() % ring_brushes.len()];
+                match style {
+                    RailVisualStyle::Ring => {
+                        canvas.stroke_circle(cx, cy, geometry.ring_radius, brush, geometry.ring_stroke);
+                    }
+                    RailVisualStyle::Bar => {
+                        let bar_width = geometry.ring_radius * 1.9;
+                        let bar_height = (geometry.ring_stroke * 1.8).max(2.0);
+                        let track = rect(
+                            cx - bar_width * 0.5,
+                            cy + geometry.ring_radius * 0.35,
+                            cx + bar_width * 0.5,
+                            cy + geometry.ring_radius * 0.35 + bar_height,
+                        );
+                        canvas.fill_round(track, bar_height * 0.5, brush_ref(&canvas.brushes.border));
+                        let fill = rect(
+                            track.left,
+                            track.top,
+                            track.left + width(track) * 0.62,
+                            track.bottom,
+                        );
+                        canvas.fill_round(fill, bar_height * 0.5, brush);
+                    }
+                    RailVisualStyle::Graph => {
+                        let left = cx - geometry.ring_radius;
+                        let right = cx + geometry.ring_radius;
+                        let top = cy - geometry.ring_radius * 0.6;
+                        let bottom = cy + geometry.ring_radius * 0.6;
+                        let points = [
+                            (left, (top + bottom) * 0.55),
+                            (left + (right - left) * 0.22, top + (bottom - top) * 0.15),
+                            (left + (right - left) * 0.45, (top + bottom) * 0.62),
+                            (left + (right - left) * 0.68, bottom - (bottom - top) * 0.18),
+                            (right, (top + bottom) * 0.38),
+                        ];
+                        for pair in points.windows(2) {
+                            canvas.line(
+                                pair[0].0,
+                                pair[0].1,
+                                pair[1].0,
+                                pair[1].1,
+                                (geometry.ring_stroke * 0.45).max(1.2),
+                                brush,
+                            );
+                        }
+                    }
+                }
             }
             let disc_brush = if suppressed {
                 brush_ref(&canvas.brushes.border)
@@ -1942,6 +1986,8 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             settings.rail_enabled,
             settings.rail_edge,
             settings.rail_size_dip,
+            settings.rail_visual_style,
+            &settings.rail_items,
         );
         draw_update_latency_menu(
             canvas,

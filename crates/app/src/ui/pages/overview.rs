@@ -247,18 +247,19 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let status = context.shell.alert_status();
     draw_compact_alert(canvas, context, &status);
 
-    let cards: [(&'static str, &MetricEntry); SUMMARY_CARDS] = [
-        ("CPU", &context.telemetry.cpu.total),
-        ("Memory in use", &context.telemetry.memory.used),
-        ("GPU", &context.telemetry.gpu.max_engine),
-        ("NPU", &context.telemetry.npu.utilization),
-        ("Disk activity", &context.telemetry.storage.activity),
-        ("Battery", &context.telemetry.battery.percent),
-        ("Network receive", &context.telemetry.network.receive_rate),
+    let cards: [(&'static str, &MetricEntry, norlith_core::metrics::MetricId, MetricUnit); SUMMARY_CARDS] = [
+        ("CPU", &context.telemetry.cpu.total, ids::CPU_TOTAL, MetricUnit::Percent),
+        ("Memory in use", &context.telemetry.memory.used, ids::MEMORY_USED, MetricUnit::Bytes),
+        ("GPU", &context.telemetry.gpu.max_engine, ids::GPU_ENGINE_MAX, MetricUnit::Percent),
+        ("NPU", &context.telemetry.npu.utilization, ids::NPU_UTILIZATION, MetricUnit::Percent),
+        ("Disk activity", &context.telemetry.storage.activity, ids::DISK_ACTIVITY, MetricUnit::Percent),
+        ("Battery", &context.telemetry.battery.percent, ids::BATTERY_PERCENT, MetricUnit::Percent),
+        ("Network receive", &context.telemetry.network.receive_rate, ids::NETWORK_RECEIVE_RATE, MetricUnit::BytesPerSecond),
     ];
     let mut card_index = 0usize;
-    for ((title, entry), bounds) in cards.into_iter().zip(measured.summary.cards.iter()) {
+    for ((title, entry, metric, unit), bounds) in cards.into_iter().zip(measured.summary.cards.iter()) {
         let target = CARD_PAGES[card_index];
+        let sparkline = series_for_metric(context, metric, unit, 70 + card_index);
         draw_nav_metric_card_entrance(
             canvas,
             context,
@@ -268,6 +269,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             entry,
             None,
             Action::Navigate(target),
+            Some(&sparkline),
         );
         card_index += 1;
     }
@@ -293,6 +295,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         baseline: 0.0,
         full_scale: Some(100.0),
         unavailable_reason: Some(reason),
+        composition: false,
     };
     draw_chart_card(
         canvas,

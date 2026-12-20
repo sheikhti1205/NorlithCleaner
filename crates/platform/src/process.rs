@@ -197,6 +197,38 @@ pub fn query_process_facts(pid: u32) -> Result<ProcessFacts, String> {
     })
 }
 
+/// UI-safe summary of which actions the full process policy would allow for
+/// one process right now. The host still re-checks every action and identity
+/// before executing, so this only governs which controls are offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AllowedProcessActions {
+    pub stop: bool,
+    pub restart: bool,
+    pub restart_explorer: bool,
+}
+
+/// Runs the same fail-closed policy as the action executor for the current
+/// user session and Windows directory, without changing any process.
+pub fn allowed_process_actions(facts: &ProcessFacts) -> AllowedProcessActions {
+    let app_pid = unsafe { GetCurrentProcessId() };
+    let mut app_session_id = 0u32;
+    if unsafe { ProcessIdToSessionId(app_pid, &mut app_session_id) }.is_err() || app_session_id == 0
+    {
+        return AllowedProcessActions::default();
+    }
+    let Ok(windows_dir) = query_windows_directory() else {
+        return AllowedProcessActions::default();
+    };
+    let allowed = |action: ProcessAction| {
+        classify_process_action(action, facts, app_pid, app_session_id, &windows_dir).is_ok()
+    };
+    AllowedProcessActions {
+        stop: allowed(ProcessAction::Stop),
+        restart: allowed(ProcessAction::Restart),
+        restart_explorer: allowed(ProcessAction::RestartExplorer),
+    }
+}
+
 /// Applies the process action policy and then requires the executable to exist
 /// as a file.
 ///

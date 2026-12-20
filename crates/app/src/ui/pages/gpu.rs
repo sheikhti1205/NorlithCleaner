@@ -226,6 +226,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         baseline: 0.0,
         full_scale: Some(100.0),
         unavailable_reason: Some(reason),
+        composition: false,
     };
     draw_chart_card(
         canvas,

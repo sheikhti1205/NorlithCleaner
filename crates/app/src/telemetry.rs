@@ -123,7 +123,23 @@ pub struct CoreSample {
     pub share: f32,
 }
 
-/// One process instance as PDH reported it.
+/// Process identity captured from Windows facts: PID alone is reused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessIdentity {
+    pub pid: u32,
+    pub creation_time_100ns: u64,
+    pub executable_path: String,
+}
+
+/// Actions the real fail-closed process policy allows for one row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ProcessActionMask {
+    pub stop: bool,
+    pub restart: bool,
+    pub restart_explorer: bool,
+}
+
+/// Raw CPU process sample used by the collector.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProcessSample {
     pub pid: Option<u32>,
@@ -131,6 +147,10 @@ pub struct ProcessSample {
     /// Share of the whole machine's CPU, 0..=1.
     pub cpu_share: Option<f32>,
     pub working_set_bytes: Option<u64>,
+    /// Real process identity when the sampler could query this process.
+    pub identity: Option<ProcessIdentity>,
+    /// Actions the shared fail-closed policy allows for this process.
+    pub actions: ProcessActionMask,
 }
 
 /// Raw memory data collected by the sampler.
@@ -611,6 +631,10 @@ pub struct ProcessReading {
     pub cpu: MetricEntry,
     pub working_set: MetricEntry,
     pub gpu: MetricEntry,
+    /// Identity for unique-PID rows; grouped rows carry none.
+    pub identity: Option<ProcessIdentity>,
+    /// Actions the shared fail-closed policy allows for a unique-PID row.
+    pub actions: ProcessActionMask,
 }
 
 /// One physical disk aggregated from all of its volumes and SMART readings.
@@ -2295,6 +2319,8 @@ struct ProcessAccumulator {
     working_set_bytes: Option<u64>,
     gpu_share: Option<f32>,
     pids: Vec<u32>,
+    identity: Option<ProcessIdentity>,
+    actions: ProcessActionMask,
 }
 
 fn build_processes(
@@ -2323,6 +2349,11 @@ fn build_processes(
             if let Some(pid) = sample.pid {
                 if !accumulator.pids.contains(&pid) {
                     accumulator.pids.push(pid);
+                    accumulator.identity = sample.identity.clone();
+                    accumulator.actions = sample.actions;
+                } else if accumulator.pids.len() > 1 {
+                    accumulator.identity = None;
+                    accumulator.actions = ProcessActionMask::default();
                 }
                 pid_names.entry(pid).or_insert_with(|| sample.name.clone());
             }
@@ -2399,6 +2430,16 @@ fn build_processes(
                 cpu,
                 working_set,
                 gpu,
+                identity: if pid.is_some() {
+                    accumulator.identity
+                } else {
+                    None
+                },
+                actions: if pid.is_some() {
+                    accumulator.actions
+                } else {
+                    ProcessActionMask::default()
+                },
             }
         })
         .collect();
@@ -2631,6 +2672,7 @@ mod tests {
                     name: "alpha".to_string(),
                     cpu_share: Some(0.1),
                     working_set_bytes: Some(2048),
+                    ..Default::default()
                 }]),
                 processes_error: None,
                 error: None,
@@ -3110,12 +3152,14 @@ mod tests {
                 name: "small".to_string(),
                 cpu_share: Some(0.5),
                 working_set_bytes: Some(100),
+                ..Default::default()
             },
             ProcessSample {
                 pid: Some(2),
                 name: "large".to_string(),
                 cpu_share: Some(0.1),
                 working_set_bytes: Some(900),
+                ..Default::default()
             },
         ]);
         snapshot.gpu.processes = Some(vec![GpuProcessSample {

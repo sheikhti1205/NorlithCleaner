@@ -255,6 +255,29 @@ impl Default for ProcessSort {
     }
 }
 
+/// Selected process key: PID alone can be reused, so the real creation time
+/// and executable path anchor the selection when Windows facts were available.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectedProcess {
+    pub pid: u32,
+    pub creation_time_100ns: Option<u64>,
+    pub executable_path: Option<String>,
+}
+
+impl SelectedProcess {
+    pub fn matches(&self, pid: u32, creation_time_100ns: Option<u64>, path: Option<&str>) -> bool {
+        if self.pid != pid {
+            return false;
+        }
+        match (&self.creation_time_100ns, &self.executable_path, creation_time_100ns, path) {
+            (Some(saved_created), Some(saved_path), Some(current_created), Some(current_path)) => {
+                *saved_created == current_created && saved_path.eq_ignore_ascii_case(current_path)
+            }
+            _ => true,
+        }
+    }
+}
+
 /// Ordering keys for the Usage history sections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UsageSortKey {
@@ -437,7 +460,7 @@ pub struct UiSessionState {
     pub schedule_name_draft: String,
     pub schedule_name_caret: usize,
     pub update_latency_open: bool,
-    pub selected_process: Option<u32>,
+    pub selected_process: Option<SelectedProcess>,
     pub process_sort: ProcessSort,
     pub sidebar_scroll: f32,
 }
@@ -2536,7 +2559,11 @@ impl Shell {
     }
 
     pub fn selected_process(&self) -> Option<u32> {
-        self.ui.lock().unwrap().selected_process
+        self.ui.lock().unwrap().selected_process.as_ref().map(|selected| selected.pid)
+    }
+
+    pub fn selected_process_identity(&self) -> Option<SelectedProcess> {
+        self.ui.lock().unwrap().selected_process.clone()
     }
 
     pub fn clear_selected_process(&self) {
@@ -2544,13 +2571,35 @@ impl Shell {
         self.process_order_snapshot.lock().unwrap().take();
     }
 
-    /// Selects a process row; tapping the selected row again clears it.
+    /// Selects a process row by PID only, used by previews and tests.
     pub fn select_process(&self, pid: u32) {
+        self.select_process_identity(pid, None, None);
+    }
+
+    /// Selects a process row by its real identity; tapping the same row again
+    /// clears it. A different process reusing the same PID is not treated as
+    /// the selected row.
+    pub fn select_process_identity(
+        &self,
+        pid: u32,
+        creation_time_100ns: Option<u64>,
+        executable_path: Option<&str>,
+    ) {
         let mut ui = self.ui.lock().unwrap();
-        ui.selected_process = if ui.selected_process == Some(pid) {
+        let same = ui
+            .selected_process
+            .as_ref()
+            .is_some_and(|selected| {
+                selected.matches(pid, creation_time_100ns, executable_path)
+            });
+        ui.selected_process = if same {
             None
         } else {
-            Some(pid)
+            Some(SelectedProcess {
+                pid,
+                creation_time_100ns,
+                executable_path: executable_path.map(str::to_string),
+            })
         };
         if ui.selected_process.is_none() {
             self.process_order_snapshot.lock().unwrap().take();

@@ -99,7 +99,10 @@ static SECTIONS: [SectionSpec; 10] = [
                 "The edge rail is a slim floating strip on the left or right screen edge. It starts hidden; move the pointer to its activator area and a subtle hint shows that the rail is about to appear, so it stays out of the way until wanted.",
             ),
             EntrySpec::Bullet(
-                "Readings: CPU, GPU, memory and disk rings follow real machine usage, and each item keeps its own gradient and theme colours.",
+                "Readings: CPU, GPU, memory, disk, battery and network items follow real machine usage with readable unavailable states. Four items show at once; use the wheel or the dots at the foot of the rail to scroll through longer lists.",
+            ),
+            EntrySpec::Bullet(
+                "Usage styles: choose Ring, Bar or Graph per rail from Settings. Graph draws the recent real samples; unavailable items never show invented lines.",
             ),
             EntrySpec::Bullet(
                 "Drag position: use the grip at the top of the rail to move it up or down. The activator moves with it, the position stays inside the monitor work area above the taskbar, and the position is saved.",
@@ -111,7 +114,10 @@ static SECTIONS: [SectionSpec; 10] = [
                 "Music: the compact music card uses the real media session on this PC for service, status, title, artist, progress and play controls. When nothing is playing it says so instead of showing sample track data.",
             ),
             EntrySpec::Bullet(
-                "Settings: rail visibility, side, size slider and update latency are stored for this PC.",
+                "Settings: rail visibility, side, size, position, usage style, item visibility and order, and update latency are stored for this PC. The preview reflects the saved position and style.",
+            ),
+            EntrySpec::Bullet(
+                "Readable popups: quick cards and the music and settings panels keep a minimum readable scale when the rail itself is shrunk, and stay inside the work area.",
             ),
             EntrySpec::Note(
                 "Rail pop-ups and cards follow the app theme and keep opaque surfaces where the design requires them.",
@@ -199,10 +205,13 @@ static SECTIONS: [SectionSpec; 10] = [
                 "Local archive: foreground app time, observed activations, battery sessions and recorded metric samples are kept in a local JSON file without a silent 90-day trim; only an explicit Clear removes them.",
             ),
             EntrySpec::Bullet(
-                "Foreground sections: top foreground apps, recent foreground sessions and battery sessions with charge, duration and rate readings when Windows exposes them.",
+                "Calendar and timeline: a month calendar marks recorded days and allows date browsing with Prev, Next, Today and day selection. The selected day shows a timeline of foreground sessions plus totals for apps, battery sessions and metric samples.",
             ),
             EntrySpec::Bullet(
-                "Recorded days and comparison: the latest recorded day is compared with the previous day using only recorded coverage, and the page lists every recorded day and metric family.",
+                "Search, sort and export: search foreground apps and sessions, sort them by time, opens, peak memory, CPU or name, and export the complete local archive as JSON or sectioned CSV through the Windows Save dialog.",
+            ),
+            EntrySpec::Bullet(
+                "Foreground sections: every tracked app, every foreground session and battery sessions with charge, duration and rate readings when Windows exposes them. The latest recorded day is compared with the previous day using only recorded coverage.",
             ),
             EntrySpec::Bullet(
                 "Honest limits: only local read-only foreground, battery and process data is recorded. Window titles, URLs and command lines are not captured. Polling follows the update latency setting, so timings are sampled snapshots, not continuous tracing.",
