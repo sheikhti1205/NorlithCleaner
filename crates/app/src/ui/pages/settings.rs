@@ -3,9 +3,9 @@
 
 use norlith_core::operations::{MemoryOperation, MemoryOperationCatalog};
 use norlith_core::rail::{
-    DISC_DIAMETER_DIP, DISC_GAP_DIP, DISC_GAP_SLAB_DIP, EDGE_GAP_DIP, FIRST_RING_DIP, RING_COUNT,
-    RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP, SLAB_CORNER_DIP, SLAB_HEIGHT_DIP,
-    SLAB_WIDTH_DIP,
+    RailMetric, RailVisualStyle, DISC_DIAMETER_DIP, DISC_GAP_DIP, DISC_GAP_SLAB_DIP, EDGE_GAP_DIP,
+    FIRST_RING_DIP, RING_COUNT, RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP, SLAB_CORNER_DIP,
+    SLAB_HEIGHT_DIP, SLAB_WIDTH_DIP,
 };
 use norlith_core::settings::{
     clamp_rail_position_percent, AppTheme, RailEdge, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP,
@@ -30,9 +30,9 @@ use crate::ui::widgets::{
 
 use super::{
     add_hit, alert_detail, alert_summary, clip_rect, command_hit, draw_card_title,
-    draw_command_button_icon, draw_page_heading, page_header_layout, paint_icon_button_feedback,
-    screen_rect, with_card_entrance, Action, HitRegion, PageContext, PageOutput, BOTTOM_PADDING,
-    SECTION_GAP,
+    draw_command_button_icon, draw_page_heading, page_header_layout, paint_button_feedback,
+    paint_icon_button_feedback, screen_rect, with_card_entrance, Action, HitRegion, PageContext,
+    PageOutput, BOTTOM_PADDING, SECTION_GAP,
 };
 
 const THEMES: [AppTheme; 4] = [
@@ -75,6 +75,31 @@ const TRAY_FOCUS: FocusId = FocusId::new("settings-close-to-tray");
 const RAIL_FOCUS: FocusId = FocusId::new("settings-rail");
 const RAIL_EDGE_FOCUS: FocusId = FocusId::new("settings-rail-edge");
 const RAIL_SIZE_FOCUS: FocusId = FocusId::new("settings-rail-size");
+const RAIL_STYLE_FOCUS: FocusId = FocusId::new("settings-rail-style");
+const RAIL_ITEM_UP_FOCUS: [FocusId; 6] = [
+    FocusId::new("settings-rail-item-up-0"),
+    FocusId::new("settings-rail-item-up-1"),
+    FocusId::new("settings-rail-item-up-2"),
+    FocusId::new("settings-rail-item-up-3"),
+    FocusId::new("settings-rail-item-up-4"),
+    FocusId::new("settings-rail-item-up-5"),
+];
+const RAIL_ITEM_DOWN_FOCUS: [FocusId; 6] = [
+    FocusId::new("settings-rail-item-down-0"),
+    FocusId::new("settings-rail-item-down-1"),
+    FocusId::new("settings-rail-item-down-2"),
+    FocusId::new("settings-rail-item-down-3"),
+    FocusId::new("settings-rail-item-down-4"),
+    FocusId::new("settings-rail-item-down-5"),
+];
+const RAIL_ITEM_TOGGLE_FOCUS: [FocusId; 6] = [
+    FocusId::new("settings-rail-item-toggle-0"),
+    FocusId::new("settings-rail-item-toggle-1"),
+    FocusId::new("settings-rail-item-toggle-2"),
+    FocusId::new("settings-rail-item-toggle-3"),
+    FocusId::new("settings-rail-item-toggle-4"),
+    FocusId::new("settings-rail-item-toggle-5"),
+];
 const UPDATE_LATENCY_FOCUS: FocusId = FocusId::new("settings-update-latency");
 const ALERTS_FOCUS: FocusId = FocusId::new("settings-alerts-enabled");
 const MEMORY_MINUS_FOCUS: FocusId = FocusId::new("settings-alert-memory-minus");
@@ -106,6 +131,7 @@ const TOGGLE_ROW_HEIGHT: f32 = 56.0;
 const SEGMENT_ROW_HEIGHT: f32 = 64.0;
 const ADJUST_ROW_HEIGHT: f32 = 48.0;
 const RAIL_SIZE_ROW_HEIGHT: f32 = 78.0;
+const RAIL_ITEM_ROW_HEIGHT: f32 = 42.0;
 const UPDATE_LATENCY_ROW_HEIGHT: f32 = 78.0;
 const UPDATE_LATENCY_OPTION_HEIGHT: f32 = 30.0;
 const BUTTON_HEIGHT: f32 = 36.0;
@@ -296,6 +322,9 @@ pub struct SettingsLayout {
     pub rail_subtitle: D2D_RECT_F,
     pub rail_enabled_row: ToggleRowLayout,
     pub rail_edge_row: SegmentRowLayout,
+    pub rail_style_row: SegmentRowLayout,
+    pub rail_items_title: D2D_RECT_F,
+    pub rail_item_rows: [RailItemRowLayout; 6],
     pub rail_size_row: AdjustRowLayout,
     pub update_latency_row: UpdateLatencyRowLayout,
     pub rail_preview_heading: D2D_RECT_F,
@@ -322,6 +351,57 @@ pub struct SettingsLayout {
     pub history_note: D2D_RECT_F,
     pub import_note: D2D_RECT_F,
     pub content_height: f32,
+}
+
+/// One row in the rail item visibility and order editor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RailItemRowLayout {
+    pub row: D2D_RECT_F,
+    pub label: D2D_RECT_F,
+    pub up: D2D_RECT_F,
+    pub down: D2D_RECT_F,
+    pub toggle: D2D_RECT_F,
+}
+
+fn rail_item_row(y: f32, left: f32, right: f32) -> RailItemRowLayout {
+    let row = rect(left, y, right, y + RAIL_ITEM_ROW_HEIGHT);
+    let toggle = rect((right - 66.0).max(left), y + 5.0, right, y + 35.0);
+    let down = rect(
+        (toggle.left - SPACE_2 - 32.0).max(left),
+        y + 5.0,
+        (toggle.left - SPACE_2).max(left),
+        y + 35.0,
+    );
+    let up = rect(
+        (down.left - SPACE_1 - 32.0).max(left),
+        y + 5.0,
+        (down.left - SPACE_1).max(left),
+        y + 35.0,
+    );
+    let label = rect(left, y + 8.0, (up.left - SPACE_2).max(left), y + 32.0);
+    RailItemRowLayout {
+        row,
+        label,
+        up,
+        down,
+        toggle,
+    }
+}
+
+/// Enabled rail items in their order followed by hidden items in catalog
+/// order, so every reading is reachable from the same six-row editor.
+fn rail_item_display(enabled: &[RailMetric]) -> Vec<(RailMetric, bool)> {
+    let mut rows: Vec<(RailMetric, bool)> = enabled
+        .iter()
+        .map(|metric| (*metric, true))
+        .collect();
+    for metric in RailMetric::ALL {
+        if !enabled.contains(&metric) {
+            rows.push((metric, false));
+        }
+    }
+    rows.truncate(6);
+    rows
 }
 
 /// Layout of the update-latency dropdown row and its open option list.
@@ -499,6 +579,13 @@ fn layout_with(width: f32) -> SettingsLayout {
     row_y += TOGGLE_ROW_HEIGHT;
     let rail_edge_row = segment_row(row_y, inner_left, inner_right);
     row_y += SEGMENT_ROW_HEIGHT;
+    let rail_style_row = segment_row(row_y, inner_left, inner_right);
+    row_y += SEGMENT_ROW_HEIGHT;
+    let rail_items_title = rect(inner_left, row_y + SPACE_1, inner_right, row_y + SPACE_1 + 20.0);
+    row_y += 28.0;
+    let rail_item_rows =
+        std::array::from_fn(|index| rail_item_row(row_y + index as f32 * RAIL_ITEM_ROW_HEIGHT, inner_left, inner_right));
+    row_y += RAIL_ITEM_ROW_HEIGHT * 6.0 + SPACE_2;
     let rail_size_row = rail_size_row(row_y, inner_left, inner_right);
     row_y += RAIL_SIZE_ROW_HEIGHT;
     let update_latency_row = update_latency_row(row_y, inner_left, inner_right);
@@ -638,6 +725,9 @@ fn layout_with(width: f32) -> SettingsLayout {
         rail_subtitle,
         rail_enabled_row,
         rail_edge_row,
+        rail_style_row,
+        rail_items_title,
+        rail_item_rows,
         rail_size_row,
         update_latency_row,
         rail_preview_heading,
@@ -820,6 +910,63 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         RAIL_EDGE_FOCUS,
         true,
     );
+    add_segment_hits(
+        &mut hits,
+        context,
+        measured.rail_style_row.control,
+        RailVisualStyle::ALL.len(),
+        |index| {
+            Action::Command(PageCommand::SetRailVisualStyle(
+                RailVisualStyle::ALL[index],
+            ))
+        },
+        RAIL_STYLE_FOCUS,
+        true,
+    );
+    let display = rail_item_display(&settings.rail_items);
+    let enabled_count = settings.rail_items.len();
+    for (row, (metric, visible)) in measured
+        .rail_item_rows
+        .iter()
+        .zip(display.into_iter())
+    {
+        let position = settings
+            .rail_items
+            .iter()
+            .position(|item| *item == metric);
+        let up_action = Action::Command(PageCommand::MoveRailMetric {
+            metric,
+            delta: -1,
+        });
+        let down_action = Action::Command(PageCommand::MoveRailMetric {
+            metric,
+            delta: 1,
+        });
+        command_hit(
+            &mut hits,
+            context,
+            row.up,
+            up_action,
+            Some(RAIL_ITEM_UP_FOCUS[metric.index()]),
+            visible && position.unwrap_or(0) > 0,
+        );
+        command_hit(
+            &mut hits,
+            context,
+            row.down,
+            down_action,
+            Some(RAIL_ITEM_DOWN_FOCUS[metric.index()]),
+            visible && position.map_or(false, |position| position + 1 < enabled_count),
+        );
+        command_hit(
+            &mut hits,
+            context,
+            row.toggle,
+            Action::Command(PageCommand::ToggleRailItem(metric)),
+            Some(RAIL_ITEM_TOGGLE_FOCUS[metric.index()]),
+            true,
+        );
+    }
     let current_size = settings.rail_size_dip;
     add_hit(
         &mut hits,
@@ -1296,6 +1443,105 @@ fn draw_rail_size_slider(
     );
 }
 
+fn rail_style_index(style: RailVisualStyle) -> usize {
+    RailVisualStyle::ALL
+        .iter()
+        .position(|item| *item == style)
+        .unwrap_or(0)
+}
+
+fn draw_rail_items(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    measured: &SettingsLayout,
+    enabled: &[RailMetric],
+) {
+    let title = screen_rect(
+        context.viewport,
+        measured.rail_items_title,
+        context.scroll_offset,
+    );
+    canvas.text_small(
+        "Rail items (shown first; four visible, scroll for more)",
+        title,
+        brush_ref(&canvas.brushes.muted),
+    );
+    let rows = rail_item_display(enabled);
+    let enabled_count = enabled.len();
+    for (row, (metric, visible)) in measured
+        .rail_item_rows
+        .iter()
+        .zip(rows.into_iter())
+    {
+        let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
+        if width(label_bounds) <= 0.0 || height(label_bounds) <= 0.0 {
+            continue;
+        }
+        let text = if visible {
+            match enabled.iter().position(|item| *item == metric) {
+                Some(position) => format!("{}. {}", position + 1, metric.name()),
+                None => metric.name().to_string(),
+            }
+        } else {
+            format!("{} (hidden)", metric.name())
+        };
+        canvas.text_small(
+            &charts::fit_text(&text, width(label_bounds), TYPE_SMALL),
+            label_bounds,
+            brush_ref(if visible {
+                &canvas.brushes.ink
+            } else {
+                &canvas.brushes.faint
+            }),
+        );
+        let up = screen_rect(context.viewport, row.up, context.scroll_offset);
+        let down = screen_rect(context.viewport, row.down, context.scroll_offset);
+        let toggle = screen_rect(context.viewport, row.toggle, context.scroll_offset);
+        let position = enabled.iter().position(|item| *item == metric);
+        let up_enabled = visible && position.unwrap_or(0) > 0;
+        let down_enabled =
+            visible && position.map_or(false, |position| position + 1 < enabled_count);
+        let up_action = Action::Command(PageCommand::MoveRailMetric {
+            metric,
+            delta: -1,
+        });
+        let down_action = Action::Command(PageCommand::MoveRailMetric {
+            metric,
+            delta: 1,
+        });
+        paint_button_feedback(
+            canvas,
+            context,
+            up,
+            "Up",
+            ButtonKind::Secondary,
+            up_action,
+            Some(RAIL_ITEM_UP_FOCUS[metric.index()]),
+            up_enabled,
+        );
+        paint_button_feedback(
+            canvas,
+            context,
+            down,
+            "Down",
+            ButtonKind::Secondary,
+            down_action,
+            Some(RAIL_ITEM_DOWN_FOCUS[metric.index()]),
+            down_enabled,
+        );
+        paint_button_feedback(
+            canvas,
+            context,
+            toggle,
+            if visible { "Hide" } else { "Show" },
+            ButtonKind::Secondary,
+            Action::Command(PageCommand::ToggleRailItem(metric)),
+            Some(RAIL_ITEM_TOGGLE_FOCUS[metric.index()]),
+            true,
+        );
+    }
+}
+
 fn draw_rail_preview(
     canvas: &Canvas<'_>,
     context: &PageContext<'_>,
@@ -1681,6 +1927,26 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             edge_index(settings.rail_edge),
             hovered_edge,
             RAIL_EDGE_FOCUS,
+        );
+        let hovered_style = RailVisualStyle::ALL.iter().position(|style| {
+            context.hover
+                == Some(Action::Command(PageCommand::SetRailVisualStyle(*style)))
+        });
+        draw_segmented_row(
+            canvas,
+            context,
+            &measured.rail_style_row,
+            "Usage style",
+            &["Ring", "Bar", "Graph"],
+            rail_style_index(settings.rail_visual_style),
+            hovered_style,
+            RAIL_STYLE_FOCUS,
+        );
+        draw_rail_items(
+            canvas,
+            context,
+            &measured,
+            &settings.rail_items,
         );
         draw_rail_size_slider(
             canvas,

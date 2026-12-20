@@ -98,11 +98,13 @@ const PDH_ARRAY_MAX_BYTES: usize = 32 * 1024 * 1024;
 /// an adapter even when its activity value is temporarily invalid.
 type NamedEntry = (String, Option<f64>);
 
-/// One sample: the four ring values and the text of each ring's card.
+/// One sample for all six rail readings, indexed in `RailMetric` order:
+/// CPU, GPU, memory, disk, battery, network. A `None` value means the platform
+/// did not report a usable reading and is drawn as unavailable, never zero.
 #[derive(Clone, PartialEq)]
 pub struct Readings {
-    pub values: [f32; 4],
-    pub cards: [CardMetric; 4],
+    pub values: [Option<f32>; 6],
+    pub cards: [CardMetric; 6],
 }
 
 #[derive(Clone, Copy, Default)]
@@ -311,6 +313,80 @@ impl Sampler {
             .unwrap_or(1);
         let percent = |share: f32| share.clamp(0.0, 1.0) * 100.0;
 
+        let power = norlith_platform::power::read_power();
+        let battery_share = if power.error.is_some() || power.battery_present == Some(false) {
+            None
+        } else {
+            power
+                .percent
+                .map(|percent| (percent / 100.0).clamp(0.0, 1.0) as f32)
+        };
+        let battery_state = if power.error.is_some() {
+            "Status unavailable".to_string()
+        } else if power.battery_present == Some(false) {
+            "No battery present".to_string()
+        } else if power.charging == Some(true) {
+            "Charging".to_string()
+        } else if power.ac_online == Some(true) {
+            "Plugged in".to_string()
+        } else {
+            "On battery".to_string()
+        };
+        let battery_charge = power
+            .percent
+            .map(|percent| format!("{percent:.0}% used"))
+            .unwrap_or_else(|| "Unavailable".to_string());
+        let battery_rate = power
+            .rate_watts
+            .map(|watts| format!("{watts:.1} W reported"))
+            .unwrap_or_else(|| "Rate unavailable".to_string());
+        let battery_rate_meta = power
+            .rate_watts
+            .map(|watts| format!("{watts:.1} W"))
+            .unwrap_or_else(|| "Rate unavailable".to_string());
+
+        let network = self.network_snapshot();
+        let mut receive_rate = 0.0_f64;
+        let mut transmit_rate = 0.0_f64;
+        let mut connected_adapters = 0usize;
+        let mut link_share: Option<f32> = None;
+        for adapter in network.adapters.as_deref().unwrap_or(&[]) {
+            if !adapter.connected && !adapter.oper_up {
+                continue;
+            }
+            connected_adapters += 1;
+            let receive = adapter.receive_rate_bytes_per_second.unwrap_or(0.0).max(0.0);
+            let transmit = adapter
+                .transmit_rate_bytes_per_second
+                .unwrap_or(0.0)
+                .max(0.0);
+            receive_rate += receive;
+            transmit_rate += transmit;
+            let speed = adapter
+                .receive_link_speed_bps
+                .max(adapter.transmit_link_speed_bps);
+            if speed > 0 {
+                let share = ((receive + transmit) * 8.0 / speed as f64).clamp(0.0, 1.0) as f32;
+                link_share = Some(link_share.map_or(share, |current: f32| current.max(share)));
+            }
+        }
+        let network_share = if connected_adapters == 0 {
+            None
+        } else {
+            link_share
+        };
+        let network_rate_summary = format!(
+            "rx {}  tx {}",
+            format_rate(receive_rate),
+            format_rate(transmit_rate)
+        );
+        let network_figure = match (network.error.as_deref(), connected_adapters, network_share) {
+            (Some(_), _, _) => "Unavailable".to_string(),
+            (None, 0, _) => "No adapter".to_string(),
+            (None, _, Some(share)) => format!("{:.0}% link", share * 100.0),
+            (None, _, None) => "Link speed n/a".to_string(),
+        };
+
         let cards = [
             CardMetric {
                 title: "Processor",
@@ -399,10 +475,62 @@ impl Sampler {
                     },
                 ],
             },
+            CardMetric {
+                title: "Battery",
+                rows: [
+                    CardRow {
+                        label: "Charge",
+                        meta: battery_state,
+                        share: battery_share.unwrap_or(0.0),
+                        figure: battery_charge,
+                    },
+                    CardRow {
+                        label: "Power",
+                        meta: battery_rate_meta,
+                        share: power
+                            .rate_watts
+                            .map(|watts| (watts / 100.0).clamp(0.0, 1.0) as f32)
+                            .unwrap_or(0.0),
+                        figure: battery_rate,
+                    },
+                ],
+            },
+            CardMetric {
+                title: "Network",
+                rows: [
+                    CardRow {
+                        label: "Traffic",
+                        meta: format!(
+                            "{} adapter{}",
+                            connected_adapters,
+                            if connected_adapters == 1 { "" } else { "s" }
+                        ),
+                        share: network_share.unwrap_or(0.0),
+                        figure: network_figure,
+                    },
+                    CardRow {
+                        label: "Rates",
+                        meta: network_rate_summary,
+                        share: network_share.unwrap_or(0.0),
+                        figure: if network.error.is_some() {
+                            "Unavailable".to_string()
+                        } else {
+                            format!("rx {}, tx {}", format_rate(receive_rate), format_rate(transmit_rate))
+                        },
+                    },
+                ],
+            },
         ];
 
         Readings {
-            values: [self.cpu, gpu_share, memory_share, disk_activity],
+            values: [
+                Some(self.cpu),
+                Some(gpu_share),
+                Some(memory_share),
+                Some(disk_activity),
+                battery_share,
+                network_share,
+            ],
             cards,
         }
     }

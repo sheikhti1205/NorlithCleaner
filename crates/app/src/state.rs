@@ -26,6 +26,7 @@ use norlith_core::operations::{
 use norlith_core::report::{ReportDocument, ReportRow};
 use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 #[cfg(feature = "product")]
+use norlith_core::rail::{RailMetric, RailVisualStyle};
 use norlith_core::settings::JsonSettingsStore;
 use norlith_core::settings::{
     clamp_rail_position_percent, clamp_update_latency_ms, AppTheme, CleanerSettings,
@@ -294,6 +295,13 @@ pub enum PageCommand {
     SetRailSize(u32),
     CycleRailSize,
     SetRailPosition(u8),
+    SetRailVisualStyle(RailVisualStyle),
+    CycleRailVisualStyle,
+    ToggleRailItem(RailMetric),
+    MoveRailMetric {
+        metric: RailMetric,
+        delta: i8,
+    },
     SetUpdateLatency(u32),
     ToggleUpdateLatencyMenu,
     SelectProcess(u32),
@@ -1933,6 +1941,10 @@ impl Shell {
                 self.set_rail_size(next_rail_size(self.settings.current().rail_size_dip));
             }
             PageCommand::SetRailPosition(percent) => self.set_rail_position_percent(percent),
+            PageCommand::SetRailVisualStyle(style) => self.set_rail_visual_style(style),
+            PageCommand::CycleRailVisualStyle => self.cycle_rail_visual_style(),
+            PageCommand::ToggleRailItem(metric) => self.toggle_rail_item(metric),
+            PageCommand::MoveRailMetric { metric, delta } => self.move_rail_metric(metric, delta),
             PageCommand::SetUpdateLatency(ms) => self.set_update_latency_ms(ms),
             PageCommand::ToggleUpdateLatencyMenu => self.toggle_update_latency_open(),
             PageCommand::SelectProcess(pid) => self.select_process(pid),
@@ -2374,6 +2386,85 @@ impl Shell {
     pub fn toggle_update_latency_open(&self) {
         let mut ui = self.ui.lock().unwrap();
         ui.update_latency_open = !ui.update_latency_open;
+    }
+
+    pub fn set_rail_visual_style(&self, style: RailVisualStyle) {
+        match self.settings.change(|settings| CleanerSettings {
+            rail_visual_style: style,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!("Rail style: {}.", style.name()));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn cycle_rail_visual_style(&self) {
+        let current = self.settings.current().rail_visual_style;
+        let index = RailVisualStyle::ALL
+            .iter()
+            .position(|style| *style == current)
+            .unwrap_or(0);
+        let next = RailVisualStyle::ALL[(index + 1) % RailVisualStyle::ALL.len()];
+        self.set_rail_visual_style(next);
+    }
+
+    pub fn toggle_rail_item(&self, metric: RailMetric) {
+        let current = self.settings.current().rail_items;
+        let mut items = current.clone();
+        if let Some(position) = items.iter().position(|item| *item == metric) {
+            if items.len() <= 1 {
+                self.set_status("Keep at least one rail item visible.".to_string());
+                return;
+            }
+            items.remove(position);
+        } else {
+            items.push(metric);
+        }
+        match self.settings.change(|settings| CleanerSettings {
+            rail_items: items,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!("Rail items: {}.", self.rail_item_names()));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn move_rail_metric(&self, metric: RailMetric, delta: i8) {
+        let mut items = self.settings.current().rail_items;
+        let Some(index) = items.iter().position(|item| *item == metric) else {
+            return;
+        };
+        let target = index as i32 + i32::from(delta);
+        if target < 0 || target >= items.len() as i32 {
+            return;
+        }
+        items.swap(index, target as usize);
+        match self.settings.change(|settings| CleanerSettings {
+            rail_items: items,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!("Rail items: {}.", self.rail_item_names()));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    fn rail_item_names(&self) -> String {
+        self.settings
+            .current()
+            .rail_items
+            .iter()
+            .map(|item| item.name())
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     pub fn set_update_latency_ms(&self, ms: u32) {

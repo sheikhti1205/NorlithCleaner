@@ -6,10 +6,10 @@
 //! layered DirectComposition window and the CI picture.
 
 use norlith_core::rail::{
-    clamp01, ease_in_out, ease_out, ease_out_back, lerp, RailLayout, RailPanel, RailVariant, RectF,
-    BALLOON_MS, EDGE_GAP_DIP, FIRST_RING_DIP, GLOW_LENGTH_MS, GLYPH_SIZE_DIP, RING_COUNT,
-    RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP, SLAB_CORNER_DIP, SLAB_HEIGHT_DIP,
-    SLAB_WIDTH_DIP,
+    clamp01, ease_in_out, ease_out, ease_out_back, lerp, RailLayout, RailMetric, RailPanel,
+    RailVariant, RailVisualStyle, RectF, BALLOON_MS, EDGE_GAP_DIP, FIRST_RING_DIP, GLOW_LENGTH_MS,
+    GLYPH_SIZE_DIP, RING_COUNT, RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP, SLAB_CORNER_DIP,
+    SLAB_HEIGHT_DIP, SLAB_WIDTH_DIP,
 };
 use norlith_core::settings::{AppTheme, RailEdge};
 
@@ -53,7 +53,12 @@ pub struct CardMetric {
     pub rows: [CardRow; 2],
 }
 
-/// What the rail shows at one instant.
+/// Number of real samples kept for the rail's Graph style trend line.
+pub const TREND_POINTS: usize = 12;
+
+/// What the rail shows at one instant. Slots are the four visible rail ring
+/// positions; the app maps the configured item order and scroll offset into
+/// them before painting.
 #[allow(dead_code)]
 pub struct Scene {
     pub theme: AppTheme,
@@ -61,10 +66,27 @@ pub struct Scene {
     /// Milliseconds since the opening began; `u64::MAX` means settled.
     pub elapsed_ms: u64,
     pub panel: RailPanel,
-    /// CPU, GPU, memory and disk share, each 0..=1.
-    pub values: [f32; 4],
-    pub cards: [CardMetric; 4],
+    pub style: RailVisualStyle,
+    /// Visible slot shares, each 0..=1, or `None` when unavailable.
+    pub values: [Option<f32>; RING_COUNT],
+    pub cards: [CardMetric; RING_COUNT],
+    /// Which metric each visible slot shows, for its glyph and cleanup action.
+    pub items: [RailMetric; RING_COUNT],
+    /// Recent real readings per visible slot for the Graph style.
+    pub trends: [[f32; TREND_POINTS]; RING_COUNT],
+    pub visible_slots: usize,
+    pub item_count: usize,
+    pub scroll_offset: usize,
+    /// 0..1 settle progress after a wheel/click scroll; 1 is settled.
+    pub scroll_progress: f32,
     pub music: MediaInfo,
+}
+
+impl Scene {
+    /// Whether a slot is drawn and clickable for the current item list.
+    pub fn slot_visible(&self, slot: usize) -> bool {
+        slot < self.visible_slots.min(RING_COUNT)
+    }
 }
 struct RailPalette {
     island: D2D1_COLOR_F,
@@ -561,11 +583,12 @@ fn fill_polygon(
 }
 
 /// A 24-unit line icon drawn into a `size` box at `(cx, cy)`: processor,
-/// graphics card, memory module and disk, traced from the reference mock.
+/// graphics card, memory module, disk, battery and network, traced from the
+/// reference mock and extended for the two added readings.
 #[allow(clippy::too_many_arguments)]
 fn mark(
     target: &ID2D1RenderTarget,
-    index: usize,
+    metric: RailMetric,
     cx: f32,
     cy: f32,
     size: f32,
@@ -579,7 +602,7 @@ fn mark(
     let shape = |left: f32, top: f32, width: f32, height: f32, radius: f32| {
         rr(px(left), py(top), width * u, height * u, radius * u)
     };
-    match index {
+    match metric.index() {
         0 => {
             stroke_rr(target, &shape(5.0, 5.0, 14.0, 14.0, 3.0), ink, stroke);
             stroke_rr(target, &shape(9.0, 9.0, 6.0, 6.0, 1.0), ink, stroke);
@@ -728,6 +751,55 @@ fn mark(
                 style,
             );
         }
+        4 => {
+            stroke_rr(target, &shape(3.0, 7.0, 15.0, 10.0, 2.0), ink, stroke);
+            line(
+                target,
+                px(18.0),
+                py(10.5),
+                px(21.0),
+                py(10.5),
+                stroke,
+                ink,
+                style,
+            );
+            line(
+                target,
+                px(21.0),
+                py(10.5),
+                px(21.0),
+                py(13.5),
+                stroke,
+                ink,
+                style,
+            );
+            for offset in [7.0_f32, 10.5, 14.0] {
+                line(
+                    target,
+                    px(6.0),
+                    py(offset + 1.5),
+                    px(10.0),
+                    py(offset + 1.5),
+                    stroke,
+                    ink,
+                    style,
+                );
+            }
+        }
+        5 => {
+            for (x, top) in [(4.0_f32, 13.0_f32), (10.0, 9.0), (16.0, 4.5)] {
+                line(
+                    target, px(x), py(19.0), px(x), py(top), stroke, ink, style,
+                );
+            }
+            polyline(
+                target,
+                &[(px(3.0), py(20.0)), (px(21.0), py(20.0))],
+                stroke,
+                ink,
+                style,
+            );
+        }
         _ => {}
     }
 }
@@ -863,53 +935,131 @@ fn draw_ring(
     palette: &RailPalette,
     layout: &RailLayout,
     index: usize,
-    value: f32,
+    metric: RailMetric,
+    value: Option<f32>,
     active: bool,
     style: &ID2D1StrokeStyle,
     opacity: f32,
+    kind: RailVisualStyle,
+    trend: &[f32; TREND_POINTS],
 ) -> Result<()> {
     let palette = palette.faded(opacity);
     let (cx, cy) = layout.ring_centres[index];
-    let share = value.clamp(0.0, 1.0);
+    let available = value.map(|reading| reading.clamp(0.0, 1.0));
+    let share = available.unwrap_or(0.0);
     let track = brush(target, palette.track)?;
-    let accent = brush(target, faded(ramp(share), opacity))?;
+    let bar_track = brush(target, palette.bar_track)?;
+    let accent = brush(
+        target,
+        faded(available.map(ramp).unwrap_or(palette.track), opacity),
+    )?;
     let ink = brush(target, palette.ink)?;
 
-    ring_ellipse(target, cx, cy, RING_RADIUS_DIP, RING_STROKE_DIP, &track);
-    if share > 0.004 {
-        arc(
-            target,
-            factory,
-            cx,
-            cy,
-            RING_RADIUS_DIP,
-            -90.0,
-            360.0 * share,
-            RING_STROKE_DIP,
-            &accent,
-            style,
-        )?;
-    }
+    let centre_y = match kind {
+        RailVisualStyle::Ring => cy,
+        RailVisualStyle::Bar | RailVisualStyle::Graph => cy - 10.0,
+    };
     if active {
         if let Ok(face) = brush(target, palette.face) {
-            circle(target, cx, cy, 14.5, &face);
+            circle(
+                target,
+                cx,
+                centre_y,
+                if kind == RailVisualStyle::Ring {
+                    14.5
+                } else {
+                    12.5
+                },
+                &face,
+            );
         }
     }
-    mark(target, index, cx, cy, GLYPH_SIZE_DIP, &ink, style);
-    let label = format!("{:.0}%", share * 100.0);
+
+    match kind {
+        RailVisualStyle::Ring => {
+            ring_ellipse(target, cx, cy, RING_RADIUS_DIP, RING_STROKE_DIP, &track);
+            if let Some(share) = available {
+                if share > 0.004 {
+                    arc(
+                        target,
+                        factory,
+                        cx,
+                        cy,
+                        RING_RADIUS_DIP,
+                        -90.0,
+                        360.0 * share,
+                        RING_STROKE_DIP,
+                        &accent,
+                        style,
+                    )?;
+                }
+            }
+            mark(target, metric, cx, cy, GLYPH_SIZE_DIP, &ink, style);
+        }
+        RailVisualStyle::Bar => {
+            let bar_width = 38.0_f32;
+            let left = cx - bar_width / 2.0;
+            fill_rr(target, &rr(left, cy + 7.0, bar_width, 8.0, 4.0), &bar_track);
+            if let Some(share) = available {
+                if share > 0.004 {
+                    fill_rr(
+                        target,
+                        &rr(left, cy + 7.0, (bar_width * share).max(8.0), 8.0, 4.0),
+                        &accent,
+                    );
+                }
+            }
+            mark(target, metric, cx, cy - 9.0, 15.0, &ink, style);
+        }
+        RailVisualStyle::Graph => {
+            mark(target, metric, cx, cy - 11.0, 14.0, &ink, style);
+            let left = cx - 20.0;
+            let right = cx + 20.0;
+            let top = cy + 1.0;
+            let bottom = cy + 22.0;
+            fill_rr(
+                target,
+                &rr(left, bottom, right - left, 1.5, 0.75),
+                &bar_track,
+            );
+            if let Some(share) = available {
+                let peak = trend
+                    .iter()
+                    .fold(share, |current, sample| current.max(*sample))
+                    .max(0.05);
+                let step = (right - left) / (TREND_POINTS.saturating_sub(1).max(1)) as f32;
+                let points: Vec<(f32, f32)> = trend
+                    .iter()
+                    .enumerate()
+                    .map(|(sample, value)| {
+                        let y = bottom - (value.clamp(0.0, 1.0) / peak).clamp(0.0, 1.0) * (bottom - top);
+                        (left + sample as f32 * step, y)
+                    })
+                    .collect();
+                polyline(target, &points, 1.8, &accent, style);
+                if let Some((x, y)) = points.last() {
+                    circle(target, *x, *y, 2.3, &accent);
+                }
+            }
+        }
+    }
+
+    let label = match available {
+        Some(share) => format!("{:.0}%", share * 100.0),
+        None => "n/a".to_string(),
+    };
     text(
         target,
         write,
         &label,
-        15.0,
+        if available.is_some() { 15.0 } else { 13.0 },
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(cx - 30.0, cy + 21.0, cx + 30.0, cy + 44.0),
+        rect(cx - 30.0, cy + 24.0, cx + 30.0, cy + 46.0),
         &ink,
         DWRITE_TEXT_ALIGNMENT_CENTER,
     )?;
     Ok(())
 }
-
 fn draw_slab(target: &ID2D1RenderTarget, palette: &RailPalette, layout: &RailLayout, opacity: f32) {
     let palette = palette.faded(opacity);
     let slab = rounded_rect(layout.slab, SLAB_CORNER_DIP);
@@ -935,6 +1085,35 @@ fn draw_slab(target: &ID2D1RenderTarget, palette: &RailPalette, layout: &RailLay
     }
 }
 
+/// Dots at the foot of the slab showing which group of rail items is visible.
+fn draw_scroll_hint(
+    target: &ID2D1RenderTarget,
+    palette: &RailPalette,
+    layout: &RailLayout,
+    scene: &Scene,
+) {
+    if scene.item_count <= RING_COUNT {
+        return;
+    }
+    let pages = (scene.item_count - RING_COUNT + 1).min(5);
+    let active = scene.scroll_offset.min(pages.saturating_sub(1));
+    let Ok(ink) = brush(target, palette.ink2) else {
+        return;
+    };
+    let Ok(track) = brush(target, palette.track) else {
+        return;
+    };
+    let centre_x = layout.slab.left + SLAB_WIDTH_DIP / 2.0;
+    let y = layout.slab.bottom() - 15.0;
+    for page in 0..pages {
+        let x = centre_x + (page as f32 - (pages as f32 - 1.0) / 2.0) * 7.5;
+        if page == active {
+            circle(target, x, y, 2.2, &ink);
+        } else {
+            circle(target, x, y, 1.5, &track);
+        }
+    }
+}
 fn draw_discs(
     target: &ID2D1RenderTarget,
     factory: &ID2D1Factory,
@@ -1038,9 +1217,9 @@ fn draw_card(
     write: &IDWriteFactory,
     palette: &RailPalette,
     area: RectF,
-    ring: usize,
-    metric: &CardMetric,
-    value: f32,
+    metric: RailMetric,
+    card: &CardMetric,
+    value: Option<f32>,
     style: &ID2D1StrokeStyle,
 ) -> Result<()> {
     let background = brush(target, palette.island)?;
@@ -1049,14 +1228,14 @@ fn draw_card(
     fill_rr(target, &shape, &background);
     stroke_rr(target, &shape, &border, 1.0);
 
-    let accent = brush(target, ramp(value))?;
+    let accent = brush(target, value.map(ramp).unwrap_or(palette.track))?;
     let ink = brush(target, palette.ink)?;
     let ink2 = brush(target, palette.ink2)?;
     let bar_track = brush(target, palette.bar_track)?;
 
     mark(
         target,
-        ring,
+        metric,
         area.left + 21.0,
         area.top + 21.0,
         14.0,
@@ -1066,7 +1245,7 @@ fn draw_card(
     text(
         target,
         write,
-        metric.title,
+        card.title,
         13.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
         rect(
@@ -1078,7 +1257,7 @@ fn draw_card(
         &ink,
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
-    for (row, data) in metric.rows.iter().enumerate() {
+    for (row, data) in card.rows.iter().enumerate() {
         let top = area.top + 40.0 + row as f32 * 47.0;
         text(
             target,
@@ -1131,8 +1310,6 @@ fn draw_card(
     }
     Ok(())
 }
-
-/// Adds a cubic Bézier curve as short line segments (14 steps).
 fn curve_to(
     sink: &ID2D1GeometrySink,
     from: Vector2,
@@ -1840,6 +2017,17 @@ pub fn draw_scene(
         discs_opacity = ease_out((u - timings.settled) / 140.0);
     }
 
+    // A wheel or click scroll settles the visible rings with a short fade and
+    // scale so the item change reads as motion rather than a hard swap.
+    let scroll_settle = ease_out(clamp01(scene.scroll_progress));
+    if scroll_settle < 1.0 {
+        for index in 0..RING_COUNT {
+            ring_enter[index] *= scroll_settle;
+            ring_dy[index] += (1.0 - scroll_settle) * 8.0;
+            ring_scale[index] *= 0.94 + 0.06 * scroll_settle;
+        }
+    }
+
     set_transform(target, base);
 
     // The light on the screen edge at the pointer's row.
@@ -1918,7 +2106,7 @@ pub fn draw_scene(
         let slab_matrix = multiply(translated(slab_shift, 0.0), base);
         set_transform(target, slab_matrix);
         draw_slab(target, &palette, layout, 1.0);
-        for index in 0..RING_COUNT {
+        for index in 0..scene.visible_slots.min(RING_COUNT) {
             if ring_enter[index] <= 0.001 {
                 continue;
             }
@@ -1932,13 +2120,17 @@ pub fn draw_scene(
                 &palette,
                 layout,
                 index,
+                scene.items[index],
                 scene.values[index],
                 matches!(scene.panel, RailPanel::Card(active) if active == index),
                 &style,
                 ring_enter[index],
+                scene.style,
+                &scene.trends[index],
             )?;
             set_transform(target, slab_matrix);
         }
+        draw_scroll_hint(target, &palette, layout, scene);
         if !settled_scene
             && scene.variant == RailVariant::Balloon
             && u >= timings.wash_in
@@ -1960,18 +2152,20 @@ pub fn draw_scene(
     set_transform(target, panel_work_transform(layout));
     match scene.panel {
         RailPanel::Card(ring) => {
-            let area = layout.card_rect(ring);
             let index = ring.min(RING_COUNT - 1);
-            draw_card(
-                target,
-                write,
-                &palette,
-                area,
-                index,
-                &scene.cards[index],
-                scene.values[index],
-                &style,
-            )?;
+            if scene.slot_visible(index) {
+                let area = layout.card_rect(index);
+                draw_card(
+                    target,
+                    write,
+                    &palette,
+                    area,
+                    scene.items[index],
+                    &scene.cards[index],
+                    scene.values[index],
+                    &style,
+                )?;
+            }
         }
         RailPanel::Music => {
             let area = layout.music_rect();

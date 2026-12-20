@@ -9,8 +9,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use norlith_core::rail::{
-    Machine, Phase, PointerInput, RailLayout, RailPanel, RailVariant, RectF, FRAME_MS,
-    NEAR_EDGE_DIP, POLL_FAR_MS, POLL_NEAR_MS, STACK_HEIGHT_DIP,
+    Machine, Phase, PointerInput, RailLayout, RailMetric, RailPanel, RailVariant,
+    RailVisualStyle, RectF, FRAME_MS, NEAR_EDGE_DIP, POLL_FAR_MS, POLL_NEAR_MS, RING_COUNT,
+    STACK_HEIGHT_DIP,
 };
 use norlith_core::settings::{AppTheme, CleanerSettings, RailEdge};
 use windows::core::{Interface, PCWSTR};
@@ -50,13 +51,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowRect, IsWindowVisible, KillTimer, PostMessageW, RegisterClassW, SetCursorPos,
     SetTimer, SetWindowPos, ShowWindow, WindowFromPoint, GA_ROOT, SWP_NOACTIVATE, SWP_NOZORDER,
     SW_HIDE, SW_SHOWNOACTIVATE, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN,
-    WM_MBUTTONDOWN, WM_NCHITTEST, WM_RBUTTONDOWN, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
+    WM_MBUTTONDOWN, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONDOWN, WM_SETTINGCHANGE, WM_TIMER,
+    WNDCLASSW,
     WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::host::WM_APP_BRING_TO_FRONT;
 use crate::media::Media;
-use crate::rail_paint::{draw_scene, Scene};
+use crate::rail_paint::{draw_scene, CardMetric, Scene, TREND_POINTS};
 use crate::sampler::{Readings, Sampler};
 use crate::state::{Page, Shell};
 use crate::theme;
@@ -148,14 +150,26 @@ pub fn apply_settings(main: HWND, shell: &Arc<Shell>, identity: RailIdentity) {
     });
 }
 
-fn settings_key(settings: &CleanerSettings) -> (u32, u8, RailEdge, RailVariant, AppTheme) {
+type SettingsKey = (
+    u32,
+    u8,
+    RailEdge,
+    RailVariant,
+    RailVisualStyle,
+    AppTheme,
+    Vec<RailMetric>,
+);
+
+fn settings_key(settings: &CleanerSettings) -> SettingsKey {
     let resolved = theme::resolved_theme(settings, theme::system_is_light());
     (
         settings.rail_size_dip,
         settings.rail_position_percent,
         settings.rail_edge,
         settings.rail_variant,
+        settings.rail_visual_style,
         resolved,
+        settings.rail_items.clone(),
     )
 }
 
@@ -401,7 +415,10 @@ struct RailRuntime {
     dragging_rail: bool,
     drag_grab_offset: f32,
     drag_percent: u8,
-    settings_key: (u32, u8, RailEdge, RailVariant, AppTheme),
+    scroll_offset: usize,
+    scroll_anim_started: Option<Instant>,
+    trends: [[f32; TREND_POINTS]; 6],
+    settings_key: SettingsKey,
 }
 
 struct ResizeProbeState {
@@ -666,6 +683,9 @@ impl RailRuntime {
             dragging_rail: false,
             drag_grab_offset: 0.0,
             drag_percent: settings.rail_position_percent,
+            scroll_offset: 0,
+            scroll_anim_started: None,
+            trends: [[0.0; TREND_POINTS]; 6],
             settings_key: settings_key(&settings),
         };
         unsafe {
@@ -685,11 +705,64 @@ impl RailRuntime {
         let layout_changed = key.0 != self.settings_key.0
             || key.1 != self.settings_key.1
             || key.2 != self.settings_key.2;
+        let items_changed = key.6 != self.settings_key.6;
         self.settings_key = key;
+        if items_changed {
+            let limit = settings.rail_items.len().saturating_sub(RING_COUNT);
+            if self.scroll_offset > limit {
+                self.scroll_offset = limit;
+            }
+            if matches!(self.panel, RailPanel::Card(_)) {
+                self.panel = RailPanel::None;
+            }
+        }
         if layout_changed {
             self.rebuild_layout();
         }
         self.dirty = true;
+    }
+
+    fn scroll_limit(settings: &CleanerSettings) -> usize {
+        settings.rail_items.len().saturating_sub(RING_COUNT)
+    }
+
+    fn effective_scroll(&self, settings: &CleanerSettings) -> usize {
+        self.scroll_offset.min(Self::scroll_limit(settings))
+    }
+
+    fn visible_metric(&self, settings: &CleanerSettings, slot: usize) -> Option<RailMetric> {
+        if slot >= RING_COUNT {
+            return None;
+        }
+        let index = self.effective_scroll(settings) + slot;
+        settings.rail_items.get(index).copied()
+    }
+
+    fn scroll_by(&mut self, delta: i32) {
+        let settings = self.shell.current_settings();
+        let limit = Self::scroll_limit(&settings);
+        if limit == 0 {
+            return;
+        }
+        let current = self.effective_scroll(&settings);
+        let next = (current as i32 + delta).clamp(0, limit as i32) as usize;
+        if next == current {
+            return;
+        }
+        self.scroll_offset = next;
+        if matches!(self.panel, RailPanel::Card(_)) {
+            self.panel = RailPanel::None;
+        }
+        self.scroll_anim_started = Some(Instant::now());
+        self.dirty = true;
+    }
+
+    fn record_trends(&mut self, readings: &Readings) {
+        for (index, value) in readings.values.iter().enumerate() {
+            let entry = &mut self.trends[index.min(5)];
+            entry.rotate_left(1);
+            entry[TREND_POINTS - 1] = value.unwrap_or(0.0);
+        }
     }
 
     fn refresh_layout(&mut self) {
@@ -1054,7 +1127,9 @@ impl RailRuntime {
         self.mark_capture("redraw_now begin");
         let now = self.started.elapsed().as_millis() as u64;
         self.mark_capture("redraw_now sampler begin");
-        self.readings = self.sampler.sample();
+        let sample = self.sampler.sample();
+        self.record_trends(&sample);
+        self.readings = sample;
         self.mark_capture("redraw_now sampler end");
         self.last_sample_ms = now;
         self.dirty = true;
@@ -1077,13 +1152,39 @@ impl RailRuntime {
                 .map(|opened| now.saturating_sub(opened))
                 .unwrap_or(u64::MAX)
         };
+        let visible_slots = settings.rail_items.len().min(RING_COUNT);
+        let scroll_offset = self.effective_scroll(&settings);
+        let mut values = [None; RING_COUNT];
+        let mut cards: [CardMetric; RING_COUNT] =
+            std::array::from_fn(|_| self.readings.cards[0].clone());
+        let mut items = [RailMetric::Cpu; RING_COUNT];
+        let mut trends = [[0.0_f32; TREND_POINTS]; RING_COUNT];
+        for slot in 0..visible_slots {
+            let metric = settings.rail_items[scroll_offset + slot];
+            let index = metric.index();
+            items[slot] = metric;
+            values[slot] = self.readings.values[index];
+            cards[slot] = self.readings.cards[index].clone();
+            trends[slot] = self.trends[index];
+        }
+        let scroll_progress = self
+            .scroll_anim_started
+            .map(|started| (started.elapsed().as_secs_f32() / 0.18).clamp(0.0, 1.0))
+            .unwrap_or(1.0);
         let scene = Scene {
             theme: resolved,
             variant: settings.rail_variant,
             elapsed_ms: elapsed,
             panel: self.panel,
-            values: self.readings.values,
-            cards: self.readings.cards.clone(),
+            style: settings.rail_visual_style,
+            values,
+            cards,
+            items,
+            trends,
+            visible_slots,
+            item_count: settings.rail_items.len(),
+            scroll_offset,
+            scroll_progress,
             music: self.media.info().clone(),
         };
         match self
@@ -1127,6 +1228,7 @@ impl RailRuntime {
                 self.mark_capture("tick sample begin");
             }
             let sample = self.sampler.sample();
+            self.record_trends(&sample);
             if tracing {
                 self.mark_capture("tick sample end");
                 self.mark_capture("tick media refresh begin");
@@ -1135,10 +1237,21 @@ impl RailRuntime {
             if tracing {
                 self.mark_capture(&format!("tick media refresh end changed={media_changed}"));
             }
-            if sample != self.readings || media_changed {
+            let graph_style = self.shell.current_settings().rail_visual_style
+                == RailVisualStyle::Graph;
+            if sample != self.readings || media_changed || graph_style {
                 self.readings = sample;
                 self.dirty = true;
             }
+        }
+
+        let scroll_animating = self
+            .scroll_anim_started
+            .map(|started| started.elapsed() < Duration::from_millis(180))
+            .unwrap_or(false);
+        if self.scroll_anim_started.is_some() && !scroll_animating {
+            self.scroll_anim_started = None;
+            self.dirty = true;
         }
 
         let point = cursor_point();
@@ -1173,9 +1286,13 @@ impl RailRuntime {
         let next_panel = if self.dragging_rail {
             RailPanel::None
         } else if self.layout.in_slab(rx, ry) {
+            let settings = self.shell.current_settings();
             self.layout
                 .ring_at(rx, ry)
-                .map(RailPanel::Card)
+                .and_then(|slot| {
+                    self.visible_metric(&settings, slot)
+                        .map(|_| RailPanel::Card(slot))
+                })
                 .unwrap_or(RailPanel::None)
         } else if self.layout.in_music_disc(rx, ry) {
             RailPanel::Music
@@ -1229,7 +1346,7 @@ impl RailRuntime {
             Phase::Open => opened.map_or(false, |ms| ms < ENTRANCE_MS),
             Phase::Closing => true,
             _ => false,
-        };
+        } || scroll_animating;
         if self.dirty || animating || phase != self.last_phase || self.panel != self.last_panel {
             let tracing_draw = self.capture.as_ref().map_or(false, |capture| {
                 capture.stage != 0 && capture.trace.is_some()
@@ -1404,13 +1521,22 @@ impl RailRuntime {
                     self.dirty = true;
                     return;
                 }
+                if self.layout.in_scroll_strip(rx, ry) {
+                    self.scroll_by(1);
+                    self.dirty = true;
+                    return;
+                }
                 if self.layout.in_slab(rx, ry) {
-                    match self.layout.ring_at(rx, ry) {
-                        Some(2) => {
+                    let settings = self.shell.current_settings();
+                    match self.layout.ring_at(rx, ry).and_then(|slot| {
+                        self.visible_metric(&settings, slot)
+                            .map(|metric| (slot, metric))
+                    }) {
+                        Some((_, RailMetric::Memory)) => {
                             self.shell.start_cleanup();
                         }
-                        Some(ring) => {
-                            self.panel = RailPanel::Card(ring);
+                        Some((slot, _)) => {
+                            self.panel = RailPanel::Card(slot);
                         }
                         None => {
                             self.panel = RailPanel::None;
@@ -1483,6 +1609,20 @@ impl RailRuntime {
             _ => {}
         }
     }
+
+    fn mouse_wheel(&mut self, delta: i16, point: POINT) {
+        if !self.shown || delta == 0 {
+            return;
+        }
+        let (rx, ry) = self
+            .layout
+            .from_screen(point.x as f32, point.y as f32);
+        if !self.layout.in_slab(rx, ry) && self.panel == RailPanel::None {
+            return;
+        }
+        let steps = if delta > 0 { -1 } else { 1 };
+        self.scroll_by(steps);
+    }
 }
 
 unsafe extern "system" fn rail_window_proc(
@@ -1552,6 +1692,24 @@ unsafe extern "system" fn rail_window_proc(
             if let Some(mut runtime) = taken {
                 if runtime.hwnd == hwnd {
                     runtime.pointer_down(message);
+                }
+                RAIL.with(|state| {
+                    let mut slot = state.borrow_mut();
+                    if slot.is_none() {
+                        *slot = Some(runtime);
+                    }
+                });
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wparam.0 >> 16) & 0xffff) as i16;
+            let x = (lparam.0 & 0xffff) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
+            let taken = RAIL.with(|state| state.borrow_mut().take());
+            if let Some(mut runtime) = taken {
+                if runtime.hwnd == hwnd {
+                    runtime.mouse_wheel(delta, POINT { x, y });
                 }
                 RAIL.with(|state| {
                     let mut slot = state.borrow_mut();

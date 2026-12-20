@@ -36,7 +36,9 @@ use norlith_core::memory::{MemorySnapshot as CoreMemorySnapshot, MemorySnapshotP
 use norlith_core::operations::{
     CleanupCoordinator, CleanupReport, MemoryOperation, MemoryOperationExecutor, OperationOutcome,
 };
-use norlith_core::rail::{RailLayout, RailPanel, RailVariant, RectF};
+use norlith_core::rail::{
+    RailLayout, RailMetric, RailPanel, RailVariant, RailVisualStyle, RectF, RING_COUNT,
+};
 use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 use norlith_core::settings::{
     AppTheme, CleanerSettings, RailEdge, SettingsLoadResult, SettingsStore, SettingsStoreError,
@@ -168,14 +170,40 @@ fn run_rail_render(folder: &Path) -> u8 {
     let mut media = crate::media::Media::new();
     let _ = media.refresh();
     let music = media.info().clone();
-    let scene = |theme, variant, elapsed_ms, panel| rail_paint::Scene {
-        theme,
-        variant,
-        elapsed_ms,
-        panel,
-        values: readings.values,
-        cards: readings.cards.clone(),
-        music: music.clone(),
+    let settings = CleanerSettings::default_settings();
+    let items = settings.rail_items.clone();
+    let scene = |theme, variant, style, elapsed_ms, panel, scroll_offset: usize| {
+        let visible_slots = items.len().min(RING_COUNT);
+        let mut values = [None; RING_COUNT];
+        let mut cards: [rail_paint::CardMetric; RING_COUNT] =
+            std::array::from_fn(|_| readings.cards[0].clone());
+        let mut mapped = [RailMetric::Cpu; RING_COUNT];
+        let mut trends = [[0.0_f32; rail_paint::TREND_POINTS]; RING_COUNT];
+        for slot in 0..visible_slots {
+            let metric = items[scroll_offset + slot];
+            let index = metric.index();
+            mapped[slot] = metric;
+            values[slot] = readings.values[index];
+            cards[slot] = readings.cards[index].clone();
+            let sample = readings.values[index].unwrap_or(0.0);
+            trends[slot] = [sample; rail_paint::TREND_POINTS];
+        }
+        rail_paint::Scene {
+            theme,
+            variant,
+            elapsed_ms,
+            panel,
+            style,
+            values,
+            cards,
+            items: mapped,
+            trends,
+            visible_slots,
+            item_count: items.len(),
+            scroll_offset,
+            scroll_progress: 1.0,
+            music: music.clone(),
+        }
     };
     let work = RectF::new(0.0, 0.0, 1280.0, 720.0);
     let cases = [
@@ -185,8 +213,10 @@ fn run_rail_render(folder: &Path) -> u8 {
             scene(
                 AppTheme::Dark,
                 RailVariant::Balloon,
+                RailVisualStyle::Ring,
                 u64::MAX,
                 RailPanel::Card(0),
+                0,
             ),
         ),
         (
@@ -195,8 +225,10 @@ fn run_rail_render(folder: &Path) -> u8 {
             scene(
                 AppTheme::Dark,
                 RailVariant::Balloon,
+                RailVisualStyle::Ring,
                 u64::MAX,
                 RailPanel::Music,
+                0,
             ),
         ),
         (
@@ -205,29 +237,31 @@ fn run_rail_render(folder: &Path) -> u8 {
             scene(
                 AppTheme::Light,
                 RailVariant::Fade,
+                RailVisualStyle::Ring,
                 u64::MAX,
                 RailPanel::Sheet,
+                0,
             ),
         ),
         (
             "rail-balloon-260",
             RailLayout::compute(work, 96.0, 68, RailEdge::Right),
-            scene(AppTheme::Dark, RailVariant::Balloon, 260, RailPanel::None),
+            scene(AppTheme::Dark, RailVariant::Balloon, RailVisualStyle::Ring, 260, RailPanel::None, 0),
         ),
         (
             "rail-balloon-540",
             RailLayout::compute(work, 96.0, 68, RailEdge::Right),
-            scene(AppTheme::Dark, RailVariant::Balloon, 540, RailPanel::None),
+            scene(AppTheme::Dark, RailVariant::Balloon, RailVisualStyle::Ring, 540, RailPanel::None, 0),
         ),
         (
             "rail-slide-110",
             RailLayout::compute(work, 96.0, 51, RailEdge::Right),
-            scene(AppTheme::Dark, RailVariant::Slide, 110, RailPanel::None),
+            scene(AppTheme::Dark, RailVariant::Slide, RailVisualStyle::Ring, 110, RailPanel::None, 0),
         ),
         (
             "rail-glow-140",
             RailLayout::compute(work, 96.0, 51, RailEdge::Left),
-            scene(AppTheme::Light, RailVariant::GlowOnly, 140, RailPanel::None),
+            scene(AppTheme::Light, RailVariant::GlowOnly, RailVisualStyle::Ring, 140, RailPanel::None, 0),
         ),
     ];
 

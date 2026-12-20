@@ -10,7 +10,7 @@ use serde_json::{json, Map, Value};
 
 use crate::alerts::{AlertConfig, QuietWindow};
 use crate::operations::{CleanupPresetCatalog, MemoryOperation, MemoryOperationCatalog};
-use crate::rail::RailVariant;
+use crate::rail::{RailMetric, RailVariant, RailVisualStyle};
 use crate::schedule::{CleanupSchedule, ScheduleTrigger};
 
 /// Which colour scheme the window uses.
@@ -202,6 +202,11 @@ pub struct CleanerSettings {
     /// Vertical position of the rail stack within its available travel.
     pub rail_position_percent: u8,
     pub rail_variant: RailVariant,
+    /// How the rail draws each reading: ring, bar or trend graph.
+    pub rail_visual_style: RailVisualStyle,
+    /// Enabled rail readings in their display order. The rail shows four
+    /// slots at a time and scrolls through longer lists.
+    pub rail_items: Vec<RailMetric>,
     /// Global telemetry interval, in milliseconds, shared by the main window
     /// and the rail.
     pub update_latency_ms: u32,
@@ -225,6 +230,8 @@ impl CleanerSettings {
             rail_size_dip: RAIL_SIZE_DEFAULT_DIP,
             rail_position_percent: RAIL_POSITION_DEFAULT_PERCENT,
             rail_variant: RailVariant::Balloon,
+            rail_visual_style: RailVisualStyle::Ring,
+            rail_items: RailMetric::ALL.to_vec(),
             update_latency_ms: UPDATE_LATENCY_DEFAULT_MS,
             health_alerts: HealthAlertSettings::default_settings(),
             schedules: Vec::new(),
@@ -451,6 +458,13 @@ impl SettingsStore for JsonSettingsStore {
             .map(RailVariant::parse)
             .unwrap_or(RailVariant::Balloon);
 
+        let rail_visual_style = get_ci(&document, "railVisualStyle")
+            .and_then(Value::as_str)
+            .map(RailVisualStyle::parse)
+            .unwrap_or(RailVisualStyle::Ring);
+
+        let rail_items = parse_rail_items(&document);
+
         let update_latency_ms = get_ci(&document, "updateLatencyMs")
             .and_then(Value::as_u64)
             .map(|value| clamp_update_latency_ms(value as u32))
@@ -477,6 +491,8 @@ impl SettingsStore for JsonSettingsStore {
                 rail_size_dip,
                 rail_position_percent,
                 rail_variant,
+                rail_visual_style,
+                rail_items,
                 update_latency_ms,
                 health_alerts,
                 schedules,
@@ -530,6 +546,19 @@ impl SettingsStore for JsonSettingsStore {
         document.insert(
             "railVariant".to_string(),
             json!(settings.rail_variant.name()),
+        );
+        document.insert(
+            "railVisualStyle".to_string(),
+            json!(settings.rail_visual_style.name()),
+        );
+        document.insert(
+            "railItems".to_string(),
+            Value::Array(
+                normalize_rail_items(&settings.rail_items)
+                    .into_iter()
+                    .map(|metric| Value::String(metric.name().to_string()))
+                    .collect(),
+            ),
         );
         document.insert(
             "updateLatencyMs".to_string(),
@@ -1111,6 +1140,36 @@ fn schedule_to_value(schedule: &CleanupSchedule) -> Value {
 }
 
 /// Finds a property name without regard to case, matching the original reader.
+/// Drops unknown or duplicate rail items while keeping the caller's order;
+/// an empty list falls back to every item so the rail is never empty.
+fn normalize_rail_items(items: &[RailMetric]) -> Vec<RailMetric> {
+    let mut normalized = Vec::with_capacity(RailMetric::COUNT);
+    for metric in items {
+        if !normalized.contains(metric) {
+            normalized.push(*metric);
+        }
+    }
+    if normalized.is_empty() {
+        normalized.extend(RailMetric::ALL);
+    }
+    normalized
+}
+
+fn parse_rail_items(document: &Value) -> Vec<RailMetric> {
+    let Some(value) = get_ci(document, "railItems") else {
+        return RailMetric::ALL.to_vec();
+    };
+    let Some(entries) = value.as_array() else {
+        return RailMetric::ALL.to_vec();
+    };
+    let items: Vec<RailMetric> = entries
+        .iter()
+        .filter_map(Value::as_str)
+        .filter_map(RailMetric::parse)
+        .collect();
+    normalize_rail_items(&items)
+}
+
 fn get_ci<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
     let object = value.as_object()?;
     for (key, item) in object {
@@ -1790,6 +1849,55 @@ mod tests {
         let store = JsonSettingsStore::new(dir.file());
         let result = store.load();
         assert_eq!(result.settings.rail_variant, RailVariant::Balloon);
+    }
+
+    #[test]
+    fn rail_style_and_item_order_survive_a_round_trip() {
+        let defaults = CleanerSettings::default_settings();
+        assert_eq!(defaults.rail_visual_style, RailVisualStyle::Ring);
+        assert_eq!(defaults.rail_items, RailMetric::ALL.to_vec());
+        let dir = TempDir::new();
+        let store = JsonSettingsStore::new(dir.file());
+        let items = vec![
+            RailMetric::Memory,
+            RailMetric::Battery,
+            RailMetric::Cpu,
+            RailMetric::Network,
+        ];
+        store
+            .save(&CleanerSettings {
+                rail_visual_style: RailVisualStyle::Graph,
+                rail_items: items.clone(),
+                ..CleanerSettings::default_settings()
+            })
+            .unwrap();
+        let result = store.load();
+        assert_eq!(result.settings.rail_visual_style, RailVisualStyle::Graph);
+        assert_eq!(result.settings.rail_items, items);
+    }
+
+    #[test]
+    fn unknown_duplicate_or_empty_rail_items_are_cleaned_up() {
+        let dir = TempDir::new();
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["LowPriorityStandbyList"], "railItems": ["battery", "Battery", "gpu", "unknown", "disk"] }"#,
+        )
+        .unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        let result = store.load();
+        assert_eq!(
+            result.settings.rail_items,
+            vec![RailMetric::Battery, RailMetric::Gpu, RailMetric::Disk]
+        );
+
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["LowPriorityStandbyList"], "railItems": [] }"#,
+        )
+        .unwrap();
+        let empty = store.load();
+        assert_eq!(empty.settings.rail_items, RailMetric::ALL.to_vec());
     }
 
     #[test]

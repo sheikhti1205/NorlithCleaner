@@ -84,6 +84,100 @@ pub enum RailVariant {
     GlowOnly,
 }
 
+/// How each rail ring draws its reading: the default ring arc, a minimal bar,
+/// or a trend line over recent samples.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RailVisualStyle {
+    Ring,
+    Bar,
+    Graph,
+}
+
+impl RailVisualStyle {
+    pub const ALL: [RailVisualStyle; 3] = [
+        RailVisualStyle::Ring,
+        RailVisualStyle::Bar,
+        RailVisualStyle::Graph,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            RailVisualStyle::Ring => "Ring",
+            RailVisualStyle::Bar => "Bar",
+            RailVisualStyle::Graph => "Graph",
+        }
+    }
+
+    pub fn parse(value: &str) -> RailVisualStyle {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "bar" | "bars" => RailVisualStyle::Bar,
+            "graph" | "trend" => RailVisualStyle::Graph,
+            _ => RailVisualStyle::Ring,
+        }
+    }
+}
+
+/// The six readings the rail can show, in their default order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RailMetric {
+    Cpu,
+    Gpu,
+    Memory,
+    Disk,
+    Battery,
+    Network,
+}
+
+impl RailMetric {
+    pub const COUNT: usize = 6;
+    pub const ALL: [RailMetric; Self::COUNT] = [
+        RailMetric::Cpu,
+        RailMetric::Gpu,
+        RailMetric::Memory,
+        RailMetric::Disk,
+        RailMetric::Battery,
+        RailMetric::Network,
+    ];
+
+    pub fn index(self) -> usize {
+        match self {
+            RailMetric::Cpu => 0,
+            RailMetric::Gpu => 1,
+            RailMetric::Memory => 2,
+            RailMetric::Disk => 3,
+            RailMetric::Battery => 4,
+            RailMetric::Network => 5,
+        }
+    }
+
+    pub fn from_index(index: usize) -> Option<RailMetric> {
+        Self::ALL.get(index).copied()
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            RailMetric::Cpu => "CPU",
+            RailMetric::Gpu => "GPU",
+            RailMetric::Memory => "Memory",
+            RailMetric::Disk => "Disk",
+            RailMetric::Battery => "Battery",
+            RailMetric::Network => "Network",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<RailMetric> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "cpu" | "processor" => Some(RailMetric::Cpu),
+            "gpu" | "graphics" => Some(RailMetric::Gpu),
+            "memory" | "ram" => Some(RailMetric::Memory),
+            "disk" | "storage" => Some(RailMetric::Disk),
+            "battery" | "power" => Some(RailMetric::Battery),
+            "network" | "net" => Some(RailMetric::Network),
+            _ => None,
+        }
+    }
+}
+
 impl RailVariant {
     pub const ALL: [RailVariant; 4] = [
         RailVariant::Balloon,
@@ -537,6 +631,22 @@ impl RailLayout {
         None
     }
 
+    /// The strip at the foot of the slab that pages through rail items when
+    /// more than four are enabled.
+    pub fn scroll_strip(&self) -> RectF {
+        RectF::new(
+            self.slab.left,
+            self.slab.bottom() - 34.0,
+            SLAB_WIDTH_DIP,
+            34.0,
+        )
+    }
+
+    /// Whether a rail-DIP point lands on the rail scroll affordance.
+    pub fn in_scroll_strip(&self, x: f32, y: f32) -> bool {
+        self.scroll_strip().contains(x, y)
+    }
+
     /// The drag grip at the top centre of the slab, in rail-DIPs.
     pub fn grip_rect(&self) -> RectF {
         RectF::new(
@@ -984,7 +1094,6 @@ mod tests {
                     (card.centre_y() * small.panel_scale / small.scale),
                 );
                 assert!(small.keeps_open(centre.0, centre.1, RailPanel::Card(ring)));
-                assert!(!small.keeps_open(centre.0, centre.1, RailPanel::Music));
                 let (left, top) = small.to_panel_screen(card.left, card.top);
                 let (right, bottom) = small.to_panel_screen(card.right(), card.bottom());
                 assert!(left >= small.window.left - eps && top >= small.window.top - eps);

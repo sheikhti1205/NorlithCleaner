@@ -27,6 +27,7 @@ use std::fmt::Write as _;
 use norlith_core::metrics::{MetricId, MetricUnit, Provenance, Range, Series, SeriesPoint};
 use norlith_core::motion::Easing;
 use norlith_core::preview::PreviewSpec;
+use norlith_core::rail::{RailMetric, RailVisualStyle};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
 
@@ -588,7 +589,7 @@ pub const ACTIVITY_FOCUS: [FocusEntry; 5] = [
     },
 ];
 
-pub const SETTINGS_FOCUS: [FocusEntry; 31] = [
+pub const SETTINGS_FOCUS: [FocusEntry; 50] = [
     FocusEntry {
         focus: FocusId::new("settings-theme"),
         page: Page::Settings,
@@ -624,6 +625,149 @@ pub const SETTINGS_FOCUS: [FocusEntry; 31] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::CycleRailEdge),
         label: "Rail side",
+    },    FocusEntry {
+        focus: FocusId::new("settings-rail-style"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleRailVisualStyle),
+        label: "Rail usage style",
+    },    FocusEntry {
+        focus: FocusId::new("settings-rail-item-up-0"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::MoveRailMetric {
+            metric: RailMetric::Cpu,
+            delta: -1,
+        }),
+        label: "Move CPU rail item up",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-item-down-0"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::MoveRailMetric {
+            metric: RailMetric::Cpu,
+            delta: 1,
+        }),
+        label: "Move CPU rail item down",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-item-toggle-0"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleRailItem(RailMetric::Cpu)),
+        label: "Show or hide CPU rail item",
+    },    FocusEntry {
+        focus: FocusId::new("settings-rail-item-up-1"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::MoveRailMetric {
+            metric: RailMetric::Gpu,
+            delta: -1,
+        }),
+        label: "Move GPU rail item up",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-item-down-1"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::MoveRailMetric {
+            metric: RailMetric::Gpu,
+            delta: 1,
+        }),
+        label: "Move GPU rail item down",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-item-toggle-1"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleRailItem(RailMetric::Gpu)),
+        label: "Show or hide GPU rail item",
+    },    FocusEntry {
+        focus: FocusId::new("settings-rail-item-up-2"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::MoveRailMetric {
+            metric: RailMetric::Memory,
+            delta: -1,
+        }),
+        label: "Move Memory rail item up",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-item-down-2"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::MoveRailMetric {
+            metric: RailMetric::Memory,
+            delta: 1,
+        }),
+        label: "Move Memory rail item down",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-item-toggle-2"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleRailItem(RailMetric::Memory)),
+        label: "Show or hide Memory rail item",
+    },    FocusEntry {
+        focus: FocusId::new("settings-rail-item-up-3"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::MoveRailMetric {
+            metric: RailMetric::Disk,
+            delta: -1,
+        }),
+        label: "Move Disk rail item up",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-item-down-3"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::MoveRailMetric {
+            metric: RailMetric::Disk,
+            delta: 1,
+        }),
+        label: "Move Disk rail item down",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-item-toggle-3"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleRailItem(RailMetric::Disk)),
+        label: "Show or hide Disk rail item",
+    },    FocusEntry {
+        focus: FocusId::new("settings-rail-item-up-4"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::MoveRailMetric {
+            metric: RailMetric::Battery,
+            delta: -1,
+        }),
+        label: "Move Battery rail item up",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-item-down-4"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::MoveRailMetric {
+            metric: RailMetric::Battery,
+            delta: 1,
+        }),
+        label: "Move Battery rail item down",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-item-toggle-4"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleRailItem(RailMetric::Battery)),
+        label: "Show or hide Battery rail item",
+    },    FocusEntry {
+        focus: FocusId::new("settings-rail-item-up-5"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::MoveRailMetric {
+            metric: RailMetric::Network,
+            delta: -1,
+        }),
+        label: "Move Network rail item up",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-item-down-5"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::MoveRailMetric {
+            metric: RailMetric::Network,
+            delta: 1,
+        }),
+        label: "Move Network rail item down",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-item-toggle-5"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleRailItem(RailMetric::Network)),
+        label: "Show or hide Network rail item",
     },
     FocusEntry {
         focus: FocusId::new("settings-rail-size"),
@@ -3732,7 +3876,7 @@ mod tests {
             (Page::Cleanup, 10),
             (Page::Schedule, 28),
             (Page::Activity, 5),
-            (Page::Settings, 31),
+            (Page::Settings, 50),
             (Page::About, 0),
         ] {
             assert_eq!(focus_order(page).len(), len);
