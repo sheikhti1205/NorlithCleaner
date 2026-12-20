@@ -3672,7 +3672,8 @@ mod tests {
     #[test]
     fn tooltip_placement_and_motion_helpers_settle_safely() {
         let bounds = rect(0.0, 0.0, 300.0, 200.0);
-        let long_detail = "a very long detail description that should wrap instead of clipping off the tooltip";
+        let long_detail =
+            "a very long detail description that should wrap instead of clipping off the tooltip";
         let wrapped = tooltip_size("Memory and committed load", long_detail);
         assert!(wrapped.0 <= 360.0 && wrapped.1 > 50.0);
         let (title_lines, detail_lines) =

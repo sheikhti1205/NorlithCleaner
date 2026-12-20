@@ -115,7 +115,10 @@ pub struct PageViewState {
 /// Pages whose chart has genuine multiple series and therefore opens on Combo.
 /// Single-series pages open on Line so the selector shows an honest default.
 pub fn page_has_multi_series(page: Page) -> bool {
-    matches!(page, Page::Overview | Page::Cpu | Page::Memory | Page::Gpu | Page::Network)
+    matches!(
+        page,
+        Page::Overview | Page::Cpu | Page::Memory | Page::Gpu | Page::Network
+    )
 }
 
 impl PageViewState {

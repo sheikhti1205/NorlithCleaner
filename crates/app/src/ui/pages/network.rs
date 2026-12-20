@@ -172,8 +172,18 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         );
     }
     let series = [
-        series_for_metric(context, ids::NETWORK_RECEIVE_RATE, MetricUnit::BytesPerSecond, 41),
-        series_for_metric(context, ids::NETWORK_SEND_RATE, MetricUnit::BytesPerSecond, 42),
+        series_for_metric(
+            context,
+            ids::NETWORK_RECEIVE_RATE,
+            MetricUnit::BytesPerSecond,
+            41,
+        ),
+        series_for_metric(
+            context,
+            ids::NETWORK_SEND_RATE,
+            MetricUnit::BytesPerSecond,
+            42,
+        ),
     ];
     let labels = ["Receive", "Send"];
     let colors = [SeriesColor::Blue, SeriesColor::Teal];

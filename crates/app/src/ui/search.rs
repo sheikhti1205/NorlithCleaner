@@ -107,7 +107,9 @@ impl SettingsRow {
             SettingsRow::Rail => "edge rail floating overlay enable show hide",
             SettingsRow::RailEdge => "rail side left right edge placement",
             SettingsRow::RailStyle => "rail style ring bar graph trend usage look",
-            SettingsRow::RailItems => "rail items order visibility battery network memory cpu gpu disk scroll",
+            SettingsRow::RailItems => {
+                "rail items order visibility battery network memory cpu gpu disk scroll"
+            }
             SettingsRow::RailSize => "rail scale size slider width",
             SettingsRow::UpdateLatency => "update latency refresh interval timer speed seconds",
             SettingsRow::ImportLegacy => "import previous old program migration selection",
