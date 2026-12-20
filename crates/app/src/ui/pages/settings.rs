@@ -3011,7 +3011,8 @@ mod tests {
         assert_eq!(layout.rail_timing_rows.len(), 4);
         assert_eq!(layout.hysteresis_rows.len(), 4);
         assert!(layout.rail_timing_rows[3].row.bottom <= layout.rail_preview_heading.top);
-        assert!(layout.hysteresis_rows[3].row.bottom <= layout.cooldown_row.row.top);
+        assert!(layout.cooldown_row.row.bottom <= layout.hysteresis_title.top);
+        assert!(layout.hysteresis_rows[3].row.bottom <= layout.tray_notify_row.row.top);
         assert!(layout.quiet_end_row.row.bottom <= layout.alerts_card.bottom);
         assert_eq!(layout.protected_rows.len(), 3);
         assert_eq!(layout.data_buttons.len(), 4);

@@ -70,11 +70,11 @@ impl SettingsRow {
         SettingsRow::RailVariant,
         SettingsRow::RailTheme,
         SettingsRow::RailGradient,
-        SettingsRow::RailColors,
-        SettingsRow::RailTiming,
         SettingsRow::RailItems,
         SettingsRow::RailSize,
         SettingsRow::UpdateLatency,
+        SettingsRow::RailColors,
+        SettingsRow::RailTiming,
         SettingsRow::AlertClearance,
         SettingsRow::QuietHours,
     ];
