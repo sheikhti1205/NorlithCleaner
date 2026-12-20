@@ -391,10 +391,7 @@ fn rail_item_row(y: f32, left: f32, right: f32) -> RailItemRowLayout {
 /// Enabled rail items in their order followed by hidden items in catalog
 /// order, so every reading is reachable from the same six-row editor.
 fn rail_item_display(enabled: &[RailMetric]) -> Vec<(RailMetric, bool)> {
-    let mut rows: Vec<(RailMetric, bool)> = enabled
-        .iter()
-        .map(|metric| (*metric, true))
-        .collect();
+    let mut rows: Vec<(RailMetric, bool)> = enabled.iter().map(|metric| (*metric, true)).collect();
     for metric in RailMetric::ALL {
         if !enabled.contains(&metric) {
             rows.push((metric, false));
@@ -581,10 +578,20 @@ fn layout_with(width: f32) -> SettingsLayout {
     row_y += SEGMENT_ROW_HEIGHT;
     let rail_style_row = segment_row(row_y, inner_left, inner_right);
     row_y += SEGMENT_ROW_HEIGHT;
-    let rail_items_title = rect(inner_left, row_y + SPACE_1, inner_right, row_y + SPACE_1 + 20.0);
+    let rail_items_title = rect(
+        inner_left,
+        row_y + SPACE_1,
+        inner_right,
+        row_y + SPACE_1 + 20.0,
+    );
     row_y += 28.0;
-    let rail_item_rows =
-        std::array::from_fn(|index| rail_item_row(row_y + index as f32 * RAIL_ITEM_ROW_HEIGHT, inner_left, inner_right));
+    let rail_item_rows = std::array::from_fn(|index| {
+        rail_item_row(
+            row_y + index as f32 * RAIL_ITEM_ROW_HEIGHT,
+            inner_left,
+            inner_right,
+        )
+    });
     row_y += RAIL_ITEM_ROW_HEIGHT * 6.0 + SPACE_2;
     let rail_size_row = rail_size_row(row_y, inner_left, inner_right);
     row_y += RAIL_SIZE_ROW_HEIGHT;
@@ -915,33 +922,16 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         context,
         measured.rail_style_row.control,
         RailVisualStyle::ALL.len(),
-        |index| {
-            Action::Command(PageCommand::SetRailVisualStyle(
-                RailVisualStyle::ALL[index],
-            ))
-        },
+        |index| Action::Command(PageCommand::SetRailVisualStyle(RailVisualStyle::ALL[index])),
         RAIL_STYLE_FOCUS,
         true,
     );
     let display = rail_item_display(&settings.rail_items);
     let enabled_count = settings.rail_items.len();
-    for (row, (metric, visible)) in measured
-        .rail_item_rows
-        .iter()
-        .zip(display.into_iter())
-    {
-        let position = settings
-            .rail_items
-            .iter()
-            .position(|item| *item == metric);
-        let up_action = Action::Command(PageCommand::MoveRailMetric {
-            metric,
-            delta: -1,
-        });
-        let down_action = Action::Command(PageCommand::MoveRailMetric {
-            metric,
-            delta: 1,
-        });
+    for (row, (metric, visible)) in measured.rail_item_rows.iter().zip(display.into_iter()) {
+        let position = settings.rail_items.iter().position(|item| *item == metric);
+        let up_action = Action::Command(PageCommand::MoveRailMetric { metric, delta: -1 });
+        let down_action = Action::Command(PageCommand::MoveRailMetric { metric, delta: 1 });
         command_hit(
             &mut hits,
             context,
@@ -1468,11 +1458,7 @@ fn draw_rail_items(
     );
     let rows = rail_item_display(enabled);
     let enabled_count = enabled.len();
-    for (row, (metric, visible)) in measured
-        .rail_item_rows
-        .iter()
-        .zip(rows.into_iter())
-    {
+    for (row, (metric, visible)) in measured.rail_item_rows.iter().zip(rows.into_iter()) {
         let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
         if width(label_bounds) <= 0.0 || height(label_bounds) <= 0.0 {
             continue;
@@ -1501,14 +1487,8 @@ fn draw_rail_items(
         let up_enabled = visible && position.unwrap_or(0) > 0;
         let down_enabled =
             visible && position.map_or(false, |position| position + 1 < enabled_count);
-        let up_action = Action::Command(PageCommand::MoveRailMetric {
-            metric,
-            delta: -1,
-        });
-        let down_action = Action::Command(PageCommand::MoveRailMetric {
-            metric,
-            delta: 1,
-        });
+        let up_action = Action::Command(PageCommand::MoveRailMetric { metric, delta: -1 });
+        let down_action = Action::Command(PageCommand::MoveRailMetric { metric, delta: 1 });
         paint_button_feedback(
             canvas,
             context,
@@ -1929,8 +1909,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             RAIL_EDGE_FOCUS,
         );
         let hovered_style = RailVisualStyle::ALL.iter().position(|style| {
-            context.hover
-                == Some(Action::Command(PageCommand::SetRailVisualStyle(*style)))
+            context.hover == Some(Action::Command(PageCommand::SetRailVisualStyle(*style)))
         });
         draw_segmented_row(
             canvas,
@@ -1942,12 +1921,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             hovered_style,
             RAIL_STYLE_FOCUS,
         );
-        draw_rail_items(
-            canvas,
-            context,
-            &measured,
-            &settings.rail_items,
-        );
+        draw_rail_items(canvas, context, &measured, &settings.rail_items);
         draw_rail_size_slider(
             canvas,
             context,

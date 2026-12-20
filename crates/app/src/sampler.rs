@@ -355,7 +355,10 @@ impl Sampler {
                 continue;
             }
             connected_adapters += 1;
-            let receive = adapter.receive_rate_bytes_per_second.unwrap_or(0.0).max(0.0);
+            let receive = adapter
+                .receive_rate_bytes_per_second
+                .unwrap_or(0.0)
+                .max(0.0);
             let transmit = adapter
                 .transmit_rate_bytes_per_second
                 .unwrap_or(0.0)
@@ -515,7 +518,11 @@ impl Sampler {
                         figure: if network.error.is_some() {
                             "Unavailable".to_string()
                         } else {
-                            format!("rx {}, tx {}", format_rate(receive_rate), format_rate(transmit_rate))
+                            format!(
+                                "rx {}, tx {}",
+                                format_rate(receive_rate),
+                                format_rate(transmit_rate)
+                            )
                         },
                     },
                 ],

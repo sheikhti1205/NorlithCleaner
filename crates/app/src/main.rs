@@ -246,22 +246,50 @@ fn run_rail_render(folder: &Path) -> u8 {
         (
             "rail-balloon-260",
             RailLayout::compute(work, 96.0, 68, RailEdge::Right),
-            scene(AppTheme::Dark, RailVariant::Balloon, RailVisualStyle::Ring, 260, RailPanel::None, 0),
+            scene(
+                AppTheme::Dark,
+                RailVariant::Balloon,
+                RailVisualStyle::Ring,
+                260,
+                RailPanel::None,
+                0,
+            ),
         ),
         (
             "rail-balloon-540",
             RailLayout::compute(work, 96.0, 68, RailEdge::Right),
-            scene(AppTheme::Dark, RailVariant::Balloon, RailVisualStyle::Ring, 540, RailPanel::None, 0),
+            scene(
+                AppTheme::Dark,
+                RailVariant::Balloon,
+                RailVisualStyle::Ring,
+                540,
+                RailPanel::None,
+                0,
+            ),
         ),
         (
             "rail-slide-110",
             RailLayout::compute(work, 96.0, 51, RailEdge::Right),
-            scene(AppTheme::Dark, RailVariant::Slide, RailVisualStyle::Ring, 110, RailPanel::None, 0),
+            scene(
+                AppTheme::Dark,
+                RailVariant::Slide,
+                RailVisualStyle::Ring,
+                110,
+                RailPanel::None,
+                0,
+            ),
         ),
         (
             "rail-glow-140",
             RailLayout::compute(work, 96.0, 51, RailEdge::Left),
-            scene(AppTheme::Light, RailVariant::GlowOnly, RailVisualStyle::Ring, 140, RailPanel::None, 0),
+            scene(
+                AppTheme::Light,
+                RailVariant::GlowOnly,
+                RailVisualStyle::Ring,
+                140,
+                RailPanel::None,
+                0,
+            ),
         ),
     ];
 

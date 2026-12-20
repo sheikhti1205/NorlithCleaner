@@ -23,10 +23,10 @@ use norlith_core::operations::{
     CleanupCoordinator, CleanupPreset, CleanupPresetCatalog, CleanupReport, MemoryOperation,
     MemoryOperationCatalog,
 };
+use norlith_core::rail::{RailMetric, RailVisualStyle};
 use norlith_core::report::{ReportDocument, ReportRow};
 use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 #[cfg(feature = "product")]
-use norlith_core::rail::{RailMetric, RailVisualStyle};
 use norlith_core::settings::JsonSettingsStore;
 use norlith_core::settings::{
     clamp_rail_position_percent, clamp_update_latency_ms, AppTheme, CleanerSettings,

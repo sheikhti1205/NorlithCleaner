@@ -625,12 +625,14 @@ pub const SETTINGS_FOCUS: [FocusEntry; 50] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::CycleRailEdge),
         label: "Rail side",
-    },    FocusEntry {
+    },
+    FocusEntry {
         focus: FocusId::new("settings-rail-style"),
         page: Page::Settings,
         control: PageControl::Command(PageCommand::CycleRailVisualStyle),
         label: "Rail usage style",
-    },    FocusEntry {
+    },
+    FocusEntry {
         focus: FocusId::new("settings-rail-item-up-0"),
         page: Page::Settings,
         control: PageControl::Command(PageCommand::MoveRailMetric {
@@ -653,7 +655,8 @@ pub const SETTINGS_FOCUS: [FocusEntry; 50] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::ToggleRailItem(RailMetric::Cpu)),
         label: "Show or hide CPU rail item",
-    },    FocusEntry {
+    },
+    FocusEntry {
         focus: FocusId::new("settings-rail-item-up-1"),
         page: Page::Settings,
         control: PageControl::Command(PageCommand::MoveRailMetric {
@@ -676,7 +679,8 @@ pub const SETTINGS_FOCUS: [FocusEntry; 50] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::ToggleRailItem(RailMetric::Gpu)),
         label: "Show or hide GPU rail item",
-    },    FocusEntry {
+    },
+    FocusEntry {
         focus: FocusId::new("settings-rail-item-up-2"),
         page: Page::Settings,
         control: PageControl::Command(PageCommand::MoveRailMetric {
@@ -699,7 +703,8 @@ pub const SETTINGS_FOCUS: [FocusEntry; 50] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::ToggleRailItem(RailMetric::Memory)),
         label: "Show or hide Memory rail item",
-    },    FocusEntry {
+    },
+    FocusEntry {
         focus: FocusId::new("settings-rail-item-up-3"),
         page: Page::Settings,
         control: PageControl::Command(PageCommand::MoveRailMetric {
@@ -722,7 +727,8 @@ pub const SETTINGS_FOCUS: [FocusEntry; 50] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::ToggleRailItem(RailMetric::Disk)),
         label: "Show or hide Disk rail item",
-    },    FocusEntry {
+    },
+    FocusEntry {
         focus: FocusId::new("settings-rail-item-up-4"),
         page: Page::Settings,
         control: PageControl::Command(PageCommand::MoveRailMetric {
@@ -745,7 +751,8 @@ pub const SETTINGS_FOCUS: [FocusEntry; 50] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::ToggleRailItem(RailMetric::Battery)),
         label: "Show or hide Battery rail item",
-    },    FocusEntry {
+    },
+    FocusEntry {
         focus: FocusId::new("settings-rail-item-up-5"),
         page: Page::Settings,
         control: PageControl::Command(PageCommand::MoveRailMetric {

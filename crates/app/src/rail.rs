@@ -9,9 +9,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use norlith_core::rail::{
-    Machine, Phase, PointerInput, RailLayout, RailMetric, RailPanel, RailVariant,
-    RailVisualStyle, RectF, FRAME_MS, NEAR_EDGE_DIP, POLL_FAR_MS, POLL_NEAR_MS, RING_COUNT,
-    STACK_HEIGHT_DIP,
+    Machine, Phase, PointerInput, RailLayout, RailMetric, RailPanel, RailVariant, RailVisualStyle,
+    RectF, FRAME_MS, NEAR_EDGE_DIP, POLL_FAR_MS, POLL_NEAR_MS, RING_COUNT, STACK_HEIGHT_DIP,
 };
 use norlith_core::settings::{AppTheme, CleanerSettings, RailEdge};
 use windows::core::{Interface, PCWSTR};
@@ -52,8 +51,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetTimer, SetWindowPos, ShowWindow, WindowFromPoint, GA_ROOT, SWP_NOACTIVATE, SWP_NOZORDER,
     SW_HIDE, SW_SHOWNOACTIVATE, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN,
     WM_MBUTTONDOWN, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONDOWN, WM_SETTINGCHANGE, WM_TIMER,
-    WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 
 use crate::host::WM_APP_BRING_TO_FRONT;
@@ -1237,8 +1236,8 @@ impl RailRuntime {
             if tracing {
                 self.mark_capture(&format!("tick media refresh end changed={media_changed}"));
             }
-            let graph_style = self.shell.current_settings().rail_visual_style
-                == RailVisualStyle::Graph;
+            let graph_style =
+                self.shell.current_settings().rail_visual_style == RailVisualStyle::Graph;
             if sample != self.readings || media_changed || graph_style {
                 self.readings = sample;
                 self.dirty = true;
@@ -1614,9 +1613,7 @@ impl RailRuntime {
         if !self.shown || delta == 0 {
             return;
         }
-        let (rx, ry) = self
-            .layout
-            .from_screen(point.x as f32, point.y as f32);
+        let (rx, ry) = self.layout.from_screen(point.x as f32, point.y as f32);
         if !self.layout.in_slab(rx, ry) && self.panel == RailPanel::None {
             return;
         }

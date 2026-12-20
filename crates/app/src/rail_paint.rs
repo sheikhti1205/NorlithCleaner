@@ -788,9 +788,7 @@ fn mark(
         }
         5 => {
             for (x, top) in [(4.0_f32, 13.0_f32), (10.0, 9.0), (16.0, 4.5)] {
-                line(
-                    target, px(x), py(19.0), px(x), py(top), stroke, ink, style,
-                );
+                line(target, px(x), py(19.0), px(x), py(top), stroke, ink, style);
             }
             polyline(
                 target,
@@ -1032,7 +1030,8 @@ fn draw_ring(
                     .iter()
                     .enumerate()
                     .map(|(sample, value)| {
-                        let y = bottom - (value.clamp(0.0, 1.0) / peak).clamp(0.0, 1.0) * (bottom - top);
+                        let y = bottom
+                            - (value.clamp(0.0, 1.0) / peak).clamp(0.0, 1.0) * (bottom - top);
                         (left + sample as f32 * step, y)
                     })
                     .collect();
