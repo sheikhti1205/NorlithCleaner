@@ -170,7 +170,6 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_page_heading(canvas, context);
     let gpu = &context.telemetry.gpu;
 
-
     let cards: [(&'static str, &MetricEntry); SUMMARY_CARDS] = [
         ("Max engine", &gpu.max_engine),
         ("VRAM used", &gpu.vram_used),

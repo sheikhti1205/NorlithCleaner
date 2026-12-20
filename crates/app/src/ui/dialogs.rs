@@ -256,7 +256,11 @@ pub fn layout(window: D2D_RECT_F, dialog: &Dialog) -> DialogLayout {
     let body_lines = dialog_body_lines(dialog, dialog_width).len().max(1) as f32;
     let detail_lines = dialog_detail_lines(dialog, dialog_width);
     let detail_height = detail_lines.len() as f32 * 18.0;
-    let detail_gap = if detail_lines.is_empty() { 0.0 } else { SPACE_1 };
+    let detail_gap = if detail_lines.is_empty() {
+        0.0
+    } else {
+        SPACE_1
+    };
     let button_height = if dialog.has_confirm() || dialog.has_cancel() {
         52.0
     } else {
@@ -413,7 +417,11 @@ pub fn paint(
     let body_lines = dialog_body_lines(dialog, width(bounds));
     let detail_lines = dialog_detail_lines(dialog, width(bounds));
     let detail_height = detail_lines.len() as f32 * 18.0;
-    let detail_gap = if detail_lines.is_empty() { 0.0 } else { SPACE_1 };
+    let detail_gap = if detail_lines.is_empty() {
+        0.0
+    } else {
+        SPACE_1
+    };
     let body_available = (body_bottom - body_top - detail_height - detail_gap).max(0.0);
     let body_capacity = (body_available / 18.0).floor() as usize;
     let mut line_top = body_top;

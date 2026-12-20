@@ -4053,7 +4053,10 @@ mod tests {
         assert!(compact.range.bottom < compact.presentation.top);
         let viewport = rect(20.0, 40.0, 340.0, 600.0);
         let hits = control_hits(Page::Overview, viewport, 0.0, &compact);
-        assert_eq!(hits.len(), Range::ALL.len() + presentations_for_page(Page::Overview).len());
+        assert_eq!(
+            hits.len(),
+            Range::ALL.len() + presentations_for_page(Page::Overview).len()
+        );
         for range in Range::ALL {
             assert!(hits
                 .iter()

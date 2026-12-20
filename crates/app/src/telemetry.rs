@@ -1469,9 +1469,7 @@ fn build_npu(snapshot: &NpuSnapshot, factory: &EntryFactory) -> NpuSection {
             .clone()
             .map(|reason| reason.trim().to_string())
             .filter(|reason| !reason.is_empty())
-            .unwrap_or_else(|| {
-                "No NPU detected.".to_string()
-            });
+            .unwrap_or_else(|| "No NPU detected.".to_string());
         return NpuSection {
             present: false,
             name: "NPU".to_string(),
@@ -2088,11 +2086,7 @@ fn build_battery(
     };
 
     let charging = if no_battery {
-        factory.unavailable(
-            ids::BATTERY_CHARGING,
-            MetricUnit::Text,
-            "No battery.",
-        )
+        factory.unavailable(ids::BATTERY_CHARGING, MetricUnit::Text, "No battery.")
     } else {
         match (error, power.charging) {
             (Some(error), _) => {
@@ -2115,11 +2109,7 @@ fn build_battery(
     };
 
     let percent = if no_battery {
-        factory.unavailable(
-            ids::BATTERY_PERCENT,
-            MetricUnit::Percent,
-            "No battery.",
-        )
+        factory.unavailable(ids::BATTERY_PERCENT, MetricUnit::Percent, "No battery.")
     } else {
         match (error, power.percent) {
             (Some(error), _) => {
@@ -2139,11 +2129,7 @@ fn build_battery(
     };
 
     let rate = if no_battery {
-        factory.unavailable(
-            ids::BATTERY_RATE,
-            MetricUnit::Watts,
-            "No battery.",
-        )
+        factory.unavailable(ids::BATTERY_RATE, MetricUnit::Watts, "No battery.")
     } else {
         match (error, power.rate_watts) {
             (Some(error), _) => {
@@ -2161,11 +2147,7 @@ fn build_battery(
     };
 
     let full_capacity = if no_battery {
-        factory.unavailable(
-            ids::BATTERY_FULL_CAPACITY,
-            MetricUnit::Text,
-            "No battery.",
-        )
+        factory.unavailable(ids::BATTERY_FULL_CAPACITY, MetricUnit::Text, "No battery.")
     } else {
         match (error, power.full_charge_capacity_mwh) {
             (Some(error), _) => {
@@ -2211,11 +2193,7 @@ fn build_battery(
     let health = if let Some(error) = error {
         factory.unavailable(ids::BATTERY_HEALTH, MetricUnit::Percent, error.clone())
     } else if no_battery {
-        factory.unavailable(
-            ids::BATTERY_HEALTH,
-            MetricUnit::Percent,
-            "No battery.",
-        )
+        factory.unavailable(ids::BATTERY_HEALTH, MetricUnit::Percent, "No battery.")
     } else {
         match (power.full_charge_capacity_mwh, power.design_capacity_mwh) {
             (Some(full), Some(design)) if full > 0.0 && design > 0.0 => factory.live(
@@ -2242,11 +2220,7 @@ fn build_battery(
     };
 
     let cycle_count = if no_battery {
-        factory.unavailable(
-            ids::BATTERY_CYCLE_COUNT,
-            MetricUnit::Count,
-            "No battery.",
-        )
+        factory.unavailable(ids::BATTERY_CYCLE_COUNT, MetricUnit::Count, "No battery.")
     } else {
         match (error, power.cycle_count) {
             (Some(error), _) => {
