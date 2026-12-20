@@ -58,9 +58,9 @@ function New-MusicPage {
         [string]$Title,
         [string]$Artist,
         [string]$Album,
-        [ValidateSet('file', 'stream')][string]$Mode
+        [ValidateSet('file', 'blob')][string]$Mode
     )
-    $stream = if ($Mode -eq 'stream') { 'true' } else { 'false' }
+    $blob = if ($Mode -eq 'blob') { 'true' } else { 'false' }
     $html = @"
 <!doctype html>
 <html>
@@ -78,27 +78,45 @@ audio{max-width:240px}
 <main><strong id="status">Starting local player</strong><span>$Title - $Artist</span>
 <audio id="media" controls preload="auto"></audio></main>
 <script>
-const isStream = $stream;
+const isBlob = $blob;
 const metadata = { title: "$Title", artist: "$Artist", album: "$Album" };
 const media = document.getElementById('media');
 const status = document.getElementById('status');
-let context = null;
-let oscillator = null;
+function makeGeneratedWav() {
+  const sampleRate = 22050;
+  const seconds = 12;
+  const samples = sampleRate * seconds;
+  const buffer = new ArrayBuffer(44 + samples * 2);
+  const view = new DataView(buffer);
+  const text = (offset, value) => {
+    for (let i = 0; i < value.length; i++) {
+      view.setUint8(offset + i, value.charCodeAt(i));
+    }
+  };
+  text(0, 'RIFF');
+  view.setUint32(4, 36 + samples * 2, true);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, 'data');
+  view.setUint32(40, samples * 2, true);
+  for (let i = 0; i < samples; i++) {
+    const value = Math.sin(2 * Math.PI * 440 * i / sampleRate) * 1800;
+    view.setInt16(44 + i * 2, value, true);
+  }
+  return new Blob([buffer], { type: 'audio/wav' });
+}
 async function begin() {
   try {
-    if (isStream) {
-      const AudioContextType = window.AudioContext || window.webkitAudioContext;
-      context = new AudioContextType();
-      oscillator = context.createOscillator();
-      const gain = context.createGain();
-      gain.gain.value = 0.06;
-      const destination = context.createMediaStreamDestination();
-      oscillator.frequency.value = 330;
-      oscillator.connect(gain);
-      gain.connect(destination);
-      oscillator.start();
-      media.srcObject = destination.stream;
-      await context.resume();
+    if (isBlob) {
+      media.src = URL.createObjectURL(makeGeneratedWav());
+      media.load();
     } else {
       media.src = 'tone.wav';
       media.load();
@@ -209,12 +227,12 @@ if ($edge) {
         Album = 'Local Audio Album'
     }
     $runs += @{
-        Tag = 'edge-generated-stream'
+        Tag = 'edge-generated-blob'
         Provider = $edge
-        Mode = 'stream'
-        Title = 'Generated Stream Night'
+        Mode = 'blob'
+        Title = 'Generated Blob Night'
         Artist = 'Second Test Artist'
-        Album = 'Generated Stream Album'
+        Album = 'Generated Blob Album'
     }
 }
 if ($chrome) {
