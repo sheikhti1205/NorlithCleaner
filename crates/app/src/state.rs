@@ -269,7 +269,12 @@ impl SelectedProcess {
         if self.pid != pid {
             return false;
         }
-        match (&self.creation_time_100ns, &self.executable_path, creation_time_100ns, path) {
+        match (
+            &self.creation_time_100ns,
+            &self.executable_path,
+            creation_time_100ns,
+            path,
+        ) {
             (Some(saved_created), Some(saved_path), Some(current_created), Some(current_path)) => {
                 *saved_created == current_created && saved_path.eq_ignore_ascii_case(current_path)
             }
@@ -2559,7 +2564,12 @@ impl Shell {
     }
 
     pub fn selected_process(&self) -> Option<u32> {
-        self.ui.lock().unwrap().selected_process.as_ref().map(|selected| selected.pid)
+        self.ui
+            .lock()
+            .unwrap()
+            .selected_process
+            .as_ref()
+            .map(|selected| selected.pid)
     }
 
     pub fn selected_process_identity(&self) -> Option<SelectedProcess> {
@@ -2589,9 +2599,7 @@ impl Shell {
         let same = ui
             .selected_process
             .as_ref()
-            .is_some_and(|selected| {
-                selected.matches(pid, creation_time_100ns, executable_path)
-            });
+            .is_some_and(|selected| selected.matches(pid, creation_time_100ns, executable_path));
         ui.selected_process = if same {
             None
         } else {

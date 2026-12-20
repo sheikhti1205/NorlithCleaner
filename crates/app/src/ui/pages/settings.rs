@@ -1622,7 +1622,13 @@ fn draw_rail_preview(
                 let brush = ring_brushes[items[slot].index() % ring_brushes.len()];
                 match style {
                     RailVisualStyle::Ring => {
-                        canvas.stroke_circle(cx, cy, geometry.ring_radius, brush, geometry.ring_stroke);
+                        canvas.stroke_circle(
+                            cx,
+                            cy,
+                            geometry.ring_radius,
+                            brush,
+                            geometry.ring_stroke,
+                        );
                     }
                     RailVisualStyle::Bar => {
                         let bar_width = geometry.ring_radius * 1.9;
@@ -1633,7 +1639,11 @@ fn draw_rail_preview(
                             cx + bar_width * 0.5,
                             cy + geometry.ring_radius * 0.35 + bar_height,
                         );
-                        canvas.fill_round(track, bar_height * 0.5, brush_ref(&canvas.brushes.border));
+                        canvas.fill_round(
+                            track,
+                            bar_height * 0.5,
+                            brush_ref(&canvas.brushes.border),
+                        );
                         let fill = rect(
                             track.left,
                             track.top,

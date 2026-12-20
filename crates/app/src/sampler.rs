@@ -1224,6 +1224,7 @@ fn process_samples_from_values(
 /// Queries real identity and policy for the busiest CPU and memory candidates
 /// only, so the process table can key selection by PID, creation time and path
 /// without opening every process on each refresh.
+#[cfg(feature = "product")]
 fn enrich_process_identities(mut samples: Vec<ProcessSample>) -> Vec<ProcessSample> {
     use std::collections::BTreeSet;
 
@@ -1273,6 +1274,11 @@ fn enrich_process_identities(mut samples: Vec<ProcessSample>) -> Vec<ProcessSamp
             restart_explorer: allowed.restart_explorer,
         };
     }
+    samples
+}
+
+#[cfg(not(feature = "product"))]
+fn enrich_process_identities(samples: Vec<ProcessSample>) -> Vec<ProcessSample> {
     samples
 }
 

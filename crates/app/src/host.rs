@@ -2078,13 +2078,15 @@ impl App {
         self.run_schedule_tick(false);
     }
 
+    #[cfg(feature = "product")]
     fn reconcile_selected_process(&mut self) {
         let Some(selected) = self.shell.selected_process_identity() else {
             return;
         };
-        let (Some(created), Some(path)) =
-            (selected.creation_time_100ns, selected.executable_path.as_deref())
-        else {
+        let (Some(created), Some(path)) = (
+            selected.creation_time_100ns,
+            selected.executable_path.as_deref(),
+        ) else {
             return;
         };
         let alive = norlith_platform::process::query_process_facts(selected.pid)
@@ -2096,6 +2098,11 @@ impl App {
         if !alive {
             self.shell.clear_selected_process();
         }
+    }
+
+    #[cfg(not(feature = "product"))]
+    fn reconcile_selected_process(&mut self) {
+        let _ = self.shell.selected_process_identity();
     }
 
     fn refresh_system_settings(&mut self) {

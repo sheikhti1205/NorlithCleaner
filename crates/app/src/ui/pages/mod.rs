@@ -37,7 +37,7 @@ use crate::sampler::telemetry::{
     CoreReading, MetricEntry, ProcessActionMask, ProcessReading, TelemetryBundle,
 };
 use crate::state::{Page, PageCommand, ProcessSort, ProcessSortKey, Shell};
-use crate::ui::charts::{self, ChartInput, ChartMotion, ChartPresentation};
+use crate::ui::charts::{self, ChartInput, ChartMotion, ChartPresentation, SeriesColor};
 use crate::ui::focus::FocusId;
 use crate::ui::icons::{self, Icon};
 use crate::ui::motion::{self, MotionState};
@@ -2247,7 +2247,16 @@ pub fn draw_metric_card(
     detail: Option<&str>,
 ) {
     let value_text = entry.value.display_value();
-    draw_metric_card_text(canvas, bounds, title, &value_text, entry, detail, false, None);
+    draw_metric_card_text(
+        canvas,
+        bounds,
+        title,
+        &value_text,
+        entry,
+        detail,
+        false,
+        None,
+    );
 }
 
 /// Per-card entrance progress with a capped 26 ms stagger over 320 ms.
@@ -2292,7 +2301,16 @@ pub fn draw_metric_card_entrance(
     );
     let value_text = tweened_metric_text(context, entry);
     let _ = crate::host::paint_with_alpha(canvas.target, shifted, progress, || {
-        draw_metric_card_text(canvas, shifted, title, &value_text, entry, detail, false, None);
+        draw_metric_card_text(
+            canvas,
+            shifted,
+            title,
+            &value_text,
+            entry,
+            detail,
+            false,
+            None,
+        );
         Ok(())
     });
 }
@@ -2324,7 +2342,16 @@ pub fn draw_nav_metric_card_entrance(
     let value_text = tweened_metric_text(context, entry);
     let hovered = context.hover == Some(action);
     let _ = crate::host::paint_with_alpha(canvas.target, shifted, progress, || {
-        draw_metric_card_text(canvas, shifted, title, &value_text, entry, detail, hovered, sparkline);
+        draw_metric_card_text(
+            canvas,
+            shifted,
+            title,
+            &value_text,
+            entry,
+            detail,
+            hovered,
+            sparkline,
+        );
         Ok(())
     });
 }
