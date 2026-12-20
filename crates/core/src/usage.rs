@@ -1202,11 +1202,17 @@ impl MetricUsage {
         if aggregate.is_empty() || !aggregate.is_valid() {
             return false;
         }
+        let latest_day = self.days.keys().next_back().copied();
         self.days
             .entry(day)
             .and_modify(|existing| existing.merge(aggregate))
             .or_insert(*aggregate);
         self.lifetime.merge(aggregate);
+        if latest_day.is_some_and(|latest| day < latest) {
+            if let Some((_, latest)) = self.days.iter().next_back() {
+                self.lifetime.last = latest.last;
+            }
+        }
         true
     }
 
@@ -4118,7 +4124,7 @@ mod tests {
         assert_eq!(cpu_all.sum, 32.0);
         assert_eq!(cpu_all.min, 2.0);
         assert_eq!(cpu_all.max, 12.0);
-        assert_eq!(cpu_all.last, 8.0);
+        assert_eq!(cpu_all.last, 2.0);
         assert_eq!(cpu_all.average(), 8.0);
 
         let cpu_month = store

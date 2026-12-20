@@ -173,6 +173,7 @@ fn draw_page(
         | Page::Battery
         | Page::Network
         | Page::Activity
+        | Page::Schedule
         | Page::About => draw_placeholder(
             target, write, page, right, &ink, &secondary, &panel, &border,
         )?,
