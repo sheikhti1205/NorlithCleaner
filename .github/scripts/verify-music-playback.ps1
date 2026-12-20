@@ -339,3 +339,4 @@ finally {
     Stop-MusicBrowsers
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
+exit 0
