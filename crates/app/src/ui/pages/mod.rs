@@ -1125,6 +1125,97 @@ pub const SCHEDULE_FOCUS: [FocusEntry; 28] = [
     },
 ];
 
+pub const USAGE_FOCUS: [FocusEntry; 13] = [
+    FocusEntry {
+        focus: FocusId::new("page-usage-prev-month"),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::PreviousUsageMonth),
+        label: "Previous usage month",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-usage-next-month"),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::NextUsageMonth),
+        label: "Next usage month",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-usage-today"),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::UsageToday),
+        label: "Today in usage calendar",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-usage-search"),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::BeginUsageSearchEdit),
+        label: "Search usage history",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-usage-search-clear"),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::ClearUsageSearch),
+        label: "Clear usage search",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-usage-sort-0"),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::SetUsageSort(
+            crate::state::UsageSortKey::Foreground,
+        )),
+        label: "Sort usage by foreground time",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-usage-sort-1"),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::SetUsageSort(
+            crate::state::UsageSortKey::Activations,
+        )),
+        label: "Sort usage by observed opens",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-usage-sort-2"),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::SetUsageSort(
+            crate::state::UsageSortKey::Memory,
+        )),
+        label: "Sort usage by peak memory",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-usage-sort-3"),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::SetUsageSort(
+            crate::state::UsageSortKey::Cpu,
+        )),
+        label: "Sort usage by CPU time",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-usage-sort-4"),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::SetUsageSort(
+            crate::state::UsageSortKey::Name,
+        )),
+        label: "Sort usage by app name",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-usage-sort-direction"),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::ToggleUsageSortDirection),
+        label: "Reverse usage sort direction",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-usage-export-csv"),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::ExportUsage { json: false }),
+        label: "Export usage archive as CSV",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-usage-export-json"),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::ExportUsage { json: true }),
+        label: "Export usage archive as JSON",
+    },
+];
+
 /// Focus entries available on one route.
 pub fn focus_entries(page: Page) -> &'static [FocusEntry] {
     match page {
@@ -1136,7 +1227,7 @@ pub fn focus_entries(page: Page) -> &'static [FocusEntry] {
         Page::Storage => &STORAGE_FOCUS[..],
         Page::Battery => &BATTERY_FOCUS[..],
         Page::Network => &[],
-        Page::Usage => &[],
+        Page::Usage => &USAGE_FOCUS[..],
         Page::Cleanup => &CLEANUP_FOCUS[..],
         Page::Schedule => &SCHEDULE_FOCUS[..],
         Page::Activity => &ACTIVITY_FOCUS[..],
@@ -3879,7 +3970,7 @@ mod tests {
         }
         for (page, len) in [
             (Page::Network, 0),
-            (Page::Usage, 0),
+            (Page::Usage, 13),
             (Page::Cleanup, 10),
             (Page::Schedule, 28),
             (Page::Activity, 5),

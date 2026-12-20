@@ -1265,6 +1265,19 @@ impl App {
                 }
                 return;
             }
+            PageCommand::BeginUsageSearchEdit => {
+                if self.dialog.is_none() && self.shell.begin_usage_search_edit() {
+                    let search_focus = FocusId::new("page-usage-search");
+                    if self.focus.focus(search_focus) {
+                        self.sync_focus();
+                    } else {
+                        self.sync_a11y();
+                    }
+                    self.hover.page_action = None;
+                    invalidate(self.window);
+                }
+                return;
+            }
             PageCommand::ToggleRailEnabled
             | PageCommand::SetRailEdge(_)
             | PageCommand::CycleRailEdge
@@ -2316,6 +2329,7 @@ impl App {
 
     fn navigate(&mut self, page: Page) {
         self.shell.cancel_schedule_name_edit();
+        self.shell.end_usage_search_edit();
         self.shell.clear_selected_process();
         self.shell.navigate(page);
         if self.focus.overlay_depth() == 0 {
@@ -2354,6 +2368,7 @@ impl App {
             return;
         }
         self.shell.cancel_schedule_name_edit();
+        self.shell.end_usage_search_edit();
         self.shell.open_search();
         self.search_caret = 0;
         if !self
@@ -2415,6 +2430,7 @@ impl App {
             return;
         }
         self.shell.cancel_schedule_name_edit();
+        self.shell.end_usage_search_edit();
         if self.shell.search_open() {
             self.close_search();
         }
@@ -2925,6 +2941,9 @@ impl App {
                 self.insert_search_text(&text);
             } else if self.shell.schedule_name_editing() {
                 self.insert_schedule_name_text(&text);
+            } else if self.shell.usage_search_editing() {
+                self.shell.append_usage_search(&text);
+                invalidate(self.window);
             }
         }
     }
@@ -2939,7 +2958,11 @@ impl App {
         if value.is_control() {
             return;
         }
-        if value == '/' && !self.shell.search_open() && !self.shell.schedule_name_editing() {
+        if value == '/'
+            && !self.shell.search_open()
+            && !self.shell.schedule_name_editing()
+            && !self.shell.usage_search_editing()
+        {
             self.open_search();
             return;
         }
@@ -2949,6 +2972,10 @@ impl App {
             self.insert_search_text(&text);
         } else if self.shell.schedule_name_editing() {
             self.insert_schedule_name_text(&text);
+        } else if self.shell.usage_search_editing() {
+            self.shell.append_usage_search(&text);
+            self.sync_a11y();
+            invalidate(self.window);
         }
     }
 
@@ -3021,6 +3048,22 @@ impl App {
                     .map(|draft| draft.len())
                     .unwrap_or(0);
                 self.move_schedule_name_caret_to(end);
+            } else if ctrl && key == b'V' as u16 {
+                self.paste_clipboard();
+            }
+            return;
+        }
+        if self.shell.usage_search_editing() {
+            if key == VK_ESCAPE.0 || key == VK_RETURN.0 {
+                self.shell.end_usage_search_edit();
+                self.sync_a11y();
+                invalidate(self.window);
+            } else if key == VK_TAB.0 {
+                self.shell.end_usage_search_edit();
+                self.move_focus(if shift { -1 } else { 1 });
+            } else if key == VK_BACK.0 {
+                self.shell.backspace_usage_search();
+                invalidate(self.window);
             } else if ctrl && key == b'V' as u16 {
                 self.paste_clipboard();
             }
@@ -3148,6 +3191,14 @@ impl App {
             }
             if !self.commit_schedule_name_edit() {
                 self.cancel_schedule_name_edit();
+            }
+        }
+        if self.shell.usage_search_editing() {
+            let on_search_field = self.page_hit_region(x, y).is_some_and(|region| {
+                region.action == pages::Action::Command(PageCommand::BeginUsageSearchEdit)
+            });
+            if !on_search_field {
+                self.shell.end_usage_search_edit();
             }
         }
         if ui::brand_hit(&self.layout, x, y) {

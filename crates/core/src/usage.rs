@@ -3053,6 +3053,22 @@ impl UsageStore {
         output
     }
 
+    /// Complete CSV archive: every app, foreground session, battery session
+    /// and metric day aggregate, with a section marker before each table.
+    /// No recorded record is omitted or pruned by this export.
+    pub fn archive_csv(&self) -> String {
+        let mut output = String::new();
+        output.push_str("# apps\r\n");
+        output.push_str(&self.apps_csv());
+        output.push_str("\r\n# foreground_sessions\r\n");
+        output.push_str(&self.foreground_sessions_csv());
+        output.push_str("\r\n# battery_sessions\r\n");
+        output.push_str(&self.battery_sessions_csv());
+        output.push_str("\r\n# metric_days\r\n");
+        output.push_str(&self.metric_days_csv());
+        output
+    }
+
     /// JSON export of one range for the Usage history dashboard/export button.
     pub fn range_export_json(
         &self,

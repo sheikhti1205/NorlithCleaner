@@ -53,6 +53,7 @@ use crate::history_store::HistoryStore;
 use crate::sampler::telemetry::TelemetryBundle;
 use crate::schedules::{DueSchedule, ScheduleRuntime};
 use crate::ui::pages::schedule::{initial_calendar_state, CalendarState, ScheduleDate};
+use crate::ui::pages::usage_history::UsageCalendarState;
 
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::{
@@ -254,6 +255,56 @@ impl Default for ProcessSort {
     }
 }
 
+/// Ordering keys for the Usage history sections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsageSortKey {
+    Foreground,
+    Activations,
+    Memory,
+    Cpu,
+    Name,
+}
+
+impl UsageSortKey {
+    pub const ALL: [UsageSortKey; 5] = [
+        UsageSortKey::Foreground,
+        UsageSortKey::Activations,
+        UsageSortKey::Memory,
+        UsageSortKey::Cpu,
+        UsageSortKey::Name,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            UsageSortKey::Foreground => "Time",
+            UsageSortKey::Activations => "Opens",
+            UsageSortKey::Memory => "Memory",
+            UsageSortKey::Cpu => "CPU",
+            UsageSortKey::Name => "Name",
+        }
+    }
+
+    pub fn defaults_descending(self) -> bool {
+        !matches!(self, UsageSortKey::Name)
+    }
+}
+
+/// Current Usage history ordering; default is foreground time descending.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UsageSort {
+    pub key: UsageSortKey,
+    pub descending: bool,
+}
+
+impl Default for UsageSort {
+    fn default() -> Self {
+        Self {
+            key: UsageSortKey::Foreground,
+            descending: true,
+        }
+    }
+}
+
 /// Selectable rail sizes, in DIP, used by the Settings slider steps.
 pub const RAIL_SIZE_STEPS: [u32; 7] = [34, 40, 46, 51, 57, 62, 68];
 
@@ -283,6 +334,19 @@ pub enum PageCommand {
         range: Range,
         json: bool,
     },
+    ExportUsage {
+        json: bool,
+    },
+    PreviousUsageMonth,
+    NextUsageMonth,
+    UsageToday,
+    SelectUsageDate {
+        day: i64,
+    },
+    BeginUsageSearchEdit,
+    ClearUsageSearch,
+    SetUsageSort(UsageSortKey),
+    ToggleUsageSortDirection,
     SetTheme(AppTheme),
     SetSystemDarkAmoled(bool),
     CycleSystemDarkAmoled,
@@ -365,6 +429,10 @@ pub struct UiSessionState {
     pub preview_data: bool,
     pub selected_schedule: usize,
     pub schedule_calendar: Option<CalendarState>,
+    pub usage_calendar: Option<UsageCalendarState>,
+    pub usage_search_editing: bool,
+    pub usage_search_query: String,
+    pub usage_sort: UsageSort,
     pub schedule_name_editing: bool,
     pub schedule_name_draft: String,
     pub schedule_name_caret: usize,
@@ -388,6 +456,10 @@ impl Default for UiSessionState {
             preview_data: false,
             selected_schedule: 0,
             schedule_calendar: None,
+            usage_calendar: None,
+            usage_search_editing: false,
+            usage_search_query: String::new(),
+            usage_sort: UsageSort::default(),
             schedule_name_editing: false,
             schedule_name_draft: String::new(),
             schedule_name_caret: 0,
@@ -860,6 +932,118 @@ impl Shell {
         };
         update(&mut state);
         self.ui.lock().unwrap().schedule_calendar = Some(state);
+    }
+
+    /// Current Usage history calendar month and selected day. Defaults to the
+    /// current UTC day and keeps the selected day inside the visible month.
+    pub fn usage_calendar(&self) -> UsageCalendarState {
+        if let Some(state) = self.ui.lock().unwrap().usage_calendar.clone() {
+            return state;
+        }
+        let today = norlith_core::usage::utc_day_index_from_ms(
+            crate::activity_store::system_time_to_unix_ms(std::time::SystemTime::now()) as i64,
+        );
+        let state = UsageCalendarState::new(today);
+        self.ui.lock().unwrap().usage_calendar = Some(state.clone());
+        state
+    }
+
+    fn update_usage_calendar(&self, update: impl FnOnce(&mut UsageCalendarState)) {
+        let mut state = self.usage_calendar();
+        update(&mut state);
+        self.ui.lock().unwrap().usage_calendar = Some(state);
+    }
+
+    pub fn usage_search_editing(&self) -> bool {
+        self.ui.lock().unwrap().usage_search_editing
+    }
+
+    pub fn usage_search_query(&self) -> String {
+        self.ui.lock().unwrap().usage_search_query.clone()
+    }
+
+    pub fn begin_usage_search_edit(&self) -> bool {
+        let mut ui = self.ui.lock().unwrap();
+        ui.usage_search_editing = true;
+        true
+    }
+
+    pub fn end_usage_search_edit(&self) {
+        self.ui.lock().unwrap().usage_search_editing = false;
+    }
+
+    pub fn append_usage_search(&self, text: &str) {
+        let mut ui = self.ui.lock().unwrap();
+        if !ui.usage_search_editing {
+            return;
+        }
+        let cleaned: String = text.chars().filter(|character| !character.is_control()).collect();
+        if cleaned.is_empty() {
+            return;
+        }
+        if ui.usage_search_query.chars().count() < 80 {
+            ui.usage_search_query.push_str(&cleaned);
+            ui.usage_search_query = ui.usage_search_query.chars().take(80).collect();
+        }
+    }
+
+    pub fn backspace_usage_search(&self) {
+        let mut ui = self.ui.lock().unwrap();
+        if !ui.usage_search_editing {
+            return;
+        }
+        ui.usage_search_query.pop();
+    }
+
+    pub fn clear_usage_search(&self) {
+        self.ui.lock().unwrap().usage_search_query.clear();
+    }
+
+    pub fn usage_sort(&self) -> UsageSort {
+        self.ui.lock().unwrap().usage_sort
+    }
+
+    pub fn set_usage_sort(&self, key: UsageSortKey) {
+        let mut ui = self.ui.lock().unwrap();
+        ui.usage_sort = UsageSort {
+            key,
+            descending: key.defaults_descending(),
+        };
+    }
+
+    pub fn toggle_usage_sort_direction(&self) {
+        let mut ui = self.ui.lock().unwrap();
+        ui.usage_sort.descending = !ui.usage_sort.descending;
+    }
+
+    /// Writes the complete local usage archive as JSON or sectioned CSV to a
+    /// file chosen through the native Save dialog; nothing is uploaded.
+    pub fn export_usage_archive(&self, json: bool) -> Result<std::path::PathBuf, String> {
+        use norlith_platform::export::{save_report, ExportFormat};
+        let archive = self.usage_archive();
+        let contents = if json {
+            archive
+                .to_json()
+                .map_err(|error| format!("The usage archive could not be written: {error}"))?
+        } else {
+            archive.archive_csv()
+        };
+        let format = if json {
+            ExportFormat::Json
+        } else {
+            ExportFormat::Csv
+        };
+        match save_report("norlith-usage", format, &contents) {
+            Ok(path) => {
+                self.set_status(format!("Exported usage history to {}.", path.display()));
+                Ok(path)
+            }
+            Err(error) => {
+                let message = export_error_message(&error);
+                self.set_status(message.clone());
+                Err(message)
+            }
+        }
     }
 
     /// The in-progress Settings schedule name edit, if one is open.
@@ -1906,6 +2090,31 @@ impl Shell {
             }
             PageCommand::ClearHistory => {}
             PageCommand::ClearUsage => {}
+            PageCommand::ExportUsage { json } => {
+                let _ = self.export_usage_archive(json);
+            }
+            PageCommand::PreviousUsageMonth => {
+                self.update_usage_calendar(|state| state.navigate_month(-1));
+            }
+            PageCommand::NextUsageMonth => {
+                self.update_usage_calendar(|state| state.navigate_month(1));
+            }
+            PageCommand::UsageToday => {
+                let today = norlith_core::usage::utc_day_index_from_ms(
+                    crate::activity_store::system_time_to_unix_ms(std::time::SystemTime::now())
+                        as i64,
+                );
+                self.update_usage_calendar(|state| state.go_to_today(today));
+            }
+            PageCommand::SelectUsageDate { day } => {
+                self.update_usage_calendar(|state| state.select_day(day));
+            }
+            PageCommand::BeginUsageSearchEdit => {
+                self.begin_usage_search_edit();
+            }
+            PageCommand::ClearUsageSearch => self.clear_usage_search(),
+            PageCommand::SetUsageSort(key) => self.set_usage_sort(key),
+            PageCommand::ToggleUsageSortDirection => self.toggle_usage_sort_direction(),
             PageCommand::Export { range, json } => {
                 let _ = (range, json);
                 self.set_status("Open Export from Activity to choose where to save the report.");
