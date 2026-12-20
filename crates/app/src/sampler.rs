@@ -424,8 +424,7 @@ impl Sampler {
         // Read the GPU Engine array once per refresh and partition it: graphics
         // samples feed the GPU snapshot, neural rows feed the separate NPU.
         let gpu_entries = self.read_named_entries(self.gpu, PDH_FMT_DOUBLE);
-        let dedicated_entries =
-            self.read_named_entries(self.gpu_adapter_dedicated, PDH_FMT_DOUBLE);
+        let dedicated_entries = self.read_named_entries(self.gpu_adapter_dedicated, PDH_FMT_DOUBLE);
         let shared_entries = self.read_named_entries(self.gpu_adapter_shared, PDH_FMT_DOUBLE);
         let gpu = self.gpu_snapshot(&pid_names, gpu_entries.as_deref());
         let npu = npu_snapshot_from_entries(
@@ -737,11 +736,7 @@ impl Sampler {
         }
     }
 
-    fn read_named_entries(
-        &self,
-        counter: PdhCounter,
-        format: u32,
-    ) -> Option<Vec<NamedEntry>> {
+    fn read_named_entries(&self, counter: PdhCounter, format: u32) -> Option<Vec<NamedEntry>> {
         read_counter_array_entries(counter, format)
     }
 
@@ -827,10 +822,7 @@ fn read_counter_array_entries(counter: PdhCounter, format: u32) -> Option<Vec<Na
             let item_count = (filled as usize).min(capacity);
             let base = buffer.as_ptr() as *const u8;
             let end = base.add(words * 8);
-            let items = std::slice::from_raw_parts(
-                buffer.as_ptr() as *const PdhItem,
-                item_count,
-            );
+            let items = std::slice::from_raw_parts(buffer.as_ptr() as *const PdhItem, item_count);
             return Some(collect_named_entries_bounded(items, base, end));
         }
         None
@@ -1183,11 +1175,7 @@ fn parse_gpu_address(instance: &str) -> Option<GpuAddress> {
 fn parse_gpu_engine(instance: &str) -> Option<GpuEngineKey> {
     let (_, rest) = instance.split_once("luid_")?;
     let tokens: Vec<&str> = rest.split('_').collect();
-    if tokens.len() < 8
-        || tokens[2] != "phys"
-        || tokens[4] != "eng"
-        || tokens[6] != "engtype"
-    {
+    if tokens.len() < 8 || tokens[2] != "phys" || tokens[4] != "eng" || tokens[6] != "engtype" {
         return None;
     }
     let engtype = tokens[7].to_ascii_lowercase();
@@ -1305,9 +1293,7 @@ fn npu_memory_bytes_for_addresses(
     let Some(entries) = entries else {
         return (
             None,
-            Some(format!(
-                "The NPU {label} memory counter could not be read."
-            )),
+            Some(format!("The NPU {label} memory counter could not be read.")),
         );
     };
     let mut rows: HashMap<GpuAddress, Vec<Option<f64>>> = HashMap::new();
@@ -2010,14 +1996,8 @@ mod tests {
         assert!((rail - 0.4).abs() < 1e-6);
 
         let dedicated = vec![
-            (
-                "luid_0x00000000_0x0000efeb_phys_0".to_string(),
-                Some(0.0),
-            ),
-            (
-                "luid_0x00000000_0x0000eb14_phys_0".to_string(),
-                Some(100.0),
-            ),
+            ("luid_0x00000000_0x0000efeb_phys_0".to_string(), Some(0.0)),
+            ("luid_0x00000000_0x0000eb14_phys_0".to_string(), Some(100.0)),
         ];
         let shared = vec![
             (
@@ -2062,10 +2042,7 @@ mod tests {
 
         let neural = "pid_4_luid_0x00000000_0x0000efeb_phys_0_eng_0_engtype_neural";
         let invalid_activity = vec![(neural.to_string(), None)];
-        let dedicated = vec![(
-            "luid_0x00000000_0x0000efeb_phys_0".to_string(),
-            Some(0.0),
-        )];
+        let dedicated = vec![("luid_0x00000000_0x0000efeb_phys_0".to_string(), Some(0.0))];
         let shared = vec![(
             "luid_0x00000000_0x0000efeb_phys_0".to_string(),
             Some(8192.0),
@@ -2101,10 +2078,7 @@ mod tests {
         assert_eq!(duplicate.shared_memory_bytes, None);
         assert!(duplicate.shared_memory_error.is_some());
 
-        let negative_shared = vec![(
-            "luid_0x00000000_0x0000efeb_phys_0".to_string(),
-            Some(-1.0),
-        )];
+        let negative_shared = vec![("luid_0x00000000_0x0000efeb_phys_0".to_string(), Some(-1.0))];
         let negative = npu_snapshot_from_entries(
             Some(valid_activity.as_slice()),
             Some(dedicated.as_slice()),

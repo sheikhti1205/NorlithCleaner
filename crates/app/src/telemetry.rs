@@ -1486,11 +1486,7 @@ fn build_npu(snapshot: &NpuSnapshot, factory: &EntryFactory) -> NpuSection {
         ),
     };
     let dedicated_memory = match snapshot.dedicated_memory_bytes {
-        Some(bytes) => factory.live(
-            ids::NPU_MEMORY_DEDICATED,
-            bytes as f64,
-            MetricUnit::Bytes,
-        ),
+        Some(bytes) => factory.live(ids::NPU_MEMORY_DEDICATED, bytes as f64, MetricUnit::Bytes),
         None => factory.unavailable(
             ids::NPU_MEMORY_DEDICATED,
             MetricUnit::Bytes,
@@ -1532,7 +1528,9 @@ fn build_npu(snapshot: &NpuSnapshot, factory: &EntryFactory) -> NpuSection {
         utilization,
         dedicated_memory,
         shared_memory,
-        unavailable_reason: if any_available { memory_reason } else {
+        unavailable_reason: if any_available {
+            memory_reason
+        } else {
             Some(
                 snapshot
                     .error
@@ -2550,11 +2548,7 @@ fn build_pages(
     }
 
     let mut npu_page = PageMetrics::new(TelemetryPage::Npu, captured_at);
-    for entry in [
-        &npu.utilization,
-        &npu.dedicated_memory,
-        &npu.shared_memory,
-    ] {
+    for entry in [&npu.utilization, &npu.dedicated_memory, &npu.shared_memory] {
         npu_page.metrics.insert(entry.clone());
     }
 
