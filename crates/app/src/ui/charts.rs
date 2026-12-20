@@ -3924,7 +3924,7 @@ mod tests {
         let large = bar_corner_radius(60.0, 45.0, 80.0);
         assert!(large > small);
         assert!(small >= 0.0 && small <= 7.5);
-        assert!(large <= 22.5 && large <= 40.0);
+        assert!(large <= 22.5);
         assert_eq!(bar_corner_radius(0.0, 10.0, 10.0), 0.0);
         assert_eq!(bar_corner_radius(20.0, f64::NAN, 10.0), 0.0);
         assert!(bar_corner_radius(60.0, 45.0, 4.0) <= 2.0);
