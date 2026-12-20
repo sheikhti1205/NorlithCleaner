@@ -287,7 +287,10 @@ impl RailLayout {
         // slab vertically, clamped to the work area. The inboard fallback
         // rounds its wider reach outward so panel ink stays inside the surface.
         let window_width = if inboard_discs {
-            (fallback_reach * panel_scale).ceil().min(work.width).max(1.0)
+            (fallback_reach * panel_scale)
+                .ceil()
+                .min(work.width)
+                .max(1.0)
         } else {
             (REACH_DIP * panel_scale).round().min(work.width).max(1.0)
         };
@@ -343,11 +346,7 @@ impl RailLayout {
             cover_right = cover_right.max(area.right());
             cover_bottom = cover_bottom.max(area.bottom());
         };
-        for area in [
-            layout.slab,
-            layout.music_disc,
-            layout.settings_disc,
-        ] {
+        for area in [layout.slab, layout.music_disc, layout.settings_disc] {
             let padded = area.grow(PANEL_INK_PAD_DIP);
             let (left, top) = layout.to_screen(padded.left, padded.top);
             let (right, bottom) = layout.to_screen(padded.right(), padded.bottom());
@@ -891,10 +890,7 @@ mod tests {
                 layout.music_rect().grow(PANEL_INK_PAD_DIP),
                 "music panel ink",
             );
-            check_inside_panel(
-                layout.sheet_rect().grow(PANEL_INK_PAD_DIP),
-                "sheet ink",
-            );
+            check_inside_panel(layout.sheet_rect().grow(PANEL_INK_PAD_DIP), "sheet ink");
             for ring in 0..RING_COUNT {
                 let card = layout.card_rect(ring);
                 let name = format!("ring {ring} card ink");
@@ -990,19 +986,21 @@ mod tests {
                 assert!(small.keeps_open(centre.0, centre.1, RailPanel::Card(ring)));
                 assert!(!small.keeps_open(centre.0, centre.1, RailPanel::Music));
                 let (left, top) = small.to_panel_screen(card.left, card.top);
-                let (right, bottom) =
-                    small.to_panel_screen(card.right(), card.bottom());
+                let (right, bottom) = small.to_panel_screen(card.right(), card.bottom());
                 assert!(left >= small.window.left - eps && top >= small.window.top - eps);
-                assert!(right <= small.window.right() + eps && bottom <= small.window.bottom() + eps);
+                assert!(
+                    right <= small.window.right() + eps && bottom <= small.window.bottom() + eps
+                );
                 assert!(left >= work.left - eps && top >= work.top - eps);
                 assert!(right <= work.right() + eps && bottom <= work.bottom() + eps);
             }
             for area in [small.music_rect(), small.sheet_rect()] {
                 let (left, top) = small.to_panel_screen(area.left, area.top);
-                let (right, bottom) =
-                    small.to_panel_screen(area.right(), area.bottom());
+                let (right, bottom) = small.to_panel_screen(area.right(), area.bottom());
                 assert!(left >= small.window.left - eps && top >= small.window.top - eps);
-                assert!(right <= small.window.right() + eps && bottom <= small.window.bottom() + eps);
+                assert!(
+                    right <= small.window.right() + eps && bottom <= small.window.bottom() + eps
+                );
                 assert!(left >= work.left - eps && top >= work.top - eps);
                 assert!(right <= work.right() + eps && bottom <= work.bottom() + eps);
             }
