@@ -39,7 +39,7 @@ const OPERATION_FOCUS: [FocusId; 8] = [
 const PRESET_FOCUS: FocusId = FocusId::new("cleanup-preset");
 const START_FOCUS: FocusId = FocusId::new("cleanup-start");
 
-const OPERATION_ROW_HEIGHT: f32 = 127.0;
+const OPERATION_ROW_HEIGHT: f32 = 143.0;
 const PREVIEW_ROW_HEIGHT: f32 = 90.0;
 const RECEIPT_ROW_HEIGHT: f32 = 34.0;
 
@@ -498,10 +498,10 @@ fn draw_operations(
             inner_left,
             row_bounds.top + 27.0,
             inner_right,
-            row_bounds.top + 59.0,
+            row_bounds.top + 75.0,
         );
         let desc_chars = ((width(description) / (TYPE_SMALL * 0.60)).floor() as usize).max(8);
-        for (line_index, line) in charts::wrap_lines(info.description, desc_chars, 2)
+        for (line_index, line) in charts::wrap_lines(info.description, desc_chars, 3)
             .iter()
             .enumerate()
         {
@@ -514,9 +514,9 @@ fn draw_operations(
         }
         let trade_off = rect(
             inner_left,
-            row_bounds.top + 61.0,
+            row_bounds.top + 77.0,
             inner_right,
-            row_bounds.top + 121.0,
+            row_bounds.top + 137.0,
         );
         let trade_chars = ((width(trade_off) / (TYPE_CAPTION * 0.60)).floor() as usize).max(8);
         for (line_index, line) in charts::wrap_lines(info.trade_off, trade_chars, 4)
