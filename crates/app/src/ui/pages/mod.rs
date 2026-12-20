@@ -3980,7 +3980,15 @@ mod tests {
             view: &view,
         };
         let measured = overview::layout(&context);
-        let targets = [Page::Cpu, Page::Memory, Page::Gpu, Page::Storage];
+        let targets = [
+            Page::Cpu,
+            Page::Memory,
+            Page::Gpu,
+            Page::Npu,
+            Page::Storage,
+            Page::Battery,
+            Page::Network,
+        ];
         for (target, bounds) in targets.into_iter().zip(measured.summary.cards.iter()) {
             let screen = screen_rect(viewport, *bounds, 0.0);
             let x = (screen.left + screen.right) * 0.5;

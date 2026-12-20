@@ -20,8 +20,16 @@ use super::{
     SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
-const SUMMARY_CARDS: usize = 4;
-const CARD_PAGES: [Page; SUMMARY_CARDS] = [Page::Cpu, Page::Memory, Page::Gpu, Page::Storage];
+const SUMMARY_CARDS: usize = 7;
+const CARD_PAGES: [Page; SUMMARY_CARDS] = [
+    Page::Cpu,
+    Page::Memory,
+    Page::Gpu,
+    Page::Npu,
+    Page::Storage,
+    Page::Battery,
+    Page::Network,
+];
 
 /// Measured content-space geometry of the Overview page.
 #[derive(Clone, Debug, PartialEq)]
@@ -259,7 +267,10 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         ("CPU", &context.telemetry.cpu.total),
         ("Memory in use", &context.telemetry.memory.used),
         ("GPU", &context.telemetry.gpu.max_engine),
+        ("NPU", &context.telemetry.npu.utilization),
         ("Disk activity", &context.telemetry.storage.activity),
+        ("Battery", &context.telemetry.battery.percent),
+        ("Network receive", &context.telemetry.network.receive_rate),
     ];
     let mut card_index = 0usize;
     for ((title, entry), bounds) in cards.into_iter().zip(measured.summary.cards.iter()) {

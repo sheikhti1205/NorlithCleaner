@@ -99,22 +99,19 @@ static SECTIONS: [SectionSpec; 10] = [
                 "The edge rail is a slim floating strip on the left or right screen edge. It starts hidden; move the pointer to its activator area and a subtle hint shows that the rail is about to appear, so it stays out of the way until wanted.",
             ),
             EntrySpec::Bullet(
-                "Readings: CPU, GPU, memory, storage, battery and network indicators follow real machine usage, and each item keeps its own gradient and theme colours.",
-            ),
-            EntrySpec::Bullet(
-                "Items and scrolling: choose which items appear and in what order in Settings. When more than three are shown, the rail scrolls smoothly by wheel or drag, with indicators for items above and below.",
+                "Readings: CPU, GPU, memory and disk rings follow real machine usage, and each item keeps its own gradient and theme colours.",
             ),
             EntrySpec::Bullet(
                 "Drag position: use the grip at the top of the rail to move it up or down. The activator moves with it, the position stays inside the monitor work area above the taskbar, and the position is saved.",
             ),
             EntrySpec::Bullet(
-                "Popup details: hover quick views and detailed popups scale with rail size, stay inside the monitor work area, scroll internally when tall, and never draw outside their own surface. Ring, Bar and Graph visual styles are chosen in Settings.",
+                "Popup details: quick views and popups stay inside the monitor work area and never draw outside their own surface.",
             ),
             EntrySpec::Bullet(
-                "Music: the compact music card uses the real media session on this PC for artwork, title, artist, service, progress and play controls. When nothing is playing it says so instead of showing sample track data.",
+                "Music: the compact music card uses the real media session on this PC for service, status, title, artist, progress and play controls. When nothing is playing it says so instead of showing sample track data.",
             ),
             EntrySpec::Bullet(
-                "Settings: rail side, size slider, item visibility and order, visual style, collapse timing and a preview that reflects the real rail and can be dragged.",
+                "Settings: rail visibility, side, size slider and update latency are stored for this PC.",
             ),
             EntrySpec::Note(
                 "Rail pop-ups and cards follow the app theme and keep opaque surfaces where the design requires them.",
@@ -196,16 +193,16 @@ static SECTIONS: [SectionSpec; 10] = [
         title: "Usage history",
         entries: &[
             EntrySpec::Paragraph(
-                "Usage history is the focused record of what this PC was doing over time: an organised dashboard of everything the app has recorded, with dates you can go back to.",
+                "Usage history is the local record of what this PC was doing over time: a focused page over the app's usage archive, recorded metric history and cleanup runs.",
             ),
             EntrySpec::Bullet(
-                "Complete local archive: records are kept in local files without a silent 90-day trim. Old months stay loadable and exportable, and only an explicit Clear removes them.",
+                "Local archive: foreground app time, observed activations, battery sessions and recorded metric samples are kept in a local JSON file without a silent 90-day trim; only an explicit Clear removes them.",
             ),
             EntrySpec::Bullet(
-                "Calendar and timeline: pick a date on the calendar or heatmap to open its timeline, including foreground app sessions, start and end times, durations, observed activations, CPU time, memory use and battery session markers.",
+                "Foreground sections: top foreground apps, recent foreground sessions and battery sessions with charge, duration and rate readings when Windows exposes them.",
             ),
             EntrySpec::Bullet(
-                "Dashboard sections: all-time totals, app breakdown, battery sessions and system metric history sit beside the full session and log views, with search, filters, sorting and export.",
+                "Recorded days and comparison: the latest recorded day is compared with the previous day using only recorded coverage, and the page lists every recorded day and metric family.",
             ),
             EntrySpec::Bullet(
                 "Honest limits: only local read-only foreground, battery and process data is recorded. Window titles, URLs and command lines are not captured. Polling follows the update latency setting, so timings are sampled snapshots, not continuous tracing.",
@@ -305,7 +302,7 @@ static SECTIONS: [SectionSpec; 10] = [
                 "Per-process battery drain is not reliably exposed by Windows, so it is not shown as a number. Battery health and capacity appear only when firmware provides design and full-charge data.",
             ),
             EntrySpec::Bullet(
-                "GPU engine and memory figures depend on what the graphics driver reports; missing readings and missing devices are labelled unavailable.",
+                "GPU engine and memory figures depend on what the graphics driver reports; missing readings and missing devices are labelled unavailable. NPU activity is reported separately when Windows exposes a neural engine and its memory counters.",
             ),
             EntrySpec::Bullet(
                 "An unavailable reading always says why. A stale reading is marked Stale; a value is never replaced by zero or a guess.",

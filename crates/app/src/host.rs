@@ -3006,6 +3006,35 @@ impl App {
             self.open_search();
             return;
         }
+        if self.shell.update_latency_open() {
+            let options = norlith_core::settings::UPDATE_LATENCY_OPTIONS_MS;
+            if key == VK_ESCAPE.0 {
+                self.shell.apply_page_command(PageCommand::ToggleUpdateLatencyMenu);
+                self.sync_a11y();
+                invalidate(self.window);
+                return;
+            }
+            if key == VK_UP.0 || key == VK_DOWN.0 {
+                let current = self.shell.current_settings().update_latency_ms;
+                let index = options
+                    .iter()
+                    .position(|option| *option == current)
+                    .unwrap_or(0);
+                let next = if key == VK_UP.0 {
+                    (index + options.len() - 1) % options.len()
+                } else {
+                    (index + 1) % options.len()
+                };
+                self.apply_page_command(PageCommand::SetUpdateLatency(options[next]));
+                return;
+            }
+            if key == VK_RETURN.0 || key == VK_SPACE.0 {
+                self.shell.apply_page_command(PageCommand::ToggleUpdateLatencyMenu);
+                self.sync_a11y();
+                invalidate(self.window);
+                return;
+            }
+        }
         if key == VK_TAB.0 {
             self.move_focus(if shift { -1 } else { 1 });
         } else if key == VK_RETURN.0 || key == VK_SPACE.0 {

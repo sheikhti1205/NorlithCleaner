@@ -22,7 +22,7 @@ use super::{
 
 const SUMMARY_CARDS: usize = 4;
 const SUMMARY_HEIGHT: f32 = 88.0;
-const ROW_HEIGHT: f32 = 32.0;
+const ROW_HEIGHT: f32 = 44.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UsageHistoryLayout {
@@ -393,7 +393,19 @@ fn draw_section_card(
         if width(clipped) <= 0.0 || height(clipped) <= 0.0 {
             continue;
         }
-        canvas.text_small(line, clipped, brush_ref(&canvas.brushes.ink));
+        let max_chars = (((width(clipped) / (TYPE_SMALL * 0.56)).floor() as usize).max(4));
+        let wrapped = crate::ui::charts::wrap_lines(line, max_chars, 2);
+        for (index, text) in wrapped.iter().enumerate() {
+            let top = clipped.top + index as f32 * 18.0;
+            if top + 16.0 > clipped.bottom {
+                break;
+            }
+            canvas.text_small(
+                text,
+                rect(clipped.left, top, clipped.right, (top + 16.0).min(clipped.bottom)),
+                brush_ref(&canvas.brushes.ink),
+            );
+        }
         let rule = rect(
             clipped.left,
             clipped.bottom,
