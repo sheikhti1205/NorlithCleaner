@@ -3589,8 +3589,6 @@ fn settings_row_bounds(layout: &pages::settings::SettingsLayout, row: SettingsRo
         SettingsRow::RailItems => layout.rail_items_title,
         SettingsRow::RailSize => layout.rail_size_row.row,
         SettingsRow::UpdateLatency => layout.update_latency_row.field,
-        SettingsRow::ImportLegacy => layout.data_buttons[1],
-        SettingsRow::CopyDiagnostics => layout.data_buttons[2],
     }
 }
 
@@ -3819,7 +3817,7 @@ fn build_a11y_tree(frame: &A11yFrame<'_>, dpi: u32, origin: (i32, i32)) -> A11yT
         node.state.selected = Some(entry.page == frame.page);
         node.state.focused = focused(id);
         node.state.offscreen =
-            item_bounds.bottom() <= visible_top || item_bounds.y >= visible_bottom;
+            item_bounds.y < visible_top || item_bounds.bottom() > visible_bottom;
         base_order.push(tree.add_child(sidebar, node));
     }
 

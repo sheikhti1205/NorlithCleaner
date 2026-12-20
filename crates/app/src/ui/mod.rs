@@ -444,13 +444,18 @@ pub fn sidebar_max_scroll(layout: &ShellLayout) -> f32 {
 
 /// Returns the sidebar page under a point at the current scroll offset.
 pub fn sidebar_hit_scrolled(layout: &ShellLayout, x: f32, y: f32, scroll: f32) -> Option<Page> {
-    if !contains(layout.sidebar, x, y) || y < layout.brand_button.bottom + SPACE_2 {
+    let list_top = layout.brand_button.bottom + SPACE_2;
+    let list_bottom = layout.height;
+    if !contains(layout.sidebar, x, y) || y < list_top {
         return None;
     }
     let geometry = sidebar_geometry_scrolled(layout, scroll);
     PAGE_REGISTRY
         .iter()
-        .find(|entry| contains(geometry.items[entry.page.index()], x, y))
+        .find(|entry| {
+            let item = geometry.items[entry.page.index()];
+            item.top >= list_top && item.bottom <= list_bottom && contains(item, x, y)
+        })
         .map(|entry| entry.page)
 }
 

@@ -48,12 +48,10 @@ pub enum SettingsRow {
     RailItems,
     RailSize,
     UpdateLatency,
-    ImportLegacy,
-    CopyDiagnostics,
 }
 
 impl SettingsRow {
-    pub const ALL: [SettingsRow; 11] = [
+    pub const ALL: [SettingsRow; 9] = [
         SettingsRow::Theme,
         SettingsRow::StartWithWindows,
         SettingsRow::CloseToTray,
@@ -63,8 +61,6 @@ impl SettingsRow {
         SettingsRow::RailItems,
         SettingsRow::RailSize,
         SettingsRow::UpdateLatency,
-        SettingsRow::ImportLegacy,
-        SettingsRow::CopyDiagnostics,
     ];
 
     pub fn label(self) -> &'static str {
@@ -78,8 +74,6 @@ impl SettingsRow {
             SettingsRow::RailItems => "Rail items and order",
             SettingsRow::RailSize => "Rail size",
             SettingsRow::UpdateLatency => "Update latency",
-            SettingsRow::ImportLegacy => "Import legacy selection",
-            SettingsRow::CopyDiagnostics => "Copy diagnostics",
         }
     }
 
@@ -94,8 +88,6 @@ impl SettingsRow {
             SettingsRow::RailItems => "settings-rail-item-toggle-0",
             SettingsRow::RailSize => "settings-rail-size",
             SettingsRow::UpdateLatency => "settings-update-latency",
-            SettingsRow::ImportLegacy => "settings-import-legacy",
-            SettingsRow::CopyDiagnostics => "settings-copy-diagnostics",
         }
     }
 
@@ -112,8 +104,6 @@ impl SettingsRow {
             }
             SettingsRow::RailSize => "rail scale size slider width",
             SettingsRow::UpdateLatency => "update latency refresh interval timer speed seconds",
-            SettingsRow::ImportLegacy => "import previous old program migration selection",
-            SettingsRow::CopyDiagnostics => "copy diagnostics report clipboard support",
         }
     }
 }
