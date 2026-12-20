@@ -75,6 +75,9 @@ static SECTIONS: [SectionSpec; 10] = [
                 "GPU and devices: graphics adapters, engines, video memory and processes where Windows reports them.",
             ),
             EntrySpec::Bullet(
+                "NPU: a separate page for neural processing unit activity and dedicated/shared memory when Windows exposes a neural engine; the NPU never counts as GPU activity.",
+            ),
+            EntrySpec::Bullet(
                 "Storage: physical disks and their volumes, capacity, live read and write activity, and drive health when Windows exposes it.",
             ),
             EntrySpec::Bullet(

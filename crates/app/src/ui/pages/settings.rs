@@ -7,7 +7,6 @@ use norlith_core::rail::{
     RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP, SLAB_CORNER_DIP, SLAB_HEIGHT_DIP,
     SLAB_WIDTH_DIP,
 };
-use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 use norlith_core::settings::{
     AppTheme, RailEdge, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP, UPDATE_LATENCY_OPTIONS_MS,
 };
@@ -99,43 +98,7 @@ const ACK_FOCUS: FocusId = FocusId::new("settings-acknowledge-alerts");
 const CLEAR_HISTORY_FOCUS: FocusId = FocusId::new("settings-clear-history");
 const IMPORT_FOCUS: FocusId = FocusId::new("settings-import-legacy");
 const COPY_FOCUS: FocusId = FocusId::new("settings-copy-diagnostics");
-const SCHEDULE_PREV_FOCUS: FocusId = FocusId::new("settings-schedule-prev");
-const SCHEDULE_NEXT_FOCUS: FocusId = FocusId::new("settings-schedule-next");
-const SCHEDULE_ADD_FOCUS: FocusId = FocusId::new("settings-schedule-add");
-const SCHEDULE_REMOVE_FOCUS: FocusId = FocusId::new("settings-schedule-remove");
-const SCHEDULE_ENABLED_FOCUS: FocusId = FocusId::new("settings-schedule-enabled");
-const SCHEDULE_NAME_FOCUS: FocusId = FocusId::new("settings-schedule-name");
-const SCHEDULE_TRIGGER_FOCUS: [FocusId; 2] = [
-    FocusId::new("settings-schedule-kind-memory"),
-    FocusId::new("settings-schedule-kind-time"),
-];
-const SCHEDULE_TIME_FOCUS: [FocusId; 2] = [
-    FocusId::new("settings-schedule-time-sign-in"),
-    FocusId::new("settings-schedule-time-interval"),
-];
-const SCHEDULE_VALUE_MINUS_FOCUS: FocusId = FocusId::new("settings-schedule-value-minus");
-const SCHEDULE_VALUE_PLUS_FOCUS: FocusId = FocusId::new("settings-schedule-value-plus");
-const SCHEDULE_COOLDOWN_MINUS_FOCUS: FocusId = FocusId::new("settings-schedule-cooldown-minus");
-const SCHEDULE_COOLDOWN_PLUS_FOCUS: FocusId = FocusId::new("settings-schedule-cooldown-plus");
-const SCHEDULE_OP_FOCUS: [FocusId; 8] = [
-    FocusId::new("settings-schedule-op-0"),
-    FocusId::new("settings-schedule-op-1"),
-    FocusId::new("settings-schedule-op-2"),
-    FocusId::new("settings-schedule-op-3"),
-    FocusId::new("settings-schedule-op-4"),
-    FocusId::new("settings-schedule-op-5"),
-    FocusId::new("settings-schedule-op-6"),
-    FocusId::new("settings-schedule-op-7"),
-];
-const SCHEDULE_PROTECTED_FOCUS: [FocusId; 3] = [
-    FocusId::new("settings-schedule-protected-0"),
-    FocusId::new("settings-schedule-protected-1"),
-    FocusId::new("settings-schedule-protected-2"),
-];
-const SCHEDULE_TRIGGER_LABELS: [&str; 2] = ["Memory level", "Time-based"];
-const SCHEDULE_TIME_LABELS: [&str; 2] = ["At sign-in", "Every interval"];
-const SCHEDULE_DISCLOSURE: &str =
-    "In-app interval and low-memory monitoring runs only while the cleaner is running.";
+const SCHEDULE_LINK_FOCUS: FocusId = FocusId::new("settings-open-schedule");
 
 const TOGGLE_ROW_HEIGHT: f32 = 56.0;
 const SEGMENT_ROW_HEIGHT: f32 = 64.0;
@@ -318,26 +281,7 @@ pub struct SettingsLayout {
     pub schedule_card: D2D_RECT_F,
     pub schedule_title: D2D_RECT_F,
     pub schedule_subtitle: D2D_RECT_F,
-    pub schedule_disclosure: D2D_RECT_F,
-    pub schedule_prev: D2D_RECT_F,
-    pub schedule_next: D2D_RECT_F,
-    pub schedule_position: D2D_RECT_F,
-    pub schedule_add: D2D_RECT_F,
-    pub schedule_remove: D2D_RECT_F,
-    pub schedule_message: Option<D2D_RECT_F>,
-    pub schedule_enabled_row: Option<ToggleRowLayout>,
-    pub schedule_name_label: Option<D2D_RECT_F>,
-    pub schedule_name_field: Option<D2D_RECT_F>,
-    pub schedule_validation: Option<D2D_RECT_F>,
-    pub schedule_trigger_row: Option<SegmentRowLayout>,
-    pub schedule_time_row: Option<SegmentRowLayout>,
-    pub schedule_value_row: Option<AdjustRowLayout>,
-    pub schedule_help: Option<D2D_RECT_F>,
-    pub schedule_cooldown_row: Option<AdjustRowLayout>,
-    pub schedule_operations_label: Option<D2D_RECT_F>,
-    pub schedule_operation_rows: [ToggleRowLayout; 8],
-    pub schedule_protected_label: Option<D2D_RECT_F>,
-    pub schedule_protected_rows: [ToggleRowLayout; 3],
+    pub schedule_link: D2D_RECT_F,
     pub data_card: D2D_RECT_F,
     pub data_title: D2D_RECT_F,
     pub data_subtitle: D2D_RECT_F,
@@ -463,7 +407,7 @@ fn rail_size_row(y: f32, left: f32, right: f32) -> AdjustRowLayout {
     }
 }
 
-fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>) -> SettingsLayout {
+fn layout_with(width: f32) -> SettingsLayout {
     let width = width.max(0.0);
     let header = page_header_layout(width);
     let inner_left = SPACE_4.min(width);
@@ -565,162 +509,14 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
     y = alerts_card.bottom + SECTION_GAP;
 
     let schedule_title = rect(inner_left, y + 16.0, inner_right, y + 38.0);
-    let schedule_subtitle = rect(inner_left, y + 38.0, inner_right, y + 54.0);
-    let mut schedule_y = y + 64.0;
-    let schedule_disclosure = rect(inner_left, schedule_y, inner_right, schedule_y + 50.0);
-    schedule_y = schedule_disclosure.bottom + SPACE_2;
-    let schedule_prev = rect(
+    let schedule_subtitle = rect(inner_left, y + 38.0, inner_right, y + 56.0);
+    let schedule_link = rect(
         inner_left,
-        schedule_y,
-        (inner_left + 36.0).min(inner_right),
-        schedule_y + BUTTON_HEIGHT,
-    );
-    let schedule_next = rect(
-        (inner_right - 36.0).max(inner_left),
-        schedule_y,
+        y + 64.0,
         inner_right,
-        schedule_y + BUTTON_HEIGHT,
+        y + 64.0 + BUTTON_HEIGHT,
     );
-    let schedule_position = rect(
-        (schedule_prev.right + SPACE_2).min(schedule_next.left),
-        schedule_y,
-        (schedule_next.left - SPACE_2).max(schedule_prev.right),
-        schedule_y + BUTTON_HEIGHT,
-    );
-    schedule_y += BUTTON_HEIGHT + SPACE_2;
-    let half = ((inner_width - SPACE_2) / 2.0).max(0.0);
-    let schedule_add = rect(
-        inner_left,
-        schedule_y,
-        inner_left + half,
-        schedule_y + BUTTON_HEIGHT,
-    );
-    let schedule_remove = rect(
-        inner_left + half + SPACE_2,
-        schedule_y,
-        inner_right,
-        schedule_y + BUTTON_HEIGHT,
-    );
-    schedule_y += BUTTON_HEIGHT;
-    let columns = if inner_width >= 560.0 { 2 } else { 1 };
-    let col_gap = SPACE_3;
-    let col_width = ((inner_width - col_gap * (columns as f32 - 1.0)) / columns as f32).max(0.0);
-    let schedule_message;
-    let schedule_enabled_row;
-    let schedule_name_label;
-    let schedule_name_field;
-    let schedule_validation;
-    let schedule_trigger_row;
-    let schedule_time_row;
-    let schedule_value_row;
-    let schedule_help;
-    let schedule_cooldown_row;
-    let schedule_operations_label;
-    let schedule_operation_rows;
-    let schedule_protected_label;
-    let schedule_protected_rows;
-    if has_schedule {
-        schedule_message = None;
-        schedule_y += SPACE_2;
-        schedule_enabled_row = Some(toggle_row(schedule_y, inner_left, inner_right));
-        schedule_y += TOGGLE_ROW_HEIGHT;
-        schedule_name_label = Some(rect(inner_left, schedule_y, inner_right, schedule_y + 18.0));
-        schedule_y += 20.0;
-        schedule_name_field = Some(rect(inner_left, schedule_y, inner_right, schedule_y + 34.0));
-        schedule_y += 38.0;
-        schedule_validation = Some(rect(inner_left, schedule_y, inner_right, schedule_y + 16.0));
-        schedule_y += 22.0;
-        schedule_trigger_row = Some(segment_row(schedule_y, inner_left, inner_right));
-        schedule_y += SEGMENT_ROW_HEIGHT;
-        let active_trigger = trigger.unwrap_or(ScheduleTrigger::SignIn);
-        schedule_time_row = match active_trigger {
-            ScheduleTrigger::SignIn | ScheduleTrigger::Interval { .. } => {
-                let row = segment_row(schedule_y, inner_left, inner_right);
-                schedule_y += SEGMENT_ROW_HEIGHT;
-                Some(row)
-            }
-            ScheduleTrigger::LowMemory { .. } => None,
-        };
-        schedule_value_row = match active_trigger {
-            ScheduleTrigger::SignIn => None,
-            ScheduleTrigger::Interval { .. } | ScheduleTrigger::LowMemory { .. } => {
-                let row = adjust_row(schedule_y, inner_left, inner_right);
-                schedule_y += ADJUST_ROW_HEIGHT;
-                Some(row)
-            }
-        };
-        let help = rect(inner_left, schedule_y + 2.0, inner_right, schedule_y + 20.0);
-        schedule_help = Some(help);
-        schedule_y += 24.0;
-        let cooldown_row = adjust_row(schedule_y, inner_left, inner_right);
-        schedule_y += ADJUST_ROW_HEIGHT;
-        schedule_cooldown_row = Some(cooldown_row);
-        schedule_operations_label = Some(rect(
-            inner_left,
-            schedule_y + SPACE_1,
-            inner_right,
-            schedule_y + SPACE_1 + 18.0,
-        ));
-        schedule_y += 18.0 + SPACE_1 * 2.0;
-        let operations_top = schedule_y;
-        schedule_operation_rows = std::array::from_fn(|index| {
-            let column = index % columns;
-            let line = index / columns;
-            let left = inner_left + (col_width + col_gap) * column as f32;
-            toggle_row(
-                operations_top + TOGGLE_ROW_HEIGHT * line as f32,
-                left,
-                (left + col_width).min(inner_right),
-            )
-        });
-        let operation_lines = 8usize.div_ceil(columns);
-        schedule_y = operations_top + TOGGLE_ROW_HEIGHT * operation_lines as f32;
-        schedule_protected_label = Some(rect(
-            inner_left,
-            schedule_y + SPACE_1,
-            inner_right,
-            schedule_y + SPACE_1 + 18.0,
-        ));
-        schedule_y += 18.0 + SPACE_1 * 2.0;
-        let protected_top = schedule_y;
-        schedule_protected_rows = std::array::from_fn(|index| {
-            let column = index % columns;
-            let line = index / columns;
-            let left = inner_left + (col_width + col_gap) * column as f32;
-            toggle_row(
-                protected_top + TOGGLE_ROW_HEIGHT * line as f32,
-                left,
-                (left + col_width).min(inner_right),
-            )
-        });
-        let protected_lines = 3usize.div_ceil(columns);
-        schedule_y = protected_top + TOGGLE_ROW_HEIGHT * protected_lines as f32 + SPACE_2;
-    } else {
-        let message = rect(
-            inner_left,
-            schedule_y + SPACE_2,
-            inner_right,
-            schedule_y + SPACE_2 + 18.0,
-        );
-        schedule_message = Some(message);
-        schedule_y = message.bottom;
-        schedule_enabled_row = None;
-        schedule_name_label = None;
-        schedule_name_field = None;
-        schedule_validation = None;
-        schedule_trigger_row = None;
-        schedule_time_row = None;
-        schedule_value_row = None;
-        schedule_help = None;
-        schedule_cooldown_row = None;
-        schedule_operations_label = None;
-        schedule_protected_label = None;
-        let placeholder = toggle_row(schedule_y, inner_left, inner_right);
-        schedule_operation_rows = [placeholder; 8];
-        schedule_protected_rows = [placeholder; 3];
-    }
-    schedule_y += SPACE_3;
-    let schedule_card = rect(0.0, y, width, schedule_y);
+    let schedule_card = rect(0.0, y, width, schedule_link.bottom + SPACE_4);
     y = schedule_card.bottom + SECTION_GAP;
 
     let data_title = rect(inner_left, y + 16.0, inner_right, y + 38.0);
@@ -820,26 +616,7 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
         schedule_card,
         schedule_title,
         schedule_subtitle,
-        schedule_disclosure,
-        schedule_prev,
-        schedule_next,
-        schedule_position,
-        schedule_add,
-        schedule_remove,
-        schedule_message,
-        schedule_enabled_row,
-        schedule_name_label,
-        schedule_name_field,
-        schedule_validation,
-        schedule_trigger_row,
-        schedule_time_row,
-        schedule_value_row,
-        schedule_help,
-        schedule_cooldown_row,
-        schedule_operations_label,
-        schedule_operation_rows,
-        schedule_protected_label,
-        schedule_protected_rows,
+        schedule_link,
         data_card,
         data_title,
         data_subtitle,
@@ -851,84 +628,15 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
     }
 }
 
-/// Lays out the Settings page for a content width with the full schedule editor.
+/// Lays out the Settings page for a content width. Schedules live on their
+/// dedicated Schedule page; Settings only links to it.
 pub fn layout_for(width: f32) -> SettingsLayout {
-    layout_with(width, true, Some(ScheduleTrigger::Interval { minutes: 60 }))
-}
-
-/// Lays out the Settings page for the current schedule selection.
-pub fn layout_with_schedule(
-    width: f32,
-    has_schedule: bool,
-    trigger: Option<ScheduleTrigger>,
-) -> SettingsLayout {
-    layout_with(width, has_schedule, trigger)
+    layout_with(width)
 }
 
 /// Measures the Settings page.
 pub fn layout(context: &PageContext<'_>) -> SettingsLayout {
-    let selected = context.shell.selected_schedule();
-    layout_with(
-        context.content_width,
-        selected.is_some(),
-        selected.map(|schedule| schedule.trigger),
-    )
-}
-
-fn schedule_trigger_index(trigger: ScheduleTrigger) -> usize {
-    match trigger {
-        ScheduleTrigger::LowMemory { .. } => 0,
-        ScheduleTrigger::SignIn | ScheduleTrigger::Interval { .. } => 1,
-    }
-}
-
-fn schedule_time_index(trigger: ScheduleTrigger) -> usize {
-    match trigger {
-        ScheduleTrigger::Interval { .. } => 1,
-        _ => 0,
-    }
-}
-
-fn schedule_trigger_help(trigger: ScheduleTrigger) -> String {
-    match trigger {
-        ScheduleTrigger::LowMemory { threshold_percent } => {
-            format!("Runs when memory use reaches {threshold_percent:.0}% or more.")
-        }
-        ScheduleTrigger::Interval { minutes } => {
-            format!("Runs every {minutes} minutes while the app is running.")
-        }
-        ScheduleTrigger::SignIn => "Runs at sign-in while the app is running.".to_string(),
-    }
-}
-
-fn schedule_position_text(selected: Option<usize>, total: usize) -> String {
-    match selected {
-        Some(index) if total > 0 => format!("Schedule {} of {total}", index + 1),
-        _ => "No schedules yet".to_string(),
-    }
-}
-
-fn schedule_trigger_summary(trigger: ScheduleTrigger, cooldown_minutes: u32) -> String {
-    let trigger_text = match trigger {
-        ScheduleTrigger::SignIn => "Runs at sign-in".to_string(),
-        ScheduleTrigger::Interval { minutes } => format!("Every {minutes} min"),
-        ScheduleTrigger::LowMemory { threshold_percent } => {
-            format!("Memory at or above {threshold_percent:.0}%")
-        }
-    };
-    if cooldown_minutes == 0 {
-        trigger_text
-    } else {
-        format!("{trigger_text}, {cooldown_minutes} min cooldown")
-    }
-}
-
-fn schedule_validation_message(schedule: &CleanupSchedule, draft: Option<&str>) -> Option<String> {
-    let mut candidate = schedule.clone();
-    if let Some(draft) = draft {
-        candidate.name = draft.to_string();
-    }
-    candidate.validate().err().map(|error| error.to_string())
+    layout_with(context.content_width)
 }
 
 fn theme_index(theme: AppTheme) -> usize {
@@ -987,153 +695,6 @@ fn add_segment_hits(
             }
         }
     }
-}
-
-fn schedule_hit_regions(
-    context: &PageContext<'_>,
-    measured: &SettingsLayout,
-    settings: &norlith_core::settings::CleanerSettings,
-) -> Vec<HitRegion> {
-    let mut hits = Vec::new();
-    let total = settings.schedules.len();
-    let selected = context.shell.selected_schedule();
-    let can_switch = total > 1;
-    command_hit(
-        &mut hits,
-        context,
-        measured.schedule_prev,
-        Action::Command(PageCommand::SelectSchedule(-1)),
-        Some(SCHEDULE_PREV_FOCUS),
-        can_switch,
-    );
-    command_hit(
-        &mut hits,
-        context,
-        measured.schedule_next,
-        Action::Command(PageCommand::SelectSchedule(1)),
-        Some(SCHEDULE_NEXT_FOCUS),
-        can_switch,
-    );
-    command_hit(
-        &mut hits,
-        context,
-        measured.schedule_add,
-        Action::Command(PageCommand::AddSchedule),
-        Some(SCHEDULE_ADD_FOCUS),
-        true,
-    );
-    command_hit(
-        &mut hits,
-        context,
-        measured.schedule_remove,
-        Action::Command(PageCommand::RemoveSelectedSchedule),
-        Some(SCHEDULE_REMOVE_FOCUS),
-        selected.is_some(),
-    );
-    if selected.is_none() {
-        return hits;
-    }
-    if let Some(row) = &measured.schedule_enabled_row {
-        command_hit(
-            &mut hits,
-            context,
-            row.row,
-            Action::Command(PageCommand::ToggleSelectedSchedule),
-            Some(SCHEDULE_ENABLED_FOCUS),
-            true,
-        );
-    }
-    if let Some(field) = measured.schedule_name_field {
-        add_hit(
-            &mut hits,
-            context,
-            field,
-            Action::Command(PageCommand::BeginScheduleNameEdit),
-            Some(SCHEDULE_NAME_FOCUS),
-        );
-    }
-    if let Some(row) = &measured.schedule_trigger_row {
-        let control_screen = screen_rect(context.viewport, row.control, context.scroll_offset);
-        for (index, focus) in SCHEDULE_TRIGGER_FOCUS.iter().enumerate() {
-            if let Some(segment) = segment_rect(control_screen, index, SCHEDULE_TRIGGER_FOCUS.len())
-            {
-                if let Some(bounds) = clip_rect(segment, context.viewport) {
-                    hits.push(HitRegion {
-                        bounds,
-                        action: Action::Command(PageCommand::SetScheduleTriggerKind(index == 0)),
-                        focus: Some(*focus),
-                    });
-                }
-            }
-        }
-    }
-    if let Some(row) = &measured.schedule_time_row {
-        let control_screen = screen_rect(context.viewport, row.control, context.scroll_offset);
-        for (index, focus) in SCHEDULE_TIME_FOCUS.iter().enumerate() {
-            if let Some(segment) = segment_rect(control_screen, index, SCHEDULE_TIME_FOCUS.len()) {
-                if let Some(bounds) = clip_rect(segment, context.viewport) {
-                    hits.push(HitRegion {
-                        bounds,
-                        action: Action::Command(PageCommand::SetSelectedScheduleTrigger(
-                            index as u8,
-                        )),
-                        focus: Some(*focus),
-                    });
-                }
-            }
-        }
-    }
-    if let Some(row) = &measured.schedule_value_row {
-        add_hit(
-            &mut hits,
-            context,
-            row.minus,
-            Action::Command(PageCommand::AdjustScheduleTriggerValue(-5)),
-            Some(SCHEDULE_VALUE_MINUS_FOCUS),
-        );
-        add_hit(
-            &mut hits,
-            context,
-            row.plus,
-            Action::Command(PageCommand::AdjustScheduleTriggerValue(5)),
-            Some(SCHEDULE_VALUE_PLUS_FOCUS),
-        );
-    }
-    if let Some(row) = &measured.schedule_cooldown_row {
-        add_hit(
-            &mut hits,
-            context,
-            row.minus,
-            Action::Command(PageCommand::AdjustScheduleCooldown(-5)),
-            Some(SCHEDULE_COOLDOWN_MINUS_FOCUS),
-        );
-        add_hit(
-            &mut hits,
-            context,
-            row.plus,
-            Action::Command(PageCommand::AdjustScheduleCooldown(5)),
-            Some(SCHEDULE_COOLDOWN_PLUS_FOCUS),
-        );
-    }
-    for (index, row) in measured.schedule_operation_rows.iter().enumerate() {
-        add_hit(
-            &mut hits,
-            context,
-            row.row,
-            Action::Command(PageCommand::ToggleScheduleOperation(index)),
-            Some(SCHEDULE_OP_FOCUS[index]),
-        );
-    }
-    for (index, row) in measured.schedule_protected_rows.iter().enumerate() {
-        add_hit(
-            &mut hits,
-            context,
-            row.row,
-            Action::Command(PageCommand::ToggleScheduleProtected(index)),
-            Some(SCHEDULE_PROTECTED_FOCUS[index]),
-        );
-    }
-    hits
 }
 
 /// Interactive regions returned by the Settings page.
@@ -1357,7 +918,13 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         true,
     );
 
-    hits.extend(schedule_hit_regions(context, &measured, &settings));
+    add_hit(
+        &mut hits,
+        context,
+        measured.schedule_link,
+        Action::Command(PageCommand::OpenSchedule),
+        Some(SCHEDULE_LINK_FOCUS),
+    );
 
     for (index, row) in measured.protected_rows.iter().enumerate() {
         if let Some(focus) = PROTECTED_FOCUS.get(index).copied() {
@@ -1826,37 +1393,6 @@ fn draw_rail_preview(
     );
 }
 
-fn draw_schedule_disclosure(canvas: &Canvas<'_>, context: &PageContext<'_>, world: D2D_RECT_F) {
-    let bounds = screen_rect(context.viewport, world, context.scroll_offset);
-    let available = width(bounds);
-    if available <= 0.0 {
-        return;
-    }
-    let char_width = TYPE_CAPTION * 0.62;
-    let max_chars = ((available / char_width).floor() as usize).max(1);
-    for (index, line) in charts::wrap_lines(SCHEDULE_DISCLOSURE, max_chars, 3)
-        .iter()
-        .enumerate()
-    {
-        let top = bounds.top + index as f32 * 16.0;
-        let line_bounds = rect(bounds.left, top, bounds.right, top + 16.0);
-        canvas.text_caption(line, line_bounds, brush_ref(&canvas.brushes.muted));
-    }
-}
-
-fn schedules_for_card(context: &PageContext<'_>) -> (usize, Option<(usize, CleanupSchedule)>) {
-    let settings = context.shell.current_settings();
-    let total = settings.schedules.len();
-    let selected = context.shell.selected_schedule_index().and_then(|index| {
-        settings
-            .schedules
-            .get(index)
-            .cloned()
-            .map(|item| (index, item))
-    });
-    (total, selected)
-}
-
 fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &SettingsLayout) {
     let card = screen_rect(
         context.viewport,
@@ -1876,351 +1412,21 @@ fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: 
         context.scroll_offset,
     );
     canvas.text_caption(
-        "Named schedules for cleanup runs; new schedules start off.",
+        "Schedules, the calendar and run history now live on the Schedule page.",
         subtitle,
         brush_ref(&canvas.brushes.muted),
     );
-    draw_schedule_disclosure(canvas, context, measured.schedule_disclosure);
-
-    let (total, selected) = schedules_for_card(context);
-    let can_switch = total > 1;
-    paint_icon_button_feedback(
-        canvas,
-        context,
-        screen_rect(
-            context.viewport,
-            measured.schedule_prev,
-            context.scroll_offset,
-        ),
-        Icon::ChevronLeft,
-        ButtonKind::Secondary,
-        Action::Command(PageCommand::SelectSchedule(-1)),
-        Some(SCHEDULE_PREV_FOCUS),
-        can_switch,
-    );
-    paint_icon_button_feedback(
-        canvas,
-        context,
-        screen_rect(
-            context.viewport,
-            measured.schedule_next,
-            context.scroll_offset,
-        ),
-        Icon::ChevronRight,
-        ButtonKind::Secondary,
-        Action::Command(PageCommand::SelectSchedule(1)),
-        Some(SCHEDULE_NEXT_FOCUS),
-        can_switch,
-    );
-    let position_bounds = screen_rect(
-        context.viewport,
-        measured.schedule_position,
-        context.scroll_offset,
-    );
-    let position = schedule_position_text(selected.as_ref().map(|(index, _)| *index), total);
-    canvas.text_small(
-        &charts::fit_text(&position, width(position_bounds), TYPE_SMALL),
-        position_bounds,
-        brush_ref(&canvas.brushes.muted),
-    );
     draw_command_button_icon(
         canvas,
         context,
-        measured.schedule_add,
-        Icon::Plus,
-        "Add schedule",
+        measured.schedule_link,
+        Icon::Calendar,
+        "Open Schedule",
         ButtonKind::Primary,
-        Action::Command(PageCommand::AddSchedule),
-        Some(SCHEDULE_ADD_FOCUS),
+        Action::Command(PageCommand::OpenSchedule),
+        Some(SCHEDULE_LINK_FOCUS),
         true,
     );
-    draw_command_button_icon(
-        canvas,
-        context,
-        measured.schedule_remove,
-        Icon::Trash,
-        "Remove schedule",
-        ButtonKind::Danger,
-        Action::Command(PageCommand::RemoveSelectedSchedule),
-        Some(SCHEDULE_REMOVE_FOCUS),
-        selected.is_some(),
-    );
-    if let Some(message_bounds) = measured.schedule_message {
-        let bounds = screen_rect(context.viewport, message_bounds, context.scroll_offset);
-        let message = "Add a schedule to choose operations, trigger, cooldown and protection.";
-        canvas.text_caption(
-            &charts::fit_text(message, width(bounds), TYPE_CAPTION),
-            bounds,
-            brush_ref(&canvas.brushes.muted),
-        );
-    }
-    let Some((_, selected)) = selected else {
-        return;
-    };
-
-    if let Some(row) = &measured.schedule_enabled_row {
-        let detail = schedule_trigger_summary(selected.trigger, selected.cooldown_minutes);
-        draw_toggle_row(
-            canvas,
-            context,
-            row,
-            "Enabled",
-            &detail,
-            selected.enabled,
-            Action::Command(PageCommand::ToggleSelectedSchedule),
-            SCHEDULE_ENABLED_FOCUS,
-            true,
-        );
-    }
-
-    if let (Some(label_bounds), Some(field_bounds)) =
-        (measured.schedule_name_label, measured.schedule_name_field)
-    {
-        let label = screen_rect(context.viewport, label_bounds, context.scroll_offset);
-        canvas.text_small("Schedule name", label, brush_ref(&canvas.brushes.muted));
-        let field = screen_rect(context.viewport, field_bounds, context.scroll_offset);
-        let editing = context.shell.schedule_name_editing();
-        let draft = context.shell.schedule_name_draft();
-        let empty = draft.as_deref().unwrap_or(&selected.name).trim().is_empty();
-        let mut shown = draft.unwrap_or_else(|| selected.name.clone());
-        if editing {
-            let caret = context.shell.schedule_name_caret().min(shown.len());
-            let caret = if shown.is_char_boundary(caret) {
-                caret
-            } else {
-                shown.len()
-            };
-            shown.insert(caret, '|');
-        }
-        if shown.is_empty() {
-            shown = "Name this schedule".to_string();
-        }
-        canvas.fill_round(field, RADIUS_CONTROL, brush_ref(&canvas.brushes.card_alt));
-        let border = if editing {
-            brush_ref(&canvas.brushes.accent)
-        } else if context.hover == Some(Action::Command(PageCommand::BeginScheduleNameEdit)) {
-            brush_ref(&canvas.brushes.border_strong)
-        } else {
-            brush_ref(&canvas.brushes.border)
-        };
-        canvas.stroke_round(
-            field,
-            RADIUS_CONTROL,
-            border,
-            if editing { 2.0 } else { 1.0 },
-        );
-        let text_bounds = rect(
-            field.left + SPACE_3,
-            field.top + SPACE_2,
-            (field.right - SPACE_3).max(field.left),
-            (field.bottom - SPACE_2).max(field.top),
-        );
-        canvas.text_small(
-            &charts::fit_text(&shown, width(text_bounds), TYPE_SMALL),
-            text_bounds,
-            brush_ref(if empty && !editing {
-                &canvas.brushes.muted
-            } else {
-                &canvas.brushes.ink
-            }),
-        );
-        if context.focused == Some(SCHEDULE_NAME_FOCUS) {
-            canvas.focus_ring(field, RADIUS_CONTROL);
-        }
-    }
-
-    if let Some(validation_bounds) = measured.schedule_validation {
-        let bounds = screen_rect(context.viewport, validation_bounds, context.scroll_offset);
-        let draft = context.shell.schedule_name_draft();
-        match schedule_validation_message(&selected, draft.as_deref()) {
-            Some(message) => {
-                let text = format!("Not ready: {message}");
-                canvas.text_caption(
-                    &charts::fit_text(&text, width(bounds), TYPE_CAPTION),
-                    bounds,
-                    brush_ref(&canvas.brushes.amber),
-                );
-            }
-            None => {
-                canvas.text_caption(
-                    &charts::fit_text(
-                        "Schedule is valid and ready when enabled.",
-                        width(bounds),
-                        TYPE_CAPTION,
-                    ),
-                    bounds,
-                    brush_ref(&canvas.brushes.muted),
-                );
-            }
-        }
-    }
-
-    if let Some(row) = &measured.schedule_trigger_row {
-        let label = screen_rect(context.viewport, row.label, context.scroll_offset);
-        canvas.text_small("Trigger type", label, brush_ref(&canvas.brushes.muted));
-        let control = screen_rect(context.viewport, row.control, context.scroll_offset);
-        let hovered = (0..SCHEDULE_TRIGGER_LABELS.len()).find(|index| {
-            context.hover
-                == Some(Action::Command(PageCommand::SetScheduleTriggerKind(
-                    *index == 0,
-                )))
-        });
-        let trigger_index = schedule_trigger_index(selected.trigger);
-        let pill = context.motion.control_spring(
-            "settings-schedule-trigger",
-            trigger_index as f32,
-            context.now_ms,
-        );
-        canvas.segmented(
-            control,
-            &SCHEDULE_TRIGGER_LABELS,
-            trigger_index,
-            Some(pill),
-            hovered,
-        );
-        if context
-            .focused
-            .is_some_and(|id| SCHEDULE_TRIGGER_FOCUS.contains(&id))
-        {
-            canvas.focus_ring(control, RADIUS_CONTROL);
-        }
-    }
-
-    if let Some(row) = &measured.schedule_time_row {
-        let label = screen_rect(context.viewport, row.label, context.scroll_offset);
-        canvas.text_small("Time trigger", label, brush_ref(&canvas.brushes.muted));
-        let control = screen_rect(context.viewport, row.control, context.scroll_offset);
-        let hovered = (0..SCHEDULE_TIME_LABELS.len()).find(|index| {
-            context.hover
-                == Some(Action::Command(PageCommand::SetSelectedScheduleTrigger(
-                    *index as u8,
-                )))
-        });
-        let time_index = schedule_time_index(selected.trigger);
-        let pill = context.motion.control_spring(
-            "settings-schedule-time-mode",
-            time_index as f32,
-            context.now_ms,
-        );
-        canvas.segmented(
-            control,
-            &SCHEDULE_TIME_LABELS,
-            time_index,
-            Some(pill),
-            hovered,
-        );
-        if context
-            .focused
-            .is_some_and(|id| SCHEDULE_TIME_FOCUS.contains(&id))
-        {
-            canvas.focus_ring(control, RADIUS_CONTROL);
-        }
-    }
-
-    if let Some(row) = &measured.schedule_value_row {
-        let (label, value) = match selected.trigger {
-            ScheduleTrigger::Interval { minutes } => ("Run every", format!("{minutes} min")),
-            ScheduleTrigger::LowMemory { threshold_percent } => {
-                ("Memory threshold", format!("{threshold_percent:.0}%"))
-            }
-            ScheduleTrigger::SignIn => ("Trigger value", "Not needed".to_string()),
-        };
-        draw_adjust_row(
-            canvas,
-            context,
-            row,
-            label,
-            &value,
-            Action::Command(PageCommand::AdjustScheduleTriggerValue(-5)),
-            Action::Command(PageCommand::AdjustScheduleTriggerValue(5)),
-            SCHEDULE_VALUE_MINUS_FOCUS,
-            SCHEDULE_VALUE_PLUS_FOCUS,
-        );
-    }
-
-    if let Some(help_bounds) = measured.schedule_help {
-        let bounds = screen_rect(context.viewport, help_bounds, context.scroll_offset);
-        canvas.text_caption(
-            &charts::fit_text(
-                &schedule_trigger_help(selected.trigger),
-                width(bounds),
-                TYPE_CAPTION,
-            ),
-            bounds,
-            brush_ref(&canvas.brushes.muted),
-        );
-    }
-
-    if let Some(row) = &measured.schedule_cooldown_row {
-        draw_adjust_row(
-            canvas,
-            context,
-            row,
-            "Cooldown",
-            &format!("{} min", selected.cooldown_minutes),
-            Action::Command(PageCommand::AdjustScheduleCooldown(-5)),
-            Action::Command(PageCommand::AdjustScheduleCooldown(5)),
-            SCHEDULE_COOLDOWN_MINUS_FOCUS,
-            SCHEDULE_COOLDOWN_PLUS_FOCUS,
-        );
-    }
-
-    if let Some(label) = measured.schedule_operations_label {
-        let bounds = screen_rect(context.viewport, label, context.scroll_offset);
-        canvas.text_small("Operations", bounds, brush_ref(&canvas.brushes.ink));
-    }
-    for (index, row) in measured.schedule_operation_rows.iter().enumerate() {
-        let Some(operation) = MemoryOperation::ALL.get(index).copied() else {
-            continue;
-        };
-        let included = selected.operations.contains(&operation);
-        let label = MemoryOperationCatalog::get_info(operation).display_name;
-        draw_toggle_row(
-            canvas,
-            context,
-            row,
-            label,
-            if included {
-                "Included in this schedule."
-            } else {
-                "Not included."
-            },
-            included,
-            Action::Command(PageCommand::ToggleScheduleOperation(index)),
-            SCHEDULE_OP_FOCUS[index],
-            true,
-        );
-    }
-
-    if let Some(label) = measured.schedule_protected_label {
-        let bounds = screen_rect(context.viewport, label, context.scroll_offset);
-        canvas.text_small(
-            "Protected processes for this schedule",
-            bounds,
-            brush_ref(&canvas.brushes.ink),
-        );
-    }
-    for (index, row) in measured.schedule_protected_rows.iter().enumerate() {
-        let Some(candidate) = PROTECTED_PROCESS_CANDIDATES.get(index) else {
-            continue;
-        };
-        let protected = selected
-            .protected_process_names
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case(candidate));
-        let label = format!("Protect {candidate}");
-        draw_toggle_row(
-            canvas,
-            context,
-            row,
-            &label,
-            "Skipped by this schedule.",
-            protected,
-            Action::Command(PageCommand::ToggleScheduleProtected(index)),
-            SCHEDULE_PROTECTED_FOCUS[index],
-            true,
-        );
-    }
 }
 
 fn draw_alert_card(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &SettingsLayout) {
@@ -2742,97 +1948,18 @@ mod tests {
         assert!(layout.alert_ack.right <= 720.0 + 1e-3);
         assert!(layout.rail_preview.bottom <= layout.rail_card.bottom);
         assert!(layout.rail_preview_note.bottom <= layout.rail_card.bottom);
-        let enabled = layout.schedule_enabled_row.expect("enabled row");
-        assert!(enabled.row.bottom <= layout.schedule_card.bottom);
-        let name_field = layout.schedule_name_field.expect("name field");
-        assert!(name_field.bottom <= layout.schedule_card.bottom);
-        assert!(layout.schedule_value_row.is_some());
-        for row in layout
-            .schedule_operation_rows
-            .iter()
-            .chain(layout.schedule_protected_rows.iter())
-        {
-            assert!(row.row.right <= layout.schedule_card.right + 1e-3);
-            assert!(row.row.bottom <= layout.schedule_card.bottom);
-        }
+        assert!(layout.schedule_link.top >= layout.schedule_subtitle.bottom);
+        assert!(layout.schedule_link.bottom <= layout.schedule_card.bottom);
+        assert!(layout.schedule_link.right <= layout.schedule_card.right + 1e-3);
     }
 
     #[test]
-    fn schedule_editor_layout_matches_selection_and_trigger() {
-        let empty = layout_with_schedule(720.0, false, None);
-        assert!(empty.schedule_message.is_some());
-        assert!(empty.schedule_enabled_row.is_none());
-        assert!(empty.schedule_name_field.is_none());
-        assert!(empty.schedule_trigger_row.is_none());
-        assert!(empty.schedule_value_row.is_none());
-        assert!(empty.schedule_cooldown_row.is_none());
-        assert!(empty.schedule_card.bottom <= empty.data_card.top);
-
-        let sign_in = layout_with_schedule(720.0, true, Some(ScheduleTrigger::SignIn));
-        assert!(sign_in.schedule_value_row.is_none());
-        assert!(sign_in.schedule_time_row.is_some());
-        assert!(sign_in.schedule_message.is_none());
-        assert!(sign_in.schedule_enabled_row.is_some());
-
-        let interval =
-            layout_with_schedule(720.0, true, Some(ScheduleTrigger::Interval { minutes: 60 }));
-        assert!(interval.schedule_time_row.is_some());
-        assert!(interval.schedule_value_row.is_some());
-        assert!(interval.schedule_card.bottom <= interval.data_card.top);
-        assert!(interval.content_height > sign_in.content_height);
-
-        let low = layout_with_schedule(
-            720.0,
-            true,
-            Some(ScheduleTrigger::LowMemory {
-                threshold_percent: 85.0,
-            }),
-        );
-        assert!(low.schedule_time_row.is_none());
-        assert!(low.schedule_value_row.is_some());
-        assert!(low.schedule_help.is_some());
-    }
-
-    #[test]
-    fn schedule_labels_and_validation_are_honest() {
-        assert_eq!(schedule_trigger_index(ScheduleTrigger::SignIn), 1);
-        assert_eq!(
-            schedule_trigger_index(ScheduleTrigger::Interval { minutes: 60 }),
-            1
-        );
-        assert_eq!(
-            schedule_trigger_index(ScheduleTrigger::LowMemory {
-                threshold_percent: 85.0,
-            }),
-            0
-        );
-        assert_eq!(schedule_time_index(ScheduleTrigger::SignIn), 0);
-        assert_eq!(
-            schedule_time_index(ScheduleTrigger::Interval { minutes: 60 }),
-            1
-        );
-        assert!(schedule_trigger_help(ScheduleTrigger::LowMemory {
-            threshold_percent: 85.0
-        })
-        .contains("85%"));
-        assert_eq!(schedule_position_text(None, 0), "No schedules yet");
-        assert_eq!(schedule_position_text(Some(1), 3), "Schedule 2 of 3");
-        let summary = schedule_trigger_summary(ScheduleTrigger::Interval { minutes: 60 }, 15);
-        assert!(summary.contains("Every 60 min"));
-        assert!(summary.contains("15 min cooldown"));
-        let schedule = CleanupSchedule::new(
-            "sched-1",
-            "Morning",
-            ScheduleTrigger::Interval { minutes: 60 },
-            vec![MemoryOperation::LowPriorityStandbyList],
-        );
-        assert!(schedule_validation_message(&schedule, None).is_none());
-        let blank = schedule_validation_message(&schedule, Some("   "));
-        assert!(blank.is_some());
-        assert!(blank.unwrap_or_default().contains("name"));
-        let mut without_operations = schedule.clone();
-        without_operations.operations.clear();
-        assert!(schedule_validation_message(&without_operations, None).is_some());
+    fn settings_schedule_card_only_links_to_the_schedule_page() {
+        let layout = layout_for(720.0);
+        assert!(layout.schedule_card.bottom <= layout.data_card.top);
+        assert!(layout.schedule_link.top > layout.schedule_title.top);
+        assert!(layout.schedule_link.bottom <= layout.schedule_card.bottom);
+        assert!(layout.content_height > layout.schedule_card.bottom);
     }
 
     #[test]
@@ -2856,24 +1983,9 @@ mod tests {
             assert!(bounds.bottom <= layout.rail_card.bottom);
         }
         assert!(layout.schedule_card.bottom <= layout.data_card.top);
-        for row in layout
-            .schedule_operation_rows
-            .iter()
-            .chain(layout.schedule_protected_rows.iter())
-        {
-            assert!(row.row.left >= 0.0);
-            assert!(row.row.right <= 300.0 + 1e-3);
-            assert!(row.row.bottom <= layout.schedule_card.bottom);
-        }
-        for bounds in [
-            layout.schedule_prev,
-            layout.schedule_next,
-            layout.schedule_add,
-            layout.schedule_remove,
-        ] {
-            assert!(bounds.left >= 0.0);
-            assert!(bounds.right <= 300.0 + 1e-3);
-        }
+        assert!(layout.schedule_link.left >= 0.0);
+        assert!(layout.schedule_link.right <= 300.0 + 1e-3);
+        assert!(layout.schedule_link.bottom <= layout.schedule_card.bottom);
     }
 
     #[test]

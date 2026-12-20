@@ -571,7 +571,7 @@ impl App {
             dialog: &open.dialog,
             layout: ui::dialog_layout(&self.layout, &open.dialog),
         });
-        let schedule_name = if page == Page::Settings {
+        let schedule_name = if page == Page::Schedule {
             self.shell
                 .schedule_name_draft()
                 .or_else(|| self.shell.selected_schedule().map(|schedule| schedule.name))
@@ -640,7 +640,7 @@ impl App {
             }
             return;
         }
-        if self.shell.schedule_name_editing() && id != "settings-schedule-name" {
+        if self.shell.schedule_name_editing() && id != "page-schedule-name" {
             if !self.commit_schedule_name_edit() {
                 self.cancel_schedule_name_edit();
             }
@@ -1015,10 +1015,13 @@ impl App {
                 self.open_dialog(dialog, DialogAction::StartCleanup);
                 return;
             }
+            PageCommand::OpenSchedule => {
+                self.navigate(Page::Schedule);
+                return;
+            }
             PageCommand::EditSchedule(index) => {
                 self.shell.set_schedule_selection(index);
-                self.navigate(Page::Settings);
-                self.reveal_settings_schedule();
+                self.navigate(Page::Schedule);
                 return;
             }
             PageCommand::ClearActivity => {
@@ -1077,7 +1080,7 @@ impl App {
             }
             PageCommand::BeginScheduleNameEdit => {
                 if self.dialog.is_none() && self.shell.begin_schedule_name_edit() {
-                    let name_focus = FocusId::new("settings-schedule-name");
+                    let name_focus = FocusId::new("page-schedule-name");
                     if self.focus.focus(name_focus) {
                         self.sync_focus();
                     } else {
@@ -1918,12 +1921,7 @@ impl App {
         }
         let viewport = ui::content_viewport(&self.layout);
         let content_width = pages::page_content_width(viewport);
-        let selected = self.shell.selected_schedule();
-        let measured = pages::settings::layout_with_schedule(
-            content_width,
-            selected.is_some(),
-            selected.map(|schedule| schedule.trigger),
-        );
+        let measured = pages::settings::layout_for(content_width);
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let scroll = ui::widgets::clamp_scroll_offset(
             self.shell.scroll_offset(Page::Settings),
@@ -2491,12 +2489,7 @@ impl App {
         self.navigate(Page::Settings);
         let viewport = ui::content_viewport(&self.layout);
         let content_width = pages::page_content_width(viewport);
-        let selected = self.shell.selected_schedule();
-        let measured = pages::settings::layout_with_schedule(
-            content_width,
-            selected.is_some(),
-            selected.map(|schedule| schedule.trigger),
-        );
+        let measured = pages::settings::layout_for(content_width);
         let bounds = settings_row_bounds(&measured, row);
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let current = self.shell.scroll_offset(Page::Settings);
@@ -2516,23 +2509,6 @@ impl App {
                 .set_focused_control(Some(row.target_id().to_string()));
             self.sync_a11y();
         }
-        invalidate(self.window);
-    }
-
-    fn reveal_settings_schedule(&mut self) {
-        let viewport = ui::content_viewport(&self.layout);
-        let content_width = pages::page_content_width(viewport);
-        let selected = self.shell.selected_schedule();
-        let measured = pages::settings::layout_with_schedule(
-            content_width,
-            selected.is_some(),
-            selected.map(|schedule| schedule.trigger),
-        );
-        let viewport_height = (viewport.bottom - viewport.top).max(0.0);
-        let target = (measured.schedule_card.top - SETTINGS_ROW_SCROLL_MARGIN).max(0.0);
-        let offset =
-            ui::widgets::clamp_scroll_offset(target, measured.content_height, viewport_height);
-        self.shell.set_scroll_offset(Page::Settings, offset);
         invalidate(self.window);
     }
 
@@ -3432,7 +3408,7 @@ fn build_a11y_tree(frame: &A11yFrame<'_>, dpi: u32, origin: (i32, i32)) -> A11yT
             continue;
         };
         let id = entry.focus.as_str();
-        let mut node = if id == "settings-schedule-name" {
+        let mut node = if id == "page-schedule-name" {
             let mut node = A11yNode::new(id, A11yRole::Edit, entry.label)
                 .with_bounds(bounds(control_bounds))
                 .with_actions([A11yAction::Invoke, A11yAction::SetFocus, A11yAction::Select]);

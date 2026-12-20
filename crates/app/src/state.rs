@@ -51,6 +51,7 @@ use crate::alerts::{AlertBridge, AlertOutput, AlertStatus, NotificationRequest, 
 use crate::history_store::HistoryStore;
 use crate::sampler::telemetry::TelemetryBundle;
 use crate::schedules::{DueSchedule, ScheduleRuntime};
+use crate::ui::pages::schedule::{initial_calendar_state, CalendarState, ScheduleDate};
 
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::{
@@ -255,12 +256,21 @@ pub enum PageCommand {
     ToggleQuietMode,
     SetQuietWindowPreset(u8),
     CycleQuietWindowPreset,
+    OpenSchedule,
     AddSchedule,
     ToggleSchedule(usize),
     RemoveSchedule(usize),
     CycleScheduleTrigger(usize),
     EditSchedule(usize),
     SelectSchedule(i32),
+    PreviousScheduleMonth,
+    NextScheduleMonth,
+    ScheduleToday,
+    SelectScheduleDate {
+        year: i32,
+        month: u32,
+        day: u32,
+    },
     BeginScheduleNameEdit,
     SetSelectedScheduleTrigger(u8),
     SetScheduleTriggerKind(bool),
@@ -293,6 +303,7 @@ pub struct UiSessionState {
     pub theme: AppTheme,
     pub preview_data: bool,
     pub selected_schedule: usize,
+    pub schedule_calendar: Option<CalendarState>,
     pub schedule_name_editing: bool,
     pub schedule_name_draft: String,
     pub schedule_name_caret: usize,
@@ -314,6 +325,7 @@ impl Default for UiSessionState {
             theme: AppTheme::System,
             preview_data: false,
             selected_schedule: 0,
+            schedule_calendar: None,
             schedule_name_editing: false,
             schedule_name_draft: String::new(),
             schedule_name_caret: 0,
@@ -751,6 +763,26 @@ impl Shell {
 
     pub fn set_schedule_selection(&self, index: usize) {
         self.ui.lock().unwrap().selected_schedule = index;
+    }
+
+    /// Current Schedule calendar month and selected day, initialized from the
+    /// local date and recorded Activity on first use.
+    pub fn schedule_calendar(&self) -> Option<CalendarState> {
+        if let Some(state) = self.ui.lock().unwrap().schedule_calendar.clone() {
+            return Some(state);
+        }
+        let activity = self.activity_records();
+        let state = initial_calendar_state(&activity)?;
+        self.ui.lock().unwrap().schedule_calendar = Some(state.clone());
+        Some(state)
+    }
+
+    fn update_schedule_calendar(&self, update: impl FnOnce(&mut CalendarState)) {
+        let Some(mut state) = self.schedule_calendar() else {
+            return;
+        };
+        update(&mut state);
+        self.ui.lock().unwrap().schedule_calendar = Some(state);
     }
 
     /// The in-progress Settings schedule name edit, if one is open.
@@ -1848,6 +1880,7 @@ impl Shell {
                     quiet_window_preset_index(self.settings.current().health_alerts.quiet_window);
                 self.set_quiet_window_preset((current + 1) % QUIET_WINDOW_PRESET_COUNT);
             }
+            PageCommand::OpenSchedule => {}
             PageCommand::AddSchedule => {
                 let _ = self.add_default_schedule();
             }
@@ -1862,6 +1895,22 @@ impl Shell {
             }
             PageCommand::EditSchedule(_) => {}
             PageCommand::SelectSchedule(delta) => self.select_schedule_relative(delta),
+            PageCommand::PreviousScheduleMonth => {
+                self.update_schedule_calendar(|state| state.navigate_month(-1))
+            }
+            PageCommand::NextScheduleMonth => {
+                self.update_schedule_calendar(|state| state.navigate_month(1))
+            }
+            PageCommand::ScheduleToday => {
+                self.update_schedule_calendar(|state| state.go_to_today())
+            }
+            PageCommand::SelectScheduleDate { year, month, day } => {
+                self.update_schedule_calendar(|state| {
+                    if let Some(date) = ScheduleDate::new(year, month, day) {
+                        state.select_date(date);
+                    }
+                })
+            }
             PageCommand::BeginScheduleNameEdit => {}
             PageCommand::SetSelectedScheduleTrigger(kind) => {
                 self.set_selected_schedule_trigger(kind);

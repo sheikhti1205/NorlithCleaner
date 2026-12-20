@@ -1,12 +1,9 @@
 //! Schedule page: calendar of recorded runs, selected-day history, upcoming
 //! schedule eligibility and the full schedule editor.
 //!
-//! The page is intentionally read-only for calendar dates for now. The shell
-//! has no page-date state and `PageCommand` has no calendar navigation or day
-//! selection variants, so [`CalendarState`] and its navigation helpers are
-//! pure and tested here while the calendar controls are drawn disabled. Wiring
-//! requires a route (`Page` has no Schedule variant yet), a date-navigation
-//! command and shell state for the visible month and selected day.
+//! The Schedule page owns its own calendar state through the shell: month
+//! browsing, Today and day selection are wired to `PageCommand` variants and
+//! persisted in session UI state so the selected day's runs update live.
 
 use std::time::SystemTime;
 
@@ -24,7 +21,7 @@ use crate::ui::tokens::{
     RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL,
 };
 use crate::ui::widgets::{
-    brush_ref, height, inset, rect, segment_rect, width, ButtonKind, ButtonVisual, Canvas, ChipTone,
+    brush_ref, height, inset, rect, segment_rect, width, ButtonKind, Canvas, ChipTone,
 };
 
 use super::{
@@ -79,7 +76,7 @@ const CALENDAR_SUBTITLE: &str =
 const CALENDAR_LEGEND: &str =
     "Dots: recorded runs (ok, partial, failed; up to five). Ring: projected interval slot.";
 const CALENDAR_NAVIGATION_NOTE: &str =
-    "Month browsing is not connected yet; the current month is shown.";
+    "Use the arrows to browse months, Today to return, and click a date to see its recorded runs.";
 const CALENDAR_UNAVAILABLE_MESSAGE: &str =
     "The local date is unavailable, so the calendar cannot be shown.";
 const SCHEDULE_DISCLOSURE: &str =
@@ -102,6 +99,9 @@ const EDITOR_EMPTY_MESSAGE: &str =
 const SCHEDULE_TRIGGER_LABELS: [&str; 2] = ["Memory level", "Time-based"];
 const SCHEDULE_TIME_LABELS: [&str; 2] = ["At sign-in", "Every interval"];
 
+const SCHEDULE_CALENDAR_PREV_FOCUS: FocusId = FocusId::new("page-schedule-calendar-prev");
+const SCHEDULE_CALENDAR_NEXT_FOCUS: FocusId = FocusId::new("page-schedule-calendar-next");
+const SCHEDULE_CALENDAR_TODAY_FOCUS: FocusId = FocusId::new("page-schedule-calendar-today");
 const SCHEDULE_PREV_FOCUS: FocusId = FocusId::new("page-schedule-prev");
 const SCHEDULE_NEXT_FOCUS: FocusId = FocusId::new("page-schedule-next");
 const SCHEDULE_ADD_FOCUS: FocusId = FocusId::new("page-schedule-add");
@@ -493,7 +493,8 @@ fn recorded_dates(activity: &[ActivityRecord]) -> Vec<ScheduleDate> {
     activity.iter().filter_map(record_date).collect()
 }
 
-fn initial_calendar_state(activity: &[ActivityRecord]) -> Option<CalendarState> {
+/// Initial calendar state from the local date and recorded Activity runs.
+pub fn initial_calendar_state(activity: &[ActivityRecord]) -> Option<CalendarState> {
     let today = today_local_date()?;
     let mut state = CalendarState::new(today);
     let today_has_run = activity
@@ -1259,7 +1260,7 @@ pub fn layout(context: &PageContext<'_>) -> ScheduleLayout {
     let settings = context.shell.current_settings();
     let schedules = settings.schedules;
     let activity = context.shell.activity_records();
-    let calendar = initial_calendar_state(&activity);
+    let calendar = context.shell.schedule_calendar();
     let selected_run_count = calendar
         .as_ref()
         .map(|state| records_for_date(&activity, state.selected_date).len())
@@ -1434,33 +1435,41 @@ fn draw_calendar_card(
         measured.calendar_prev,
         context.scroll_offset,
     );
-    canvas.icon_button(
+    paint_icon_button_feedback(
+        canvas,
+        context,
         prev,
         Icon::ChevronLeft,
         ButtonKind::Secondary,
-        ButtonVisual::Disabled,
+        Action::Command(PageCommand::PreviousScheduleMonth),
+        Some(SCHEDULE_CALENDAR_PREV_FOCUS),
+        true,
     );
     let next = screen_rect(
         context.viewport,
         measured.calendar_next,
         context.scroll_offset,
     );
-    canvas.icon_button(
+    paint_icon_button_feedback(
+        canvas,
+        context,
         next,
         Icon::ChevronRight,
         ButtonKind::Secondary,
-        ButtonVisual::Disabled,
+        Action::Command(PageCommand::NextScheduleMonth),
+        Some(SCHEDULE_CALENDAR_NEXT_FOCUS),
+        true,
     );
-    let today = screen_rect(
-        context.viewport,
+    draw_command_button_icon(
+        canvas,
+        context,
         measured.calendar_today,
-        context.scroll_offset,
-    );
-    canvas.button(
-        today,
+        Icon::Calendar,
         "Today",
         ButtonKind::Secondary,
-        ButtonVisual::Disabled,
+        Action::Command(PageCommand::ScheduleToday),
+        Some(SCHEDULE_CALENDAR_TODAY_FOCUS),
+        true,
     );
     let month_bounds = screen_rect(
         context.viewport,
@@ -2201,6 +2210,48 @@ fn draw_editor_card(
 
 fn schedule_hit_regions(context: &PageContext<'_>, measured: &ScheduleLayout) -> Vec<HitRegion> {
     let mut hits = Vec::new();
+    if width(measured.calendar_prev) > 0.0 {
+        command_hit(
+            &mut hits,
+            context,
+            measured.calendar_prev,
+            Action::Command(PageCommand::PreviousScheduleMonth),
+            Some(SCHEDULE_CALENDAR_PREV_FOCUS),
+            true,
+        );
+        command_hit(
+            &mut hits,
+            context,
+            measured.calendar_next,
+            Action::Command(PageCommand::NextScheduleMonth),
+            Some(SCHEDULE_CALENDAR_NEXT_FOCUS),
+            true,
+        );
+        command_hit(
+            &mut hits,
+            context,
+            measured.calendar_today,
+            Action::Command(PageCommand::ScheduleToday),
+            Some(SCHEDULE_CALENDAR_TODAY_FOCUS),
+            true,
+        );
+        for cell in &measured.calendar_cells {
+            let Some(date) = cell.date else {
+                continue;
+            };
+            add_hit(
+                &mut hits,
+                context,
+                cell.bounds,
+                Action::Command(PageCommand::SelectScheduleDate {
+                    year: date.year,
+                    month: date.month,
+                    day: date.day,
+                }),
+                None,
+            );
+        }
+    }
     let total = context.shell.current_settings().schedules.len();
     let selected = context.shell.selected_schedule();
     let can_switch = total > 1;
@@ -2355,7 +2406,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let schedules = settings.schedules;
     let activity = context.shell.activity_records();
     let now_unix_ms = current_unix_ms();
-    let calendar = initial_calendar_state(&activity);
+    let calendar = context.shell.schedule_calendar();
     let upcoming = upcoming_entries(&schedules, now_unix_ms);
     let total = schedules.len();
     let selected_index = context
