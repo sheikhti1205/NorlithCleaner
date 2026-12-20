@@ -1,7 +1,9 @@
 # Norlith Cleaner
 
-A small Windows 11 utility that shows physical memory and runs the memory-maintenance
-operations you choose. One window, one obvious action, no dashboard.
+A local Windows 11 memory-maintenance and system-monitor utility: it runs the memory
+operations you choose, shows live CPU, memory, GPU, NPU, storage, battery and network
+readings, records a local usage history, and provides a customizable edge rail. Nothing is
+uploaded and no account is needed.
 
 Norlith Cleaner is an independent community successor to
 [Windows Memory Cleaner](https://github.com/IgorMundstein/WinMemoryCleaner) by Igor
@@ -34,8 +36,15 @@ until a stable release exists here.
 - Reports what each operation actually did, including the code the call returned when one
   fails.
 - Sits in the notification area if you want it to, and can start with Windows.
-- Keeps a compact floating rail at the screen edge with live CPU, GPU, memory and disk
-  rings, a music panel and a settings disc; it stays hidden until the pointer reaches the edge.
+- Shows dedicated Overview, CPU, Memory, GPU, NPU, Storage, Battery, Network, Usage history,
+  Cleanup, Schedule, Activity, Settings and About pages, with honest unavailable states.
+- Keeps a compact floating rail at the screen edge with CPU, GPU, memory, disk, battery and
+  network readings, Ring/Bar/Graph styles, item visibility and order, a music panel and a
+  settings sheet; it stays hidden until the pointer reaches the edge and scrolls when more
+  than four items are enabled.
+- Records a complete local usage archive (foreground apps, sessions, battery sessions and
+  metric day summaries) with calendar browsing, day timelines, search, sorting and JSON/CSV
+  export, separate from cleanup Activity and metric history.
 - Copies a diagnostics description that contains no user name, computer name, path or
   list of running programs.
 - Can copy the operation selection and the start-with-Windows choice from Windows Memory
@@ -47,10 +56,11 @@ until a stable release exists here.
 - No "boost", no "speed up", no promise that lower used RAM means a faster PC. Windows
   uses spare memory for cache and reclaims it when it needs to; freeing it can cause
   later disk I/O and applications reloading pages.
-- No process killer, no registry cleaner, no driver or service changes, no disk
-  cleanup, no CPU/GPU monitoring, no game mode.
-- No telemetry, no cloud service, no account, no ads, no AI.
-- Not a Task Manager replacement.
+- No registry cleaner, no driver or service changes, no disk cleanup, no game mode, and no
+  animated or cloud dashboard.
+- No telemetry, no cloud service, no account, no ads, and no AI features.
+- Not a general-purpose Task Manager replacement; process actions are limited to Stop,
+  Restart and Explorer Restart with fail-closed safety checks.
 
 ## Requirements
 
