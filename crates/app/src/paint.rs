@@ -174,6 +174,7 @@ fn draw_page(
         | Page::Network
         | Page::Activity
         | Page::Schedule
+        | Page::Usage
         | Page::About => draw_placeholder(
             target, write, page, right, &ink, &secondary, &panel, &border,
         )?,
@@ -1188,6 +1189,7 @@ pub fn hit(shell: &Shell, width: f32, x: f32, y: f32) -> Option<Action> {
         | Page::Network
         | Page::Schedule
         | Page::Activity
+        | Page::Usage
         | Page::About => {}
     }
     None

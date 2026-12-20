@@ -94,11 +94,12 @@ pub enum Page {
     Storage = 4,
     Battery = 5,
     Network = 6,
-    Cleanup = 7,
-    Schedule = 8,
-    Activity = 9,
-    Settings = 10,
-    About = 11,
+    Usage = 7,
+    Cleanup = 8,
+    Schedule = 9,
+    Activity = 10,
+    Settings = 11,
+    About = 12,
 }
 
 impl Page {
@@ -111,6 +112,7 @@ impl Page {
         Page::Storage,
         Page::Battery,
         Page::Network,
+        Page::Usage,
         Page::Cleanup,
         Page::Schedule,
         Page::Activity,
@@ -119,7 +121,7 @@ impl Page {
     ];
 
     /// Number of routes in the registry.
-    pub const COUNT: usize = 12;
+    pub const COUNT: usize = 13;
 
     pub fn from_u8(value: u8) -> Page {
         match value {
@@ -130,11 +132,12 @@ impl Page {
             4 => Page::Storage,
             5 => Page::Battery,
             6 => Page::Network,
-            7 => Page::Cleanup,
-            8 => Page::Schedule,
-            9 => Page::Activity,
-            10 => Page::Settings,
-            11 => Page::About,
+            7 => Page::Usage,
+            8 => Page::Cleanup,
+            9 => Page::Schedule,
+            10 => Page::Activity,
+            11 => Page::Settings,
+            12 => Page::About,
             _ => Page::Overview,
         }
     }
@@ -152,6 +155,7 @@ impl Page {
             Page::Storage => "Storage",
             Page::Battery => "Battery",
             Page::Network => "Network",
+            Page::Usage => "Usage history",
             Page::Cleanup => "Cleanup",
             Page::Schedule => "Schedule",
             Page::Activity => "Activity",
@@ -169,6 +173,7 @@ impl Page {
             Page::Storage => "Drive capacity and live read and write activity.",
             Page::Battery => "Power state, charge and estimated time remaining.",
             Page::Network => "Live network adapters and transfer rates.",
+            Page::Usage => "Everything recorded locally, kept for inspection.",
             Page::Cleanup => {
                 "Choose what the Clean button does. Every operation says what it costs the programs that are already running."
             }

@@ -19,6 +19,7 @@ pub mod overview;
 pub mod schedule;
 pub mod settings;
 pub mod storage;
+pub mod usage_history;
 
 use std::fmt::Write as _;
 
@@ -209,6 +210,7 @@ pub fn surface(page: Page) -> PageSurface {
         | Page::Storage
         | Page::Battery
         | Page::Network
+        | Page::Usage
         | Page::Cleanup
         | Page::Schedule
         | Page::Activity
@@ -228,7 +230,7 @@ pub struct SearchEntry {
     pub action: Action,
 }
 
-pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 16] = [
+pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 17] = [
     SearchEntry {
         title: "Overview",
         subtitle: "Live system summary",
@@ -277,6 +279,13 @@ pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 16] = [
         group: "Pages",
         keywords: "network wifi ethernet adapter send receive upload download bandwidth",
         action: Action::Navigate(Page::Network),
+    },
+    SearchEntry {
+        title: "Usage history",
+        subtitle: "Recorded metrics, days and cleanup runs",
+        group: "Pages",
+        keywords: "usage history archive recorded metrics days data export calendar",
+        action: Action::Navigate(Page::Usage),
     },
     SearchEntry {
         title: "Cleanup",
@@ -1071,6 +1080,7 @@ pub fn focus_entries(page: Page) -> &'static [FocusEntry] {
         Page::Storage => &STORAGE_FOCUS[..],
         Page::Battery => &BATTERY_FOCUS[..],
         Page::Network => &[],
+        Page::Usage => &[],
         Page::Cleanup => &CLEANUP_FOCUS[..],
         Page::Schedule => &SCHEDULE_FOCUS[..],
         Page::Activity => &ACTIVITY_FOCUS[..],
@@ -3329,6 +3339,7 @@ pub fn draw(canvas: &Canvas<'_>, layout: &ShellLayout, context: &PageContext<'_>
         Page::Storage => storage::draw(canvas, context),
         Page::Battery => battery::draw(canvas, context),
         Page::Network => network::draw(canvas, context),
+        Page::Usage => usage_history::draw(canvas, context),
         Page::Cleanup => cleanup::draw(canvas, context),
         Page::Schedule => schedule::draw(canvas, context),
         Page::Activity => activity::draw(canvas, context),
@@ -3351,6 +3362,7 @@ pub fn content_height(context: &PageContext<'_>) -> f32 {
         Page::Storage => storage::layout(context).content_height,
         Page::Battery => battery::layout(context).content_height,
         Page::Network => network::layout(context).content_height,
+        Page::Usage => usage_history::content_height(context),
         Page::Cleanup => cleanup::layout(context).content_height,
         Page::Schedule => schedule::content_height(context),
         Page::Activity => activity::layout(context).content_height,
@@ -3369,6 +3381,7 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Page::Storage => storage::hit_regions(context),
         Page::Battery => battery::hit_regions(context),
         Page::Network => network::hit_regions(context),
+        Page::Usage => usage_history::hit_regions(context),
         Page::Cleanup => cleanup::hit_regions(context),
         Page::Schedule => schedule::hit_regions(context),
         Page::Activity => activity::hit_regions(context),
@@ -3669,6 +3682,7 @@ mod tests {
         }
         for (page, len) in [
             (Page::Network, 0),
+            (Page::Usage, 0),
             (Page::Cleanup, 10),
             (Page::Schedule, 25),
             (Page::Activity, 5),
@@ -3687,6 +3701,7 @@ mod tests {
             Page::Storage,
             Page::Battery,
             Page::Network,
+            Page::Usage,
             Page::Cleanup,
             Page::Schedule,
             Page::Activity,
@@ -4308,7 +4323,7 @@ mod tests {
                         );
                     }
                 }
-                if !matches!(page, Page::Network | Page::About) {
+                if !matches!(page, Page::Network | Page::About | Page::Usage) {
                     assert!(
                         !seen_focus.is_empty(),
                         "{page:?} exposes no visible focusable hit regions across its scroll range"
