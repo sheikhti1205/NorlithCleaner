@@ -1,0 +1,19 @@
+name: Format NPU changes
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/format-npu.yml'
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: rustup component add rustfmt
+      - run: cargo fmt --all
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: formatted-crates
+          path: crates

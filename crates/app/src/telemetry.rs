@@ -67,6 +67,10 @@ pub mod ids {
     pub const GPU_VRAM_BUDGET: MetricId = MetricId("gpu.vram.budget");
     pub const GPU_VRAM_SHARE: MetricId = MetricId("gpu.vram.share");
 
+    pub const NPU_UTILIZATION: MetricId = MetricId("npu.utilization");
+    pub const NPU_MEMORY_DEDICATED: MetricId = MetricId("npu.memory.dedicated");
+    pub const NPU_MEMORY_SHARED: MetricId = MetricId("npu.memory.shared");
+
     pub const DISK_ACTIVITY: MetricId = MetricId("disk.activity");
     pub const DISK_READ: MetricId = MetricId("disk.read");
     pub const DISK_WRITE: MetricId = MetricId("disk.write");
@@ -290,6 +294,21 @@ pub struct NetworkSnapshot {
     pub error: Option<String>,
 }
 
+/// Raw neural processing unit readings collected by the sampler. Shares are
+/// 0..=1. A machine with no neural engine leaves `present` false and records
+/// why in `error`; no number is invented for it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct NpuSnapshot {
+    pub present: bool,
+    pub utilization_share: Option<f32>,
+    pub dedicated_memory_bytes: Option<u64>,
+    pub shared_memory_bytes: Option<u64>,
+    pub error: Option<String>,
+    pub utilization_error: Option<String>,
+    pub dedicated_memory_error: Option<String>,
+    pub shared_memory_error: Option<String>,
+}
+
 /// Everything the sampler read on one pass.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MachineSnapshot {
@@ -297,6 +316,7 @@ pub struct MachineSnapshot {
     pub cpu: CpuSnapshot,
     pub memory: MemorySnapshot,
     pub gpu: GpuSnapshot,
+    pub npu: NpuSnapshot,
     pub storage: StorageSnapshot,
     pub network: NetworkSnapshot,
     pub power: PowerSnapshot,
@@ -462,17 +482,19 @@ pub enum TelemetryPage {
     Cpu,
     Memory,
     Gpu,
+    Npu,
     Storage,
     Battery,
     Network,
 }
 
 impl TelemetryPage {
-    pub const ALL: [TelemetryPage; 7] = [
+    pub const ALL: [TelemetryPage; 8] = [
         TelemetryPage::Overview,
         TelemetryPage::Cpu,
         TelemetryPage::Memory,
         TelemetryPage::Gpu,
+        TelemetryPage::Npu,
         TelemetryPage::Storage,
         TelemetryPage::Battery,
         TelemetryPage::Network,
@@ -484,6 +506,7 @@ impl TelemetryPage {
             TelemetryPage::Cpu => "cpu",
             TelemetryPage::Memory => "memory",
             TelemetryPage::Gpu => "gpu",
+            TelemetryPage::Npu => "npu",
             TelemetryPage::Storage => "storage",
             TelemetryPage::Battery => "battery",
             TelemetryPage::Network => "network",
@@ -496,6 +519,7 @@ impl TelemetryPage {
             TelemetryPage::Cpu => "CPU",
             TelemetryPage::Memory => "Memory",
             TelemetryPage::Gpu => "GPU & devices",
+            TelemetryPage::Npu => "NPU",
             TelemetryPage::Storage => "Storage",
             TelemetryPage::Battery => "Battery",
             TelemetryPage::Network => "Network",
@@ -508,9 +532,10 @@ impl TelemetryPage {
             TelemetryPage::Cpu => 1,
             TelemetryPage::Memory => 2,
             TelemetryPage::Gpu => 3,
-            TelemetryPage::Storage => 4,
-            TelemetryPage::Battery => 5,
-            TelemetryPage::Network => 6,
+            TelemetryPage::Npu => 4,
+            TelemetryPage::Storage => 5,
+            TelemetryPage::Battery => 6,
+            TelemetryPage::Network => 7,
         }
     }
 }
@@ -657,7 +682,19 @@ pub struct GpuAdapterReading {
     pub shared_system_memory_bytes: u64,
 }
 
-/// GPU adapter, engines, VRAM and top processes by GPU share.
+/// NPU live utilization and memory, when Windows exposes a neural engine.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NpuSection {
+    pub present: bool,
+    pub name: String,
+    pub utilization: MetricEntry,
+    pub dedicated_memory: MetricEntry,
+    pub shared_memory: MetricEntry,
+    pub unavailable_reason: Option<String>,
+}
+
+/// GPU adapter, engines, VRAM and top processes by GPU share. NPU readings live
+/// separately on [`TelemetryBundle::npu`] and their own telemetry page.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GpuSection {
     pub adapter: MetricEntry,
@@ -745,6 +782,7 @@ pub struct TelemetryBundle {
     pub cpu: CpuSection,
     pub memory: MemorySection,
     pub gpu: GpuSection,
+    pub npu: NpuSection,
     pub storage: StorageSection,
     pub network: NetworkSection,
     pub battery: BatterySection,
@@ -919,6 +957,7 @@ pub fn assemble(
     let cpu = build_cpu(snapshot, &factory, &process_readings, &processes_reason);
     let memory = build_memory(snapshot, &factory, &process_readings, &processes_reason);
     let gpu = build_gpu(snapshot, &factory, &process_readings);
+    let npu = build_npu(&snapshot.npu, &factory);
     let storage = build_storage(snapshot, &factory);
     let network = build_network(snapshot, &factory);
     let battery = build_battery(&snapshot.power, battery_estimate, &factory);
@@ -928,6 +967,7 @@ pub fn assemble(
         &cpu,
         &memory,
         &gpu,
+        &npu,
         &storage,
         &network,
         &battery,
@@ -940,6 +980,7 @@ pub fn assemble(
         cpu,
         memory,
         gpu,
+        npu,
         storage,
         network,
         battery,
@@ -1394,6 +1435,111 @@ fn build_gpu(
         engines_unavailable_reason,
         top_processes,
         processes_unavailable_reason,
+    }
+}
+
+fn build_npu(snapshot: &NpuSnapshot, factory: &EntryFactory) -> NpuSection {
+    if !snapshot.present {
+        let reason = snapshot
+            .error
+            .clone()
+            .map(|reason| reason.trim().to_string())
+            .filter(|reason| !reason.is_empty())
+            .unwrap_or_else(|| {
+                "No neural processing unit (NPU) engine is detected on this PC.".to_string()
+            });
+        return NpuSection {
+            present: false,
+            name: "NPU".to_string(),
+            utilization: factory.unavailable(
+                ids::NPU_UTILIZATION,
+                MetricUnit::Percent,
+                reason.clone(),
+            ),
+            dedicated_memory: factory.unavailable(
+                ids::NPU_MEMORY_DEDICATED,
+                MetricUnit::Bytes,
+                reason.clone(),
+            ),
+            shared_memory: factory.unavailable(
+                ids::NPU_MEMORY_SHARED,
+                MetricUnit::Bytes,
+                reason.clone(),
+            ),
+            unavailable_reason: Some(reason),
+        };
+    }
+
+    let utilization = match snapshot.utilization_share {
+        Some(share) => factory.live(
+            ids::NPU_UTILIZATION,
+            share_percent(share),
+            MetricUnit::Percent,
+        ),
+        None => factory.unavailable(
+            ids::NPU_UTILIZATION,
+            MetricUnit::Percent,
+            reason_or(
+                &snapshot.utilization_error,
+                "The NPU utilization reading is not available.",
+            ),
+        ),
+    };
+    let dedicated_memory = match snapshot.dedicated_memory_bytes {
+        Some(bytes) => factory.live(
+            ids::NPU_MEMORY_DEDICATED,
+            bytes as f64,
+            MetricUnit::Bytes,
+        ),
+        None => factory.unavailable(
+            ids::NPU_MEMORY_DEDICATED,
+            MetricUnit::Bytes,
+            reason_or(
+                &snapshot.dedicated_memory_error,
+                "The NPU dedicated memory reading is not available.",
+            ),
+        ),
+    };
+    let shared_memory = match snapshot.shared_memory_bytes {
+        Some(bytes) => factory.live(ids::NPU_MEMORY_SHARED, bytes as f64, MetricUnit::Bytes),
+        None => factory.unavailable(
+            ids::NPU_MEMORY_SHARED,
+            MetricUnit::Bytes,
+            reason_or(
+                &snapshot.shared_memory_error,
+                "The NPU shared memory reading is not available.",
+            ),
+        ),
+    };
+    let any_available = utilization.is_available()
+        || dedicated_memory.is_available()
+        || shared_memory.is_available();
+    let memory_reason = if dedicated_memory.is_available() && shared_memory.is_available() {
+        None
+    } else {
+        Some(
+            snapshot
+                .dedicated_memory_error
+                .clone()
+                .or_else(|| snapshot.shared_memory_error.clone())
+                .or_else(|| snapshot.error.clone())
+                .unwrap_or_else(|| "No NPU memory readings are available.".to_string()),
+        )
+    };
+    NpuSection {
+        present: true,
+        name: "NPU".to_string(),
+        utilization,
+        dedicated_memory,
+        shared_memory,
+        unavailable_reason: if any_available { memory_reason } else {
+            Some(
+                snapshot
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "No NPU readings are available.".to_string()),
+            )
+        },
     }
 }
 
@@ -2328,6 +2474,7 @@ fn build_pages(
     cpu: &CpuSection,
     memory: &MemorySection,
     gpu: &GpuSection,
+    npu: &NpuSection,
     storage: &StorageSection,
     network: &NetworkSection,
     battery: &BatterySection,
@@ -2402,6 +2549,15 @@ fn build_pages(
         gpu_page.metrics.insert(entry.clone());
     }
 
+    let mut npu_page = PageMetrics::new(TelemetryPage::Npu, captured_at);
+    for entry in [
+        &npu.utilization,
+        &npu.dedicated_memory,
+        &npu.shared_memory,
+    ] {
+        npu_page.metrics.insert(entry.clone());
+    }
+
     let mut storage_page = PageMetrics::new(TelemetryPage::Storage, captured_at);
     for entry in [
         &storage.activity,
@@ -2446,6 +2602,7 @@ fn build_pages(
         cpu_page,
         memory_page,
         gpu_page,
+        npu_page,
         storage_page,
         battery_page,
         network_page,
@@ -2583,7 +2740,72 @@ mod tests {
                 cycle_count: None,
                 error: None,
             },
+            npu: NpuSnapshot {
+                present: true,
+                utilization_share: Some(0.25),
+                dedicated_memory_bytes: Some(0),
+                shared_memory_bytes: Some(8192),
+                error: None,
+                ..NpuSnapshot::default()
+            },
         }
+    }
+
+    #[test]
+    fn npu_is_a_separate_metric_family_and_records_live_entries() {
+        let snapshot = sample_snapshot(100);
+        let bundle = TelemetryCollector::new().update(snapshot, 100);
+
+        let utilization = bundle
+            .metric(TelemetryPage::Npu, ids::NPU_UTILIZATION)
+            .expect("NPU utilization");
+        assert_eq!(utilization.provenance(), Provenance::Live);
+        assert_eq!(utilization.value.value, 25.0);
+        let dedicated = bundle
+            .metric(TelemetryPage::Npu, ids::NPU_MEMORY_DEDICATED)
+            .expect("NPU dedicated memory");
+        assert_eq!(dedicated.value.value, 0.0);
+        let shared = bundle
+            .metric(TelemetryPage::Npu, ids::NPU_MEMORY_SHARED)
+            .expect("NPU shared memory");
+        assert_eq!(shared.value.value, 8192.0);
+
+        assert!(bundle
+            .metric(TelemetryPage::Gpu, ids::NPU_UTILIZATION)
+            .is_none());
+        assert_eq!(bundle.npu.name, "NPU");
+        assert!(bundle.npu.present);
+        assert!(bundle.npu.dedicated_memory.is_available());
+        assert!(bundle.npu.shared_memory.is_available());
+
+        let hints = bundle.history_hints();
+        assert!(hints.live_metrics.contains(&ids::NPU_UTILIZATION));
+        assert!(hints.live_metrics.contains(&ids::NPU_MEMORY_DEDICATED));
+        assert!(hints.live_metrics.contains(&ids::NPU_MEMORY_SHARED));
+    }
+
+    #[test]
+    fn missing_npu_reports_unavailable_metrics_with_reason() {
+        let snapshot = sample_snapshot(100);
+        let mut snapshot = snapshot;
+        snapshot.npu = NpuSnapshot::default();
+        let bundle = TelemetryCollector::new().update(snapshot, 100);
+        assert!(!bundle.npu.present);
+        for id in [
+            ids::NPU_UTILIZATION,
+            ids::NPU_MEMORY_DEDICATED,
+            ids::NPU_MEMORY_SHARED,
+        ] {
+            let entry = bundle
+                .metric(TelemetryPage::Npu, id)
+                .expect("NPU metric entry");
+            assert_eq!(entry.provenance(), Provenance::Unavailable);
+            assert!(entry.reason().is_some());
+        }
+        assert!(!bundle
+            .history_hints()
+            .live_metrics
+            .contains(&ids::NPU_UTILIZATION));
     }
 
     #[test]
@@ -2702,6 +2924,9 @@ mod tests {
             ids::MEMORY_TOTAL,
             ids::GPU_ENGINE_MAX,
             ids::GPU_VRAM_USED,
+            ids::NPU_UTILIZATION,
+            ids::NPU_MEMORY_DEDICATED,
+            ids::NPU_MEMORY_SHARED,
             ids::DISK_ACTIVITY,
             ids::DISK_TOTAL,
             ids::BATTERY_PERCENT,

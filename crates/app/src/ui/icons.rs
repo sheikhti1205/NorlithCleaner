@@ -14,6 +14,7 @@ pub enum Icon {
     Cpu,
     Memory,
     Gpu,
+    Npu,
     Storage,
     Battery,
     Cleanup,
@@ -52,6 +53,7 @@ pub fn for_page(page: Page) -> Icon {
         Page::Cpu => Icon::Cpu,
         Page::Memory => Icon::Memory,
         Page::Gpu => Icon::Gpu,
+        Page::Npu => Icon::Npu,
         Page::Storage => Icon::Storage,
         Page::Battery => Icon::Battery,
         Page::Network => Icon::Activity,
@@ -132,6 +134,22 @@ pub fn draw(canvas: &Canvas<'_>, icon: Icon, bounds: D2D_RECT_F, brush: &ID2D1Br
             line(0.30, 0.82, 0.70, 0.82);
             circle(0.50, 0.44, 0.16);
             dot(0.50, 0.44, 0.04);
+        }
+        Icon::Npu => {
+            outline(0.20, 0.20, 0.80, 0.80, 0.08);
+            dot(0.38, 0.50, 0.055);
+            dot(0.60, 0.38, 0.055);
+            dot(0.62, 0.62, 0.055);
+            line(0.38, 0.50, 0.60, 0.38);
+            line(0.38, 0.50, 0.62, 0.62);
+            line(0.12, 0.38, 0.20, 0.38);
+            line(0.12, 0.62, 0.20, 0.62);
+            line(0.80, 0.38, 0.88, 0.38);
+            line(0.80, 0.62, 0.88, 0.62);
+            line(0.38, 0.12, 0.38, 0.20);
+            line(0.62, 0.12, 0.62, 0.20);
+            line(0.38, 0.80, 0.38, 0.88);
+            line(0.62, 0.80, 0.62, 0.88);
         }
         Icon::Storage => {
             outline(0.22, 0.10, 0.78, 0.90, 0.10);

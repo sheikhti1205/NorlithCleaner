@@ -15,6 +15,7 @@ pub mod cpu;
 pub mod gpu;
 pub mod memory;
 pub mod network;
+pub mod npu;
 pub mod overview;
 pub mod schedule;
 pub mod settings;
@@ -207,6 +208,7 @@ pub fn surface(page: Page) -> PageSurface {
         | Page::Cpu
         | Page::Memory
         | Page::Gpu
+        | Page::Npu
         | Page::Storage
         | Page::Battery
         | Page::Network
@@ -230,7 +232,7 @@ pub struct SearchEntry {
     pub action: Action,
 }
 
-pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 17] = [
+pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 18] = [
     SearchEntry {
         title: "Overview",
         subtitle: "Live system summary",
@@ -258,6 +260,13 @@ pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 17] = [
         group: "Pages",
         keywords: "gpu graphics adapter engines vram video memory devices processes",
         action: Action::Navigate(Page::Gpu),
+    },
+    SearchEntry {
+        title: "NPU",
+        subtitle: "Neural processing unit activity and memory",
+        group: "Pages",
+        keywords: "npu neural ai boost accelerator ai processing unit utilization memory history",
+        action: Action::Navigate(Page::Npu),
     },
     SearchEntry {
         title: "Storage",
@@ -435,6 +444,21 @@ pub const GPU_FOCUS: [FocusEntry; 2] = [
         page: Page::Gpu,
         control: PageControl::Presentation,
         label: "GPU chart presentation",
+    },
+];
+
+pub const NPU_FOCUS: [FocusEntry; 2] = [
+    FocusEntry {
+        focus: FocusId::new("page-npu-range"),
+        page: Page::Npu,
+        control: PageControl::Range,
+        label: "NPU chart range",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-npu-presentation"),
+        page: Page::Npu,
+        control: PageControl::Presentation,
+        label: "NPU chart presentation",
     },
 ];
 
@@ -1077,6 +1101,7 @@ pub fn focus_entries(page: Page) -> &'static [FocusEntry] {
         Page::Cpu => &CPU_FOCUS[..],
         Page::Memory => &MEMORY_FOCUS[..],
         Page::Gpu => &GPU_FOCUS[..],
+        Page::Npu => &NPU_FOCUS[..],
         Page::Storage => &STORAGE_FOCUS[..],
         Page::Battery => &BATTERY_FOCUS[..],
         Page::Network => &[],
@@ -3336,6 +3361,7 @@ pub fn draw(canvas: &Canvas<'_>, layout: &ShellLayout, context: &PageContext<'_>
         Page::Cpu => cpu::draw(canvas, context),
         Page::Memory => memory::draw(canvas, context),
         Page::Gpu => gpu::draw(canvas, context),
+        Page::Npu => npu::draw(canvas, context),
         Page::Storage => storage::draw(canvas, context),
         Page::Battery => battery::draw(canvas, context),
         Page::Network => network::draw(canvas, context),
@@ -3359,6 +3385,7 @@ pub fn content_height(context: &PageContext<'_>) -> f32 {
         Page::Cpu => cpu::layout(context).content_height,
         Page::Memory => memory::layout(context).content_height,
         Page::Gpu => gpu::layout(context).content_height,
+        Page::Npu => npu::layout(context).content_height,
         Page::Storage => storage::layout(context).content_height,
         Page::Battery => battery::layout(context).content_height,
         Page::Network => network::layout(context).content_height,
@@ -3378,6 +3405,7 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Page::Cpu => cpu::hit_regions(context),
         Page::Memory => memory::hit_regions(context),
         Page::Gpu => gpu::hit_regions(context),
+        Page::Npu => npu::hit_regions(context),
         Page::Storage => storage::hit_regions(context),
         Page::Battery => battery::hit_regions(context),
         Page::Network => network::hit_regions(context),
@@ -3672,6 +3700,7 @@ mod tests {
             Page::Cpu,
             Page::Memory,
             Page::Gpu,
+            Page::Npu,
             Page::Storage,
             Page::Battery,
         ] {
@@ -3698,6 +3727,7 @@ mod tests {
             Page::Cpu,
             Page::Memory,
             Page::Gpu,
+            Page::Npu,
             Page::Storage,
             Page::Battery,
             Page::Network,

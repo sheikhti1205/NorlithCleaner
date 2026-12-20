@@ -31,7 +31,7 @@ use crate::rail_paint::{CardMetric, CardRow};
 use self::telemetry::{
     CoreSample, CpuSnapshot, DriveKind, DriveSample, GpuAdapterSample, GpuEngineSample,
     GpuProcessSample, GpuSnapshot, MachineSnapshot, MemoryComposition, MemorySnapshot,
-    NetworkAdapterSample, NetworkSnapshot, ProcessSample, StorageSnapshot,
+    NetworkAdapterSample, NetworkSnapshot, NpuSnapshot, ProcessSample, StorageSnapshot,
 };
 
 #[path = "telemetry.rs"]
@@ -88,6 +88,15 @@ const PDH_MORE_DATA: u32 = 0x8000_07D2;
 /// UTF-16 units. Real names run well under this; a name with no terminator
 /// inside the bound is treated as malformed.
 const PDH_NAME_LIMIT: usize = 512;
+/// Safety bounds for wildcard PDH arrays: real GPU/process arrays stay far
+/// below these, while a corrupt count cannot demand an unbounded allocation.
+const PDH_ARRAY_MAX_ITEMS: usize = 250_000;
+const PDH_ARRAY_MAX_BYTES: usize = 32 * 1024 * 1024;
+
+/// A formatted counter instance name and its value, when the item's status and
+/// number are usable. Keeping a failed item's name lets presence detection see
+/// an adapter even when its activity value is temporarily invalid.
+type NamedEntry = (String, Option<f64>);
 
 /// One sample: the four ring values and the text of each ring's card.
 #[derive(Clone, PartialEq)]
@@ -118,6 +127,8 @@ pub struct Sampler {
     disk_read: PdhCounter,
     disk_write: PdhCounter,
     gpu: PdhCounter,
+    gpu_adapter_dedicated: PdhCounter,
+    gpu_adapter_shared: PdhCounter,
     cpu_cores: PdhCounter,
     process_cpu: PdhCounter,
     process_working_set: PdhCounter,
@@ -173,6 +184,8 @@ impl Sampler {
             disk_read: 0,
             disk_write: 0,
             gpu: 0,
+            gpu_adapter_dedicated: 0,
+            gpu_adapter_shared: 0,
             cpu_cores: 0,
             process_cpu: 0,
             process_working_set: 0,
@@ -195,6 +208,10 @@ impl Sampler {
                 sampler.disk_write =
                     add_counter(query, r"\PhysicalDisk(_Total)\Disk Write Bytes/sec");
                 sampler.gpu = add_counter(query, r"\GPU Engine(*)\Utilization Percentage");
+                sampler.gpu_adapter_dedicated =
+                    add_counter(query, r"\GPU Adapter Memory(*)\Dedicated Usage");
+                sampler.gpu_adapter_shared =
+                    add_counter(query, r"\GPU Adapter Memory(*)\Shared Usage");
                 sampler.cpu_cores = add_counter(query, r"\Processor(*)\% Processor Time");
                 sampler.process_cpu = add_counter(query, r"\Process(*)\% Processor Time");
                 sampler.process_working_set = add_counter(query, r"\Process(*)\Working Set");
@@ -404,7 +421,18 @@ impl Sampler {
         let cpu = self.cpu_snapshot(refresh);
         let memory = memory_snapshot();
         let pid_names = process_pid_names(&cpu);
-        let gpu = self.gpu_snapshot(&pid_names);
+        // Read the GPU Engine array once per refresh and partition it: graphics
+        // samples feed the GPU snapshot, neural rows feed the separate NPU.
+        let gpu_entries = self.read_named_entries(self.gpu, PDH_FMT_DOUBLE);
+        let dedicated_entries =
+            self.read_named_entries(self.gpu_adapter_dedicated, PDH_FMT_DOUBLE);
+        let shared_entries = self.read_named_entries(self.gpu_adapter_shared, PDH_FMT_DOUBLE);
+        let gpu = self.gpu_snapshot(&pid_names, gpu_entries.as_deref());
+        let npu = npu_snapshot_from_entries(
+            gpu_entries.as_deref(),
+            dedicated_entries.as_deref(),
+            shared_entries.as_deref(),
+        );
         let storage = self.storage_snapshot();
         let network = self.network_snapshot();
         let power = norlith_platform::power::read_power();
@@ -414,6 +442,7 @@ impl Sampler {
             cpu,
             memory,
             gpu,
+            npu,
             storage,
             network,
             power,
@@ -501,7 +530,11 @@ impl Sampler {
         Ok((samples, error))
     }
 
-    fn gpu_snapshot(&self, pid_names: &HashMap<u32, String>) -> GpuSnapshot {
+    fn gpu_snapshot(
+        &self,
+        pid_names: &HashMap<u32, String>,
+        engine_entries: Option<&[NamedEntry]>,
+    ) -> GpuSnapshot {
         let mut snapshot = GpuSnapshot::default();
         match dxgi_adapters() {
             Ok(adapters) => {
@@ -521,9 +554,9 @@ impl Sampler {
             }
             Err(error) => snapshot.vram_error = Some(error),
         }
-        match self.read_named_array(self.gpu, PDH_FMT_DOUBLE) {
-            Some(values) => {
-                let (engines, processes) = gpu_samples_from_values(&values, pid_names);
+        match engine_entries {
+            Some(entries) => {
+                let (engines, processes) = gpu_samples_from_entries(entries, pid_names);
                 snapshot.engines = Some(engines);
                 snapshot.processes = Some(processes);
             }
@@ -704,43 +737,21 @@ impl Sampler {
         }
     }
 
+    fn read_named_entries(
+        &self,
+        counter: PdhCounter,
+        format: u32,
+    ) -> Option<Vec<NamedEntry>> {
+        read_counter_array_entries(counter, format)
+    }
+
     fn read_named_array(&self, counter: PdhCounter, format: u32) -> Option<Vec<(String, f64)>> {
-        if counter == 0 {
-            return None;
-        }
-        unsafe {
-            let mut size = 0u32;
-            let mut count = 0u32;
-            let mut status = PdhGetFormattedCounterArrayW(
-                counter,
-                format,
-                &mut size,
-                &mut count,
-                std::ptr::null_mut(),
-            );
-            if status != PDH_MORE_DATA || size == 0 || count == 0 {
-                return None;
-            }
-            let words = (size as usize).div_ceil(8);
-            let mut buffer: Vec<u64> = vec![0; words];
-            let mut filled = count;
-            status = PdhGetFormattedCounterArrayW(
-                counter,
-                format,
-                &mut size,
-                &mut filled,
-                buffer.as_mut_ptr() as *mut PdhItem,
-            );
-            if status != 0 {
-                return None;
-            }
-            let capacity = (size as usize) / size_of::<PdhItem>();
-            let items = std::slice::from_raw_parts(
-                buffer.as_ptr() as *const PdhItem,
-                (filled as usize).min(capacity),
-            );
-            Some(collect_named_values(items))
-        }
+        self.read_named_entries(counter, format).map(|entries| {
+            entries
+                .into_iter()
+                .filter_map(|(name, value)| value.map(|value| (name, value)))
+                .collect()
+        })
     }
 
     fn read_counter(&self, counter: PdhCounter, format: u32) -> Option<f64> {
@@ -759,17 +770,30 @@ impl Sampler {
     }
 
     /// The busiest GPU engine's utilization share, from the wildcard GPU Engine
-    /// counter (one item per process and engine).
+    /// counter (one item per process and engine). Neural engines are excluded:
+    /// the NPU has its own readings and must not move the GPU ring.
     fn gpu_utilization(&self) -> Option<f32> {
-        if self.gpu == 0 {
-            return None;
-        }
-        unsafe {
+        let entries = read_counter_array_entries(self.gpu, PDH_FMT_DOUBLE)?;
+        busiest_engine_share_entries(&entries)
+    }
+}
+
+/// Reads a formatted PDH wildcard counter array into copied names and optional
+/// values. The query is bounded by the PDH array limits, retries once from a
+/// fresh size query if the buffer grew, and never trusts an invalid count.
+fn read_counter_array_entries(counter: PdhCounter, format: u32) -> Option<Vec<NamedEntry>> {
+    if counter == 0 {
+        return None;
+    }
+    unsafe {
+        let mut buffer: Vec<u64> = Vec::new();
+        let mut filled = 0u32;
+        for _attempt in 0..2 {
             let mut size = 0u32;
             let mut count = 0u32;
-            let mut status = PdhGetFormattedCounterArrayW(
-                self.gpu,
-                PDH_FMT_DOUBLE,
+            let status = PdhGetFormattedCounterArrayW(
+                counter,
+                format,
                 &mut size,
                 &mut count,
                 std::ptr::null_mut(),
@@ -777,26 +801,39 @@ impl Sampler {
             if status != PDH_MORE_DATA || size == 0 || count == 0 {
                 return None;
             }
-            let words = (size as usize).div_ceil(8);
-            let mut buffer: Vec<u64> = vec![0; words];
-            let mut filled = count;
-            status = PdhGetFormattedCounterArrayW(
-                self.gpu,
-                PDH_FMT_DOUBLE,
-                &mut size,
+            let bytes = size as usize;
+            if bytes > PDH_ARRAY_MAX_BYTES || count as usize > PDH_ARRAY_MAX_ITEMS {
+                return None;
+            }
+            let words = bytes.div_ceil(8);
+            buffer.clear();
+            buffer.resize(words, 0);
+            let mut written_size = size;
+            filled = count;
+            let status = PdhGetFormattedCounterArrayW(
+                counter,
+                format,
+                &mut written_size,
                 &mut filled,
                 buffer.as_mut_ptr() as *mut PdhItem,
             );
+            if status == PDH_MORE_DATA {
+                continue;
+            }
             if status != 0 {
                 return None;
             }
-            let capacity = (size as usize) / size_of::<PdhItem>();
+            let capacity = (written_size as usize) / size_of::<PdhItem>();
+            let item_count = (filled as usize).min(capacity);
+            let base = buffer.as_ptr() as *const u8;
+            let end = base.add(words * 8);
             let items = std::slice::from_raw_parts(
                 buffer.as_ptr() as *const PdhItem,
-                (filled as usize).min(capacity),
+                item_count,
             );
-            busiest_engine_share(items)
+            return Some(collect_named_entries_bounded(items, base, end));
         }
+        None
     }
 }
 
@@ -804,24 +841,30 @@ impl Sampler {
 /// Engine counter array: each item is one process's reading for one engine.
 ///
 /// Items are summed per engine before the busiest is chosen, because one engine
-/// reports one item per process. Items whose instance name is missing or is not
-/// a GPU Engine instance are skipped rather than counted, so an unrecognised
-/// shape cannot inflate the reading.
+/// reports one item per process. Neural engines are skipped so NPU activity
+/// never appears as GPU activity. Items whose instance name is missing or is
+/// not a GPU Engine instance are skipped rather than counted, so an
+/// unrecognised shape cannot inflate the reading.
 fn busiest_engine_share(items: &[PdhItem]) -> Option<f32> {
+    let entries = collect_named_entries(items);
+    busiest_engine_share_entries(&entries)
+}
+
+fn busiest_engine_share_entries(entries: &[NamedEntry]) -> Option<f32> {
     let mut engines: Vec<(String, f64)> = Vec::new();
-    for item in items {
-        if item.value.status > 1 || !item.value.double_value.is_finite() {
+    for (name, value) in entries {
+        let Some(value) = value.filter(|value| value.is_finite()) else {
+            continue;
+        };
+        let Some(key) = engine_key(name) else {
+            continue;
+        };
+        if is_neural_key(key) {
             continue;
         }
-        let Some(name) = item_name(item) else {
-            continue;
-        };
-        let Some(key) = engine_key(&name) else {
-            continue;
-        };
         match engines.iter_mut().find(|(known, _)| known.as_str() == key) {
-            Some((_, total)) => *total += item.value.double_value,
-            None => engines.push((key.to_owned(), item.value.double_value)),
+            Some((_, total)) => *total += value,
+            None => engines.push((key.to_owned(), value)),
         }
     }
     if engines.is_empty() {
@@ -888,18 +931,87 @@ fn counter_reason(counter: PdhCounter, label: &str) -> String {
     }
 }
 
-fn collect_named_values(items: &[PdhItem]) -> Vec<(String, f64)> {
-    let mut values = Vec::new();
+fn collect_named_entries(items: &[PdhItem]) -> Vec<NamedEntry> {
+    let mut entries = Vec::new();
     for item in items {
-        if item.value.status > 1 || !item.value.double_value.is_finite() {
-            continue;
-        }
         let Some(name) = item_name(item) else {
             continue;
         };
-        values.push((name, item.value.double_value));
+        let value = if item.value.status <= 1 && item.value.double_value.is_finite() {
+            Some(item.value.double_value)
+        } else {
+            None
+        };
+        entries.push((name, value));
     }
-    values
+    entries
+}
+
+fn collect_named_values(items: &[PdhItem]) -> Vec<(String, f64)> {
+    collect_named_entries(items)
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|value| (name, value)))
+        .collect()
+}
+
+fn collect_named_entries_bounded(
+    items: &[PdhItem],
+    buffer_start: *const u8,
+    buffer_end: *const u8,
+) -> Vec<NamedEntry> {
+    let mut entries = Vec::new();
+    for item in items {
+        let Some(name) = item_name_bounded(item, buffer_start, buffer_end) else {
+            continue;
+        };
+        let value = if item.value.status <= 1 && item.value.double_value.is_finite() {
+            Some(item.value.double_value)
+        } else {
+            None
+        };
+        entries.push((name, value));
+    }
+    entries
+}
+
+fn item_name_bounded(
+    item: &PdhItem,
+    buffer_start: *const u8,
+    buffer_end: *const u8,
+) -> Option<String> {
+    if item.name.is_null() {
+        return None;
+    }
+    let start = buffer_start as usize;
+    let end = buffer_end as usize;
+    let pointer = item.name as usize;
+    if end <= start || pointer < start || pointer >= end {
+        return None;
+    }
+    let remaining_units = (end - pointer) / 2;
+    let limit = remaining_units.min(PDH_NAME_LIMIT);
+    if limit == 0 {
+        return None;
+    }
+    let mut units = [0u16; PDH_NAME_LIMIT];
+    let mut len = 0;
+    let mut terminated = false;
+    while len < limit {
+        // SAFETY: the pointer was checked inside the returned PDH buffer, and
+        // `limit` is the smaller of the remaining UTF-16 capacity and the name
+        // bound, so every read stays inside the allocation.
+        let unit = unsafe { item.name.add(len).read() };
+        if unit == 0 {
+            terminated = true;
+            break;
+        }
+        units[len] = unit;
+        len += 1;
+    }
+    if !terminated {
+        return None;
+    }
+    String::from_utf16(&units[..len]).ok()
 }
 
 fn base_process_name(instance: &str) -> String {
@@ -1018,26 +1130,265 @@ fn gpu_engine_type(key: &str) -> Option<(String, String)> {
         "copy" => "Copy",
         "videoencode" => "VideoEncode",
         "videoscale" => "VideoScale",
+        "neural" => "NPU",
         _ => raw,
     };
     Some((key, label.to_string()))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct GpuAddress {
+    luid_high: u32,
+    luid_low: u32,
+    phys: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct GpuEngineKey {
+    address: GpuAddress,
+    engine: u32,
+    engtype: String,
+}
+
+fn parse_hex_u32(token: &str) -> Option<u32> {
+    let hex = token
+        .strip_prefix("0x")
+        .or_else(|| token.strip_prefix("0X"))?;
+    if hex.is_empty() || hex.len() > 8 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok()
+}
+
+fn parse_dec_u32(token: &str) -> Option<u32> {
+    if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    token.parse().ok()
+}
+
+fn parse_gpu_address(instance: &str) -> Option<GpuAddress> {
+    let (_, rest) = instance.split_once("luid_")?;
+    let tokens: Vec<&str> = rest.split('_').collect();
+    if tokens.len() < 4 || tokens[2] != "phys" {
+        return None;
+    }
+    Some(GpuAddress {
+        luid_high: parse_hex_u32(tokens[0])?,
+        luid_low: parse_hex_u32(tokens[1])?,
+        phys: parse_dec_u32(tokens[3])?,
+    })
+}
+
+fn parse_gpu_engine(instance: &str) -> Option<GpuEngineKey> {
+    let (_, rest) = instance.split_once("luid_")?;
+    let tokens: Vec<&str> = rest.split('_').collect();
+    if tokens.len() < 8
+        || tokens[2] != "phys"
+        || tokens[4] != "eng"
+        || tokens[6] != "engtype"
+    {
+        return None;
+    }
+    let engtype = tokens[7].to_ascii_lowercase();
+    if engtype.is_empty() {
+        return None;
+    }
+    Some(GpuEngineKey {
+        address: GpuAddress {
+            luid_high: parse_hex_u32(tokens[0])?,
+            luid_low: parse_hex_u32(tokens[1])?,
+            phys: parse_dec_u32(tokens[3])?,
+        },
+        engine: parse_dec_u32(tokens[5])?,
+        engtype,
+    })
+}
+
+fn is_neural_key(key: &str) -> bool {
+    gpu_engine_type(key).map_or(false, |(kind, _)| kind == "neural")
+}
+
+fn npu_snapshot_from_entries(
+    engine: Option<&[NamedEntry]>,
+    dedicated: Option<&[NamedEntry]>,
+    shared: Option<&[NamedEntry]>,
+) -> NpuSnapshot {
+    let Some(engine) = engine else {
+        return NpuSnapshot {
+            present: false,
+            error: Some("The NPU performance counter could not be read.".to_string()),
+            ..NpuSnapshot::default()
+        };
+    };
+    let mut addresses: Vec<GpuAddress> = Vec::new();
+    let mut totals: HashMap<GpuEngineKey, f64> = HashMap::new();
+    let mut present = false;
+    let mut invalid_rows = false;
+    for (name, value) in engine {
+        let Some(key) = parse_gpu_engine(name) else {
+            continue;
+        };
+        if key.engtype != "neural" {
+            continue;
+        }
+        present = true;
+        if !addresses.contains(&key.address) {
+            addresses.push(key.address);
+        }
+        match value {
+            Some(value) if value.is_finite() && *value >= 0.0 => {
+                *totals.entry(key).or_insert(0.0) += *value;
+            }
+            _ => invalid_rows = true,
+        }
+    }
+    if !present {
+        return NpuSnapshot::default();
+    }
+    // One engine reports one item per process. Sum valid contributions for the
+    // same (LUID, physical adapter, engine number, type), then report the
+    // busiest engine. This is not total chip occupancy across engines/devices.
+    let utilization_share = totals
+        .values()
+        .copied()
+        .fold(None::<f64>, |best, total| match best {
+            Some(current) if current >= total => Some(current),
+            _ => Some(total),
+        })
+        .map(|total| (total / 100.0).clamp(0.0, 1.0) as f32);
+    let utilization_error = if utilization_share.is_some() {
+        None
+    } else if invalid_rows {
+        Some("The NPU utilization counter returned an invalid reading.".to_string())
+    } else {
+        Some("The NPU utilization counter returned no reading.".to_string())
+    };
+    let (dedicated_memory_bytes, dedicated_memory_error) =
+        npu_memory_bytes_for_addresses(dedicated, &addresses, "dedicated");
+    let (shared_memory_bytes, shared_memory_error) =
+        npu_memory_bytes_for_addresses(shared, &addresses, "shared");
+    let error = if utilization_share.is_none()
+        && dedicated_memory_bytes.is_none()
+        && shared_memory_bytes.is_none()
+    {
+        utilization_error
+            .clone()
+            .or_else(|| dedicated_memory_error.clone())
+            .or_else(|| shared_memory_error.clone())
+    } else {
+        None
+    };
+    NpuSnapshot {
+        present: true,
+        utilization_share,
+        dedicated_memory_bytes,
+        shared_memory_bytes,
+        error,
+        utilization_error,
+        dedicated_memory_error,
+        shared_memory_error,
+    }
+}
+
+fn npu_memory_bytes_for_addresses(
+    entries: Option<&[NamedEntry]>,
+    addresses: &[GpuAddress],
+    label: &str,
+) -> (Option<u64>, Option<String>) {
+    if addresses.is_empty() {
+        return (
+            None,
+            Some(format!("No NPU address was detected for {label} memory.")),
+        );
+    }
+    let Some(entries) = entries else {
+        return (
+            None,
+            Some(format!(
+                "The NPU {label} memory counter could not be read."
+            )),
+        );
+    };
+    let mut rows: HashMap<GpuAddress, Vec<Option<f64>>> = HashMap::new();
+    for (name, value) in entries {
+        let Some(address) = parse_gpu_address(name) else {
+            continue;
+        };
+        if !addresses.contains(&address) {
+            continue;
+        }
+        rows.entry(address).or_default().push(*value);
+    }
+    let mut total = 0.0_f64;
+    for address in addresses {
+        let Some(values) = rows.get(address) else {
+            return (
+                None,
+                Some(format!(
+                    "The NPU {label} memory counter did not report this device."
+                )),
+            );
+        };
+        if values.len() != 1 {
+            return (
+                None,
+                Some(format!(
+                    "The NPU {label} memory counter reported duplicate readings."
+                )),
+            );
+        }
+        match values[0] {
+            Some(value) if value.is_finite() && value >= 0.0 => total += value,
+            _ => {
+                return (
+                    None,
+                    Some(format!(
+                        "The NPU {label} memory counter returned an invalid reading."
+                    )),
+                )
+            }
+        }
+    }
+    if !total.is_finite() || total > u64::MAX as f64 {
+        return (
+            None,
+            Some(format!("The NPU {label} memory total is out of range.")),
+        );
+    }
+    (Some(total.round() as u64), None)
 }
 
 fn gpu_samples_from_values(
     values: &[(String, f64)],
     pid_names: &HashMap<u32, String>,
 ) -> (Vec<GpuEngineSample>, Vec<GpuProcessSample>) {
+    let entries: Vec<NamedEntry> = values
+        .iter()
+        .map(|(name, value)| (name.clone(), Some(*value)))
+        .collect();
+    gpu_samples_from_entries(&entries, pid_names)
+}
+
+fn gpu_samples_from_entries(
+    entries: &[NamedEntry],
+    pid_names: &HashMap<u32, String>,
+) -> (Vec<GpuEngineSample>, Vec<GpuProcessSample>) {
     let mut engine_totals: HashMap<String, (String, f64)> = HashMap::new();
     let mut process_totals: HashMap<u32, f64> = HashMap::new();
-    for (name, value) in values {
-        if !value.is_finite() {
+    for (name, value) in entries {
+        let Some(value) = (*value).filter(|value| value.is_finite()) else {
             continue;
-        }
+        };
         let Some((pid, key)) = gpu_instance_parts(name) else {
             continue;
         };
+        let parsed_engine = gpu_engine_type(key);
+        if matches!(&parsed_engine, Some((engine_key, _)) if engine_key == "neural") {
+            continue;
+        }
         *process_totals.entry(pid).or_insert(0.0) += value.max(0.0);
-        let Some((engine_key, label)) = gpu_engine_type(key) else {
+        let Some((engine_key, label)) = parsed_engine else {
             continue;
         };
         let entry = engine_totals
@@ -1372,9 +1723,10 @@ mod tests {
 
     use super::{
         base_process_name, busiest_engine_share, collect_named_values, cpu_cores_from_values,
-        drive_kind_from_raw, gpu_engine_type, gpu_instance_parts, gpu_samples_from_values,
-        process_samples_from_values, utf16_lossy_nul, DriveKind, PdhItem, PdhValue, DRIVE_CDROM,
-        DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOTE, DRIVE_REMOVABLE,
+        drive_kind_from_raw, gpu_engine_type, gpu_instance_parts, gpu_samples_from_entries,
+        gpu_samples_from_values, npu_snapshot_from_entries, process_samples_from_values,
+        utf16_lossy_nul, DriveKind, PdhItem, PdhValue, DRIVE_CDROM, DRIVE_FIXED, DRIVE_RAMDISK,
+        DRIVE_REMOTE, DRIVE_REMOVABLE,
     };
 
     /// One formatted GPU Engine record, built the way PDH hands it over: a name
@@ -1534,6 +1886,10 @@ mod tests {
             gpu_engine_type("luid_0x00000000_0x0000eb14_phys_0_eng_0_engtype_3d"),
             Some(("3d".to_string(), "3D".to_string()))
         );
+        assert_eq!(
+            gpu_engine_type("luid_0x00000000_0x0000efeb_phys_0_eng_0_engtype_neural"),
+            Some(("neural".to_string(), "NPU".to_string()))
+        );
         assert_eq!(gpu_engine_type("no-type-segment"), None);
         assert_eq!(gpu_instance_parts("pid_x_bad"), None);
         assert_eq!(gpu_instance_parts("pid_12_"), None);
@@ -1611,6 +1967,151 @@ mod tests {
             .find(|process| process.pid == 2404)
             .expect("process 2404");
         assert!((blank_type_process.share - 0.6).abs() < 1e-6);
+    }
+
+    #[test]
+    fn neural_engine_stays_out_of_gpu_and_rail_totals() {
+        let engine_0 = "pid_4_luid_0x00000000_0x0000efeb_phys_0_eng_0_engtype_neural";
+        let engine_1 = "pid_1388_luid_0x00000000_0x0000efeb_phys_0_eng_1_engtype_neural";
+        let values = vec![
+            (engine_0.to_string(), 35.0),
+            (
+                "pid_2404_luid_0x00000000_0x0000efeb_phys_0_eng_0_engtype_neural".to_string(),
+                15.0,
+            ),
+            (engine_1.to_string(), 70.0),
+            (
+                "pid_1388_luid_0x00000000_0x0000eb14_phys_0_eng_0_engtype_3d".to_string(),
+                40.0,
+            ),
+        ];
+        let mut names = HashMap::new();
+        names.insert(4, "System".to_string());
+        names.insert(2404, "beta".to_string());
+        names.insert(1388, "alpha".to_string());
+
+        let entries: Vec<(String, Option<f64>)> = values
+            .iter()
+            .map(|(name, value)| (name.clone(), Some(*value)))
+            .collect();
+        let (engines, processes) = gpu_samples_from_entries(&entries, &names);
+        assert_eq!(engines.len(), 1);
+        assert_eq!(engines[0].key, "3d");
+        assert!((engines[0].share - 0.4).abs() < 1e-6);
+        assert_eq!(processes.len(), 1);
+        assert_eq!(processes[0].pid, 1388);
+
+        let (_n1, neural_rail) = record(engine_0, 90.0);
+        let (_n2, gpu_rail) = record(
+            "pid_1388_luid_0x00000000_0x0000eb14_phys_0_eng_0_engtype_3d",
+            40.0,
+        );
+        let rail = busiest_engine_share(&[neural_rail, gpu_rail]).expect("graphics reading");
+        assert!((rail - 0.4).abs() < 1e-6);
+
+        let dedicated = vec![
+            (
+                "luid_0x00000000_0x0000efeb_phys_0".to_string(),
+                Some(0.0),
+            ),
+            (
+                "luid_0x00000000_0x0000eb14_phys_0".to_string(),
+                Some(100.0),
+            ),
+        ];
+        let shared = vec![
+            (
+                "luid_0x00000000_0x0000efeb_phys_0".to_string(),
+                Some(8192.0),
+            ),
+            (
+                "luid_0x00000000_0x0000eb14_phys_0".to_string(),
+                Some(2048.0),
+            ),
+        ];
+        let snapshot = npu_snapshot_from_entries(
+            Some(entries.as_slice()),
+            Some(dedicated.as_slice()),
+            Some(shared.as_slice()),
+        );
+        assert!(snapshot.present);
+        // Engine 0 carries 35 + 15 = 50, engine 1 carries 70; report the
+        // busiest engine (70%), never sum independent engines into 120%.
+        assert!((snapshot.utilization_share.unwrap() - 0.7).abs() < 1e-6);
+        assert_eq!(snapshot.dedicated_memory_bytes, Some(0));
+        assert_eq!(snapshot.shared_memory_bytes, Some(8192));
+        assert!(snapshot.dedicated_memory_error.is_none());
+        assert!(snapshot.shared_memory_error.is_none());
+    }
+
+    #[test]
+    fn absent_invalid_and_partial_npu_readings_stay_honest() {
+        let gpu_only = vec![(
+            "pid_1388_luid_0x00000000_0x0000eb14_phys_0_eng_0_engtype_3d".to_string(),
+            Some(40.0),
+        )];
+        let absent = npu_snapshot_from_entries(Some(gpu_only.as_slice()), Some(&[]), Some(&[]));
+        assert!(!absent.present);
+        assert!(absent.utilization_share.is_none());
+        assert!(absent.error.is_none());
+
+        let failed = npu_snapshot_from_entries(None, None, None);
+        assert!(!failed.present);
+        assert!(failed.error.is_some());
+        assert!(failed.utilization_share.is_none());
+
+        let neural = "pid_4_luid_0x00000000_0x0000efeb_phys_0_eng_0_engtype_neural";
+        let invalid_activity = vec![(neural.to_string(), None)];
+        let dedicated = vec![(
+            "luid_0x00000000_0x0000efeb_phys_0".to_string(),
+            Some(0.0),
+        )];
+        let shared = vec![(
+            "luid_0x00000000_0x0000efeb_phys_0".to_string(),
+            Some(8192.0),
+        )];
+        let partial = npu_snapshot_from_entries(
+            Some(invalid_activity.as_slice()),
+            Some(dedicated.as_slice()),
+            Some(shared.as_slice()),
+        );
+        assert!(partial.present);
+        assert!(partial.utilization_share.is_none());
+        assert!(partial.utilization_error.is_some());
+        assert_eq!(partial.dedicated_memory_bytes, Some(0));
+        assert_eq!(partial.shared_memory_bytes, Some(8192));
+
+        let duplicate_shared = vec![
+            (
+                "luid_0x00000000_0x0000efeb_phys_0".to_string(),
+                Some(8192.0),
+            ),
+            (
+                "luid_0x00000000_0x0000efeb_phys_0".to_string(),
+                Some(4096.0),
+            ),
+        ];
+        let valid_activity = vec![(neural.to_string(), Some(0.0))];
+        let duplicate = npu_snapshot_from_entries(
+            Some(valid_activity.as_slice()),
+            Some(dedicated.as_slice()),
+            Some(duplicate_shared.as_slice()),
+        );
+        assert_eq!(duplicate.utilization_share, Some(0.0));
+        assert_eq!(duplicate.shared_memory_bytes, None);
+        assert!(duplicate.shared_memory_error.is_some());
+
+        let negative_shared = vec![(
+            "luid_0x00000000_0x0000efeb_phys_0".to_string(),
+            Some(-1.0),
+        )];
+        let negative = npu_snapshot_from_entries(
+            Some(valid_activity.as_slice()),
+            Some(dedicated.as_slice()),
+            Some(negative_shared.as_slice()),
+        );
+        assert_eq!(negative.shared_memory_bytes, None);
+        assert!(negative.shared_memory_error.is_some());
     }
 
     #[test]

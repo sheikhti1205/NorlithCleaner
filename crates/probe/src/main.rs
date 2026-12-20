@@ -989,11 +989,12 @@ const VK_RETURN: u8 = 0x0d;
 const VK_TAB: u8 = 0x09;
 const VK_ESCAPE: u8 = 0x1b;
 const VK_K: u8 = 0x4b;
-const NAV_PAGES: [(&str, &str); 13] = [
+const NAV_PAGES: [(&str, &str); 14] = [
     ("nav-overview", "Overview"),
     ("nav-cpu", "CPU"),
     ("nav-memory", "Memory"),
     ("nav-gpu", "GPU & devices"),
+    ("nav-npu", "NPU"),
     ("nav-storage", "Storage"),
     ("nav-battery", "Battery"),
     ("nav-network", "Network"),
@@ -1371,7 +1372,10 @@ fn check_uia_exposure(window: isize, client: &UiaClient) -> u32 {
         }
     }
     if problems == nav_start {
-        println!("uia: nine navigation entries are named, enabled, on screen and expose Invoke");
+        println!(
+            "uia: {} navigation entries are named, enabled, on screen and expose Invoke",
+            NAV_PAGES.len()
+        );
     }
     let mut topbar_ok = false;
     match by_id.get("topbar-search") {
@@ -3489,7 +3493,8 @@ fn read_summary(folder: &std::path::Path) -> u32 {
     }
 
     let standard_pages = [
-        "overview", "cpu", "memory", "gpu", "storage", "battery", "cleanup", "activity", "settings",
+        "overview", "cpu", "memory", "gpu", "npu", "storage", "battery", "network", "usage",
+        "cleanup", "schedule", "activity", "settings", "about",
     ];
     let state_captures = [
         "overview-dark",
@@ -3504,18 +3509,28 @@ fn read_summary(folder: &std::path::Path) -> u32 {
         "cpu-dark",
         "memory-dark",
         "gpu-dark",
+        "npu-dark",
         "storage-dark",
         "battery-dark",
+        "network-dark",
+        "usage-dark",
         "cleanup-dark",
+        "schedule-dark",
         "activity-dark",
+        "about-dark",
         "cpu-amoled",
         "memory-amoled",
         "gpu-amoled",
+        "npu-amoled",
         "storage-amoled",
         "battery-amoled",
+        "network-amoled",
+        "usage-amoled",
         "cleanup-amoled",
+        "schedule-amoled",
         "activity-amoled",
         "settings-amoled",
+        "about-amoled",
         "search-selected",
         "search-actions",
         "cleanup-idle",

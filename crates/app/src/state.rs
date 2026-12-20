@@ -91,15 +91,16 @@ pub enum Page {
     Cpu = 1,
     Memory = 2,
     Gpu = 3,
-    Storage = 4,
-    Battery = 5,
-    Network = 6,
-    Usage = 7,
-    Cleanup = 8,
-    Schedule = 9,
-    Activity = 10,
-    Settings = 11,
-    About = 12,
+    Npu = 4,
+    Storage = 5,
+    Battery = 6,
+    Network = 7,
+    Usage = 8,
+    Cleanup = 9,
+    Schedule = 10,
+    Activity = 11,
+    Settings = 12,
+    About = 13,
 }
 
 impl Page {
@@ -109,6 +110,7 @@ impl Page {
         Page::Cpu,
         Page::Memory,
         Page::Gpu,
+        Page::Npu,
         Page::Storage,
         Page::Battery,
         Page::Network,
@@ -121,7 +123,7 @@ impl Page {
     ];
 
     /// Number of routes in the registry.
-    pub const COUNT: usize = 13;
+    pub const COUNT: usize = 14;
 
     pub fn from_u8(value: u8) -> Page {
         match value {
@@ -129,15 +131,16 @@ impl Page {
             1 => Page::Cpu,
             2 => Page::Memory,
             3 => Page::Gpu,
-            4 => Page::Storage,
-            5 => Page::Battery,
-            6 => Page::Network,
-            7 => Page::Usage,
-            8 => Page::Cleanup,
-            9 => Page::Schedule,
-            10 => Page::Activity,
-            11 => Page::Settings,
-            12 => Page::About,
+            4 => Page::Npu,
+            5 => Page::Storage,
+            6 => Page::Battery,
+            7 => Page::Network,
+            8 => Page::Usage,
+            9 => Page::Cleanup,
+            10 => Page::Schedule,
+            11 => Page::Activity,
+            12 => Page::Settings,
+            13 => Page::About,
             _ => Page::Overview,
         }
     }
@@ -152,6 +155,7 @@ impl Page {
             Page::Cpu => "CPU",
             Page::Memory => "Memory",
             Page::Gpu => "GPU & devices",
+            Page::Npu => "NPU",
             Page::Storage => "Storage",
             Page::Battery => "Battery",
             Page::Network => "Network",
@@ -170,6 +174,7 @@ impl Page {
             Page::Cpu => "Processor activity, per core and in total.",
             Page::Memory => "Physical and committed memory, with the load ramp.",
             Page::Gpu => "Graphics adapters and their memory use.",
+            Page::Npu => "Neural processing unit activity and memory use.",
             Page::Storage => "Drive capacity and live read and write activity.",
             Page::Battery => "Power state, charge and estimated time remaining.",
             Page::Network => "Live network adapters and transfer rates.",
