@@ -4072,7 +4072,7 @@ mod tests {
         }
         for presentation in presentations_for_page(Page::Overview) {
             assert!(hits.iter().any(|hit| {
-                hit.action == Action::SetPresentation(Page::Overview, presentation)
+                hit.action == Action::SetPresentation(Page::Overview, *presentation)
             }));
         }
         for hit in &hits {
