@@ -1355,13 +1355,14 @@ impl RailRuntime {
             return HTTRANSPARENT;
         }
         let (rx, ry) = self.layout.from_screen(x as f32, y as f32);
+        let (px, py) = self.layout.to_panel_point(rx, ry);
         let over_rail = self.layout.in_slab(rx, ry)
             || self.layout.in_music_disc(rx, ry)
             || self.layout.in_settings_disc(rx, ry);
         let over_panel = match self.panel {
-            RailPanel::Card(ring) => self.layout.card_rect(ring).contains(rx, ry),
-            RailPanel::Music => self.layout.music_rect().contains(rx, ry),
-            RailPanel::Sheet => self.layout.sheet_rect().contains(rx, ry),
+            RailPanel::Card(ring) => self.layout.card_rect(ring).contains(px, py),
+            RailPanel::Music => self.layout.music_rect().contains(px, py),
+            RailPanel::Sheet => self.layout.sheet_rect().contains(px, py),
             RailPanel::None => false,
         };
         if over_rail || over_panel {
@@ -1377,6 +1378,7 @@ impl RailRuntime {
         }
         let point = cursor_point();
         let (rx, ry) = self.layout.from_screen(point.x as f32, point.y as f32);
+        let (px, py) = self.layout.to_panel_point(rx, ry);
         match message {
             WM_MBUTTONDOWN => {
                 self.shell.start_cleanup();
@@ -1431,8 +1433,8 @@ impl RailRuntime {
                     self.dirty = true;
                 } else if self.panel == RailPanel::Sheet {
                     let area = self.layout.sheet_rect();
-                    if area.contains(rx, ry) {
-                        let row = ((ry - (area.top + 6.0)) / 34.0).floor() as i32;
+                    if area.contains(px, py) {
+                        let row = ((py - (area.top + 6.0)) / 34.0).floor() as i32;
                         match row {
                             0 | 1 => {
                                 self.shell.navigate(Page::Settings);
@@ -1460,18 +1462,18 @@ impl RailRuntime {
                 } else if self.panel == RailPanel::Music {
                     let area = self.layout.music_rect();
                     if self.identity.allow_media_transport
-                        && area.contains(rx, ry)
-                        && ry >= area.top + 170.0
-                        && ry <= area.top + 204.0
+                        && area.contains(px, py)
+                        && py >= area.top + 170.0
+                        && py <= area.top + 204.0
                     {
                         let cx = area.centre_x();
-                        if (rx - (cx - 49.5)).abs() <= 16.0 {
+                        if (px - (cx - 49.5)).abs() <= 16.0 {
                             self.media.previous();
                             self.dirty = true;
-                        } else if (rx - cx).abs() <= 16.0 {
+                        } else if (px - cx).abs() <= 16.0 {
                             self.media.toggle_play_pause();
                             self.dirty = true;
-                        } else if (rx - (cx + 49.5)).abs() <= 16.0 {
+                        } else if (px - (cx + 49.5)).abs() <= 16.0 {
                             self.media.next();
                             self.dirty = true;
                         }

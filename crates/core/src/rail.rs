@@ -177,6 +177,10 @@ pub struct RailLayout {
     pub dpi_scale: f32,
     /// Rail size scale: rail width in DIPs divided by 68.
     pub rail_scale: f32,
+    /// Physical pixels per popup DIP: like [`RailLayout::scale`] but never
+    /// smaller than the default rail size so popup text stays readable when
+    /// the rail itself is shrunk.
+    pub panel_scale: f32,
     pub work: RectF,
     pub slab: RectF,
     pub ring_centres: [(f32, f32); RING_COUNT],
@@ -189,6 +193,9 @@ pub struct RailLayout {
     /// The work area's size in rail-DIPs.
     pub work_width_rail: f32,
     pub work_height_rail: f32,
+    /// The work area's size in popup-DIPs.
+    pub panel_work_width: f32,
+    pub panel_work_height: f32,
 }
 
 impl RailLayout {
@@ -214,8 +221,11 @@ impl RailLayout {
         let dpi_scale = (dpi / 96.0).max(0.5);
         let rail_scale = rail_size_dip.clamp(34, 68) as f32 / SLAB_WIDTH_DIP;
         let scale = dpi_scale * rail_scale;
+        let panel_scale = dpi_scale * rail_scale.max(0.75);
         let work_width_rail = work.width / scale;
         let work_height_rail = work.height / scale;
+        let panel_work_width = work.width / panel_scale;
+        let panel_work_height = work.height / panel_scale;
 
         let fit = work_height_rail - STACK_HEIGHT_DIP;
         let fallback_reach = REACH_DIP + INBOARD_DISC_SHIFT_DIP;
@@ -277,11 +287,11 @@ impl RailLayout {
         // slab vertically, clamped to the work area. The inboard fallback
         // rounds its wider reach outward so panel ink stays inside the surface.
         let window_width = if inboard_discs {
-            (fallback_reach * scale).ceil().min(work.width).max(1.0)
+            (fallback_reach * panel_scale).ceil().min(work.width).max(1.0)
         } else {
-            (REACH_DIP * scale).round().min(work.width).max(1.0)
+            (REACH_DIP * panel_scale).round().min(work.width).max(1.0)
         };
-        let window_height = (WINDOW_HEIGHT_DIP * scale)
+        let window_height = (WINDOW_HEIGHT_DIP * panel_scale)
             .round()
             .min(work.height)
             .max(1.0);
@@ -302,11 +312,12 @@ impl RailLayout {
             RailEdge::Left => RectF::new(work.left, zone_top, depth, zone_height),
         };
 
-        RailLayout {
+        let mut layout = RailLayout {
             edge,
             scale,
             dpi_scale,
             rail_scale,
+            panel_scale,
             work,
             slab,
             ring_centres,
@@ -316,7 +327,52 @@ impl RailLayout {
             activator,
             work_width_rail,
             work_height_rail,
+            panel_work_width,
+            panel_work_height,
+        };
+
+        // Popup panels keep a readable minimum scale, so the window must grow
+        // to cover them even when the rail slab itself is at its smallest.
+        let mut cover_left = layout.window.left;
+        let mut cover_top = layout.window.top;
+        let mut cover_right = layout.window.right();
+        let mut cover_bottom = layout.window.bottom();
+        let mut cover = |area: RectF| {
+            cover_left = cover_left.min(area.left);
+            cover_top = cover_top.min(area.top);
+            cover_right = cover_right.max(area.right());
+            cover_bottom = cover_bottom.max(area.bottom());
+        };
+        for area in [
+            layout.slab,
+            layout.music_disc,
+            layout.settings_disc,
+        ] {
+            let padded = area.grow(PANEL_INK_PAD_DIP);
+            let (left, top) = layout.to_screen(padded.left, padded.top);
+            let (right, bottom) = layout.to_screen(padded.right(), padded.bottom());
+            cover(RectF::new(left, top, right - left, bottom - top));
         }
+        for area in (0..RING_COUNT)
+            .map(|ring| layout.card_rect(ring))
+            .chain([layout.music_rect(), layout.sheet_rect()])
+        {
+            let padded = area.grow(PANEL_INK_PAD_DIP);
+            let (left, top) = layout.to_panel_screen(padded.left, padded.top);
+            let (right, bottom) = layout.to_panel_screen(padded.right(), padded.bottom());
+            cover(RectF::new(left, top, right - left, bottom - top));
+        }
+        let cover_left = cover_left.max(work.left);
+        let cover_top = cover_top.max(work.top);
+        let cover_right = cover_right.min(work.right());
+        let cover_bottom = cover_bottom.min(work.bottom());
+        layout.window = RectF::new(
+            cover_left,
+            cover_top,
+            (cover_right - cover_left).max(1.0),
+            (cover_bottom - cover_top).max(1.0),
+        );
+        layout
     }
 
     /// Converts a work-area rail-DIP point to physical screen pixels.
@@ -333,6 +389,29 @@ impl RailLayout {
             (x - self.work.left) / self.scale,
             (y - self.work.top) / self.scale,
         )
+    }
+
+    /// Converts a popup-DIP point into physical screen pixels.
+    pub fn to_panel_screen(&self, x: f32, y: f32) -> (f32, f32) {
+        (
+            self.work.left + x * self.panel_scale,
+            self.work.top + y * self.panel_scale,
+        )
+    }
+
+    /// Converts a work-area rail-DIP point into the popup coordinate space
+    /// where panels keep a readable minimum scale.
+    pub fn to_panel_point(&self, x: f32, y: f32) -> (f32, f32) {
+        let ratio = self.scale / self.panel_scale;
+        (x * ratio, y * ratio)
+    }
+
+    /// Converts a work-area rail-DIP rectangle into popup coordinates.
+    pub fn to_panel_rect(&self, area: RectF) -> RectF {
+        let (left, top) = self.to_panel_point(area.left, area.top);
+        let width = area.width * self.scale / self.panel_scale;
+        let height = area.height * self.scale / self.panel_scale;
+        RectF::new(left, top, width, height)
     }
 
     /// The bounds of the slab and both separate discs, in rail-DIPs.
@@ -388,6 +467,7 @@ impl RailLayout {
     }
 
     /// The card beside a ring, centred on it and clamped inside the work area.
+    /// Coordinates are in popup-DIPs, mapped through [`RailLayout::panel_scale`].
     pub fn card_rect(&self, ring: usize) -> RectF {
         let height = CARD_HEIGHT_DIP;
         let pad = if self.discs_inboard() {
@@ -395,45 +475,53 @@ impl RailLayout {
         } else {
             0.0
         };
-        let top = (self.ring_centres[ring.min(RING_COUNT - 1)].1 - height / 2.0)
-            .min(self.work_height_rail - height - pad)
+        let (_, ring_y) = self.to_panel_point(0.0, self.ring_centres[ring.min(RING_COUNT - 1)].1);
+        let top = (ring_y - height / 2.0)
+            .min(self.panel_work_height - height - pad)
             .max(pad);
-        let bounds = self.rail_bounds();
+        let (slab_left, _) = self.to_panel_point(self.slab.left, 0.0);
+        let (slab_right, _) = self.to_panel_point(self.slab.right(), 0.0);
         let left = match self.edge {
-            RailEdge::Right => bounds.left - CARD_GAP_DIP - CARD_WIDTH_DIP,
-            RailEdge::Left => bounds.right() + CARD_GAP_DIP,
+            RailEdge::Right => slab_left - CARD_GAP_DIP - CARD_WIDTH_DIP,
+            RailEdge::Left => slab_right + CARD_GAP_DIP,
         };
-        let left = left.clamp(0.0, (self.work_width_rail - CARD_WIDTH_DIP).max(0.0));
+        let left = left.clamp(0.0, (self.panel_work_width - CARD_WIDTH_DIP).max(0.0));
         RectF::new(left, top, CARD_WIDTH_DIP, height)
+    }
+
+    fn panel_disc_rect(&self, disc: RectF) -> RectF {
+        self.to_panel_rect(disc)
     }
 
     /// The music panel beside the music disc, offset by the disc gap rule.
     pub fn music_rect(&self) -> RectF {
         let height = MUSIC_HEIGHT_DIP;
-        let top = (self.music_disc.centre_y() - height / 2.0)
-            .min(self.work_height_rail - height)
+        let disc = self.panel_disc_rect(self.music_disc);
+        let top = (disc.centre_y() - height / 2.0)
+            .min(self.panel_work_height - height)
             .max(0.0);
         let gap = DISC_PANEL_GAP_DIP;
         let left = match self.edge {
-            RailEdge::Right => self.music_disc.left - gap - MUSIC_WIDTH_DIP,
-            RailEdge::Left => self.music_disc.right() + gap,
+            RailEdge::Right => disc.left - gap - MUSIC_WIDTH_DIP,
+            RailEdge::Left => disc.right() + gap,
         };
-        let left = left.clamp(0.0, (self.work_width_rail - MUSIC_WIDTH_DIP).max(0.0));
+        let left = left.clamp(0.0, (self.panel_work_width - MUSIC_WIDTH_DIP).max(0.0));
         RectF::new(left, top, MUSIC_WIDTH_DIP, height)
     }
 
     /// The controls sheet beside the settings disc.
     pub fn sheet_rect(&self) -> RectF {
         let height = SHEET_HEIGHT_DIP;
-        let top = (self.settings_disc.centre_y() - height / 2.0)
-            .min(self.work_height_rail - height)
+        let disc = self.panel_disc_rect(self.settings_disc);
+        let top = (disc.centre_y() - height / 2.0)
+            .min(self.panel_work_height - height)
             .max(0.0);
         let gap = DISC_PANEL_GAP_DIP;
         let left = match self.edge {
-            RailEdge::Right => self.settings_disc.left - gap - SHEET_WIDTH_DIP,
-            RailEdge::Left => self.settings_disc.right() + gap,
+            RailEdge::Right => disc.left - gap - SHEET_WIDTH_DIP,
+            RailEdge::Left => disc.right() + gap,
         };
-        let left = left.clamp(0.0, (self.work_width_rail - SHEET_WIDTH_DIP).max(0.0));
+        let left = left.clamp(0.0, (self.panel_work_width - SHEET_WIDTH_DIP).max(0.0));
         RectF::new(left, top, SHEET_WIDTH_DIP, height)
     }
 
@@ -483,10 +571,11 @@ impl RailLayout {
         if column.contains(x, y) {
             return true;
         }
+        let (px, py) = self.to_panel_point(x, y);
         match panel {
-            RailPanel::Card(ring) => self.card_rect(ring).contains(x, y),
-            RailPanel::Music => self.music_rect().contains(x, y),
-            RailPanel::Sheet => self.sheet_rect().contains(x, y),
+            RailPanel::Card(ring) => self.card_rect(ring).contains(px, py),
+            RailPanel::Music => self.music_rect().contains(px, py),
+            RailPanel::Sheet => self.sheet_rect().contains(px, py),
             RailPanel::None => false,
         }
     }
@@ -773,26 +862,50 @@ mod tests {
                     layout.window
                 );
             };
+            let check_inside_panel = |area: RectF, name: &str| {
+                let (left, top) = layout.to_panel_screen(area.left, area.top);
+                let (right, bottom) = layout.to_panel_screen(area.right(), area.bottom());
+                assert!(
+                    left >= work.left - eps
+                        && top >= work.top - eps
+                        && right <= work.right() + eps
+                        && bottom <= work.bottom() + eps,
+                    "{edge:?}: {name} ({left}, {top})-({right}, {bottom}) is outside the work area {work:?}"
+                );
+                assert!(
+                    left >= layout.window.left - eps
+                        && top >= layout.window.top - eps
+                        && right <= layout.window.right() + eps
+                        && bottom <= layout.window.bottom() + eps,
+                    "{edge:?}: {name} ({left}, {top})-({right}, {bottom}) is outside the rail window {:?}",
+                    layout.window
+                );
+            };
             check_inside(layout.slab.grow(PANEL_INK_PAD_DIP), "slab ink");
             check_inside(layout.music_disc, "music disc");
             check_inside(layout.settings_disc, "settings disc");
-            check_inside(
+            let music_disc = layout.to_panel_rect(layout.music_disc);
+            let settings_disc = layout.to_panel_rect(layout.settings_disc);
+            check_inside_panel(
                 layout.music_rect().grow(PANEL_INK_PAD_DIP),
                 "music panel ink",
             );
-            check_inside(layout.sheet_rect().grow(PANEL_INK_PAD_DIP), "sheet ink");
+            check_inside_panel(
+                layout.sheet_rect().grow(PANEL_INK_PAD_DIP),
+                "sheet ink",
+            );
             for ring in 0..RING_COUNT {
                 let card = layout.card_rect(ring);
                 let name = format!("ring {ring} card ink");
-                check_inside(card.grow(PANEL_INK_PAD_DIP), &name);
+                check_inside_panel(card.grow(PANEL_INK_PAD_DIP), &name);
                 match edge {
                     RailEdge::Right => {
-                        assert!(card.right() <= layout.music_disc.left - CARD_GAP_DIP + eps);
-                        assert!(card.right() <= layout.settings_disc.left - CARD_GAP_DIP + eps);
+                        assert!(card.right() <= music_disc.left - CARD_GAP_DIP + eps);
+                        assert!(card.right() <= settings_disc.left - CARD_GAP_DIP + eps);
                     }
                     RailEdge::Left => {
-                        assert!(card.left >= layout.music_disc.right() + CARD_GAP_DIP - eps);
-                        assert!(card.left >= layout.settings_disc.right() + CARD_GAP_DIP - eps);
+                        assert!(card.left >= music_disc.right() + CARD_GAP_DIP - eps);
+                        assert!(card.left >= settings_disc.right() + CARD_GAP_DIP - eps);
                     }
                 }
             }
@@ -853,6 +966,46 @@ mod tests {
         }
         assert!((disc_tops[0].0 - disc_tops[1].0).abs() < 0.001);
         assert!((disc_tops[0].1 - disc_tops[1].1).abs() < 0.001);
+    }
+
+    #[test]
+    fn popup_panels_keep_a_readable_scale_when_the_rail_is_small() {
+        let work = RectF::new(0.0, 0.0, 1920.0, 1040.0);
+        let eps = 0.01_f32;
+        for edge in [RailEdge::Left, RailEdge::Right] {
+            let small = RailLayout::compute(work, 96.0, 34, edge);
+            let default = RailLayout::compute(work, 96.0, 68, edge);
+            assert!((small.scale - 0.5).abs() < 0.001);
+            assert!((small.panel_scale - 0.75).abs() < 0.001);
+            assert!((small.panel_scale - default.scale).abs() < 0.001);
+            assert!((small.card_rect(0).width - CARD_WIDTH_DIP).abs() < 0.001);
+            assert!((small.music_rect().width - MUSIC_WIDTH_DIP).abs() < 0.001);
+            for ring in 0..RING_COUNT {
+                let card = small.card_rect(ring);
+                let centre = (
+                    (card.centre_x() * small.panel_scale / small.scale),
+                    (card.centre_y() * small.panel_scale / small.scale),
+                );
+                assert!(small.keeps_open(centre.0, centre.1, RailPanel::Card(ring)));
+                assert!(!small.keeps_open(centre.0, centre.1, RailPanel::Music));
+                let (left, top) = small.to_panel_screen(card.left, card.top);
+                let (right, bottom) =
+                    small.to_panel_screen(card.right(), card.bottom());
+                assert!(left >= small.window.left - eps && top >= small.window.top - eps);
+                assert!(right <= small.window.right() + eps && bottom <= small.window.bottom() + eps);
+                assert!(left >= work.left - eps && top >= work.top - eps);
+                assert!(right <= work.right() + eps && bottom <= work.bottom() + eps);
+            }
+            for area in [small.music_rect(), small.sheet_rect()] {
+                let (left, top) = small.to_panel_screen(area.left, area.top);
+                let (right, bottom) =
+                    small.to_panel_screen(area.right(), area.bottom());
+                assert!(left >= small.window.left - eps && top >= small.window.top - eps);
+                assert!(right <= small.window.right() + eps && bottom <= small.window.bottom() + eps);
+                assert!(left >= work.left - eps && top >= work.top - eps);
+                assert!(right <= work.right() + eps && bottom <= work.bottom() + eps);
+            }
+        }
     }
 
     #[test]

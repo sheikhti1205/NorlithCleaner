@@ -247,6 +247,19 @@ pub fn work_transform(layout: &RailLayout) -> Matrix3x2 {
     }
 }
 
+/// Transform for popup panels, which keep a readable minimum scale even when
+/// the rail slab is shrunk to its smallest size.
+fn panel_work_transform(layout: &RailLayout) -> Matrix3x2 {
+    Matrix3x2 {
+        m11: layout.panel_scale,
+        m12: 0.0,
+        m21: 0.0,
+        m22: layout.panel_scale,
+        m31: layout.work.left - layout.window.left,
+        m32: layout.work.top - layout.window.top,
+    }
+}
+
 fn identity() -> Matrix3x2 {
     Matrix3x2::identity()
 }
@@ -1944,7 +1957,7 @@ pub fn draw_scene(
         draw_discs(target, factory, &palette, layout, &style, discs_opacity)?;
     }
 
-    set_transform(target, base);
+    set_transform(target, panel_work_transform(layout));
     match scene.panel {
         RailPanel::Card(ring) => {
             let area = layout.card_rect(ring);
