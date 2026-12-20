@@ -96,6 +96,7 @@ const PROTECTED_FOCUS: [FocusId; 3] = [
 ];
 const ACK_FOCUS: FocusId = FocusId::new("settings-acknowledge-alerts");
 const CLEAR_HISTORY_FOCUS: FocusId = FocusId::new("settings-clear-history");
+const CLEAR_USAGE_FOCUS: FocusId = FocusId::new("settings-clear-usage");
 const IMPORT_FOCUS: FocusId = FocusId::new("settings-import-legacy");
 const COPY_FOCUS: FocusId = FocusId::new("settings-copy-diagnostics");
 const SCHEDULE_LINK_FOCUS: FocusId = FocusId::new("settings-open-schedule");
@@ -286,7 +287,7 @@ pub struct SettingsLayout {
     pub data_title: D2D_RECT_F,
     pub data_subtitle: D2D_RECT_F,
     pub protected_rows: [ToggleRowLayout; 3],
-    pub data_buttons: [D2D_RECT_F; 3],
+    pub data_buttons: [D2D_RECT_F; 4],
     pub history_note: D2D_RECT_F,
     pub import_note: D2D_RECT_F,
     pub content_height: f32,
@@ -525,7 +526,7 @@ fn layout_with(width: f32) -> SettingsLayout {
     row_y += TOGGLE_ROW_HEIGHT * 3.0;
     let button_gap = SPACE_2;
     let data_buttons = if inner_width >= 560.0 {
-        let button_width = ((inner_width - button_gap * 2.0) / 3.0).max(0.0);
+        let button_width = ((inner_width - button_gap * 3.0) / 4.0).max(0.0);
         let first = rect(
             inner_left,
             row_y + SPACE_1,
@@ -535,17 +536,23 @@ fn layout_with(width: f32) -> SettingsLayout {
         let second = rect(
             first.right + button_gap,
             first.top,
-            (first.right + button_gap + button_width).min(inner_right),
+            first.right + button_gap + button_width,
             first.bottom,
         );
         let third = rect(
             second.right + button_gap,
             first.top,
+            second.right + button_gap + button_width,
+            first.bottom,
+        );
+        let fourth = rect(
+            third.right + button_gap,
+            first.top,
             inner_right,
             first.bottom,
         );
         row_y = first.bottom;
-        [first, second, third]
+        [first, second, third, fourth]
     } else {
         let first = rect(
             inner_left,
@@ -565,8 +572,14 @@ fn layout_with(width: f32) -> SettingsLayout {
             inner_right,
             second.bottom + button_gap + BUTTON_HEIGHT,
         );
-        row_y = third.bottom;
-        [first, second, third]
+        let fourth = rect(
+            inner_left,
+            third.bottom + button_gap,
+            inner_right,
+            third.bottom + button_gap + BUTTON_HEIGHT,
+        );
+        row_y = fourth.bottom;
+        [first, second, third, fourth]
     };
     row_y += SPACE_2;
     let history_note = rect(inner_left, row_y, inner_right, row_y + 18.0);
@@ -955,6 +968,14 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Action::Command(PageCommand::CopyDiagnostics),
         Some(COPY_FOCUS),
         true,
+    );
+    command_hit(
+        &mut hits,
+        context,
+        measured.data_buttons[3],
+        Action::Command(PageCommand::ClearUsage),
+        Some(CLEAR_USAGE_FOCUS),
+        !context.shell.usage_archive().is_empty(),
     );
     hits
 }
@@ -1872,6 +1893,18 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             Some(COPY_FOCUS),
             true,
         );
+        let clear_usage_enabled = !context.shell.usage_archive().is_empty();
+        draw_command_button_icon(
+            canvas,
+            context,
+            measured.data_buttons[3],
+            Icon::Trash,
+            "Clear usage history",
+            ButtonKind::Danger,
+            Action::Command(PageCommand::ClearUsage),
+            Some(CLEAR_USAGE_FOCUS),
+            clear_usage_enabled,
+        );
         let history_bounds = screen_rect(
             context.viewport,
             measured.history_note,
@@ -1935,7 +1968,7 @@ mod tests {
         assert!(layout.content_height > layout.data_card.bottom);
         assert_eq!(layout.threshold_rows.len(), 4);
         assert_eq!(layout.protected_rows.len(), 3);
-        assert_eq!(layout.data_buttons.len(), 3);
+        assert_eq!(layout.data_buttons.len(), 4);
         for row in &layout.protected_rows {
             assert!(row.row.bottom <= layout.data_card.bottom);
             assert!(row.toggle.right <= row.row.right + 1e-3);
@@ -1963,6 +1996,7 @@ mod tests {
         assert!(layout.alert_ack.top > layout.alert_detail.bottom);
         assert!(layout.data_buttons[0].bottom < layout.data_buttons[1].top);
         assert!(layout.data_buttons[1].bottom < layout.data_buttons[2].top);
+        assert!(layout.data_buttons[2].bottom < layout.data_buttons[3].top);
         for row in &layout.threshold_rows {
             assert!(row.minus.left >= 0.0);
             assert!(row.plus.right <= 300.0 + 1e-3);

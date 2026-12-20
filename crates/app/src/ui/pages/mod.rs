@@ -588,7 +588,7 @@ pub const ACTIVITY_FOCUS: [FocusEntry; 5] = [
     },
 ];
 
-pub const SETTINGS_FOCUS: [FocusEntry; 30] = [
+pub const SETTINGS_FOCUS: [FocusEntry; 31] = [
     FocusEntry {
         focus: FocusId::new("settings-theme"),
         page: Page::Settings,
@@ -780,6 +780,12 @@ pub const SETTINGS_FOCUS: [FocusEntry; 30] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::ClearHistory),
         label: "Clear metric history",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-clear-usage"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ClearUsage),
+        label: "Clear usage history",
     },
     FocusEntry {
         focus: FocusId::new("settings-import-legacy"),
@@ -3589,7 +3595,7 @@ mod tests {
             (Page::Cleanup, 10),
             (Page::Schedule, 28),
             (Page::Activity, 5),
-            (Page::Settings, 30),
+            (Page::Settings, 31),
             (Page::About, 0),
         ] {
             assert_eq!(focus_order(page).len(), len);

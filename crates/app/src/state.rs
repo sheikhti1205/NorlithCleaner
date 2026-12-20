@@ -227,6 +227,7 @@ pub enum PageCommand {
     StartCleanup,
     ClearActivity,
     ClearHistory,
+    ClearUsage,
     Export {
         range: Range,
         json: bool,
@@ -394,6 +395,7 @@ pub struct Shell {
     activity: Mutex<ActivityStore>,
     alert_bridge: Mutex<AlertBridge>,
     schedule_runtime: Mutex<ScheduleRuntime>,
+    usage_archive: Mutex<norlith_core::usage::UsageStore>,
     self_ref: Mutex<Weak<Shell>>,
 }
 
@@ -576,6 +578,7 @@ impl Shell {
             activity: Mutex::new(activity),
             alert_bridge: Mutex::new(AlertBridge::new()),
             schedule_runtime: Mutex::new(schedule_runtime),
+            usage_archive: Mutex::new(norlith_core::usage::UsageStore::new(0)),
             self_ref: Mutex::new(Weak::new()),
         });
         *shell.self_ref.lock().unwrap() = Arc::downgrade(&shell);
@@ -754,6 +757,16 @@ impl Shell {
 
     pub fn set_preview_data(&self, active: bool) {
         self.ui.lock().unwrap().preview_data = active;
+    }
+
+    /// Replaces the read-only usage archive snapshot pages render from.
+    pub fn set_usage_archive(&self, archive: norlith_core::usage::UsageStore) {
+        *self.usage_archive.lock().unwrap() = archive;
+    }
+
+    /// A snapshot of the local usage archive for page rendering.
+    pub fn usage_archive(&self) -> norlith_core::usage::UsageStore {
+        self.usage_archive.lock().unwrap().clone()
     }
 
     /// The schedule row the Settings editor currently shows.
@@ -1828,6 +1841,7 @@ impl Shell {
                 let _ = self.clear_activity();
             }
             PageCommand::ClearHistory => {}
+            PageCommand::ClearUsage => {}
             PageCommand::Export { range, json } => {
                 let _ = (range, json);
                 self.set_status("Open Export from Activity to choose where to save the report.");

@@ -18,6 +18,7 @@ use std::time::{Instant, SystemTime};
 use norlith_core::metrics::{MetricUnit, Provenance, Range};
 use norlith_core::motion::Easing;
 use norlith_core::settings::RailEdge;
+use norlith_core::usage::BatterySessionKind;
 use windows::core::{Result, PCWSTR};
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Foundation::{HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -74,6 +75,7 @@ use crate::alerts::{
     TrayBalloonNotifier,
 };
 use crate::history_store::HistoryStore;
+use crate::usage_store::UsageStore;
 #[cfg(feature = "product")]
 use crate::process_audit::{self, AuditLog, AuditRecord, AuditResult};
 use crate::rail::{self, RailIdentity};
@@ -154,6 +156,10 @@ const TOAST_VISIBLE_MS: u32 = 2_400;
 /// latency setting.
 /// Number of telemetry ticks between periodic history flushes (one minute).
 const HISTORY_FLUSH_TICKS: u32 = 60;
+/// Seconds without user input after which foreground sessions stop accruing.
+const IDLE_FOREGROUND_CUTOFF_SECONDS: u64 = 300;
+/// Longest single sample gap credited to a foreground app.
+const MAX_USAGE_SAMPLE_GAP_MS: i64 = 60_000;
 /// Vertical breathing room kept around a Settings row targeted by search.
 const SETTINGS_ROW_SCROLL_MARGIN: f32 = 12.0;
 /// Initial client size in DIPs; clamped to the work area on creation.
@@ -216,6 +222,7 @@ enum DialogAction {
     StartCleanup,
     ClearActivity,
     ClearHistory,
+    ClearUsage,
     Export {
         range: Range,
         json: bool,
@@ -225,6 +232,17 @@ enum DialogAction {
     Process,
 }
 
+/// In-process foreground and battery tracking state for the usage archive.
+#[derive(Default)]
+struct UsageTracker {
+    foreground: Option<norlith_platform::usage::ForegroundApp>,
+    last_foreground_at_ms: Option<i64>,
+    battery_kind: Option<BatterySessionKind>,
+    last_battery_percent: Option<f64>,
+    last_battery_watts: Option<f64>,
+    last_battery_capacity_mwh: Option<f64>,
+}
+
 /// What closing a modal actually runs after its choice is resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DialogEffect {
@@ -232,6 +250,7 @@ enum DialogEffect {
     StartCleanup,
     ClearActivity,
     ClearHistory,
+    ClearUsage,
     Export {
         range: Range,
         json: bool,
@@ -403,6 +422,9 @@ struct App {
     telemetry_collector: TelemetryCollector,
     telemetry: TelemetryBundle,
     history: HistoryStore,
+    usage: UsageStore,
+    usage_dirty: bool,
+    usage_tracker: UsageTracker,
     page_view: PageViewState,
     telemetry_timer_on: bool,
     telemetry_ticks: u32,
@@ -808,10 +830,130 @@ impl App {
         invalidate(self.window);
     }
 
+    fn record_usage_samples(&mut self, bundle: &TelemetryBundle) -> bool {
+        let mut changed = record_usage_metrics(bundle, &mut self.usage);
+        let observation = norlith_platform::usage::observe();
+        let now_ms = crate::activity_store::system_time_to_unix_ms(SystemTime::now());
+        let idle_allows = observation
+            .idle_seconds
+            .map_or(true, |seconds| seconds <= IDLE_FOREGROUND_CUTOFF_SECONDS);
+        let active = if idle_allows {
+            observation.foreground
+        } else {
+            None
+        };
+        match active {
+            Some(app) => {
+                let same = self.usage_tracker.foreground.as_ref().map_or(false, |current| {
+                    current.pid == app.pid
+                        && current
+                            .executable_path
+                            .eq_ignore_ascii_case(&app.executable_path)
+                });
+                let delta_ms = self
+                    .usage_tracker
+                    .last_foreground_at_ms
+                    .map(|previous| {
+                        now_ms
+                            .saturating_sub(previous)
+                            .clamp(0, MAX_USAGE_SAMPLE_GAP_MS) as u64
+                    })
+                    .unwrap_or(0);
+                if !same || delta_ms > 0 {
+                    let credited = if same { delta_ms } else { 0 };
+                    if self.usage.record_foreground_sample(
+                        &app.executable_path,
+                        &app.display_name,
+                        now_ms,
+                        credited,
+                        !same,
+                    ) {
+                        changed = true;
+                    }
+                }
+                if let Some(process) = bundle
+                    .processes
+                    .iter()
+                    .find(|process| process.pid == Some(app.pid))
+                {
+                    if process.working_set.is_available() {
+                        let bytes = process.working_set.value.value.max(0.0).round() as u64;
+                        if self
+                            .usage
+                            .record_memory_sample(&app.executable_path, now_ms, bytes)
+                        {
+                            changed = true;
+                        }
+                    }
+                }
+                self.usage_tracker.foreground = Some(app);
+                self.usage_tracker.last_foreground_at_ms = Some(now_ms);
+            }
+            None => {
+                if self.usage_tracker.foreground.take().is_some()
+                    && self.usage.finish_foreground_session(now_ms)
+                {
+                    changed = true;
+                }
+                self.usage_tracker.last_foreground_at_ms = None;
+            }
+        }
+
+        let battery_kind = if bundle.battery.percent.is_available() {
+            match bundle.battery.charging.value.display_value().as_str() {
+                "Charging" => Some(BatterySessionKind::Charging),
+                "Discharging" => Some(BatterySessionKind::Discharging),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let percent = bundle
+            .battery
+            .percent
+            .is_available()
+            .then(|| bundle.battery.percent.value.value.clamp(0.0, 100.0));
+        let watts = bundle
+            .battery
+            .rate
+            .is_available()
+            .then(|| bundle.battery.rate.value.value.max(0.0));
+        let capacity = parse_capacity_mwh(&bundle.battery.full_capacity.value.display_value());
+        match battery_kind {
+            Some(kind) => {
+                self.usage
+                    .record_battery_sample(now_ms, kind, percent, capacity, watts);
+                self.usage_tracker.battery_kind = Some(kind);
+                self.usage_tracker.last_battery_percent = percent;
+                self.usage_tracker.last_battery_watts = watts;
+                self.usage_tracker.last_battery_capacity_mwh = capacity;
+                changed = true;
+            }
+            None => {
+                if self.usage_tracker.battery_kind.take().is_some() {
+                    self.usage.finish_battery_session(
+                        now_ms,
+                        percent.or(self.usage_tracker.last_battery_percent),
+                        capacity.or(self.usage_tracker.last_battery_capacity_mwh),
+                        watts.or(self.usage_tracker.last_battery_watts),
+                    );
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.shell.set_usage_archive(self.usage.snapshot());
+        }
+        changed
+    }
+
     fn refresh_telemetry_with_paint(&mut self, paint: bool) {
         let bundle = self.telemetry_collector.collect(&mut self.sampler);
         if record_live_samples(&bundle, &mut self.history) {
             self.history_dirty = true;
+        }
+        if self.record_usage_samples(&bundle) {
+            self.usage_dirty = true;
         }
         if paint {
             let now = self.now_ms();
@@ -930,22 +1072,36 @@ impl App {
     }
 
     fn flush_history_periodic(&mut self) {
-        if !self.history.is_persistent() {
+        let history_wanted = self.history_dirty && self.history.is_persistent();
+        let usage_wanted = self.usage_dirty && self.usage.is_persistent();
+        if !history_wanted && !usage_wanted {
             self.history_dirty = false;
+            self.usage_dirty = false;
             return;
         }
-        if !self.history_dirty || self.history_flush_in_flight.load(Ordering::SeqCst) {
+        if self.history_flush_in_flight.load(Ordering::SeqCst) {
             return;
         }
-        let store = self.history.clone();
+        let history = self.history.clone();
+        let usage = self.usage.clone();
         let flag = Arc::clone(&self.history_flush_in_flight);
         flag.store(true, Ordering::SeqCst);
         let handle = std::thread::spawn(move || {
-            let _ = store.flush();
+            if history_wanted {
+                let _ = history.flush();
+            }
+            if usage_wanted {
+                let _ = usage.flush();
+            }
             flag.store(false, Ordering::SeqCst);
         });
         self.history_flush_thread = Some(handle);
-        self.history_dirty = false;
+        if history_wanted {
+            self.history_dirty = false;
+        }
+        if usage_wanted {
+            self.usage_dirty = false;
+        }
     }
 
     fn shutdown_history(&mut self) {
@@ -955,6 +1111,9 @@ impl App {
         self.history_flush_in_flight.store(false, Ordering::SeqCst);
         if self.history.is_persistent() {
             let _ = self.history.flush();
+        }
+        if self.usage.is_persistent() {
+            let _ = self.usage.flush();
         }
     }
 
@@ -1042,6 +1201,16 @@ impl App {
                     true,
                 );
                 self.open_dialog(dialog, DialogAction::ClearHistory);
+                return;
+            }
+            PageCommand::ClearUsage => {
+                let dialog = Dialog::confirmation(
+                    "Clear usage history?",
+                    "Remove all recorded app, battery and usage data?",
+                    "Clear",
+                    true,
+                );
+                self.open_dialog(dialog, DialogAction::ClearUsage);
                 return;
             }
             PageCommand::Export { range, json } => {
@@ -2274,6 +2443,13 @@ impl App {
                 self.shell.set_status("Metric history cleared.");
                 self.refresh_tooltip();
             }
+            DialogEffect::ClearUsage => {
+                let _ = self.usage.clear();
+                self.usage_dirty = false;
+                self.shell.set_usage_archive(self.usage.snapshot());
+                self.shell.set_status("Usage history cleared.");
+                self.refresh_tooltip();
+            }
             DialogEffect::Export { range, json } => {
                 let _ = self.shell.export_report(&self.history, json, range);
                 self.refresh_tooltip();
@@ -3019,6 +3195,7 @@ fn dialog_effect(choice: DialogChoice, action: DialogAction, kind: DialogKind) -
             DialogAction::StartCleanup => confirmation_only(kind, DialogEffect::StartCleanup),
             DialogAction::ClearActivity => confirmation_only(kind, DialogEffect::ClearActivity),
             DialogAction::ClearHistory => confirmation_only(kind, DialogEffect::ClearHistory),
+            DialogAction::ClearUsage => confirmation_only(kind, DialogEffect::ClearUsage),
             DialogAction::Export { range, json } => {
                 export_only(kind, DialogEffect::Export { range, json })
             }
@@ -3594,6 +3771,42 @@ fn record_live_samples(bundle: &TelemetryBundle, history: &mut HistoryStore) -> 
         }
     }
     recorded
+}
+
+fn record_usage_metrics(bundle: &TelemetryBundle, usage: &mut UsageStore) -> bool {
+    let mut recorded = false;
+    for metric in bundle.history_hints().live_metrics {
+        let Some(entry) = pages::metric_entry(bundle, metric) else {
+            continue;
+        };
+        if entry.provenance() != Provenance::Live || !entry.is_live() {
+            continue;
+        }
+        let value = entry.value.value;
+        if !value.is_finite() {
+            continue;
+        }
+        let at_ms = entry.captured_at.saturating_mul(1000);
+        if usage.record_metric_sample(
+            metric.as_str(),
+            metric_unit_name(entry.value.unit),
+            at_ms,
+            value,
+        ) {
+            recorded = true;
+        }
+    }
+    recorded
+}
+
+fn parse_capacity_mwh(text: &str) -> Option<f64> {
+    let trimmed = text.trim();
+    let value = trimmed.strip_suffix(" Wh")?.trim().parse::<f64>().ok()?;
+    if value.is_finite() && value > 0.0 {
+        Some(value * 1000.0)
+    } else {
+        None
+    }
 }
 
 fn invalidate(hwnd: HWND) {
@@ -4245,6 +4458,17 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
         store
     };
     let history_dirty = record_live_samples(&telemetry, &mut history);
+    let mut usage = if shell.diagnostic {
+        UsageStore::new_in_memory()
+    } else {
+        let mut store = UsageStore::open_default();
+        let outcome = store.load();
+        if let Some(warning) = outcome.warning() {
+            eprintln!("{}: {warning}", identity.name);
+        }
+        store
+    };
+    let usage_dirty = false;
     let telemetry_interval = shell
         .current_settings()
         .update_latency_ms
@@ -4288,6 +4512,9 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             telemetry_collector,
             telemetry,
             history,
+            usage,
+            usage_dirty,
+            usage_tracker: UsageTracker::default(),
             page_view: PageViewState::default(),
             telemetry_timer_on,
             telemetry_ticks: 0,
@@ -4315,6 +4542,10 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             pending_process_action: None,
         };
         app.evaluate_live_alerts();
+        let initial_usage_bundle = app.telemetry.clone();
+        if app.record_usage_samples(&initial_usage_bundle) {
+            app.usage_dirty = true;
+        }
         if run_schedules_at_startup {
             app.run_schedule_tick(true);
         }
@@ -4872,6 +5103,7 @@ mod tests {
         let cases = [
             (DialogAction::ClearActivity, DialogEffect::ClearActivity),
             (DialogAction::ClearHistory, DialogEffect::ClearHistory),
+            (DialogAction::ClearUsage, DialogEffect::ClearUsage),
         ];
         for (action, effect) in cases {
             assert_eq!(

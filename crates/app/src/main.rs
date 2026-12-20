@@ -11,6 +11,7 @@ mod alerts;
 mod clock;
 mod history_store;
 mod host;
+mod usage_store;
 mod media;
 mod paint;
 mod process_audit;
@@ -828,16 +829,10 @@ fn run_self_check(
         false,
     ));
     let settings_content_width = pages::page_content_width(settings_viewport);
-    let base_settings_layout =
-        pages::settings::layout_with_schedule(settings_content_width, false, None);
-    let alerts_scroll = (base_settings_layout.alerts_card.top - 30.0).max(0.0);
-    let schedule_layout = pages::settings::layout_with_schedule(
-        settings_content_width,
-        true,
-        Some(ScheduleTrigger::Interval { minutes: 60 }),
-    );
-    let schedule_scroll = (schedule_layout.schedule_card.top - 24.0).max(0.0);
-    let rail_scroll = (schedule_layout.rail_preview.top - 70.0).max(0.0);
+    let settings_layout = pages::settings::layout_for(settings_content_width);
+    let alerts_scroll = (settings_layout.alerts_card.top - 30.0).max(0.0);
+    let schedule_scroll = (settings_layout.schedule_card.top - 24.0).max(0.0);
+    let rail_scroll = (settings_layout.rail_preview.top - 70.0).max(0.0);
     let bundle = capture_bundle();
 
     let insufficient_shell = capture_shell(folder, CleanerSettings::default_settings());
@@ -1388,7 +1383,7 @@ mod motion_frame_tests {
             false,
         ));
         let settings_layout =
-            pages::settings::layout_with_schedule(pages::page_content_width(viewport), false, None);
+            pages::settings::layout_for(pages::page_content_width(viewport));
         let rail_scroll = (settings_layout.rail_preview.top - 70.0).max(0.0);
         let rail_options = render::CaptureOptions {
             telemetry: Some(bundle.clone()),
