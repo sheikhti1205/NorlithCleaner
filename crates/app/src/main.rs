@@ -292,6 +292,30 @@ fn run_rail_render(folder: &Path) -> u8 {
                 0,
             ),
         ),
+        (
+            "rail-bar-51",
+            RailLayout::compute(work, 96.0, 51, RailEdge::Right),
+            scene(
+                AppTheme::Dark,
+                RailVariant::Balloon,
+                RailVisualStyle::Bar,
+                u64::MAX,
+                RailPanel::Card(2),
+                2,
+            ),
+        ),
+        (
+            "rail-graph-34",
+            RailLayout::compute(work, 96.0, 34, RailEdge::Left),
+            scene(
+                AppTheme::Amoled,
+                RailVariant::Fade,
+                RailVisualStyle::Graph,
+                u64::MAX,
+                RailPanel::None,
+                0,
+            ),
+        ),
     ];
 
     let mut failed = false;

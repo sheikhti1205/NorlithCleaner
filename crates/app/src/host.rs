@@ -3808,8 +3808,9 @@ fn build_a11y_tree(frame: &A11yFrame<'_>, dpi: u32, origin: (i32, i32)) -> A11yT
     brand.state.expanded = Some(!frame.sidebar_collapsed);
     brand.state.focused = focused("sidebar-brand");
     base_order.push(tree.add_child(sidebar, brand));
-    let visible_top = bounds(frame.layout.brand_button).bottom;
-    let visible_bottom = bounds(frame.layout.sidebar).bottom;
+    let visible_top = bounds(frame.layout.brand_button).bottom();
+    let sidebar_bounds = bounds(frame.layout.sidebar);
+    let visible_bottom = sidebar_bounds.y + sidebar_bounds.h;
     for entry in ui::PAGE_REGISTRY.iter() {
         let id = entry.focus.as_str();
         let item_bounds = bounds(geometry.items[entry.page.index()]);
@@ -3818,7 +3819,7 @@ fn build_a11y_tree(frame: &A11yFrame<'_>, dpi: u32, origin: (i32, i32)) -> A11yT
         node.state.selected = Some(entry.page == frame.page);
         node.state.focused = focused(id);
         node.state.offscreen =
-            item_bounds.bottom <= visible_top || item_bounds.top >= visible_bottom;
+            item_bounds.bottom() <= visible_top || item_bounds.y >= visible_bottom;
         base_order.push(tree.add_child(sidebar, node));
     }
 
@@ -5052,6 +5053,7 @@ mod tests {
             page: Page::Overview,
             layout: &layout,
             sidebar_collapsed: false,
+            sidebar_scroll: 0.0,
             active: Some(search::SEARCH_INPUT_ID),
             page_hits: &[],
             search: Some(A11ySearch {
@@ -5115,6 +5117,7 @@ mod tests {
             page: Page::Overview,
             layout: &layout,
             sidebar_collapsed: false,
+            sidebar_scroll: 0.0,
             active: Some(dialogs::DIALOG_CONFIRM_ID),
             page_hits: &[],
             search: None,
