@@ -403,6 +403,7 @@ struct App {
     exit_requested: bool,
     dragging_scrollbar: bool,
     dragging_rail_size: bool,
+    dragging_rail_position: bool,
     rail_identity: RailIdentity,
     focus: FocusState,
     motion: MotionState,
@@ -2128,6 +2129,41 @@ impl App {
         }
     }
 
+    fn rail_preview_target(&self, x: f32, y: f32) -> Option<u8> {
+        if self.shell.current_page() != Page::Settings {
+            return None;
+        }
+        let viewport = ui::content_viewport(&self.layout);
+        let content_width = pages::page_content_width(viewport);
+        let measured = pages::settings::layout_for(content_width);
+        let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+        let scroll = ui::widgets::clamp_scroll_offset(
+            self.shell.scroll_offset(Page::Settings),
+            measured.content_height,
+            viewport_height,
+        );
+        let frame = pages::screen_rect(viewport, measured.rail_preview, scroll);
+        if !ui::widgets::contains(frame, x, y) {
+            return None;
+        }
+        let size = self.shell.current_settings().rail_size_dip;
+        Some(pages::settings::rail_preview_percent_for_y(
+            frame, size, y,
+        ))
+    }
+
+    fn drag_rail_preview_to(&mut self, x: f32, y: f32) {
+        let Some(percent) = self.rail_preview_target(x, y) else {
+            return;
+        };
+        if self.shell.current_settings().rail_position_percent == percent {
+            return;
+        }
+        self.activate_page_action(pages::Action::Command(PageCommand::SetRailPosition(
+            percent,
+        )));
+    }
+
     fn drag_rail_size_to(&mut self, x: f32, y: f32) {
         if !self.dragging_rail_size {
             return;
@@ -2142,9 +2178,10 @@ impl App {
     }
 
     fn release_drag(&mut self) {
-        if self.dragging_scrollbar || self.dragging_rail_size {
+        if self.dragging_scrollbar || self.dragging_rail_size || self.dragging_rail_position {
             self.dragging_scrollbar = false;
             self.dragging_rail_size = false;
+            self.dragging_rail_position = false;
             unsafe {
                 let _ = ReleaseCapture();
             }
@@ -3139,6 +3176,16 @@ impl App {
             self.begin_scroll_drag(y);
             return;
         }
+        if let Some(percent) = self.rail_preview_target(x, y) {
+            self.dragging_rail_position = true;
+            unsafe {
+                let _ = SetCapture(self.window);
+            }
+            self.activate_page_action(pages::Action::Command(PageCommand::SetRailPosition(
+                percent,
+            )));
+            return;
+        }
         if let Some(region) = self.page_hit_region(x, y) {
             if let Some(focus) = region.focus {
                 if self.focus.focus(focus) {
@@ -3164,6 +3211,8 @@ impl App {
             self.drag_scrollbar_to(y);
         } else if self.dragging_rail_size {
             self.drag_rail_size_to(x, y);
+        } else if self.dragging_rail_position {
+            self.drag_rail_preview_to(x, y);
         }
         let previous = self.hover;
         let mut next = HoverState::default();
@@ -4035,6 +4084,7 @@ unsafe extern "system" fn window_proc(
                     }
                     app.dragging_scrollbar = false;
                     app.dragging_rail_size = false;
+                    app.dragging_rail_position = false;
                 }
             });
             LRESULT(0)
@@ -4540,6 +4590,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             exit_requested: false,
             dragging_scrollbar: false,
             dragging_rail_size: false,
+            dragging_rail_position: false,
             rail_identity: identity.rail,
             focus,
             motion: motion_state,

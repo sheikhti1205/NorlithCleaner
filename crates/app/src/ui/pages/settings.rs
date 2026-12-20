@@ -8,7 +8,8 @@ use norlith_core::rail::{
     SLAB_WIDTH_DIP,
 };
 use norlith_core::settings::{
-    AppTheme, RailEdge, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP, UPDATE_LATENCY_OPTIONS_MS,
+    clamp_rail_position_percent, AppTheme, RailEdge, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP,
+    UPDATE_LATENCY_OPTIONS_MS,
 };
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
@@ -128,6 +129,15 @@ fn rail_preview_geometry(
     rail_size_dip: u32,
     edge: RailEdge,
 ) -> RailPreviewGeometry {
+    rail_preview_geometry_at(frame, rail_size_dip, edge, 50)
+}
+
+fn rail_preview_geometry_at(
+    frame: D2D_RECT_F,
+    rail_size_dip: u32,
+    edge: RailEdge,
+    position_percent: u8,
+) -> RailPreviewGeometry {
     let size = rail_size_dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP);
     let rail_scale = size as f32 / SLAB_WIDTH_DIP;
     let frame_height = height(frame).max(0.0);
@@ -141,7 +151,9 @@ fn rail_preview_geometry(
         .clamp(6.0, 18.0)
         .min(frame_width * 0.2);
     let stack_height = stack_dip * scale;
-    let top = frame.top + ((frame_height - stack_height) * 0.5).max(0.0);
+    let travel = (frame_height - stack_height).max(0.0);
+    let position = position_percent.min(100) as f32 / 100.0;
+    let top = frame.top + travel * position;
     let left = match edge {
         RailEdge::Left => frame.left + gap,
         RailEdge::Right => frame.right - gap - slab_width,
@@ -181,6 +193,25 @@ fn rail_preview_geometry(
         ring_stroke,
         disc_radius,
     }
+}
+
+/// Maps a pointer's vertical position over the Settings rail preview to the
+/// persisted rail position percentage.
+pub fn rail_preview_percent_for_y(frame: D2D_RECT_F, rail_size_dip: u32, y: f32) -> u8 {
+    let size = rail_size_dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP);
+    let rail_scale = size as f32 / SLAB_WIDTH_DIP;
+    let frame_height = height(frame).max(0.0);
+    let stack_dip = SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP + DISC_GAP_DIP + DISC_DIAMETER_DIP * 2.0;
+    let base_scale = ((frame_height - 16.0).max(40.0)) / stack_dip;
+    let scale = base_scale * rail_scale;
+    let stack_height = stack_dip * scale;
+    let slab_height = SLAB_HEIGHT_DIP * scale;
+    let travel = frame_height - stack_height;
+    if !travel.is_finite() || travel <= 0.0 {
+        return 50;
+    }
+    let desired_top = (y - frame.top - slab_height * 0.5).clamp(0.0, travel);
+    clamp_rail_position_percent((desired_top / travel * 100.0).round() as u32)
 }
 
 fn rail_preview_heading_text(edge: RailEdge, rail_size_dip: u32) -> String {
@@ -711,6 +742,15 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
     let settings = context.shell.current_settings();
     let status = context.shell.alert_status();
     let mut hits = Vec::new();
+    add_hit(
+        &mut hits,
+        context,
+        measured.rail_preview,
+        Action::Command(PageCommand::SetRailPosition(
+            context.shell.current_settings().rail_position_percent,
+        )),
+        None,
+    );
 
     command_hit(
         &mut hits,
@@ -1298,7 +1338,8 @@ fn draw_rail_preview(
             .motion
             .sample(motion::RAIL_PREVIEW, context.now_ms)
             .unwrap_or(1.0);
-        let mut geometry = rail_preview_geometry(frame, rail_size_dip, edge);
+        let position = context.shell.current_settings().rail_position_percent;
+        let mut geometry = rail_preview_geometry_at(frame, rail_size_dip, edge, position);
         let shift = rail_preview_reveal_shift(frame, edge, &geometry, reveal);
         let direction = match edge {
             RailEdge::Left => -1.0,
