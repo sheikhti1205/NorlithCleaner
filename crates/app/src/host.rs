@@ -2147,9 +2147,7 @@ impl App {
             return None;
         }
         let size = self.shell.current_settings().rail_size_dip;
-        Some(pages::settings::rail_preview_percent_for_y(
-            frame, size, y,
-        ))
+        Some(pages::settings::rail_preview_percent_for_y(frame, size, y))
     }
 
     fn drag_rail_preview_to(&mut self, x: f32, y: f32) {
