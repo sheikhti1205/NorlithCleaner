@@ -416,6 +416,7 @@ struct RailRuntime {
     drag_percent: u8,
     scroll_offset: usize,
     scroll_anim_started: Option<Instant>,
+    sheet_hover: Option<usize>,
     trends: [[f32; TREND_POINTS]; 6],
     settings_key: SettingsKey,
 }
@@ -686,6 +687,7 @@ impl RailRuntime {
             drag_percent: settings.rail_position_percent,
             scroll_offset: 0,
             scroll_anim_started: None,
+            sheet_hover: None,
             trends: [[0.0; TREND_POINTS]; 6],
             settings_key: settings_key(&settings),
         };
@@ -1195,6 +1197,7 @@ impl RailRuntime {
             item_count: settings.rail_items.len(),
             scroll_offset,
             scroll_progress,
+            sheet_hover: self.sheet_hover,
             music: self.media.info().clone(),
         };
         match self
@@ -1291,6 +1294,23 @@ impl RailRuntime {
                 self.dragging_rail = false;
                 self.shell.set_rail_position_percent(self.drag_percent);
             }
+        }
+
+        let next_sheet_hover = if self.panel == RailPanel::Sheet {
+            let area = self.layout.sheet_rect();
+            let (px, py) = self.layout.to_panel_point(rx, ry);
+            if area.contains(px, py) {
+                let row = ((py - (area.top + 6.0)) / 34.0).floor() as i32;
+                (0..=2).contains(&row).then_some(row as usize)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if next_sheet_hover != self.sheet_hover {
+            self.sheet_hover = next_sheet_hover;
+            self.dirty = true;
         }
 
         let next_panel = if self.dragging_rail {
@@ -1572,8 +1592,21 @@ impl RailRuntime {
                     if area.contains(px, py) {
                         let row = ((py - (area.top + 6.0)) / 34.0).floor() as i32;
                         match row {
-                            0 | 1 => {
+                            0 => {
                                 self.shell.navigate(Page::Settings);
+                                self.panel = RailPanel::None;
+                                unsafe {
+                                    let _ = PostMessageW(
+                                        Some(self.main),
+                                        WM_APP_BRING_TO_FRONT,
+                                        WPARAM(0),
+                                        LPARAM(0),
+                                    );
+                                }
+                            }
+                            1 => {
+                                self.shell.navigate(Page::About);
+                                self.panel = RailPanel::None;
                                 unsafe {
                                     let _ = PostMessageW(
                                         Some(self.main),
@@ -1598,6 +1631,7 @@ impl RailRuntime {
                 } else if self.panel == RailPanel::Music {
                     let area = self.layout.music_rect();
                     if self.identity.allow_media_transport
+                        && self.media.info().has_session
                         && area.contains(px, py)
                         && py >= area.top + 170.0
                         && py <= area.top + 204.0

@@ -44,19 +44,25 @@ pub enum SettingsRow {
     CloseToTray,
     Rail,
     RailEdge,
+    RailStyle,
+    RailItems,
     RailSize,
+    UpdateLatency,
     ImportLegacy,
     CopyDiagnostics,
 }
 
 impl SettingsRow {
-    pub const ALL: [SettingsRow; 8] = [
+    pub const ALL: [SettingsRow; 11] = [
         SettingsRow::Theme,
         SettingsRow::StartWithWindows,
         SettingsRow::CloseToTray,
         SettingsRow::Rail,
         SettingsRow::RailEdge,
+        SettingsRow::RailStyle,
+        SettingsRow::RailItems,
         SettingsRow::RailSize,
+        SettingsRow::UpdateLatency,
         SettingsRow::ImportLegacy,
         SettingsRow::CopyDiagnostics,
     ];
@@ -68,7 +74,10 @@ impl SettingsRow {
             SettingsRow::CloseToTray => "Close to tray",
             SettingsRow::Rail => "Edge rail",
             SettingsRow::RailEdge => "Rail side",
+            SettingsRow::RailStyle => "Rail usage style",
+            SettingsRow::RailItems => "Rail items and order",
             SettingsRow::RailSize => "Rail size",
+            SettingsRow::UpdateLatency => "Update latency",
             SettingsRow::ImportLegacy => "Import legacy selection",
             SettingsRow::CopyDiagnostics => "Copy diagnostics",
         }
@@ -81,7 +90,10 @@ impl SettingsRow {
             SettingsRow::CloseToTray => "settings-close-to-tray",
             SettingsRow::Rail => "settings-rail",
             SettingsRow::RailEdge => "settings-rail-edge",
+            SettingsRow::RailStyle => "settings-rail-style",
+            SettingsRow::RailItems => "settings-rail-item-toggle-0",
             SettingsRow::RailSize => "settings-rail-size",
+            SettingsRow::UpdateLatency => "settings-update-latency",
             SettingsRow::ImportLegacy => "settings-import-legacy",
             SettingsRow::CopyDiagnostics => "settings-copy-diagnostics",
         }
@@ -94,7 +106,10 @@ impl SettingsRow {
             SettingsRow::CloseToTray => "tray notification area close window hide",
             SettingsRow::Rail => "edge rail floating overlay enable show hide",
             SettingsRow::RailEdge => "rail side left right edge placement",
+            SettingsRow::RailStyle => "rail style ring bar graph trend usage look",
+            SettingsRow::RailItems => "rail items order visibility battery network memory cpu gpu disk scroll",
             SettingsRow::RailSize => "rail scale size slider width",
+            SettingsRow::UpdateLatency => "update latency refresh interval timer speed seconds",
             SettingsRow::ImportLegacy => "import previous old program migration selection",
             SettingsRow::CopyDiagnostics => "copy diagnostics report clipboard support",
         }

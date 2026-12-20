@@ -2606,7 +2606,7 @@ impl Shell {
             Some(SelectedProcess {
                 pid,
                 creation_time_100ns,
-                executable_path: executable_path.map(str::to_string),
+                executable_path: executable_path.map(|path| path.to_string()),
             })
         };
         if ui.selected_process.is_none() {
@@ -3065,6 +3065,19 @@ pub fn summarize_report(report: &CleanupReport) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_process_identity_rejects_reused_pids_and_accepts_same_process() {
+        let selected = SelectedProcess {
+            pid: 42,
+            creation_time_100ns: Some(1000),
+            executable_path: Some("C:\\Tools\\sample.exe".to_string()),
+        };
+        assert!(selected.matches(42, Some(1000), Some("c:\\tools\\SAMPLE.exe")));
+        assert!(!selected.matches(42, Some(2000), Some("C:\\Tools\\sample.exe")));
+        assert!(!selected.matches(42, Some(1000), Some("C:\\Other\\sample.exe")));
+        assert!(!selected.matches(43, Some(1000), Some("C:\\Tools\\sample.exe")));
+    }
 
     #[test]
     fn pages_round_trip_stable_discriminants_and_names() {

@@ -4,15 +4,17 @@
 use norlith_core::metrics::MetricUnit;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
-use crate::sampler::telemetry::{MetricEntry, NetworkSection};
-use crate::ui::tokens::SPACE_3;
-use crate::ui::widgets::Canvas;
+use crate::sampler::telemetry::{ids, MetricEntry, NetworkSection};
+use crate::ui::charts::{ChartInput, SeriesColor};
+use crate::ui::tokens::{SPACE_2, SPACE_3};
+use crate::ui::widgets::{rect, Canvas};
 
 use super::{
-    composition_layout, draw_bar_list_card, draw_metric_card_entrance, draw_page_heading,
-    grid_layout, page_header_layout, screen_rect, unavailable_message, BarListRow,
-    CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
-    SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    chart_controls_layout, composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
+    draw_metric_card_entrance, draw_page_heading, grid_layout, metric_entry, page_header_layout,
+    screen_rect, series_for_metric, unavailable_message, BarListRow, ChartControlsLayout,
+    CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput, BOTTOM_PADDING,
+    CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -22,6 +24,8 @@ const SUMMARY_CARDS: usize = 4;
 pub struct NetworkLayout {
     pub header: D2D_RECT_F,
     pub summary: GridLayout,
+    pub controls: ChartControlsLayout,
+    pub chart: D2D_RECT_F,
     pub adapters: CompositionLayout,
     pub content_height: f32,
 }
@@ -41,11 +45,17 @@ pub fn layout_for(width: f32, adapter_count: usize) -> NetworkLayout {
         4,
     );
     y += summary.height + SECTION_GAP;
+    let controls = chart_controls_layout(width, y);
+    y += controls.height + SPACE_2;
+    let chart = rect(0.0, y, width, y + CHART_CARD_HEIGHT);
+    y = chart.bottom + SECTION_GAP;
     let adapters = composition_layout(width, y, adapter_count);
     let content_height = adapters.card.bottom + BOTTOM_PADDING;
     NetworkLayout {
         header,
         summary,
+        controls,
+        chart,
         adapters,
         content_height,
     }
@@ -126,8 +136,13 @@ pub fn layout(context: &PageContext<'_>) -> NetworkLayout {
 }
 
 /// Interactive regions returned by the Network page.
-pub fn hit_regions(_context: &PageContext<'_>) -> Vec<HitRegion> {
-    Vec::new()
+pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
+    control_hits(
+        context.page,
+        context.viewport,
+        context.scroll_offset,
+        &layout(context).controls,
+    )
 }
 
 /// Paints the Network page and returns its content height and hit regions.
@@ -156,6 +171,36 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             None,
         );
     }
+    let series = [
+        series_for_metric(context, ids::NETWORK_RECEIVE_RATE, MetricUnit::BytesPerSecond, 41),
+        series_for_metric(context, ids::NETWORK_SEND_RATE, MetricUnit::BytesPerSecond, 42),
+    ];
+    let labels = ["Receive", "Send"];
+    let colors = [SeriesColor::Blue, SeriesColor::Teal];
+    let reason = metric_entry(context.telemetry, ids::NETWORK_RECEIVE_RATE)
+        .and_then(|entry| entry.reason())
+        .unwrap_or("No live network transfer reading is available.");
+    let input = ChartInput {
+        title: "Network transfer",
+        unit: MetricUnit::BytesPerSecond,
+        range: context.range(),
+        series: &series,
+        labels: &labels,
+        colors: &colors,
+        presentation: context.presentation(),
+        baseline: 0.0,
+        full_scale: None,
+        unavailable_reason: Some(reason),
+        composition: false,
+    };
+    draw_chart_card(
+        canvas,
+        context,
+        SUMMARY_CARDS,
+        &measured.controls,
+        measured.chart,
+        &input,
+    );
     let rows = adapter_rows(context);
     let empty_message = unavailable_message(
         network.adapters_unavailable_reason.as_deref(),
@@ -173,7 +218,12 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     );
     PageOutput {
         content_height: measured.content_height,
-        hits: Vec::new(),
+        hits: control_hits(
+            context.page,
+            context.viewport,
+            context.scroll_offset,
+            &measured.controls,
+        ),
     }
 }
 
@@ -186,7 +236,8 @@ mod tests {
         let layout = layout_for(720.0, 2);
         assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
         assert_eq!(layout.adapters.rows.len(), 2);
-        assert!(layout.adapters.card.top > layout.summary.cards[0].bottom);
+        assert!(layout.chart.top >= layout.controls.presentation.bottom);
+        assert!(layout.adapters.card.top > layout.chart.bottom);
         assert!(layout.content_height > layout.adapters.card.bottom);
         let last = layout.adapters.rows.last().expect("adapter row");
         assert!(last.bottom <= layout.adapters.card.bottom);

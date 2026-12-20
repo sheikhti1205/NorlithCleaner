@@ -204,19 +204,17 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         );
     }
 
-    let series = [series_for_metric(
-        context,
-        ids::GPU_ENGINE_MAX,
-        MetricUnit::Percent,
-        29,
-    )];
-    let labels = ["Max engine"];
-    let colors = [SeriesColor::Mauve];
+    let series = [
+        series_for_metric(context, ids::GPU_ENGINE_MAX, MetricUnit::Percent, 29),
+        series_for_metric(context, ids::GPU_VRAM_SHARE, MetricUnit::Percent, 30),
+    ];
+    let labels = ["Max engine", "VRAM used"];
+    let colors = [SeriesColor::Mauve, SeriesColor::Blue];
     let reason = metric_entry(context.telemetry, ids::GPU_ENGINE_MAX)
         .and_then(|entry| entry.reason())
         .unwrap_or("No live GPU engine reading is available.");
     let input = ChartInput {
-        title: "GPU engine activity",
+        title: "GPU engine and VRAM use",
         unit: MetricUnit::Percent,
         range: context.range(),
         series: &series,

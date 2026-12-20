@@ -79,6 +79,8 @@ pub struct Scene {
     pub scroll_offset: usize,
     /// 0..1 settle progress after a wheel/click scroll; 1 is settled.
     pub scroll_progress: f32,
+    /// Hovered row in the rail controls sheet, when open.
+    pub sheet_hover: Option<usize>,
     pub music: MediaInfo,
 }
 
@@ -1856,6 +1858,7 @@ fn draw_sheet(
     write: &IDWriteFactory,
     palette: &RailPalette,
     area: RectF,
+    hovered: Option<usize>,
 ) -> Result<()> {
     let background = brush(target, palette.island)?;
     let border = brush(target, palette.island_line)?;
@@ -1864,11 +1867,16 @@ fn draw_sheet(
     stroke_rr(target, &shape, &border, 1.0);
 
     let ink = brush(target, palette.ink)?;
-    for (index, row) in ["Settings", "Show rail controls", "Exit"]
-        .iter()
-        .enumerate()
-    {
+    let hover_brush = brush(target, palette.face)?;
+    for (index, row) in ["Settings", "About rail", "Exit"].iter().enumerate() {
         let top = area.top + 6.0 + index as f32 * 34.0;
+        if hovered == Some(index) {
+            fill_rr(
+                target,
+                &rr(area.left + 6.0, top, area.width - 12.0, 30.0, 8.0),
+                &hover_brush,
+            );
+        }
         text(
             target,
             write,
@@ -2172,7 +2180,7 @@ pub fn draw_scene(
         }
         RailPanel::Sheet => {
             let area = layout.sheet_rect();
-            draw_sheet(target, write, &palette, area)?;
+            draw_sheet(target, write, &palette, area, scene.sheet_hover)?;
         }
         RailPanel::None => {}
     }

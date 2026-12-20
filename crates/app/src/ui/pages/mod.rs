@@ -115,7 +115,7 @@ pub struct PageViewState {
 /// Pages whose chart has genuine multiple series and therefore opens on Combo.
 /// Single-series pages open on Line so the selector shows an honest default.
 pub fn page_has_multi_series(page: Page) -> bool {
-    matches!(page, Page::Overview | Page::Cpu | Page::Memory)
+    matches!(page, Page::Overview | Page::Cpu | Page::Memory | Page::Gpu | Page::Network)
 }
 
 impl PageViewState {
@@ -513,6 +513,21 @@ pub const BATTERY_FOCUS: [FocusEntry; 2] = [
         page: Page::Battery,
         control: PageControl::Presentation,
         label: "Battery chart presentation",
+    },
+];
+
+pub const NETWORK_FOCUS: [FocusEntry; 2] = [
+    FocusEntry {
+        focus: FocusId::new("page-network-range"),
+        page: Page::Network,
+        control: PageControl::Range,
+        label: "Network chart range",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-network-presentation"),
+        page: Page::Network,
+        control: PageControl::Presentation,
+        label: "Network chart presentation",
     },
 ];
 
@@ -1245,7 +1260,7 @@ pub fn focus_entries(page: Page) -> &'static [FocusEntry] {
         Page::Npu => &NPU_FOCUS[..],
         Page::Storage => &STORAGE_FOCUS[..],
         Page::Battery => &BATTERY_FOCUS[..],
-        Page::Network => &[],
+        Page::Network => &NETWORK_FOCUS[..],
         Page::Usage => &USAGE_FOCUS[..],
         Page::Cleanup => &CLEANUP_FOCUS[..],
         Page::Schedule => &SCHEDULE_FOCUS[..],
@@ -4073,7 +4088,7 @@ mod tests {
             assert_eq!(surface(page), PageSurface::Rich);
         }
         for (page, len) in [
-            (Page::Network, 0),
+            (Page::Network, 2),
             (Page::Usage, 13),
             (Page::Cleanup, 10),
             (Page::Schedule, 28),
@@ -4725,7 +4740,7 @@ mod tests {
                         );
                     }
                 }
-                if !matches!(page, Page::Network | Page::About | Page::Usage) {
+                if !matches!(page, Page::About | Page::Usage) {
                     assert!(
                         !seen_focus.is_empty(),
                         "{page:?} exposes no visible focusable hit regions across its scroll range"

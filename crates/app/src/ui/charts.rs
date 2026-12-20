@@ -1852,8 +1852,8 @@ fn estimated_text_width(value: &str, font_size: f32) -> f32 {
 /// per row keep a tooltip bounded inside the chart.
 fn tooltip_wrapped(title: &str, detail: &str, tooltip_width: f32) -> (Vec<String>, Vec<String>) {
     let inner = (tooltip_width - SPACE_4).max(40.0);
-    let title_chars = ((inner / (TYPE_SMALL * 0.62)).floor() as usize).max(8);
-    let detail_chars = ((inner / (TYPE_CAPTION * 0.62)).floor() as usize).max(8);
+    let title_chars = ((inner / (TYPE_SMALL * 0.72)).floor() as usize).max(8);
+    let detail_chars = ((inner / (TYPE_CAPTION * 0.72)).floor() as usize).max(8);
     let title_lines = if title.is_empty() {
         Vec::new()
     } else {
@@ -3672,6 +3672,14 @@ mod tests {
     #[test]
     fn tooltip_placement_and_motion_helpers_settle_safely() {
         let bounds = rect(0.0, 0.0, 300.0, 200.0);
+        let long_detail = "a very long detail description that should wrap instead of clipping off the tooltip";
+        let wrapped = tooltip_size("Memory and committed load", long_detail);
+        assert!(wrapped.0 <= 360.0 && wrapped.1 > 50.0);
+        let (title_lines, detail_lines) =
+            tooltip_wrapped("Memory and committed load", long_detail, wrapped.0);
+        assert_eq!(title_lines.join(" "), "Memory and committed load");
+        assert_eq!(detail_lines.join(" "), long_detail);
+        assert!(detail_lines.len() > 1);
         let normal = place_tooltip(bounds, chart::Point::new(50.0, 50.0), (100.0, 40.0));
         assert!(normal.left >= bounds.left && normal.right <= bounds.right);
         assert!(normal.top >= bounds.top && normal.bottom <= bounds.bottom);

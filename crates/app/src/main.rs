@@ -202,6 +202,7 @@ fn run_rail_render(folder: &Path) -> u8 {
             item_count: items.len(),
             scroll_offset,
             scroll_progress: 1.0,
+            sheet_hover: None,
             music: music.clone(),
         }
     };
