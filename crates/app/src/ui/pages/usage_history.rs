@@ -402,7 +402,12 @@ fn draw_section_card(
             }
             canvas.text_small(
                 text,
-                rect(clipped.left, top, clipped.right, (top + 16.0).min(clipped.bottom)),
+                rect(
+                    clipped.left,
+                    top,
+                    clipped.right,
+                    (top + 16.0).min(clipped.bottom),
+                ),
                 brush_ref(&canvas.brushes.ink),
             );
         }

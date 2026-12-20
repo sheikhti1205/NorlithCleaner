@@ -3009,7 +3009,8 @@ impl App {
         if self.shell.update_latency_open() {
             let options = norlith_core::settings::UPDATE_LATENCY_OPTIONS_MS;
             if key == VK_ESCAPE.0 {
-                self.shell.apply_page_command(PageCommand::ToggleUpdateLatencyMenu);
+                self.shell
+                    .apply_page_command(PageCommand::ToggleUpdateLatencyMenu);
                 self.sync_a11y();
                 invalidate(self.window);
                 return;
@@ -3029,7 +3030,8 @@ impl App {
                 return;
             }
             if key == VK_RETURN.0 || key == VK_SPACE.0 {
-                self.shell.apply_page_command(PageCommand::ToggleUpdateLatencyMenu);
+                self.shell
+                    .apply_page_command(PageCommand::ToggleUpdateLatencyMenu);
                 self.sync_a11y();
                 invalidate(self.window);
                 return;
