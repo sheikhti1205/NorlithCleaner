@@ -305,8 +305,7 @@ fn rail_preview_note_text(rail_enabled: bool, suppressed: bool) -> String {
     if suppressed {
         "Preview only - suppressed while quiet mode or fullscreen is active.".to_string()
     } else if rail_enabled {
-        "Preview reflects the saved theme, colors and auto-hide. Rail changes apply immediately."
-            .to_string()
+        "Preview reflects saved style; rail changes apply immediately.".to_string()
     } else {
         "Edge rail is currently off. Preview only; changes apply immediately.".to_string()
     }

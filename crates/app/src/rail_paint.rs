@@ -82,7 +82,6 @@ impl Default for RailLook {
 
 impl RailLook {
     /// Reads the rail's accent choices from the saved settings.
-    #[allow(dead_code)]
     pub fn from_settings(settings: &norlith_core::settings::CleanerSettings) -> Self {
         RailLook {
             rail_theme: settings.rail_theme,
@@ -378,7 +377,6 @@ impl RailPalette {
 
 /// The ring accent the Settings preview shows: the same resolution the rail
 /// paints with, at the given reading.
-#[allow(dead_code)]
 pub(crate) fn preview_ring_accent(
     theme: AppTheme,
     look: &RailLook,
@@ -703,7 +701,12 @@ fn gradient_arc(
     let overlap = (step * 0.15).min(1.5);
     for index in 0..segments {
         let offset = index as f32 * step;
-        let segment = brush(target, faded(stops_at(stops, offset / 360.0), opacity))?;
+        let progress = if sweep > 0.5 {
+            (offset / sweep).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let segment = brush(target, faded(stops_at(stops, progress), opacity))?;
         arc(
             target,
             factory,

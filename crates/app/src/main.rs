@@ -1256,6 +1256,50 @@ fn run_self_check(
         &mut failures,
     );
 
+    let mut themed_settings = CleanerSettings::default_settings();
+    themed_settings.rail_theme = RailTheme::Aurora;
+    themed_settings.rail_gradient_rings = true;
+    themed_settings.rail_metric_accents = [
+        RailAccent::Mint,
+        RailAccent::Cyan,
+        RailAccent::Sky,
+        RailAccent::Blue,
+        RailAccent::Violet,
+        RailAccent::Amber,
+    ];
+    themed_settings.rail_music_accent = RailAccent::Pink;
+    themed_settings.rail_settings_accent = RailAccent::Mono;
+    let themed_shell = capture_shell(folder, themed_settings);
+    themed_shell.navigate(Page::Settings);
+    capture_with(
+        &themed_shell,
+        folder,
+        "settings-rail-custom",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some((settings_layout.rail_accent_rows[0].label.top - 150.0).max(0.0)),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+    capture_with(
+        &themed_shell,
+        folder,
+        "settings-rail-themed",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(rail_scroll),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
     shell.navigate(Page::Overview);
     capture_with(
         shell,
