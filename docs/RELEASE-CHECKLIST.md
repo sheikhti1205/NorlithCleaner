@@ -40,10 +40,11 @@ not a result.
 - [ ] One elevation prompt. Not two, not one per operation.
 - [ ] On the standard account, the prompt appears and asks for an administrator. Cancelling it
       starts nothing at all: no window, no process left behind.
-- [ ] The window appears at a usable size with a navigation sidebar of nine pages: Overview,
-      CPU, Memory, GPU & devices, Storage, Battery, Cleanup, Activity and Settings. The brand
-      button collapses and expands the sidebar, and the top bar Search button (or Ctrl+K) opens
-      search.
+- [ ] The window appears at a usable size with a navigation sidebar of fourteen pages: Overview,
+      CPU, Memory, GPU & devices, NPU, Storage, Battery, Network, Usage history, Cleanup,
+      Schedule, Activity, Settings and About. The brand button collapses and expands the
+      sidebar, the sidebar scrolls to every page at minimum size, and the top bar Search button
+      (or Ctrl+K) opens search.
 - [ ] The same elevation prompt does not appear again when Clean runs.
 - [ ] The title bar and taskbar show the program's own icon, not a blank page.
 
@@ -102,15 +103,16 @@ not a result.
       uses a true black canvas with dark cards, and the choice survives a restart.
 - [ ] The settings page says settings are saved locally on this PC, and the settings file
       still shows the selection by name rather than by number.
-- [ ] Edge rail turns the rail on and off, Rail side switches Left and Right, and Rail size
-      adjusts 34-68 DIP. The labelled rail preview shows the chosen side and size; rail
-      changes apply immediately to the live rail.
+- [ ] Edge rail turns the rail on and off, Rail side switches Left and Right, Rail size
+      adjusts 34-68 DIP, Usage style switches Ring, Bar and Graph, and Rail items reorder or
+      hide/show readings. The labelled rail preview shows the chosen side, size, position,
+      style and items; rail changes apply immediately to the live rail.
 - [ ] Health alerts adjusts the memory, disk, battery low and battery health thresholds and
       the cooldown; Tray notifications defaults off; Quiet mode suppresses tray balloons and
       shares the rail suppression gate; Quiet hours cycles through its daily presets.
-- [ ] Data & maintenance lists the protected process names, Clear metric history asks for
-      confirmation, and the About card shows the build version with unbuilt items marked
-      Not built yet.
+- [ ] Data & maintenance lists the protected process names, Clear metric history and Clear
+      usage history each ask for confirmation, and the dedicated About page explains every
+      feature and honest limit without clipping.
 - [ ] Start with Windows, turned on, creates a sign-in entry that points at this executable.
 - [ ] Sign out and back in on an administrator account: the program starts elevated with no
       prompt. This is the whole reason for the scheduled task instead of a Run entry.
