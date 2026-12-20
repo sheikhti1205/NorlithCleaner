@@ -2456,6 +2456,21 @@ fn draw_process_table_body(
     }
     for (entry, row) in entries.iter().zip(layout.rows.iter()) {
         let row_bounds = screen_rect(context.viewport, *row, context.scroll_offset);
+        if let Some(pid) = entry.pid {
+            if context.shell.selected_process() == Some(pid) {
+                canvas.fill_round(
+                    row_bounds,
+                    RADIUS_CONTROL,
+                    brush_ref(&canvas.brushes.card_hover),
+                );
+                canvas.stroke_round(
+                    row_bounds,
+                    RADIUS_CONTROL,
+                    brush_ref(&canvas.brushes.accent),
+                    1.0,
+                );
+            }
+        }
         let text_row = process_row_text_bounds(layout.action_mode, *row);
         let text_bounds = screen_rect(context.viewport, text_row, context.scroll_offset);
         let (name_bounds, primary_bounds, secondary_bounds) = process_columns(text_bounds);

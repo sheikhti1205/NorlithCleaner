@@ -1826,9 +1826,26 @@ impl App {
         invalidate(self.window);
     }
 
+    fn process_interaction_active(&self) -> bool {
+        if self.shell.selected_process().is_some() {
+            return true;
+        }
+        matches!(
+            self.hover.page_action,
+            Some(pages::Action::Command(
+                PageCommand::SelectProcess(_)
+                    | PageCommand::StopProcess(_)
+                    | PageCommand::RestartProcess(_)
+                    | PageCommand::RestartExplorer
+            ))
+        )
+    }
+
     fn on_telemetry_timer(&mut self) {
         self.drain_a11y_actions();
-        self.refresh_telemetry_with_paint(self.window_motion_allowed());
+        if !self.process_interaction_active() {
+            self.refresh_telemetry_with_paint(self.window_motion_allowed());
+        }
         self.telemetry_ticks = self.telemetry_ticks.wrapping_add(1);
         if self.telemetry_ticks % HISTORY_FLUSH_TICKS == 0 {
             self.flush_history_periodic();
@@ -2067,6 +2084,7 @@ impl App {
 
     fn navigate(&mut self, page: Page) {
         self.shell.cancel_schedule_name_edit();
+        self.shell.clear_selected_process();
         self.shell.navigate(page);
         if self.focus.overlay_depth() == 0 {
             self.focus.set_order(base_focus_order(page));

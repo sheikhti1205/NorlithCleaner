@@ -202,6 +202,15 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
                 None,
             );
         }
+        if let Some(pid) = entry.pid {
+            add_hit(
+                &mut hits,
+                context,
+                *row,
+                Action::Command(PageCommand::SelectProcess(pid)),
+                None,
+            );
+        }
     }
     hits
 }
@@ -235,14 +244,28 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         card_index += 1;
     }
 
-    let series = [series_for_metric(
-        context,
-        ids::CPU_TOTAL,
-        MetricUnit::Percent,
-        11,
-    )];
-    let labels = ["CPU"];
-    let colors = [SeriesColor::Blue];
+    let series = [
+        series_for_metric(
+            context,
+            ids::CPU_TOTAL,
+            MetricUnit::Percent,
+            11,
+        ),
+        series_for_metric(
+            context,
+            ids::CPU_KERNEL,
+            MetricUnit::Percent,
+            12,
+        ),
+        series_for_metric(
+            context,
+            ids::CPU_USER,
+            MetricUnit::Percent,
+            13,
+        ),
+    ];
+    let labels = ["Total", "Kernel", "User"];
+    let colors = [SeriesColor::Blue, SeriesColor::Mauve, SeriesColor::Teal];
     let reason = metric_entry(context.telemetry, ids::CPU_TOTAL)
         .and_then(|entry| entry.reason())
         .unwrap_or("No live CPU reading is available.");

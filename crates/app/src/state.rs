@@ -229,6 +229,7 @@ pub enum PageCommand {
     SetRailPosition(u8),
     SetUpdateLatency(u32),
     ToggleUpdateLatencyMenu,
+    SelectProcess(u32),
     ToggleAlertsEnabled,
     AdjustAlertThreshold {
         field: AlertField,
@@ -281,6 +282,7 @@ pub struct UiSessionState {
     pub schedule_name_draft: String,
     pub schedule_name_caret: usize,
     pub update_latency_open: bool,
+    pub selected_process: Option<u32>,
 }
 
 impl Default for UiSessionState {
@@ -300,6 +302,7 @@ impl Default for UiSessionState {
             schedule_name_draft: String::new(),
             schedule_name_caret: 0,
             update_latency_open: false,
+            selected_process: None,
         }
     }
 }
@@ -1800,6 +1803,7 @@ impl Shell {
             PageCommand::SetRailPosition(percent) => self.set_rail_position_percent(percent),
             PageCommand::SetUpdateLatency(ms) => self.set_update_latency_ms(ms),
             PageCommand::ToggleUpdateLatencyMenu => self.toggle_update_latency_open(),
+            PageCommand::SelectProcess(pid) => self.select_process(pid),
             PageCommand::ToggleAlertsEnabled => self.toggle_alerts_enabled(),
             PageCommand::AdjustAlertThreshold {
                 field,
@@ -2154,6 +2158,24 @@ impl Shell {
 
     pub fn update_latency_open(&self) -> bool {
         self.ui.lock().unwrap().update_latency_open
+    }
+
+    pub fn selected_process(&self) -> Option<u32> {
+        self.ui.lock().unwrap().selected_process
+    }
+
+    pub fn clear_selected_process(&self) {
+        self.ui.lock().unwrap().selected_process = None;
+    }
+
+    /// Selects a process row; tapping the selected row again clears it.
+    pub fn select_process(&self, pid: u32) {
+        let mut ui = self.ui.lock().unwrap();
+        ui.selected_process = if ui.selected_process == Some(pid) {
+            None
+        } else {
+            Some(pid)
+        };
     }
 
     pub fn set_update_latency_open(&self, open: bool) {

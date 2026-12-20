@@ -110,14 +110,13 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         card_index += 1;
     }
 
-    let series = [series_for_metric(
-        context,
-        ids::CPU_TOTAL,
-        MetricUnit::Percent,
-        17,
-    )];
-    let labels = ["CPU"];
-    let colors = [SeriesColor::Blue];
+    let series = [
+        series_for_metric(context, ids::CPU_TOTAL, MetricUnit::Percent, 17),
+        series_for_metric(context, ids::CPU_KERNEL, MetricUnit::Percent, 18),
+        series_for_metric(context, ids::CPU_USER, MetricUnit::Percent, 19),
+    ];
+    let labels = ["Total", "Kernel", "User"];
+    let colors = [SeriesColor::Blue, SeriesColor::Mauve, SeriesColor::Teal];
     let reason = metric_entry(context.telemetry, ids::CPU_TOTAL)
         .and_then(|entry| entry.reason())
         .unwrap_or("No live CPU reading is available.");
