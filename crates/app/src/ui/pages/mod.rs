@@ -82,13 +82,7 @@ pub const COMPOSITION_ROW_HEIGHT: f32 = 34.0;
 pub const COMPOSITION_EMPTY_HEIGHT: f32 = 44.0;
 
 /// Chart presentations offered by the dashboard chart selector.
-pub const PAGE_PRESENTATIONS: [ChartPresentation; 5] = [
-    ChartPresentation::Line,
-    ChartPresentation::Area,
-    ChartPresentation::Bars,
-    ChartPresentation::Donut,
-    ChartPresentation::Sparkline,
-];
+pub const PAGE_PRESENTATIONS: [ChartPresentation; 7] = charts::SELECTABLE_PRESENTATIONS;
 
 /// One page's selected chart range and presentation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +95,7 @@ impl Default for ChartSelection {
     fn default() -> Self {
         Self {
             range: Range::Live,
-            presentation: ChartPresentation::Line,
+            presentation: ChartPresentation::Combo,
         }
     }
 }
@@ -1371,15 +1365,7 @@ pub fn draw_chart_card(
     );
     let motion = ChartMotion::from_state(context.motion, context.now_ms, input.presentation);
     let hover = context.mouse.and_then(|(x, y)| {
-        let show_legend = input.series.len() > 1
-            && matches!(
-                input.presentation,
-                ChartPresentation::Line
-                    | ChartPresentation::Area
-                    | ChartPresentation::Bars
-                    | ChartPresentation::GroupedBars
-                    | ChartPresentation::StackedBars
-            );
+        let show_legend = input.series.len() > 1 && input.presentation.uses_legend();
         let show_axes = input.presentation.uses_axes();
         let layout = charts::chart_layout(chart_bounds, show_legend, show_axes);
         charts::hit_test(input, layout.plot, x, y)
@@ -3461,7 +3447,7 @@ mod tests {
     fn focus_order_cycles_ranges_and_supported_presentations() {
         let mut state = PageViewState::default();
         assert_eq!(state.range(Page::Cpu), Range::Live);
-        assert_eq!(state.presentation(Page::Cpu), ChartPresentation::Line);
+        assert_eq!(state.presentation(Page::Cpu), ChartPresentation::Combo);
         let range_focus = range_focus_id(Page::Cpu).expect("range focus");
         let action = focus_action(Page::Cpu, range_focus, &state).expect("range action");
         match action {
@@ -3477,7 +3463,7 @@ mod tests {
         match action {
             Action::SetPresentation(page, presentation) => {
                 state.set_presentation(page, presentation);
-                assert_eq!(state.presentation(Page::Cpu), ChartPresentation::Area);
+                assert_eq!(state.presentation(Page::Cpu), ChartPresentation::Line);
             }
             _ => panic!("expected presentation action"),
         }
