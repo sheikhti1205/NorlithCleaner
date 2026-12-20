@@ -3816,8 +3816,7 @@ fn build_a11y_tree(frame: &A11yFrame<'_>, dpi: u32, origin: (i32, i32)) -> A11yT
         node.actions.push(A11yAction::Select);
         node.state.selected = Some(entry.page == frame.page);
         node.state.focused = focused(id);
-        node.state.offscreen =
-            item_bounds.y < visible_top || item_bounds.bottom() > visible_bottom;
+        node.state.offscreen = item_bounds.y < visible_top || item_bounds.bottom() > visible_bottom;
         base_order.push(tree.add_child(sidebar, node));
     }
 
