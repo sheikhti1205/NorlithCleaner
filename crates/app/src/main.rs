@@ -11,7 +11,6 @@ mod alerts;
 mod clock;
 mod history_store;
 mod host;
-mod usage_store;
 mod media;
 mod paint;
 mod process_audit;
@@ -24,6 +23,7 @@ mod state;
 mod theme;
 mod tray;
 mod ui;
+mod usage_store;
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -1382,8 +1382,7 @@ mod motion_frame_tests {
             SELF_CHECK_HEIGHT as f32,
             false,
         ));
-        let settings_layout =
-            pages::settings::layout_for(pages::page_content_width(viewport));
+        let settings_layout = pages::settings::layout_for(pages::page_content_width(viewport));
         let rail_scroll = (settings_layout.rail_preview.top - 70.0).max(0.0);
         let rail_options = render::CaptureOptions {
             telemetry: Some(bundle.clone()),

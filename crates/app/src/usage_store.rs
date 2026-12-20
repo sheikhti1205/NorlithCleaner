@@ -15,9 +15,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use norlith_core::usage::{
-    AppUsage, BatterySessionKind, UsageError, UsageStore as CoreUsageStore,
-};
+use norlith_core::usage::{AppUsage, BatterySessionKind, UsageError, UsageStore as CoreUsageStore};
 
 /// The file name used beside the settings file.
 pub const FILE_NAME: &str = "usage.json";
@@ -219,8 +217,13 @@ impl UsageStore {
         delta_ms: u64,
         activated: bool,
     ) -> bool {
-        self.usage
-            .record_foreground_sample(executable_path, display_name, at_ms, delta_ms, activated)
+        self.usage.record_foreground_sample(
+            executable_path,
+            display_name,
+            at_ms,
+            delta_ms,
+            activated,
+        )
     }
 
     pub fn finish_foreground_session(&mut self, at_ms: i64) -> bool {
@@ -283,7 +286,9 @@ impl UsageStore {
 
 #[cfg(feature = "product")]
 fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
-    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty());
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
     if let Some(parent) = parent {
         fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
     }

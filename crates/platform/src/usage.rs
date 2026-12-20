@@ -12,13 +12,10 @@ use windows::core::PWSTR;
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION,
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId,
-};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 /// Maximum UTF-16 units copied for a foreground executable path.
 const IMAGE_PATH_BUFFER_LEN: usize = 4096;
@@ -78,9 +75,8 @@ pub fn foreground_app() -> Result<ForegroundApp, String> {
             &mut size,
         );
         let _ = CloseHandle(process);
-        result.map_err(|error| {
-            format!("The foreground process path could not be read: {error}")
-        })?;
+        result
+            .map_err(|error| format!("The foreground process path could not be read: {error}"))?;
         if size == 0 || size as usize > buffer.len() {
             return Err("The foreground process path returned an invalid length.".to_string());
         }

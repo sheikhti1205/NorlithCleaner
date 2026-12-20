@@ -5,14 +5,14 @@
 use std::collections::BTreeMap;
 
 use norlith_core::memory::MemoryDisplay;
-use norlith_core::usage::{
-    civil_date_from_day, CalendarDaySummary, MetricDelta, UsageRange,
-};
+use norlith_core::usage::{civil_date_from_day, CalendarDaySummary, MetricDelta, UsageRange};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use crate::activity_store::ActivityRecord;
 use crate::clock::local_timestamp_ms;
-use crate::ui::tokens::{SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_HEADING, TYPE_SMALL};
+use crate::ui::tokens::{
+    SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_HEADING, TYPE_SMALL,
+};
 use crate::ui::widgets::{brush_ref, height, rect, width, Canvas};
 
 use super::{
@@ -355,7 +355,12 @@ fn draw_section_card(
         card.right - SPACE_3,
         card.top + 38.0,
     );
-    draw_card_title(canvas, crate::ui::icons::Icon::Activity, title_bounds, title);
+    draw_card_title(
+        canvas,
+        crate::ui::icons::Icon::Activity,
+        title_bounds,
+        title,
+    );
     canvas.text_caption(
         subtitle,
         rect(
@@ -523,7 +528,11 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         &battery_summary.total_sessions.to_string(),
         &format!(
             "{} on battery  |  {} completed",
-            format_duration_ms(battery_summary.total_on_battery_seconds.saturating_mul(1000)),
+            format_duration_ms(
+                battery_summary
+                    .total_on_battery_seconds
+                    .saturating_mul(1000)
+            ),
             battery_summary.completed_sessions
         ),
     );

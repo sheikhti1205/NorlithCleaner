@@ -75,7 +75,6 @@ use crate::alerts::{
     TrayBalloonNotifier,
 };
 use crate::history_store::HistoryStore;
-use crate::usage_store::UsageStore;
 #[cfg(feature = "product")]
 use crate::process_audit::{self, AuditLog, AuditRecord, AuditResult};
 use crate::rail::{self, RailIdentity};
@@ -96,6 +95,7 @@ use crate::ui::search::{self, SearchAction, SearchIndex, SearchItem, SearchModel
 use crate::ui::tokens::Tokens;
 use crate::ui::widgets::Canvas;
 use crate::ui::{self, ScrollContainer, ShellFrame, ShellLayout};
+use crate::usage_store::UsageStore;
 
 #[link(name = "user32")]
 extern "system" {
@@ -844,12 +844,16 @@ impl App {
         };
         match active {
             Some(app) => {
-                let same = self.usage_tracker.foreground.as_ref().map_or(false, |current| {
-                    current.pid == app.pid
-                        && current
-                            .executable_path
-                            .eq_ignore_ascii_case(&app.executable_path)
-                });
+                let same = self
+                    .usage_tracker
+                    .foreground
+                    .as_ref()
+                    .map_or(false, |current| {
+                        current.pid == app.pid
+                            && current
+                                .executable_path
+                                .eq_ignore_ascii_case(&app.executable_path)
+                    });
                 let delta_ms = self
                     .usage_tracker
                     .last_foreground_at_ms
