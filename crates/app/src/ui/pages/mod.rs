@@ -16,6 +16,7 @@ pub mod gpu;
 pub mod memory;
 pub mod network;
 pub mod overview;
+pub mod schedule;
 pub mod settings;
 pub mod storage;
 
@@ -209,6 +210,7 @@ pub fn surface(page: Page) -> PageSurface {
         | Page::Battery
         | Page::Network
         | Page::Cleanup
+        | Page::Schedule
         | Page::Activity
         | Page::Settings
         | Page::About => PageSurface::Rich,
@@ -226,7 +228,7 @@ pub struct SearchEntry {
     pub action: Action,
 }
 
-pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 15] = [
+pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 16] = [
     SearchEntry {
         title: "Overview",
         subtitle: "Live system summary",
@@ -282,6 +284,13 @@ pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 15] = [
         group: "Pages",
         keywords: "clean cleanup operations preset preview receipt free memory",
         action: Action::Navigate(Page::Cleanup),
+    },
+    SearchEntry {
+        title: "Schedule",
+        subtitle: "Schedule calendar, upcoming and actual runs",
+        group: "Pages",
+        keywords: "schedule calendar routine automation trigger memory time history",
+        action: Action::Navigate(Page::Schedule),
     },
     SearchEntry {
         title: "Activity",
@@ -899,6 +908,159 @@ pub const SETTINGS_FOCUS: [FocusEntry; 54] = [
 
 pub const NO_FOCUS: [FocusEntry; 0] = [];
 
+pub const SCHEDULE_FOCUS: [FocusEntry; 25] = [
+    FocusEntry {
+        focus: FocusId::new("page-schedule-prev"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::SelectSchedule(-1)),
+        label: "Previous schedule",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-next"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::SelectSchedule(1)),
+        label: "Next schedule",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-add"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::AddSchedule),
+        label: "Add schedule",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-remove"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::RemoveSelectedSchedule),
+        label: "Remove schedule",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-enabled"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::ToggleSelectedSchedule),
+        label: "Schedule enabled",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-name"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::BeginScheduleNameEdit),
+        label: "Schedule name",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-kind-memory"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::SetScheduleTriggerKind(true)),
+        label: "Memory-level trigger",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-kind-time"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::SetScheduleTriggerKind(false)),
+        label: "Time-based trigger",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-time-sign-in"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::SetSelectedScheduleTrigger(0)),
+        label: "At sign-in trigger",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-time-interval"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::SetSelectedScheduleTrigger(1)),
+        label: "Every interval trigger",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-value-minus"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::AdjustScheduleTriggerValue(-5)),
+        label: "Lower schedule trigger value",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-value-plus"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::AdjustScheduleTriggerValue(5)),
+        label: "Raise schedule trigger value",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-cooldown-minus"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::AdjustScheduleCooldown(-5)),
+        label: "Lower schedule cooldown",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-cooldown-plus"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::AdjustScheduleCooldown(5)),
+        label: "Raise schedule cooldown",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-operation-0"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::ToggleScheduleOperation(0)),
+        label: "Schedule operation 1",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-operation-1"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::ToggleScheduleOperation(1)),
+        label: "Schedule operation 2",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-operation-2"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::ToggleScheduleOperation(2)),
+        label: "Schedule operation 3",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-operation-3"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::ToggleScheduleOperation(3)),
+        label: "Schedule operation 4",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-operation-4"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::ToggleScheduleOperation(4)),
+        label: "Schedule operation 5",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-operation-5"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::ToggleScheduleOperation(5)),
+        label: "Schedule operation 6",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-operation-6"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::ToggleScheduleOperation(6)),
+        label: "Schedule operation 7",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-operation-7"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::ToggleScheduleOperation(7)),
+        label: "Schedule operation 8",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-protected-0"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::ToggleScheduleProtected(0)),
+        label: "Protect explorer.exe in this schedule",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-protected-1"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::ToggleScheduleProtected(1)),
+        label: "Protect csrss.exe in this schedule",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-schedule-protected-2"),
+        page: Page::Schedule,
+        control: PageControl::Command(PageCommand::ToggleScheduleProtected(2)),
+        label: "Protect dwm.exe in this schedule",
+    },
+];
+
 /// Focus entries available on one route.
 pub fn focus_entries(page: Page) -> &'static [FocusEntry] {
     match page {
@@ -910,6 +1072,7 @@ pub fn focus_entries(page: Page) -> &'static [FocusEntry] {
         Page::Battery => &BATTERY_FOCUS[..],
         Page::Network => &[],
         Page::Cleanup => &CLEANUP_FOCUS[..],
+        Page::Schedule => &SCHEDULE_FOCUS[..],
         Page::Activity => &ACTIVITY_FOCUS[..],
         Page::Settings => &SETTINGS_FOCUS[..],
         Page::About => &[],
@@ -3167,6 +3330,7 @@ pub fn draw(canvas: &Canvas<'_>, layout: &ShellLayout, context: &PageContext<'_>
         Page::Battery => battery::draw(canvas, context),
         Page::Network => network::draw(canvas, context),
         Page::Cleanup => cleanup::draw(canvas, context),
+        Page::Schedule => schedule::draw(canvas, context),
         Page::Activity => activity::draw(canvas, context),
         Page::Settings => settings::draw(canvas, context),
         Page::About => about::draw(canvas, context),
@@ -3188,6 +3352,7 @@ pub fn content_height(context: &PageContext<'_>) -> f32 {
         Page::Battery => battery::layout(context).content_height,
         Page::Network => network::layout(context).content_height,
         Page::Cleanup => cleanup::layout(context).content_height,
+        Page::Schedule => schedule::content_height(context),
         Page::Activity => activity::layout(context).content_height,
         Page::Settings => settings::layout(context).content_height,
         Page::About => about::content_height(context),
@@ -3205,6 +3370,7 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Page::Battery => battery::hit_regions(context),
         Page::Network => network::hit_regions(context),
         Page::Cleanup => cleanup::hit_regions(context),
+        Page::Schedule => schedule::hit_regions(context),
         Page::Activity => activity::hit_regions(context),
         Page::Settings => settings::hit_regions(context),
         Page::About => about::hit_regions(context),
@@ -3504,6 +3670,7 @@ mod tests {
         for (page, len) in [
             (Page::Network, 0),
             (Page::Cleanup, 10),
+            (Page::Schedule, 25),
             (Page::Activity, 5),
             (Page::Settings, 54),
             (Page::About, 0),
@@ -3521,6 +3688,7 @@ mod tests {
             Page::Battery,
             Page::Network,
             Page::Cleanup,
+            Page::Schedule,
             Page::Activity,
             Page::Settings,
             Page::About,

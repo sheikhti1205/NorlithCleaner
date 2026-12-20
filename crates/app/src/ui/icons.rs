@@ -56,6 +56,7 @@ pub fn for_page(page: Page) -> Icon {
         Page::Battery => Icon::Battery,
         Page::Network => Icon::Activity,
         Page::Cleanup => Icon::Cleanup,
+        Page::Schedule => Icon::Calendar,
         Page::Activity => Icon::Activity,
         Page::Settings => Icon::Settings,
         Page::About => Icon::Info,

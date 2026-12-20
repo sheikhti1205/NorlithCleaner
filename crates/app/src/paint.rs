@@ -1185,6 +1185,7 @@ pub fn hit(shell: &Shell, width: f32, x: f32, y: f32) -> Option<Action> {
         | Page::Storage
         | Page::Battery
         | Page::Network
+        | Page::Schedule
         | Page::Activity
         | Page::About => {}
     }

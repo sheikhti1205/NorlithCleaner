@@ -95,9 +95,10 @@ pub enum Page {
     Battery = 5,
     Network = 6,
     Cleanup = 7,
-    Activity = 8,
-    Settings = 9,
-    About = 10,
+    Schedule = 8,
+    Activity = 9,
+    Settings = 10,
+    About = 11,
 }
 
 impl Page {
@@ -111,13 +112,14 @@ impl Page {
         Page::Battery,
         Page::Network,
         Page::Cleanup,
+        Page::Schedule,
         Page::Activity,
         Page::Settings,
         Page::About,
     ];
 
     /// Number of routes in the registry.
-    pub const COUNT: usize = 11;
+    pub const COUNT: usize = 12;
 
     pub fn from_u8(value: u8) -> Page {
         match value {
@@ -129,9 +131,10 @@ impl Page {
             5 => Page::Battery,
             6 => Page::Network,
             7 => Page::Cleanup,
-            8 => Page::Activity,
-            9 => Page::Settings,
-            10 => Page::About,
+            8 => Page::Schedule,
+            9 => Page::Activity,
+            10 => Page::Settings,
+            11 => Page::About,
             _ => Page::Overview,
         }
     }
@@ -150,6 +153,7 @@ impl Page {
             Page::Battery => "Battery",
             Page::Network => "Network",
             Page::Cleanup => "Cleanup",
+            Page::Schedule => "Schedule",
             Page::Activity => "Activity",
             Page::Settings => "Settings",
             Page::About => "About",
@@ -168,6 +172,7 @@ impl Page {
             Page::Cleanup => {
                 "Choose what the Clean button does. Every operation says what it costs the programs that are already running."
             }
+            Page::Schedule => "Scheduled cleanup, calendar and actual runs.",
             Page::Activity => "Cleanup history kept on this PC.",
             Page::Settings => "These settings belong to this PC and this account.",
             Page::About => "What each page, control and limit does.",

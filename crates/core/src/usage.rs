@@ -484,7 +484,7 @@ fn normalize_executable_key(executable_path: &str) -> Option<String> {
 }
 
 fn parse_app_days(value: Option<&Value>) -> BTreeMap<i64, AppDayUsage> {
-    let mut days = BTreeMap::new();
+    let mut days: BTreeMap<i64, AppDayUsage> = BTreeMap::new();
     if let Some(Value::Array(items)) = value {
         for item in items {
             let Some(object) = item.as_object() else {

@@ -636,6 +636,7 @@ fn run_self_check(
         ("battery", Page::Battery),
         ("network", Page::Network),
         ("cleanup", Page::Cleanup),
+        ("schedule", Page::Schedule),
         ("activity", Page::Activity),
         ("settings", Page::Settings),
         ("about", Page::About),
