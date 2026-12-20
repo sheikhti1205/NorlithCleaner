@@ -333,7 +333,11 @@ pub fn sidebar_geometry(layout: &ShellLayout) -> SidebarGeometry {
 
 /// Computes sidebar row rectangles at a scroll offset below the brand header.
 pub fn sidebar_geometry_scrolled(layout: &ShellLayout, scroll: f32) -> SidebarGeometry {
-    let scroll = if scroll.is_finite() { scroll.max(0.0) } else { 0.0 };
+    let scroll = if scroll.is_finite() {
+        scroll.max(0.0)
+    } else {
+        0.0
+    };
     let empty = rect(0.0, 0.0, 0.0, 0.0);
     let mut headers = [empty; 3];
     let mut collapsed_items = [empty; PAGE_COUNT];
@@ -415,12 +419,7 @@ pub fn sidebar_max_scroll(layout: &ShellLayout) -> f32 {
 }
 
 /// Returns the sidebar page under a point at the current scroll offset.
-pub fn sidebar_hit_scrolled(
-    layout: &ShellLayout,
-    x: f32,
-    y: f32,
-    scroll: f32,
-) -> Option<Page> {
+pub fn sidebar_hit_scrolled(layout: &ShellLayout, x: f32, y: f32, scroll: f32) -> Option<Page> {
     if !contains(layout.sidebar, x, y) || y < layout.brand_button.bottom + SPACE_2 {
         return None;
     }

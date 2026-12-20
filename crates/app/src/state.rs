@@ -627,7 +627,11 @@ impl Shell {
     }
 
     pub fn set_sidebar_scroll(&self, offset: f32) {
-        let offset = if offset.is_finite() { offset.max(0.0) } else { 0.0 };
+        let offset = if offset.is_finite() {
+            offset.max(0.0)
+        } else {
+            0.0
+        };
         self.ui.lock().unwrap().sidebar_scroll = offset;
     }
 

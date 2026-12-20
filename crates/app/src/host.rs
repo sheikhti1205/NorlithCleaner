@@ -2992,12 +2992,7 @@ impl App {
                 }
             }
         } else {
-            next.page = ui::sidebar_hit_scrolled(
-                &self.layout,
-                x,
-                y,
-                self.shell.sidebar_scroll(),
-            );
+            next.page = ui::sidebar_hit_scrolled(&self.layout, x, y, self.shell.sidebar_scroll());
             next.brand = ui::brand_hit(&self.layout, x, y);
             next.search = ui::search_button_hit(&self.layout, x, y);
             next.scrollbar = self.dragging_scrollbar || self.scrollbar_hit(x, y);
