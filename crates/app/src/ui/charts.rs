@@ -22,7 +22,7 @@ use windows::Win32::Graphics::DirectWrite::{
 
 use crate::ui::motion::{self, MotionState, BAR, CHART};
 use crate::ui::tokens::{
-    mix_color, with_alpha, Tokens, RADIUS_CHIP, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION,
+    mix_color, with_alpha, RADIUS_CHIP, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION,
     TYPE_MICRO, TYPE_SECTION, TYPE_SMALL,
 };
 use crate::ui::widgets::{
@@ -40,7 +40,7 @@ const X_AXIS_HEIGHT: f32 = 18.0;
 const Y_AXIS_WIDTH: f32 = 52.0;
 /// Minimum vertical row height reserved for each petal legend entry.
 const LEGEND_ROW_MIN: f32 = 16.0;
-/// Angular gap reserved between adjacent petals, in radians.
+/// Maximum angular gap reserved between adjacent petals, in radians.
 pub const PETAL_GAP: f64 = 0.055;
 
 /// One chart series colour role.
@@ -114,14 +114,19 @@ pub const SELECTABLE_PRESENTATIONS: [ChartPresentation; 7] = [
     ChartPresentation::Combo,
     ChartPresentation::Line,
     ChartPresentation::Area,
-    ChartPresentation::Dotted,
     ChartPresentation::Bars,
+    ChartPresentation::Dotted,
     ChartPresentation::Donut,
     ChartPresentation::Sparkline,
 ];
 
 /// Presentations the dashboard selectors can offer without duplicating a list.
 pub fn selector_presentations() -> &'static [ChartPresentation] {
+    &SELECTABLE_PRESENTATIONS
+}
+
+/// Alias for the shared selector presentation list.
+pub fn supported_presentations() -> &'static [ChartPresentation] {
     &SELECTABLE_PRESENTATIONS
 }
 
@@ -160,7 +165,7 @@ impl ChartPresentation {
             ChartPresentation::GroupedBars => "Grouped",
             ChartPresentation::StackedBars => "Stacked",
             ChartPresentation::Ring => "Ring",
-            ChartPresentation::Donut => "Donut",
+            ChartPresentation::Donut => "Petals",
             ChartPresentation::Sparkline => "Spark",
         }
     }
@@ -168,10 +173,18 @@ impl ChartPresentation {
     /// Matches a presentation label without regard to case or surrounding space.
     pub fn from_label(value: &str) -> Option<Self> {
         let trimmed = value.trim();
-        Self::ALL
+        if let Some(found) = Self::ALL
             .iter()
             .copied()
             .find(|presentation| trimmed.eq_ignore_ascii_case(presentation.label()))
+        {
+            return Some(found);
+        }
+        // Keep the previous label readable for stored selections.
+        if trimmed.eq_ignore_ascii_case("Donut") {
+            return Some(ChartPresentation::Donut);
+        }
+        None
     }
 
     pub fn index(self) -> usize {
@@ -839,7 +852,11 @@ pub fn dotted_points(points: &[chart::Point], spacing: f64) -> Vec<chart::Point>
     if points.is_empty() {
         return Vec::new();
     }
-    let Some(&first) = points.first().filter(|point| point.is_finite()) else {
+    let Some(first) = points
+        .first()
+        .filter(|point| point.is_finite())
+        .copied()
+    else {
         return Vec::new();
     };
     if !spacing.is_finite() || spacing <= 0.0 {
@@ -874,7 +891,11 @@ pub fn dotted_points(points: &[chart::Point], spacing: f64) -> Vec<chart::Point>
         }
         since_last += len - travelled;
     }
-    if let Some(last) = points.last().filter(|point| point.is_finite()) {
+    if let Some(last) = points
+        .last()
+        .filter(|point| point.is_finite())
+        .copied()
+    {
         if let Some(previous) = out.last().copied() {
             let gap = (last.x - previous.x).hypot(last.y - previous.y);
             if gap > spacing * 0.2 {
@@ -1459,6 +1480,12 @@ pub struct DonutLayout {
 
 /// Pure donut layout: ring beside the legend when wide, stacked when narrow.
 pub fn donut_layout(bounds: D2D_RECT_F) -> DonutLayout {
+    donut_layout_for(bounds, 0)
+}
+
+/// Petal ring layout that reserves enough stacked legend height for
+/// `slice_count` rows so crowded slices do not overlap or clip.
+pub fn donut_layout_for(bounds: D2D_RECT_F, slice_count: usize) -> DonutLayout {
     let area = inset(bounds, SPACE_3, SPACE_3);
     let area_width = width(area);
     let area_height = height(area);
@@ -1468,7 +1495,14 @@ pub fn donut_layout(bounds: D2D_RECT_F) -> DonutLayout {
         let legend = rect(legend_left, area.top, area.right, area.bottom);
         (ring, legend)
     } else {
-        let legend_height = (area_height * 0.34).clamp(18.0, 120.0).min(area_height);
+        let base_height = (area_height * 0.34).clamp(18.0, 120.0).min(area_height);
+        let desired_height = if slice_count > 0 {
+            (slice_count as f32 * LEGEND_ROW_MIN + SPACE_1 * 2.0).min(area_height)
+        } else {
+            0.0
+        };
+        let max_height = (area_height * 0.58).max(18.0_f32.min(area_height)).min(area_height);
+        let legend_height = base_height.max(desired_height).min(max_height);
         let legend_top = (area.bottom - legend_height).max(area.top);
         let ring = rect(area.left, area.top, area.right, legend_top);
         let legend = rect(area.left, legend_top, area.right, area.bottom);
@@ -1556,12 +1590,7 @@ pub fn donut_hit(
 
 /// Relative radial fill of a petal: `inner + (outer - inner) * value / max`.
 /// Non-finite input or a non-positive maximum collapses to the inner radius.
-pub fn petal_fill_radius(
-    inner_radius: f64,
-    outer_radius: f64,
-    value: f64,
-    max_value: f64,
-) -> f64 {
+pub fn petal_fill_radius(inner_radius: f64, outer_radius: f64, value: f64, max_value: f64) -> f64 {
     let inner = if inner_radius.is_finite() {
         inner_radius.max(0.0)
     } else {
@@ -1652,11 +1681,7 @@ pub fn petal_sector_polygon(
 }
 
 /// Usable horizontal chord width inside a petal at the text line, in DIPs.
-pub fn petal_chord_width(
-    inner_radius: f64,
-    fill_outer_radius: f64,
-    span_radians: f64,
-) -> f32 {
+pub fn petal_chord_width(inner_radius: f64, fill_outer_radius: f64, span_radians: f64) -> f32 {
     if !inner_radius.is_finite() || !fill_outer_radius.is_finite() || !span_radians.is_finite() {
         return 0.0;
     }
@@ -1734,7 +1759,7 @@ fn petal_gap_angle(full_span: f64) -> f64 {
     if !full_span.is_finite() || full_span <= 0.0 {
         return 0.0;
     }
-    (full_span * 0.08).clamp(0.012, 0.09)
+    (full_span * 0.08).clamp(0.012, PETAL_GAP)
 }
 
 fn petal_steps(span: f64) -> usize {
@@ -2451,7 +2476,7 @@ fn donut_hit_at(fractions: &[f64], bounds: D2D_RECT_F, x: f32, y: f32) -> Option
     if fractions.iter().all(|&fraction| fraction <= 0.0) {
         return None;
     }
-    let layout = donut_layout(bounds);
+    let layout = donut_layout_for(bounds, fractions.len());
     if layout.outer_radius <= 0.0 {
         return None;
     }
@@ -2491,7 +2516,7 @@ pub fn draw_donut_chart(
         draw_empty_state(canvas, bounds, "No slices to show.");
         return;
     }
-    let layout = donut_layout(bounds);
+    let layout = donut_layout_for(bounds, slices.len());
     if layout.outer_radius <= 0.0 {
         return;
     }
@@ -2519,43 +2544,198 @@ pub fn draw_donut_chart(
     );
     let progress = chart::clamp_fraction(reveal as f64);
     let cutoff = chart::TOP_ANGLE + std::f64::consts::TAU * progress;
+    let max_value = values
+        .iter()
+        .copied()
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .fold(0.0_f64, f64::max);
     if progress > 0.0 {
+        // Muted outer petal tracks span each slice's full angular slot.
         for segment in &segments {
             let Some(slice) = slices.get(segment.index) else {
                 continue;
             };
-            let brush = series_brush(canvas, slice.color);
-            let outer = layout.outer_radius + 4.0 * f64::from(weight_for(segment.index));
-            if progress >= 1.0 {
-                let polygon = chart::ring_arc_polygon(
+            let full_span = segment.end_angle - segment.start_angle;
+            if full_span <= 0.0 || segment.start_angle >= cutoff {
+                continue;
+            }
+            let end = segment.end_angle.min(cutoff);
+            if end <= segment.start_angle {
+                continue;
+            }
+            let weight = weight_for(segment.index);
+            let track_color = mix_color(
+                token_color(canvas.tokens, slice.color),
+                canvas.tokens.track,
+                0.72,
+            );
+            if let Ok(brush) = canvas.brush(track_color) {
+                let outer = layout.outer_radius + 2.0 * f64::from(weight);
+                let gap = petal_gap_angle(full_span);
+                let steps = petal_steps(end - segment.start_angle);
+                let polygon = petal_sector_polygon(
                     layout.center,
-                    outer,
                     layout.inner_radius,
-                    segment.start_angle,
-                    segment.end_angle,
-                    96,
-                );
-                fill_polygon(canvas, &polygon, brush);
-            } else if segment.start_angle < cutoff {
-                let end = segment.end_angle.min(cutoff);
-                let polygon = chart::ring_arc_polygon(
-                    layout.center,
                     outer,
-                    layout.inner_radius,
                     segment.start_angle,
                     end,
-                    96,
+                    gap,
+                    steps,
                 );
-                fill_polygon(canvas, &polygon, brush);
+                fill_polygon(canvas, &polygon, brush_ref(&brush));
+            }
+        }
+        // Lighter inner petals sized to each slice's value relative to the largest.
+        for segment in &segments {
+            let Some(slice) = slices.get(segment.index) else {
+                continue;
+            };
+            let full_span = segment.end_angle - segment.start_angle;
+            if full_span <= 0.0 || segment.start_angle >= cutoff {
+                continue;
+            }
+            let end = segment.end_angle.min(cutoff);
+            if end <= segment.start_angle {
+                continue;
+            }
+            let weight = weight_for(segment.index);
+            let track_outer = layout.outer_radius + 2.0 * f64::from(weight);
+            let fill_outer = (petal_fill_radius(
+                layout.inner_radius,
+                layout.outer_radius,
+                slice.value,
+                max_value,
+            ) + 2.0 * f64::from(weight))
+            .min(track_outer)
+            .max(layout.inner_radius);
+            let base = token_color(canvas.tokens, slice.color);
+            let white = D2D1_COLOR_F {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 1.0,
+            };
+            let inner_color = mix_color(base, white, 0.42 + 0.12 * weight);
+            if let Ok(brush) = canvas.brush(inner_color) {
+                let gap = petal_gap_angle(full_span);
+                let steps = petal_steps(end - segment.start_angle);
+                let polygon = petal_sector_polygon(
+                    layout.center,
+                    layout.inner_radius,
+                    fill_outer,
+                    segment.start_angle,
+                    end,
+                    gap,
+                    steps,
+                );
+                fill_polygon(canvas, &polygon, brush_ref(&brush));
+            }
+        }
+        // In-petal value and label only when the petal chord and depth fit them.
+        if progress >= 1.0 {
+            for segment in &segments {
+                let Some(slice) = slices.get(segment.index) else {
+                    continue;
+                };
+                let full_span = segment.end_angle - segment.start_angle;
+                if full_span <= 0.0 {
+                    continue;
+                }
+                let gap = petal_gap_angle(full_span);
+                let visible_span = (full_span - gap).max(0.0);
+                let fill_outer = petal_fill_radius(
+                    layout.inner_radius,
+                    layout.outer_radius,
+                    slice.value,
+                    max_value,
+                );
+                let value_text = unit.format_value(slice.value);
+                let fit = petal_text_fit(
+                    &value_text,
+                    slice.label,
+                    visible_span,
+                    layout.inner_radius,
+                    fill_outer,
+                );
+                if !fit.show_value && !fit.show_label {
+                    continue;
+                }
+                let chord = petal_chord_width(layout.inner_radius, fill_outer, visible_span)
+                    .min(120.0);
+                if chord <= 0.0 {
+                    continue;
+                }
+                let mid_angle = segment.start_angle + full_span * 0.5;
+                let mid_radius = layout.inner_radius + (fill_outer - layout.inner_radius) * 0.58;
+                let cx = (layout.center.x + mid_radius * mid_angle.cos()) as f32;
+                let cy = (layout.center.y + mid_radius * mid_angle.sin()) as f32;
+                let half = chord * 0.5;
+                let value_height = TYPE_SMALL + 1.0;
+                let label_height = TYPE_MICRO + 1.0;
+                let total_height = if fit.show_label {
+                    value_height + label_height
+                } else {
+                    value_height
+                };
+                let top = cy - total_height * 0.5;
+                let base = token_color(canvas.tokens, slice.color);
+                let white = D2D1_COLOR_F {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 1.0,
+                };
+                let inner_fill = mix_color(base, white, 0.42 + 0.12 * weight_for(segment.index));
+                let text_color = petal_text_color(inner_fill);
+                if let Ok(brush) = canvas.brush(text_color) {
+                    if fit.show_value {
+                        let value_bounds =
+                            rect(cx - half, top, cx + half, top + value_height);
+                        draw_text_fit(
+                            canvas,
+                            &value_text,
+                            value_bounds,
+                            TYPE_SMALL,
+                            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                            TextAlign::Center,
+                            true,
+                            brush_ref(&brush),
+                        );
+                    }
+                    if fit.show_label {
+                        let label_top = if fit.show_value {
+                            top + value_height
+                        } else {
+                            top
+                        };
+                        let label_bounds =
+                            rect(cx - half, label_top, cx + half, label_top + label_height);
+                        draw_text_fit(
+                            canvas,
+                            slice.label,
+                            label_bounds,
+                            TYPE_MICRO,
+                            DWRITE_FONT_WEIGHT_NORMAL,
+                            TextAlign::Center,
+                            true,
+                            brush_ref(&brush),
+                        );
+                    }
+                }
             }
         }
     }
     let rows = stacked_slots(layout.legend, slices.len());
     for (index, (row, slice)) in rows.iter().zip(slices.iter()).enumerate() {
-        if width(*row) <= 0.0 || height(*row) <= 0.0 {
+        if width(*row) <= 0.0 || height(*row) < 8.0 {
             continue;
         }
         let weight = weight_for(index);
+        let row_font = if height(*row) >= 16.0 {
+            TYPE_CAPTION
+        } else {
+            TYPE_MICRO
+        };
         let center_y = row.top + height(*row) * 0.5;
         let dot_x = row.left + SPACE_1 + 3.0;
         canvas.fill_circle(
@@ -2573,7 +2753,7 @@ pub fn draw_donut_chart(
                 canvas,
                 &text,
                 text_bounds,
-                TYPE_CAPTION,
+                row_font,
                 DWRITE_FONT_WEIGHT_NORMAL,
                 TextAlign::Leading,
                 true,
@@ -2584,7 +2764,7 @@ pub fn draw_donut_chart(
                 canvas,
                 &text,
                 text_bounds,
-                TYPE_CAPTION,
+                row_font,
                 DWRITE_FONT_WEIGHT_NORMAL,
                 TextAlign::Leading,
                 true,
@@ -2597,7 +2777,7 @@ pub fn draw_donut_chart(
                 canvas,
                 &text,
                 text_bounds,
-                TYPE_CAPTION,
+                row_font,
                 DWRITE_FONT_WEIGHT_NORMAL,
                 TextAlign::Leading,
                 true,
@@ -2894,15 +3074,7 @@ pub fn draw_chart_with_hover_at(
         return;
     }
     canvas.card(bounds);
-    let show_legend = input.series.len() > 1
-        && matches!(
-            input.presentation,
-            ChartPresentation::Line
-                | ChartPresentation::Area
-                | ChartPresentation::Bars
-                | ChartPresentation::GroupedBars
-                | ChartPresentation::StackedBars
-        );
+    let show_legend = input.series.len() > 1 && input.presentation.uses_legend();
     let show_axes = input.presentation.uses_axes();
     let layout = chart_layout(bounds, show_legend, show_axes);
     draw_header(canvas, &layout, input);
@@ -2933,8 +3105,13 @@ pub fn draw_chart_with_hover_at(
         chart::ChartState::Ready => {}
     }
     match input.presentation {
-        ChartPresentation::Line | ChartPresentation::Area => {
+        ChartPresentation::Line
+        | ChartPresentation::Area
+        | ChartPresentation::Dotted => {
             draw_line_body(canvas, &layout, input, motion);
+        }
+        ChartPresentation::Combo => {
+            draw_combo_body(canvas, &layout, input, motion);
         }
         ChartPresentation::Bars
         | ChartPresentation::GroupedBars
@@ -3047,14 +3224,7 @@ pub fn draw_chart_with_hover_at(
 }
 
 fn display_hit_overlay(input: &ChartInput<'_>, hit: &ChartHit) -> bool {
-    matches!(
-        input.presentation,
-        ChartPresentation::Line
-            | ChartPresentation::Area
-            | ChartPresentation::Bars
-            | ChartPresentation::GroupedBars
-            | ChartPresentation::StackedBars
-    ) && hit.series_index < input.series.len()
+    input.presentation.uses_axes() && hit.series_index < input.series.len()
 }
 
 #[cfg(test)]
@@ -3639,5 +3809,190 @@ mod tests {
         assert_eq!(latest_value(&latest), Some(2.0));
         let blank = series(Provenance::Live, &[]);
         assert_eq!(latest_value(&blank), None);
+    }
+
+    #[test]
+    fn combo_and_dotted_presentations_are_selectable() {
+        assert_eq!(ChartPresentation::Combo.label(), "Combo");
+        assert_eq!(ChartPresentation::Dotted.label(), "Dotted");
+        assert_eq!(
+            ChartPresentation::from_label(" combo "),
+            Some(ChartPresentation::Combo)
+        );
+        assert_eq!(
+            ChartPresentation::from_label("dotted"),
+            Some(ChartPresentation::Dotted)
+        );
+        assert!(ChartPresentation::Combo.uses_axes());
+        assert!(ChartPresentation::Dotted.uses_axes());
+        assert!(ChartPresentation::Combo.uses_legend());
+        assert!(ChartPresentation::Dotted.uses_legend());
+        assert!(!ChartPresentation::Combo.is_bar());
+        assert!(!ChartPresentation::Dotted.is_bar());
+        let selector = selector_presentations();
+        assert_eq!(
+            selector,
+            &[
+                ChartPresentation::Combo,
+                ChartPresentation::Line,
+                ChartPresentation::Area,
+                ChartPresentation::Bars,
+                ChartPresentation::Dotted,
+                ChartPresentation::Donut,
+                ChartPresentation::Sparkline,
+            ]
+        );
+        assert_eq!(supported_presentations(), selector);
+        assert!(selector.contains(&ChartPresentation::Combo));
+        assert!(selector.contains(&ChartPresentation::Dotted));
+        assert_eq!(ChartPresentation::Donut.label(), "Petals");
+        assert_eq!(
+            ChartPresentation::from_label("petals"),
+            Some(ChartPresentation::Donut)
+        );
+        assert_eq!(
+            ChartPresentation::from_label("Donut"),
+            Some(ChartPresentation::Donut)
+        );
+        assert_eq!(default_presentation(1), ChartPresentation::Line);
+        assert_eq!(default_presentation(2), ChartPresentation::Combo);
+    }
+
+    #[test]
+    fn petal_layout_reserves_legend_rows_for_crowded_slices() {
+        let bounds = rect(0.0, 0.0, 240.0, 260.0);
+        let two = donut_layout_for(bounds, 2);
+        let eight = donut_layout_for(bounds, 8);
+        assert!(height(eight.legend) > height(two.legend));
+        let rows = stacked_slots(eight.legend, 8);
+        assert_eq!(rows.len(), 8);
+        assert!(rows.iter().all(|row| height(*row) >= LEGEND_ROW_MIN - 0.01));
+        assert!(eight.outer_radius > eight.inner_radius);
+        assert!(eight.inner_radius > 0.0);
+        assert!(eight.inner_radius < eight.outer_radius * 0.4);
+        let wide = donut_layout_for(rect(0.0, 0.0, 400.0, 220.0), 8);
+        assert!(wide.legend.left >= wide.ring.right);
+        let tiny = donut_layout_for(rect(0.0, 0.0, 30.0, 24.0), 8);
+        assert!(width(tiny.ring) >= 0.0 && width(tiny.legend) >= 0.0);
+        assert!(tiny.outer_radius >= tiny.inner_radius);
+    }
+
+    #[test]
+    fn combo_overlay_hit_reaches_second_series_outside_base_bars() {
+        let data = [
+            series(Provenance::Live, &[(0, 30.0), (10, 40.0), (20, 35.0)]),
+            series(Provenance::Live, &[(0, 10.0), (10, 95.0), (20, 20.0)]),
+        ];
+        let spec = input(&data, ChartPresentation::Combo);
+        let bounds = rect(0.0, 0.0, 240.0, 140.0);
+        let plot = pad_d2d(bounds);
+        let domains = combo_domains(&data);
+        let x = chart::scale_x(domains.x, plot, 10.0) as f32;
+        let y = chart::scale_y(domains.y, plot, 95.0) as f32;
+        let hit = hit_test(&spec, bounds, x, y).expect("expected overlay hit");
+        assert_eq!(hit.series_index, 1);
+        assert_eq!(hit.sample.value, 95.0);
+    }
+
+    #[test]
+    fn combo_geometry_uses_first_series_bars_and_shared_domain() {
+        let data = [
+            series(Provenance::Live, &[(0, 30.0), (10, 50.0)]),
+            series(Provenance::Live, &[(0, 10.0), (10, 20.0)]),
+        ];
+        let spec = input(&data, ChartPresentation::Combo);
+        let bounds = rect(0.0, 0.0, 240.0, 140.0);
+        let geometry = combo_bar_geometry(&spec, bounds);
+        assert_eq!(geometry.categories.len(), 2);
+        assert!(!geometry.segments.is_empty());
+        assert!(geometry.segments.iter().all(|segment| segment.series == 0));
+        assert!(geometry.domain.contains(0.0));
+        assert!(geometry.domain.max >= 50.0);
+        let domains = combo_domains(&data);
+        assert!(domains.x.min < 0.0 && domains.x.max > 10.0);
+        assert!(domains.y.contains(0.0));
+        let segment = geometry.segments[0];
+        let center = segment.rect.center();
+        let hit =
+            hit_test(&spec, bounds, center.x as f32, center.y as f32).expect("combo bar hit");
+        assert_eq!(hit.series_index, 0);
+        assert_eq!(hit.sample.value, 30.0);
+        assert!(hit.value_text.ends_with('%'));
+        let single = [series(Provenance::Live, &[(0, 2.0), (60, 4.0)])];
+        let single_spec = input(&single, ChartPresentation::Combo);
+        assert!(!combo_bar_geometry(&single_spec, bounds)
+            .segments
+            .is_empty());
+        let line_hit = hit_test(&single_spec, bounds, 120.0, 20.0);
+        assert!(line_hit.is_some());
+    }
+
+    #[test]
+    fn thick_bar_radius_and_dotted_points_stay_bounded() {
+        let small = bar_corner_radius(20.0, 15.0, 80.0);
+        let large = bar_corner_radius(60.0, 45.0, 80.0);
+        assert!(large > small);
+        assert!(small >= 0.0 && small <= 7.5);
+        assert!(large <= 22.5 && large <= 40.0);
+        assert_eq!(bar_corner_radius(0.0, 10.0, 10.0), 0.0);
+        assert_eq!(bar_corner_radius(20.0, f64::NAN, 10.0), 0.0);
+        assert!(bar_corner_radius(60.0, 45.0, 4.0) <= 2.0);
+        let line = [
+            chart::Point::new(0.0, 0.0),
+            chart::Point::new(20.0, 0.0),
+        ];
+        let dots = dotted_points(&line, 5.0);
+        assert_eq!(dots.first(), Some(&chart::Point::new(0.0, 0.0)));
+        assert_eq!(dots.last(), Some(&chart::Point::new(20.0, 0.0)));
+        assert!(dots.len() >= 5);
+        for pair in dots.windows(2) {
+            let gap = (pair[1].x - pair[0].x).hypot(pair[1].y - pair[0].y);
+            assert!(gap <= 5.0 + 1e-6);
+        }
+        assert!(dotted_points(&[], 5.0).is_empty());
+        assert!(dotted_points(&line, 0.0).is_empty());
+        assert_eq!(dotted_points(&[chart::Point::new(3.0, 4.0)], 6.0).len(), 1);
+    }
+
+    #[test]
+    fn petal_helpers_size_fill_keep_text_inside_and_avoid_overlap() {
+        let inner = 24.0;
+        let outer = 100.0;
+        close(petal_fill_radius(inner, outer, 12.0, 12.0), outer);
+        close(
+            petal_fill_radius(inner, outer, 6.0, 12.0),
+            inner + (outer - inner) * 0.5,
+        );
+        close(petal_fill_radius(inner, outer, f64::NAN, 12.0), inner);
+        close(petal_fill_radius(inner, outer, 5.0, 0.0), inner);
+        let center = chart::Point::new(100.0, 100.0);
+        let tau = std::f64::consts::TAU;
+        let polygon = petal_sector_polygon(
+            center,
+            inner,
+            outer,
+            chart::TOP_ANGLE,
+            chart::TOP_ANGLE + tau / 8.0,
+            0.05,
+            24,
+        );
+        assert!(polygon.len() > 20);
+        for point in &polygon {
+            let distance = (point.x - center.x).hypot(point.y - center.y);
+            assert!(distance.is_finite());
+            assert!(distance <= outer + 1e-6);
+            assert!(distance >= inner * 0.85);
+        }
+        assert!(petal_sector_polygon(center, inner, outer, 1.0, 1.0, 0.05, 12).is_empty());
+        assert!(petal_sector_polygon(center, inner, outer, 1.0, 0.5, 0.05, 12).is_empty());
+        let roomy = petal_text_fit("4", "Used", 0.7, inner, outer);
+        assert!(roomy.show_value);
+        assert!(roomy.show_label);
+        let crowded = petal_text_fit("123456789", "Very long crowded slice label", 0.02, inner, 26.0);
+        assert!(!crowded.show_value);
+        assert!(!crowded.show_label);
+        assert!(petal_chord_width(inner, outer, 0.7) > petal_chord_width(inner, outer, 0.1));
+        let layout = donut_layout(rect(0.0, 0.0, 400.0, 220.0));
+        assert!(layout.inner_radius < layout.outer_radius * 0.4);
     }
 }

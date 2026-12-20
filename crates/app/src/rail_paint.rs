@@ -1394,7 +1394,11 @@ fn draw_music(
         area.left + 63.0,
         area.top + 81.0,
         24.0,
-        if music_state.has_session { &ink2 } else { &ink3 },
+        if music_state.has_session {
+            &ink2
+        } else {
+            &ink3
+        },
     )?;
 
     if music_state.has_session {
