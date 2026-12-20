@@ -2604,6 +2604,29 @@ fn action_button_width(label: &str) -> f32 {
     (label.chars().count() as f32 * 8.6 + 24.0).clamp(56.0, PROCESS_ACTION_COLUMN_WIDTH)
 }
 
+/// Whether a process row is on the user's protected list. The host enforces
+/// this again before every action; the UI hides its controls for that row.
+pub fn process_entry_is_user_protected(
+    context: &PageContext<'_>,
+    entry: &ProcessReading,
+) -> bool {
+    let settings = context.shell.current_settings();
+    let file_name = entry
+        .identity
+        .as_ref()
+        .and_then(|identity| {
+            std::path::Path::new(&identity.executable_path)
+                .file_name()
+                .and_then(|name| name.to_str())
+        });
+    settings.protected_process_names.iter().any(|protected| {
+        let trimmed = protected.trim();
+        !trimmed.is_empty()
+            && (trimmed.eq_ignore_ascii_case(entry.name.trim())
+                || file_name.is_some_and(|file| trimmed.eq_ignore_ascii_case(file)))
+    })
+}
+
 /// Compact action buttons for a unique-PID process row; grouped rows get none.
 pub fn process_action_buttons(
     action_mode: ProcessActionMode,
@@ -2631,28 +2654,6 @@ pub fn process_action_buttons(
     if specs.is_empty() {
         return Vec::new();
     }
-    /*
-        "system",
-        "registry",
-        "memory compression",
-        "secure system",
-        "system idle process",
-        "smss.exe",
-        "csrss.exe",
-        "wininit.exe",
-        "winlogon.exe",
-        "services.exe",
-        "lsass.exe",
-        "dwm.exe",
-        "fontdrvhost.exe",
-        "msmpeng.exe",
-        "norlithcleaner.exe",
-    ];
-    let lower = entry.name.trim().to_ascii_lowercase();
-    if CRITICAL_NAMES.contains(&lower.as_str()) || pid == 4 {
-        return Vec::new();
-    }
-    */
     let gap = SPACE_1;
     let mut widths = [0.0_f32; 2];
     let mut natural_total = 0.0_f32;
@@ -3090,7 +3091,11 @@ fn draw_process_table_body(
             line(secondary_bounds),
             brush_ref(&canvas.brushes.muted),
         );
-        for button in process_action_buttons(layout.action_mode, *row, entry) {
+        let protected = process_entry_is_user_protected(context, entry);
+        for button in process_action_buttons(layout.action_mode, *row, entry)
+            .into_iter()
+            .filter(|_| !protected)
+        {
             let bounds = screen_rect(context.viewport, button.bounds, context.scroll_offset);
             let action = Action::Command(button.command);
             let kind = match button.command {

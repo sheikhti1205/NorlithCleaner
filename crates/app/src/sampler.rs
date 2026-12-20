@@ -335,7 +335,7 @@ impl Sampler {
         };
         let battery_charge = power
             .percent
-            .map(|percent| format!("{percent:.0}% used"))
+            .map(|percent| format!("{percent:.0}%"))
             .unwrap_or_else(|| "Unavailable".to_string());
         let battery_rate = power
             .rate_watts

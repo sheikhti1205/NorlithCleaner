@@ -14,7 +14,7 @@ use super::{
     add_hit, alert_detail, alert_summary, chart_controls_layout, control_hits, draw_chart_card,
     draw_nav_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout,
     metric_entry, ordered_processes, page_header_layout, process_action_buttons, process_columns,
-    process_row_text_bounds, process_table_layout_with_actions, screen_rect, series_for_metric,
+    process_entry_is_user_protected, process_row_text_bounds, process_table_layout_with_actions, screen_rect, series_for_metric,
     Action, ChartControlsLayout, GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis,
     ProcessTableLayout, BOTTOM_PADDING, CHART_CARD_HEIGHT, PAGE_HEADER_HEIGHT, SECTION_GAP,
     SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
@@ -199,7 +199,11 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         .cloned()
         .collect::<Vec<_>>();
     for (entry, row) in ordered.iter().zip(measured.processes.rows.iter()) {
-        for button in process_action_buttons(measured.processes.action_mode, *row, entry) {
+        let protected = process_entry_is_user_protected(context, entry);
+        for button in process_action_buttons(measured.processes.action_mode, *row, entry)
+            .into_iter()
+            .filter(|_| !protected)
+        {
             add_hit(
                 &mut hits,
                 context,

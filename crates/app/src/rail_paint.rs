@@ -1025,21 +1025,28 @@ fn draw_ring(
             if let Some(share) = available {
                 let peak = trend
                     .iter()
+                    .filter(|sample| sample.is_finite())
                     .fold(share, |current, sample| current.max(*sample))
                     .max(0.05);
                 let step = (right - left) / (TREND_POINTS.saturating_sub(1).max(1)) as f32;
-                let points: Vec<(f32, f32)> = trend
+                let points: Vec<Option<(f32, f32)>> = trend
                     .iter()
                     .enumerate()
                     .map(|(sample, value)| {
-                        let y = bottom
-                            - (value.clamp(0.0, 1.0) / peak).clamp(0.0, 1.0) * (bottom - top);
-                        (left + sample as f32 * step, y)
+                        value.is_finite().then(|| {
+                            let y = bottom
+                                - (value.clamp(0.0, 1.0) / peak).clamp(0.0, 1.0) * (bottom - top);
+                            (left + sample as f32 * step, y)
+                        })
                     })
                     .collect();
-                polyline(target, &points, 1.8, &accent, style);
-                if let Some((x, y)) = points.last() {
-                    circle(target, *x, *y, 2.3, &accent);
+                for pair in points.windows(2) {
+                    if let (Some(start), Some(end)) = (pair[0], pair[1]) {
+                        line(target, start.0, start.1, end.0, end.1, 1.8, &accent, style);
+                    }
+                }
+                if let Some(last) = points.last().copied().flatten() {
+                    circle(target, last.0, last.1, 2.3, &accent);
                 }
             }
         }

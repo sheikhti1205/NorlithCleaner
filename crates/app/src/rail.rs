@@ -688,7 +688,7 @@ impl RailRuntime {
             scroll_offset: 0,
             scroll_anim_started: None,
             sheet_hover: None,
-            trends: [[0.0; TREND_POINTS]; 6],
+            trends: [[f32::NAN; TREND_POINTS]; 6],
             settings_key: settings_key(&settings),
         };
         unsafe {
@@ -764,7 +764,7 @@ impl RailRuntime {
         for (index, value) in readings.values.iter().enumerate() {
             let entry = &mut self.trends[index.min(5)];
             entry.rotate_left(1);
-            entry[TREND_POINTS - 1] = value.unwrap_or(0.0);
+            entry[TREND_POINTS - 1] = value.unwrap_or(f32::NAN);
         }
     }
 
@@ -1552,7 +1552,8 @@ impl RailRuntime {
                     return;
                 }
                 if self.layout.in_scroll_strip(rx, ry) {
-                    self.scroll_by(1);
+                    let centre = self.layout.slab.left + self.layout.slab.width / 2.0;
+                    self.scroll_by(if rx < centre { -1 } else { 1 });
                     self.dirty = true;
                     return;
                 }

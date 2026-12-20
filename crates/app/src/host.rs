@@ -154,7 +154,8 @@ const VALUE_TIMER_ID: usize = 4;
 const TOAST_VISIBLE_MS: u32 = 2_400;
 /// Telemetry cadence defaults to one second and follows the saved update
 /// latency setting.
-/// Number of telemetry ticks between periodic history flushes (one minute).
+/// Number of telemetry ticks between periodic history flushes; five ticks
+/// keeps the worst case near fifty seconds at the slowest latency setting.
 const HISTORY_FLUSH_TICKS: u32 = 5;
 /// Seconds without user input after which foreground sessions stop accruing.
 const IDLE_FOREGROUND_CUTOFF_SECONDS: u64 = 300;
@@ -1331,6 +1332,24 @@ impl App {
     }
 
     #[cfg(feature = "product")]
+    fn facts_protected_by_user(&self, facts: &norlith_platform::process::ProcessFacts) -> bool {
+        let file_name = std::path::Path::new(&facts.executable_path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
+        self.shell
+            .current_settings()
+            .protected_process_names
+            .iter()
+            .any(|protected| {
+                let trimmed = protected.trim();
+                !trimmed.is_empty()
+                    && (trimmed.eq_ignore_ascii_case(facts.name.trim())
+                        || trimmed.eq_ignore_ascii_case(file_name))
+            })
+    }
+
+    #[cfg(feature = "product")]
     fn begin_process_action(&mut self, action: HostProcessAction, pid: Option<u32>) {
         let now_ms = now_unix_ms();
         let action_id = process_audit::new_action_id(now_ms);
@@ -1362,6 +1381,16 @@ impl App {
                 return;
             }
         };
+        if self.facts_protected_by_user(&facts) {
+            self.refuse_process_attempt(
+                action,
+                action_id,
+                target_pid,
+                Some(&facts),
+                "This process is on your protected list; the action was refused.",
+            );
+            return;
+        }
         if let Err(error) = classify_process_request(action, &facts) {
             self.refuse_process_attempt(action, action_id, target_pid, Some(&facts), &error);
             return;
@@ -1442,6 +1471,16 @@ impl App {
                 pending.pid,
                 Some(&fresh),
                 error,
+            );
+            return;
+        }
+        if self.facts_protected_by_user(&fresh) {
+            self.refuse_process_attempt(
+                pending.action,
+                pending.action_id,
+                pending.pid,
+                Some(&fresh),
+                "This process is on your protected list; the action was refused.",
             );
             return;
         }

@@ -1155,6 +1155,7 @@ fn normalize_rail_items(items: &[RailMetric]) -> Vec<RailMetric> {
     normalized
 }
 
+/// Reads the saved rail item order, falling back to all items when absent.
 fn parse_rail_items(document: &Value) -> Vec<RailMetric> {
     let Some(value) = get_ci(document, "railItems") else {
         return RailMetric::ALL.to_vec();
@@ -1170,6 +1171,7 @@ fn parse_rail_items(document: &Value) -> Vec<RailMetric> {
     normalize_rail_items(&items)
 }
 
+/// Finds a property name without regard to case, matching the original reader.
 fn get_ci<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
     let object = value.as_object()?;
     for (key, item) in object {
