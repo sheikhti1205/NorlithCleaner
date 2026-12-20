@@ -175,7 +175,7 @@ fn settings_key(settings: &CleanerSettings) -> SettingsKey {
     )
 }
 
-fn music_disc_visible(settings: &CleanerSettings, media: &MediaInfo) -> bool {
+pub(crate) fn music_disc_visible(settings: &CleanerSettings, media: &MediaInfo) -> bool {
     !settings.rail_music_autohide || media.has_rail_media()
 }
 
@@ -223,6 +223,7 @@ pub fn capture_after_activation(folder: &Path) {
 pub fn shutdown() {
     RAIL.with(|state| {
         if let Some(runtime) = state.borrow_mut().take() {
+            runtime.shell.set_music_playing(false);
             unsafe {
                 let _ = KillTimer(Some(runtime.hwnd), TIMER_ID);
                 let _ = DestroyWindow(runtime.hwnd);
@@ -609,6 +610,7 @@ impl RailRuntime {
         let (work, dpi) = unsafe { monitor_work(point) };
         let mut media = Media::new();
         let _ = media.refresh();
+        shell.set_music_playing(media.info().has_rail_media());
         let layout = RailLayout::compute_at_with_music(
             work,
             dpi,
@@ -1264,6 +1266,8 @@ impl RailRuntime {
                 self.mark_capture("tick media refresh begin");
             }
             let media_changed = self.media.refresh();
+            self.shell
+                .set_music_playing(self.media.info().has_rail_media());
             if tracing {
                 self.mark_capture(&format!("tick media refresh end changed={media_changed}"));
             }

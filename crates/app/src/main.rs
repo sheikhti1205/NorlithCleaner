@@ -423,11 +423,13 @@ fn run_music_probe(folder: &Path) -> u8 {
     let capture = render::capture_rail(&layout, &scene, &image_path, 1280, 720);
 
     // With auto-hide enabled (the product default), the music disc is present
-    // only for a real session and removed while nothing is playing. Render the
-    // live rail in that layout too so CI sees the disc appear and disappear.
-    let session_visible = info.has_rail_media();
+    // only while a real media session is actively playing. The layout uses the
+    // product's own `music_disc_visible` decision, not a hardcoded flag, so CI
+    // exercises the same path the live rail uses.
+    let rail_media_visible = info.has_rail_media();
+    let disc_visible = crate::rail::music_disc_visible(&settings, &info);
     let auto_layout =
-        RailLayout::compute_at_with_music(work, 96.0, 51, RailEdge::Right, 50, session_visible);
+        RailLayout::compute_at_with_music(work, 96.0, 51, RailEdge::Right, 50, disc_visible);
     let mut auto_scene = scene;
     auto_scene.panel = RailPanel::None;
     let auto_path = folder.join("rail-auto-hide.png");
@@ -443,12 +445,9 @@ fn run_music_probe(folder: &Path) -> u8 {
     println!("music-elapsed={}", sanitized_media_line(&info.elapsed));
     println!("music-total={}", sanitized_media_line(&info.total));
     println!("music-position={:.3}", info.position);
-    println!("music-rail-visible={session_visible}");
+    println!("music-rail-visible={rail_media_visible}");
+    println!("music-autohide-setting={}", settings.rail_music_autohide);
     println!("music-disc-visible={}", auto_layout.music_visible);
-    println!(
-        "music-auto-hide={}",
-        auto_layout.music_visible == session_visible
-    );
     match (capture, auto_capture) {
         (Ok((colours, bytes)), Ok((hide_colours, hide_bytes))) => {
             println!("music-panel=ok colours={colours} bytes={bytes}");

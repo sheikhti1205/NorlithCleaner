@@ -2251,8 +2251,15 @@ impl App {
         if !ui::widgets::contains(frame, x, y) {
             return None;
         }
-        let size = self.shell.current_settings().rail_size_dip;
-        Some(pages::settings::rail_preview_percent_for_y(frame, size, y))
+        let settings = self.shell.current_settings();
+        let size = settings.rail_size_dip;
+        let music_visible = !settings.rail_music_autohide || self.shell.music_playing();
+        Some(pages::settings::rail_preview_percent_for_y(
+            frame,
+            size,
+            y,
+            music_visible,
+        ))
     }
 
     fn drag_rail_preview_to(&mut self, x: f32, y: f32) {

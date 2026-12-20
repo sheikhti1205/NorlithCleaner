@@ -15,15 +15,30 @@ New-Item -ItemType Directory -Path $OutFolder -Force | Out-Null
 
 $work = Join-Path $env:TEMP ("norlith-music-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work -Force | Out-Null
+$script:LaunchProfiles = [System.Collections.Generic.List[string]]::new()
 
 function Stop-MusicBrowsers {
-    & taskkill.exe /IM msedge.exe /T /F 2>$null | Out-Null
-    & taskkill.exe /IM chrome.exe /T /F 2>$null | Out-Null
+    $processes = Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe'" -ErrorAction SilentlyContinue
+    foreach ($process in @($processes)) {
+        if (-not $process.CommandLine) { continue }
+        foreach ($profile in $script:LaunchProfiles) {
+            if ($process.CommandLine.Contains($profile)) {
+                & taskkill.exe /PID $process.ProcessId /T /F 2>$null | Out-Null
+                break
+            }
+        }
+    }
+    # On a CI runner there is no user browser session to protect, so also clear
+    # any helper process whose command line no longer names our profile.
+    if ($env:CI -eq 'true') {
+        & taskkill.exe /IM msedge.exe /T /F 2>$null | Out-Null
+        & taskkill.exe /IM chrome.exe /T /F 2>$null | Out-Null
+    }
     Start-Sleep -Milliseconds 700
 }
 
 function New-ToneWav {
-    param([string]$Path, [double]$Frequency = 440.0, [double]$Seconds = 12.0)
+    param([string]$Path, [double]$Frequency = 440.0, [double]$Seconds = 45.0)
     $sampleRate = 44100
     $samples = [int]($sampleRate * $Seconds)
     $dataBytes = $samples * 2
@@ -84,7 +99,7 @@ const media = document.getElementById('media');
 const status = document.getElementById('status');
 function makeGeneratedWav() {
   const sampleRate = 22050;
-  const seconds = 12;
+  const seconds = 45;
   const samples = sampleRate * seconds;
   const buffer = new ArrayBuffer(44 + samples * 2);
   const view = new DataView(buffer);
@@ -168,12 +183,16 @@ function Test-Capture {
         [bool]$ExpectPlaying
     )
     $session = $Text -match '(?m)^music-session=true\s*$'
-    $playing = $Text -match '(?m)^music-playing=true\s*$'
+    $playing = if ($ExpectPlaying) {
+        $Text -match '(?m)^music-playing=true\s*$'
+    } else {
+        $Text -match '(?m)^music-playing=false\s*$'
+    }
     $panel = $Text -match '(?m)^music-panel=ok colours=\d+ bytes=\d+\s*$'
     $autoPanel = $Text -match '(?m)^music-auto-hide-panel=ok colours=\d+ bytes=\d+\s*$'
     $visible = $Text -match '(?m)^music-rail-visible=true\s*$'
     $disc = $Text -match '(?m)^music-disc-visible=true\s*$'
-    $auto = $Text -match '(?m)^music-auto-hide=true\s*$'
+    $auto = $Text -match '(?m)^music-autohide-setting=true\s*$'
     $titleMatch = $Text -match ("(?m)^music-title=" + [regex]::Escape($Title) + "\s*$")
     $artistMatch = $Text -match ("(?m)^music-artist=" + [regex]::Escape($Artist) + "\s*$")
     $appMatch = $Text -match ("(?m)^music-app=" + [regex]::Escape($AppName) + "\s*$")
@@ -263,6 +282,7 @@ try {
         if (Test-Path -LiteralPath $profileDir) {
             Remove-Item -LiteralPath $profileDir -Recurse -Force
         }
+        $script:LaunchProfiles.Add($profileDir)
         $arguments = @(
             "--user-data-dir=`"$profileDir`"",
             '--no-first-run',
@@ -324,13 +344,13 @@ try {
     $notPlaying = $afterText -match '(?m)^music-playing=false\s*$'
     $notVisible = $afterText -match '(?m)^music-rail-visible=false\s*$'
     $discHidden = $afterText -match '(?m)^music-disc-visible=false\s*$'
-    $autoOk = $afterText -match '(?m)^music-auto-hide=true\s*$'
+    $autoOk = $afterText -match '(?m)^music-autohide-setting=true\s*$'
     $panelOk = $afterText -match '(?m)^music-panel=ok colours=\d+ bytes=\d+\s*$'
     $autoPanelOk = $afterText -match '(?m)^music-auto-hide-panel=ok colours=\d+ bytes=\d+\s*$'
     if (-not ($noSession -and $notPlaying -and $notVisible -and $discHidden -and $autoOk -and $panelOk -and $autoPanelOk)) {
         throw "After stopping all music players the probe still reported a session or visible music disc, or failed to hide it. Last output: $afterText"
     }
-    $line = 'music: after all players stop, session=false playing=false rail-visible=false disc-visible=false auto-hide=true and empty panel rendered'
+    $line = 'music: after all players stop, session=false playing=false rail-visible=false disc-visible=false autohide-setting=true and empty panel rendered'
     Write-Host $line
     $summary += $line
     Set-Content -LiteralPath (Join-Path $OutFolder 'music-summary.txt') -Value $summary -Encoding utf8

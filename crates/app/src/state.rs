@@ -554,6 +554,7 @@ pub struct Shell {
     slider_preview: Mutex<Option<u32>>,
     tray_present: AtomicBool,
     rail_visible: AtomicBool,
+    music_playing: AtomicBool,
     ui: Mutex<UiSessionState>,
     activity: Mutex<ActivityStore>,
     alert_bridge: Mutex<AlertBridge>,
@@ -738,6 +739,7 @@ impl Shell {
             slider_preview: Mutex::new(None),
             tray_present: AtomicBool::new(false),
             rail_visible: AtomicBool::new(false),
+            music_playing: AtomicBool::new(false),
             ui: Mutex::new(ui),
             activity: Mutex::new(activity),
             alert_bridge: Mutex::new(AlertBridge::new()),
@@ -785,6 +787,16 @@ impl Shell {
 
     pub fn rail_visible(&self) -> bool {
         self.rail_visible.load(Ordering::SeqCst)
+    }
+
+    /// Whether the rail's last media sample is actively playing; the Settings
+    /// rail preview uses it so its discs match the live rail under auto-hide.
+    pub fn set_music_playing(&self, playing: bool) {
+        self.music_playing.store(playing, Ordering::SeqCst);
+    }
+
+    pub fn music_playing(&self) -> bool {
+        self.music_playing.load(Ordering::SeqCst)
     }
 
     pub fn current_settings(&self) -> CleanerSettings {

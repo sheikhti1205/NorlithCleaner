@@ -138,7 +138,7 @@ fn rail_preview_geometry(
     rail_size_dip: u32,
     edge: RailEdge,
 ) -> RailPreviewGeometry {
-    rail_preview_geometry_at(frame, rail_size_dip, edge, 50)
+    rail_preview_geometry_at(frame, rail_size_dip, edge, 50, true)
 }
 
 fn rail_preview_geometry_at(
@@ -146,13 +146,20 @@ fn rail_preview_geometry_at(
     rail_size_dip: u32,
     edge: RailEdge,
     position_percent: u8,
+    music_visible: bool,
 ) -> RailPreviewGeometry {
     let size = rail_size_dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP);
     let rail_scale = size as f32 / SLAB_WIDTH_DIP;
     let frame_height = height(frame).max(0.0);
     let frame_width = width(frame).max(0.0);
-    let stack_dip = SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP + DISC_GAP_DIP + DISC_DIAMETER_DIP * 2.0;
-    let base_scale = ((frame_height - 16.0).max(40.0)) / stack_dip;
+    let full_stack_dip =
+        SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP + DISC_DIAMETER_DIP + DISC_GAP_DIP + DISC_DIAMETER_DIP;
+    let stack_dip = if music_visible {
+        full_stack_dip
+    } else {
+        SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP + DISC_DIAMETER_DIP
+    };
+    let base_scale = ((frame_height - 16.0).max(40.0)) / full_stack_dip;
     let scale = base_scale * rail_scale;
     let slab_width = SLAB_WIDTH_DIP * scale;
     let slab_height = SLAB_HEIGHT_DIP * scale;
@@ -179,19 +186,27 @@ fn rail_preview_geometry_at(
     });
     let disc_radius = DISC_DIAMETER_DIP * 0.5 * scale;
     let music_top = slab.bottom + DISC_GAP_SLAB_DIP * scale;
-    let music_disc = rect(
-        center_x - disc_radius,
-        music_top,
-        center_x + disc_radius,
-        music_top + disc_radius * 2.0,
-    );
-    let settings_top = music_top + DISC_DIAMETER_DIP * scale + DISC_GAP_DIP * scale;
+    let settings_top = if music_visible {
+        music_top + DISC_DIAMETER_DIP * scale + DISC_GAP_DIP * scale
+    } else {
+        music_top
+    };
     let settings_disc = rect(
         center_x - disc_radius,
         settings_top,
         center_x + disc_radius,
         settings_top + disc_radius * 2.0,
     );
+    let music_disc = if music_visible {
+        rect(
+            center_x - disc_radius,
+            music_top,
+            center_x + disc_radius,
+            music_top + disc_radius * 2.0,
+        )
+    } else {
+        settings_disc
+    };
     RailPreviewGeometry {
         slab,
         music_disc,
@@ -206,12 +221,23 @@ fn rail_preview_geometry_at(
 
 /// Maps a pointer's vertical position over the Settings rail preview to the
 /// persisted rail position percentage.
-pub fn rail_preview_percent_for_y(frame: D2D_RECT_F, rail_size_dip: u32, y: f32) -> u8 {
+pub fn rail_preview_percent_for_y(
+    frame: D2D_RECT_F,
+    rail_size_dip: u32,
+    y: f32,
+    music_visible: bool,
+) -> u8 {
     let size = rail_size_dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP);
     let rail_scale = size as f32 / SLAB_WIDTH_DIP;
     let frame_height = height(frame).max(0.0);
-    let stack_dip = SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP + DISC_GAP_DIP + DISC_DIAMETER_DIP * 2.0;
-    let base_scale = ((frame_height - 16.0).max(40.0)) / stack_dip;
+    let full_stack_dip =
+        SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP + DISC_DIAMETER_DIP + DISC_GAP_DIP + DISC_DIAMETER_DIP;
+    let stack_dip = if music_visible {
+        full_stack_dip
+    } else {
+        SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP + DISC_DIAMETER_DIP
+    };
+    let base_scale = ((frame_height - 16.0).max(40.0)) / full_stack_dip;
     let scale = base_scale * rail_scale;
     let stack_height = stack_dip * scale;
     let slab_height = SLAB_HEIGHT_DIP * scale;
@@ -1530,6 +1556,7 @@ fn draw_rail_preview(
     rail_size_dip: u32,
     style: RailVisualStyle,
     items: &[RailMetric],
+    music_visible: bool,
 ) {
     let heading_bounds = screen_rect(
         context.viewport,
@@ -1566,7 +1593,8 @@ fn draw_rail_preview(
             .sample(motion::RAIL_PREVIEW, context.now_ms)
             .unwrap_or(1.0);
         let position = context.shell.current_settings().rail_position_percent;
-        let mut geometry = rail_preview_geometry_at(frame, rail_size_dip, edge, position);
+        let mut geometry =
+            rail_preview_geometry_at(frame, rail_size_dip, edge, position, music_visible);
         let shift = rail_preview_reveal_shift(frame, edge, &geometry, reveal);
         let direction = match edge {
             RailEdge::Left => -1.0,
@@ -1707,7 +1735,9 @@ fn draw_rail_preview(
                     1.5,
                 );
             };
-            disc_icon(geometry.music_disc, Icon::Music);
+            if music_visible {
+                disc_icon(geometry.music_disc, Icon::Music);
+            }
             disc_icon(geometry.settings_disc, Icon::Settings);
         }
     }
@@ -1999,6 +2029,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             &measured.update_latency_row,
             settings.update_latency_ms,
         );
+        let music_visible = !settings.rail_music_autohide || context.shell.music_playing();
         draw_rail_preview(
             canvas,
             context,
@@ -2008,6 +2039,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             settings.rail_size_dip,
             settings.rail_visual_style,
             &settings.rail_items,
+            music_visible,
         );
         draw_update_latency_menu(
             canvas,
@@ -2409,6 +2441,15 @@ mod tests {
             assert!(cx > left.slab.left && cx < left.slab.right);
             assert!(cy > left.slab.top && cy < left.slab.bottom);
         }
+    }
+
+    #[test]
+    fn rail_preview_auto_hide_moves_the_settings_disc_into_the_music_slot() {
+        let frame = rect(16.0, 100.0, 776.0, 400.0);
+        let hidden = rail_preview_geometry_at(frame, 51, RailEdge::Right, 50, false);
+        assert_eq!(hidden.music_disc, hidden.settings_disc);
+        assert!(hidden.settings_disc.top > hidden.slab.bottom);
+        assert!(hidden.settings_disc.bottom <= frame.bottom + 1e-3);
     }
 
     #[test]

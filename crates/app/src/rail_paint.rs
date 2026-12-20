@@ -1409,7 +1409,7 @@ fn provider_mark(
 
 fn music_status_label(music: &MediaInfo) -> &'static str {
     if !music.has_session {
-        "NOTHING PLAYING"
+        "NO MEDIA"
     } else if music.playing {
         "NOW PLAYING"
     } else {
@@ -1815,7 +1815,17 @@ fn draw_music(
         ),
         control_brush,
     );
-    circle(target, cx, cy, 13.0, &green);
+    let transport_fill = if music_state.has_session {
+        &green
+    } else {
+        &soft_line
+    };
+    let transport_ink = if music_state.has_session {
+        &on_music
+    } else {
+        &ink2
+    };
+    circle(target, cx, cy, 13.0, transport_fill);
     let p = 16.0 / 24.0;
     if playing {
         for bx in [6.0_f32, 14.0] {
@@ -1828,7 +1838,7 @@ fn draw_music(
                     16.0 * p,
                     1.5 * p,
                 ),
-                &on_music,
+                transport_ink,
             );
         }
     } else {
@@ -1849,7 +1859,7 @@ fn draw_music(
                     y: cy,
                 },
             ],
-            &on_music,
+            transport_ink,
         )?;
     }
     Ok(())
@@ -2256,7 +2266,7 @@ mod tests {
     fn music_labels_use_real_session_or_honest_empty_state() {
         let mut info = MediaInfo::default();
         assert_eq!(music_source_label(&info), "Media");
-        assert_eq!(music_status_label(&info), "NOTHING PLAYING");
+        assert_eq!(music_status_label(&info), "NO MEDIA");
         assert_eq!(music_title_label(&info), "Nothing playing");
 
         info.has_session = true;
