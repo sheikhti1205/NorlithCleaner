@@ -510,12 +510,7 @@ fn layout_with(width: f32) -> SettingsLayout {
 
     let schedule_title = rect(inner_left, y + 16.0, inner_right, y + 38.0);
     let schedule_subtitle = rect(inner_left, y + 38.0, inner_right, y + 56.0);
-    let schedule_link = rect(
-        inner_left,
-        y + 64.0,
-        inner_right,
-        y + 64.0 + BUTTON_HEIGHT,
-    );
+    let schedule_link = rect(inner_left, y + 64.0, inner_right, y + 64.0 + BUTTON_HEIGHT);
     let schedule_card = rect(0.0, y, width, schedule_link.bottom + SPACE_4);
     y = schedule_card.bottom + SECTION_GAP;
 
