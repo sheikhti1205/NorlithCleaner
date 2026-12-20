@@ -328,6 +328,12 @@ fn mix_rect(from: D2D_RECT_F, to: D2D_RECT_F, t: f32) -> D2D_RECT_F {
 
 /// Computes sidebar row rectangles from the same shell layout painting uses.
 pub fn sidebar_geometry(layout: &ShellLayout) -> SidebarGeometry {
+    sidebar_geometry_scrolled(layout, 0.0)
+}
+
+/// Computes sidebar row rectangles at a scroll offset below the brand header.
+pub fn sidebar_geometry_scrolled(layout: &ShellLayout, scroll: f32) -> SidebarGeometry {
+    let scroll = if scroll.is_finite() { scroll.max(0.0) } else { 0.0 };
     let empty = rect(0.0, 0.0, 0.0, 0.0);
     let mut headers = [empty; 3];
     let mut collapsed_items = [empty; PAGE_COUNT];
@@ -338,7 +344,7 @@ pub fn sidebar_geometry(layout: &ShellLayout) -> SidebarGeometry {
         .left
         .min((layout.sidebar.right - brand.left - SPACE_2).max(0.0));
     let collapsed_right = (layout.sidebar.right - collapsed_left).max(collapsed_left);
-    let mut collapsed_y = brand.bottom + SPACE_3;
+    let mut collapsed_y = brand.bottom + SPACE_3 - scroll;
     for entry in PAGE_REGISTRY.iter() {
         let item = rect(
             collapsed_left,
@@ -354,7 +360,7 @@ pub fn sidebar_geometry(layout: &ShellLayout) -> SidebarGeometry {
     let right = (layout.sidebar.right - SPACE_3).max(left);
     let header_left = left + SPACE_1;
     let header_right = right;
-    let mut y = brand.bottom + SPACE_3 + SPACE_1;
+    let mut y = brand.bottom + SPACE_3 + SPACE_1 - scroll;
     let mut current_group: Option<PageGroup> = None;
     let mut header_index = 0usize;
     for entry in PAGE_REGISTRY.iter() {
@@ -396,16 +402,38 @@ pub fn sidebar_geometry(layout: &ShellLayout) -> SidebarGeometry {
     }
 }
 
-/// Returns the sidebar page under a point, if any.
-pub fn sidebar_hit(layout: &ShellLayout, x: f32, y: f32) -> Option<Page> {
-    if !contains(layout.sidebar, x, y) {
+/// Largest useful vertical scroll of the sidebar list at this size.
+pub fn sidebar_max_scroll(layout: &ShellLayout) -> f32 {
+    let geometry = sidebar_geometry(layout);
+    let bottom = geometry
+        .items
+        .iter()
+        .map(|item| item.bottom)
+        .fold(0.0_f32, f32::max)
+        + SPACE_3;
+    (bottom - layout.height).max(0.0)
+}
+
+/// Returns the sidebar page under a point at the current scroll offset.
+pub fn sidebar_hit_scrolled(
+    layout: &ShellLayout,
+    x: f32,
+    y: f32,
+    scroll: f32,
+) -> Option<Page> {
+    if !contains(layout.sidebar, x, y) || y < layout.brand_button.bottom + SPACE_2 {
         return None;
     }
-    let geometry = sidebar_geometry(layout);
+    let geometry = sidebar_geometry_scrolled(layout, scroll);
     PAGE_REGISTRY
         .iter()
         .find(|entry| contains(geometry.items[entry.page.index()], x, y))
         .map(|entry| entry.page)
+}
+
+/// Returns the sidebar page under a point at zero scroll.
+pub fn sidebar_hit(layout: &ShellLayout, x: f32, y: f32) -> Option<Page> {
+    sidebar_hit_scrolled(layout, x, y, 0.0)
 }
 
 pub fn brand_hit(layout: &ShellLayout, x: f32, y: f32) -> bool {
@@ -605,6 +633,7 @@ pub struct ShellFrame<'a> {
     pub sidebar_active: Option<f32>,
     pub brand_feedback: f32,
     pub search_selection_alpha: f32,
+    pub sidebar_scroll: f32,
 }
 
 impl<'a> ShellFrame<'a> {
@@ -630,6 +659,7 @@ impl<'a> ShellFrame<'a> {
             sidebar_active: None,
             brand_feedback: 1.0,
             search_selection_alpha: 1.0,
+            sidebar_scroll: 0.0,
         }
     }
 }
@@ -690,7 +720,9 @@ fn paint_sidebar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> R
             canvas.fill_rect(divider, brush_ref(&canvas.brushes.border));
         }
 
-        let geometry = sidebar_geometry(layout);
+        let geometry = sidebar_geometry_scrolled(layout, frame.sidebar_scroll);
+        let list_top = layout.brand_button.bottom + SPACE_2;
+        let list_bottom = layout.height;
         let label_alpha = sidebar_label_alpha(layout.sidebar_expansion);
         let expansion = if layout.sidebar_expansion.is_finite() {
             layout.sidebar_expansion.clamp(0.0, 1.0)
@@ -711,23 +743,29 @@ fn paint_sidebar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> R
             geometry.items[active_high],
             active_pos - active_low as f32,
         );
-        canvas.fill_round(
-            active_rect,
-            RADIUS_CONTROL,
-            brush_ref(&canvas.brushes.sidebar_active),
-        );
         let active_bar = rect(
             active_rect.left,
             active_rect.top + SPACE_2,
             active_rect.left + 3.0,
             active_rect.bottom - SPACE_2,
         );
-        canvas.fill_round(active_bar, 1.5, brush_ref(&canvas.brushes.accent));
+        if active_rect.top >= list_top && active_rect.bottom <= list_bottom {
+            canvas.fill_round(
+                active_rect,
+                RADIUS_CONTROL,
+                brush_ref(&canvas.brushes.sidebar_active),
+            );
+            canvas.fill_round(active_bar, 1.5, brush_ref(&canvas.brushes.accent));
+        }
 
         if label_alpha > 0.001 {
             for (index, group) in PageGroup::ALL.iter().enumerate() {
                 let header = geometry.headers[index];
-                if width(header) > 0.0 && height(header) > 0.0 {
+                if header.top >= list_top
+                    && header.bottom <= list_bottom
+                    && width(header) > 0.0
+                    && height(header) > 0.0
+                {
                     canvas.text_alpha(
                         group.label(),
                         header,
@@ -744,7 +782,11 @@ fn paint_sidebar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> R
 
         for entry in PAGE_REGISTRY.iter() {
             let bounds = geometry.items[entry.page.index()];
-            if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+            if bounds.top < list_top
+                || bounds.bottom > list_bottom
+                || width(bounds) <= 0.0
+                || height(bounds) <= 0.0
+            {
                 continue;
             }
             let selected = entry.page == frame.page;

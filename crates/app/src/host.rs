@@ -1564,6 +1564,7 @@ impl App {
             sidebar_active: Some(sidebar_active),
             brand_feedback,
             search_selection_alpha,
+            sidebar_scroll: self.shell.sidebar_scroll(),
         };
 
         let alphas = motion_alphas_from_frame(&motion_frame);
@@ -1973,9 +1974,22 @@ impl App {
             return;
         }
         self.sync_sidebar_layout();
+        let notches = -(delta as f32) / 120.0;
+        if let Some((x, y)) = self.mouse {
+            let sidebar = self.layout.sidebar;
+            if x >= sidebar.left && x <= sidebar.right && y >= sidebar.top && y <= sidebar.bottom {
+                let max = ui::sidebar_max_scroll(&self.layout);
+                let current = self.shell.sidebar_scroll();
+                let next = (current + notches * 40.0).clamp(0.0, max);
+                if (next - current).abs() > f32::EPSILON {
+                    self.shell.set_sidebar_scroll(next);
+                    invalidate(self.window);
+                }
+                return;
+            }
+        }
         let page = self.shell.current_page();
         let mut scroll = self.scroll_container();
-        let notches = -(delta as f32) / 120.0;
         scroll.scroll_wheel(notches);
         let before = self.shell.scroll_offset(page);
         if (before - scroll.offset).abs() > f32::EPSILON {
@@ -2914,7 +2928,9 @@ impl App {
             self.open_search();
             return;
         }
-        if let Some(page) = ui::sidebar_hit(&self.layout, x, y) {
+        if let Some(page) =
+            ui::sidebar_hit_scrolled(&self.layout, x, y, self.shell.sidebar_scroll())
+        {
             self.focus.focus(ui::page_entry(page).focus);
             self.sync_focus();
             self.navigate(page);
@@ -2976,7 +2992,12 @@ impl App {
                 }
             }
         } else {
-            next.page = ui::sidebar_hit(&self.layout, x, y);
+            next.page = ui::sidebar_hit_scrolled(
+                &self.layout,
+                x,
+                y,
+                self.shell.sidebar_scroll(),
+            );
             next.brand = ui::brand_hit(&self.layout, x, y);
             next.search = ui::search_button_hit(&self.layout, x, y);
             next.scrollbar = self.dragging_scrollbar || self.scrollbar_hit(x, y);

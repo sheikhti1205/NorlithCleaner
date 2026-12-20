@@ -283,6 +283,7 @@ pub struct UiSessionState {
     pub schedule_name_caret: usize,
     pub update_latency_open: bool,
     pub selected_process: Option<u32>,
+    pub sidebar_scroll: f32,
 }
 
 impl Default for UiSessionState {
@@ -303,6 +304,7 @@ impl Default for UiSessionState {
             schedule_name_caret: 0,
             update_latency_open: false,
             selected_process: None,
+            sidebar_scroll: 0.0,
         }
     }
 }
@@ -620,6 +622,15 @@ impl Shell {
     }
 
     /// Toggles the sidebar and returns its new collapsed state.
+    pub fn sidebar_scroll(&self) -> f32 {
+        self.ui.lock().unwrap().sidebar_scroll
+    }
+
+    pub fn set_sidebar_scroll(&self, offset: f32) {
+        let offset = if offset.is_finite() { offset.max(0.0) } else { 0.0 };
+        self.ui.lock().unwrap().sidebar_scroll = offset;
+    }
+
     pub fn toggle_sidebar(&self) -> bool {
         let mut ui = self.ui.lock().unwrap();
         ui.sidebar_collapsed = !ui.sidebar_collapsed;
