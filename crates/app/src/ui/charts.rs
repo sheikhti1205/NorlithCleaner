@@ -22,7 +22,7 @@ use windows::Win32::Graphics::DirectWrite::{
 
 use crate::ui::motion::{self, MotionState, BAR, CHART};
 use crate::ui::tokens::{
-    mix_color, with_alpha, RADIUS_CHIP, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION,
+    mix_color, with_alpha, Tokens, RADIUS_CHIP, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION,
     TYPE_MICRO, TYPE_SECTION, TYPE_SMALL,
 };
 use crate::ui::widgets::{
@@ -38,6 +38,10 @@ const HEADER_HEIGHT: f32 = 24.0;
 const LEGEND_HEIGHT: f32 = 20.0;
 const X_AXIS_HEIGHT: f32 = 18.0;
 const Y_AXIS_WIDTH: f32 = 52.0;
+/// Minimum vertical row height reserved for each petal legend entry.
+const LEGEND_ROW_MIN: f32 = 16.0;
+/// Angular gap reserved between adjacent petals, in radians.
+pub const PETAL_GAP: f64 = 0.055;
 
 /// One chart series colour role.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +98,8 @@ fn series_brush<'a>(canvas: &'a Canvas<'_>, color: SeriesColor) -> &'a ID2D1Brus
 pub enum ChartPresentation {
     Line,
     Area,
+    Dotted,
+    Combo,
     Bars,
     GroupedBars,
     StackedBars,
@@ -102,11 +108,40 @@ pub enum ChartPresentation {
     Sparkline,
 }
 
+/// Presentations the dashboard chart selectors expose, in display order.
+/// `Combo` leads because it is the intended default when multiple series exist.
+pub const SELECTABLE_PRESENTATIONS: [ChartPresentation; 7] = [
+    ChartPresentation::Combo,
+    ChartPresentation::Line,
+    ChartPresentation::Area,
+    ChartPresentation::Dotted,
+    ChartPresentation::Bars,
+    ChartPresentation::Donut,
+    ChartPresentation::Sparkline,
+];
+
+/// Presentations the dashboard selectors can offer without duplicating a list.
+pub fn selector_presentations() -> &'static [ChartPresentation] {
+    &SELECTABLE_PRESENTATIONS
+}
+
+/// Default presentation for a chart: `Combo` when more than one series is
+/// available, otherwise `Line`.
+pub fn default_presentation(series_count: usize) -> ChartPresentation {
+    if series_count > 1 {
+        ChartPresentation::Combo
+    } else {
+        ChartPresentation::Line
+    }
+}
+
 impl ChartPresentation {
-    /// Every presentation, in selector order.
-    pub const ALL: [ChartPresentation; 8] = [
+    /// Every presentation, in stable enumeration order.
+    pub const ALL: [ChartPresentation; 10] = [
         ChartPresentation::Line,
         ChartPresentation::Area,
+        ChartPresentation::Dotted,
+        ChartPresentation::Combo,
         ChartPresentation::Bars,
         ChartPresentation::GroupedBars,
         ChartPresentation::StackedBars,
@@ -119,6 +154,8 @@ impl ChartPresentation {
         match self {
             ChartPresentation::Line => "Line",
             ChartPresentation::Area => "Area",
+            ChartPresentation::Dotted => "Dotted",
+            ChartPresentation::Combo => "Combo",
             ChartPresentation::Bars => "Bars",
             ChartPresentation::GroupedBars => "Grouped",
             ChartPresentation::StackedBars => "Stacked",
@@ -149,6 +186,22 @@ impl ChartPresentation {
             self,
             ChartPresentation::Line
                 | ChartPresentation::Area
+                | ChartPresentation::Dotted
+                | ChartPresentation::Combo
+                | ChartPresentation::Bars
+                | ChartPresentation::GroupedBars
+                | ChartPresentation::StackedBars
+        )
+    }
+
+    /// Whether the card reserves a legend row for several series.
+    pub fn uses_legend(self) -> bool {
+        matches!(
+            self,
+            ChartPresentation::Line
+                | ChartPresentation::Area
+                | ChartPresentation::Dotted
+                | ChartPresentation::Combo
                 | ChartPresentation::Bars
                 | ChartPresentation::GroupedBars
                 | ChartPresentation::StackedBars
@@ -694,6 +747,144 @@ pub fn bar_hit(segments: &[chart::BarSegment], cursor: chart::Point) -> Option<c
         .copied()
 }
 
+/// Corner radius for a thick bar column, proportional to the category band and
+/// clamped to half the drawn column so short or narrow bars stay valid.
+pub fn bar_corner_radius(band_width: f64, bar_width: f64, bar_height: f64) -> f32 {
+    let band = if band_width.is_finite() && band_width > 0.0 {
+        band_width
+    } else {
+        0.0
+    };
+    let column = if bar_width.is_finite() && bar_width > 0.0 {
+        bar_width
+    } else {
+        0.0
+    };
+    let tall = if bar_height.is_finite() && bar_height > 0.0 {
+        bar_height
+    } else {
+        0.0
+    };
+    if column <= 0.0 || tall <= 0.0 {
+        return 0.0;
+    }
+    (band * 0.24)
+        .min(column * 0.5)
+        .min(tall * 0.5)
+        .clamp(0.0, 18.0) as f32
+}
+
+/// Combined time and value domains for a Combo chart. The value domain always
+/// includes the zero baseline used by the bars, and the time domain is extended
+/// by half a category on each side so line samples land on bar centres.
+pub fn combo_domains(series: &[Series]) -> LineDomains {
+    let base = line_domains(series);
+    if base.x.is_empty() || base.y.is_empty() {
+        return base;
+    }
+    let extent = chart::Domain::new(base.y.min.min(0.0), base.y.max.max(0.0));
+    let rounded = chart::nice_domain(extent.padded(0.06), 4);
+    let y = if rounded.is_empty() { base.y } else { rounded };
+    let categories = bar_categories(series);
+    let x = if categories.len() >= 2 && base.x.span() > 0.0 {
+        let step = base.x.span() / (categories.len() - 1) as f64;
+        let extended = chart::Domain::new(base.x.min - step * 0.5, base.x.max + step * 0.5);
+        if !extended.is_empty() && extended.span().is_finite() && extended.span() > 0.0 {
+            extended
+        } else {
+            base.x
+        }
+    } else {
+        base.x
+    };
+    LineDomains { x, y }
+}
+
+/// Bar layout for the leading series of a Combo chart, sharing the Combo value
+/// domain so bars and line series read against one scale.
+pub fn combo_bar_geometry(input: &ChartInput<'_>, plot_bounds: D2D_RECT_F) -> BarGeometry {
+    let plot = pad_d2d(plot_bounds);
+    let categories = bar_categories(input.series);
+    let domain = combo_domains(input.series).y;
+    if plot.is_empty() || domain.is_empty() || categories.is_empty() || input.series.is_empty() {
+        return BarGeometry {
+            categories,
+            domain,
+            segments: Vec::new(),
+        };
+    }
+    let values: Vec<f64> = categories
+        .iter()
+        .map(|category| {
+            category
+                .values
+                .first()
+                .copied()
+                .flatten()
+                .unwrap_or(f64::NAN)
+        })
+        .collect();
+    let slices = [values.as_slice()];
+    let segments = chart::grouped_bars(plot, domain, &slices, BAR_GROUP_PADDING, 0.0);
+    BarGeometry {
+        categories,
+        domain,
+        segments,
+    }
+}
+
+/// Dot centres spaced evenly along a polyline, including the first and last
+/// finite points. `spacing` is in DIPs and has a floor of 0.5 to bound loops.
+pub fn dotted_points(points: &[chart::Point], spacing: f64) -> Vec<chart::Point> {
+    if points.is_empty() {
+        return Vec::new();
+    }
+    let Some(&first) = points.first().filter(|point| point.is_finite()) else {
+        return Vec::new();
+    };
+    if !spacing.is_finite() || spacing <= 0.0 {
+        return Vec::new();
+    }
+    let spacing = spacing.max(0.5);
+    let mut out = Vec::with_capacity(points.len() * 2);
+    out.push(first);
+    let mut since_last = 0.0_f64;
+    for pair in points.windows(2) {
+        let a = pair[0];
+        let b = pair[1];
+        if !a.is_finite() || !b.is_finite() {
+            continue;
+        }
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let len = dx.hypot(dy);
+        if !len.is_finite() || len <= 1e-9 {
+            continue;
+        }
+        let mut travelled = 0.0;
+        while since_last + (len - travelled) >= spacing {
+            let step = spacing - since_last;
+            if step <= 0.0 {
+                break;
+            }
+            travelled += step;
+            let t = (travelled / len).clamp(0.0, 1.0);
+            out.push(chart::Point::new(a.x + dx * t, a.y + dy * t));
+            since_last = 0.0;
+        }
+        since_last += len - travelled;
+    }
+    if let Some(last) = points.last().filter(|point| point.is_finite()) {
+        if let Some(previous) = out.last().copied() {
+            let gap = (last.x - previous.x).hypot(last.y - previous.y);
+            if gap > spacing * 0.2 {
+                out.push(last);
+            }
+        }
+    }
+    out
+}
+
 /// One sample hit used for crosshair and tooltip rendering.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChartHit {
@@ -725,18 +916,34 @@ pub fn hit_test(
         return hit_bar(input, plot_bounds, cursor);
     }
     match input.presentation {
-        ChartPresentation::Line | ChartPresentation::Area => hit_line(input, plot, cursor),
+        ChartPresentation::Line | ChartPresentation::Area | ChartPresentation::Dotted => {
+            hit_line(input, plot, cursor)
+        }
+        ChartPresentation::Combo => hit_combo(input, plot_bounds, plot, cursor),
         _ => None,
     }
 }
 
 fn hit_line(input: &ChartInput<'_>, plot: chart::Rect, cursor: chart::Point) -> Option<ChartHit> {
     let domains = line_domains(input.series);
+    hit_line_with_domains(input, plot, cursor, domains, false)
+}
+
+fn hit_line_with_domains(
+    input: &ChartInput<'_>,
+    plot: chart::Rect,
+    cursor: chart::Point,
+    domains: LineDomains,
+    skip_first: bool,
+) -> Option<ChartHit> {
     if domains.x.is_empty() || domains.y.is_empty() {
         return None;
     }
     let mut best: Option<(usize, usize, SeriesPoint, chart::Point, f64)> = None;
     for (series_index, series) in input.series.iter().enumerate() {
+        if skip_first && series_index == 0 {
+            continue;
+        }
         if !series_drawable(series) {
             continue;
         }
@@ -768,6 +975,33 @@ fn hit_line(input: &ChartInput<'_>, plot: chart::Rect, cursor: chart::Point) -> 
         value_text: input.unit.format_value(sample.value),
         time_text: format_time_label(sample.at, input.range),
     })
+}
+
+fn hit_combo(
+    input: &ChartInput<'_>,
+    plot_bounds: D2D_RECT_F,
+    plot: chart::Rect,
+    cursor: chart::Point,
+) -> Option<ChartHit> {
+    let geometry = combo_bar_geometry(input, plot_bounds);
+    if let Some(segment) = bar_hit(&geometry.segments, cursor) {
+        let at = geometry.categories.get(segment.category)?.at;
+        let sample = SeriesPoint {
+            at,
+            value: segment.value,
+        };
+        return Some(ChartHit {
+            series_index: segment.series,
+            point_index: None,
+            sample,
+            pixel: segment.rect.center(),
+            series_label: input.series_label(segment.series).to_string(),
+            value_text: input.unit.format_value(segment.value),
+            time_text: format_time_label(at, input.range),
+        });
+    }
+    let domains = combo_domains(input.series);
+    hit_line_with_domains(input, plot, cursor, domains, input.series.len() > 1)
 }
 
 fn hit_bar(
@@ -1234,7 +1468,7 @@ pub fn donut_layout(bounds: D2D_RECT_F) -> DonutLayout {
         let legend = rect(legend_left, area.top, area.right, area.bottom);
         (ring, legend)
     } else {
-        let legend_height = (area_height * 0.28).clamp(18.0, 64.0).min(area_height);
+        let legend_height = (area_height * 0.34).clamp(18.0, 120.0).min(area_height);
         let legend_top = (area.bottom - legend_height).max(area.top);
         let ring = rect(area.left, area.top, area.right, legend_top);
         let legend = rect(area.left, legend_top, area.right, area.bottom);
@@ -1242,7 +1476,7 @@ pub fn donut_layout(bounds: D2D_RECT_F) -> DonutLayout {
     };
     let size = width(ring).min(height(ring));
     let outer_radius = (size * 0.5 - 2.0).max(0.0) as f64;
-    let inner_radius = outer_radius * 0.62;
+    let inner_radius = outer_radius * 0.24;
     let center = chart::Point::new(
         ring.left as f64 + width(ring) as f64 * 0.5,
         ring.top as f64 + height(ring) as f64 * 0.5,
@@ -1318,6 +1552,198 @@ pub fn donut_hit(
         running += share;
     }
     last_positive
+}
+
+/// Relative radial fill of a petal: `inner + (outer - inner) * value / max`.
+/// Non-finite input or a non-positive maximum collapses to the inner radius.
+pub fn petal_fill_radius(
+    inner_radius: f64,
+    outer_radius: f64,
+    value: f64,
+    max_value: f64,
+) -> f64 {
+    let inner = if inner_radius.is_finite() {
+        inner_radius.max(0.0)
+    } else {
+        0.0
+    };
+    let outer = if outer_radius.is_finite() {
+        outer_radius.max(inner)
+    } else {
+        inner
+    };
+    if !value.is_finite() || !max_value.is_finite() || max_value <= 0.0 {
+        return inner;
+    }
+    let share = (value / max_value).clamp(0.0, 1.0);
+    inner + (outer - inner) * share
+}
+
+fn chaikin_closed(points: &[chart::Point], iterations: usize) -> Vec<chart::Point> {
+    let mut current = points.to_vec();
+    for _ in 0..iterations {
+        if current.len() < 3 {
+            break;
+        }
+        let count = current.len();
+        let mut next = Vec::with_capacity(count * 2);
+        for index in 0..count {
+            let a = current[index];
+            let b = current[(index + 1) % count];
+            next.push(chart::Point::new(
+                a.x * 0.75 + b.x * 0.25,
+                a.y * 0.75 + b.y * 0.25,
+            ));
+            next.push(chart::Point::new(
+                a.x * 0.25 + b.x * 0.75,
+                a.y * 0.25 + b.y * 0.75,
+            ));
+        }
+        current = next;
+    }
+    current
+}
+
+/// Rounded organic petal polygon between an inner hole and outer radius.
+/// A gap angle is split across both angular edges so neighbouring petals stay
+/// separated; a zero or negative span produces an empty polygon.
+pub fn petal_sector_polygon(
+    center: chart::Point,
+    inner_radius: f64,
+    outer_radius: f64,
+    start_angle: f64,
+    end_angle: f64,
+    gap_angle: f64,
+    segments: usize,
+) -> Vec<chart::Point> {
+    if !center.is_finite()
+        || !inner_radius.is_finite()
+        || !outer_radius.is_finite()
+        || !start_angle.is_finite()
+        || !end_angle.is_finite()
+    {
+        return Vec::new();
+    }
+    let outer = outer_radius.max(0.0);
+    let inner = inner_radius.max(0.0).min(outer);
+    if outer <= 0.0 {
+        return Vec::new();
+    }
+    let span = end_angle - start_angle;
+    if !span.is_finite() || span <= 1e-6 {
+        return Vec::new();
+    }
+    let gap = if gap_angle.is_finite() {
+        gap_angle.max(0.0)
+    } else {
+        0.0
+    };
+    let half_gap = (gap * 0.5).min(span * 0.4);
+    let start = start_angle + half_gap;
+    let end = end_angle - half_gap;
+    if end <= start {
+        return Vec::new();
+    }
+    let sharp = chart::ring_arc_polygon(center, outer, inner, start, end, segments);
+    if sharp.len() < 6 {
+        return Vec::new();
+    }
+    chaikin_closed(&sharp, 2)
+}
+
+/// Usable horizontal chord width inside a petal at the text line, in DIPs.
+pub fn petal_chord_width(
+    inner_radius: f64,
+    fill_outer_radius: f64,
+    span_radians: f64,
+) -> f32 {
+    if !inner_radius.is_finite() || !fill_outer_radius.is_finite() || !span_radians.is_finite() {
+        return 0.0;
+    }
+    let thickness = (fill_outer_radius - inner_radius).max(0.0);
+    if thickness <= 0.0 || span_radians <= 0.0 {
+        return 0.0;
+    }
+    let mid_radius = inner_radius + thickness * 0.58;
+    let half_span = (span_radians * 0.5).min(std::f64::consts::FRAC_PI_2);
+    let chord = 2.0 * mid_radius * half_span.sin() - 4.0;
+    if chord.is_finite() && chord > 0.0 {
+        chord as f32
+    } else {
+        0.0
+    }
+}
+
+/// Which pieces of petal text fit inside a petal without clipping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PetalTextFit {
+    pub show_value: bool,
+    pub show_label: bool,
+}
+
+/// Decides whether the value and label fit inside a petal. Crowded slices drop
+/// petal text and rely on the integrated legend and hover emphasis instead.
+pub fn petal_text_fit(
+    value_text: &str,
+    label: &str,
+    span_radians: f64,
+    inner_radius: f64,
+    fill_outer_radius: f64,
+) -> PetalTextFit {
+    if !inner_radius.is_finite() || !fill_outer_radius.is_finite() || !span_radians.is_finite() {
+        return PetalTextFit {
+            show_value: false,
+            show_label: false,
+        };
+    }
+    let thickness = (fill_outer_radius - inner_radius).max(0.0);
+    let chord = petal_chord_width(inner_radius, fill_outer_radius, span_radians);
+    if thickness <= 0.0 || chord <= 6.0 {
+        return PetalTextFit {
+            show_value: false,
+            show_label: false,
+        };
+    }
+    let value_width = value_text.chars().count() as f32 * TYPE_SMALL * 0.68;
+    let label_width = label.chars().count() as f32 * TYPE_MICRO * 0.68;
+    PetalTextFit {
+        show_value: thickness >= 14.0 && chord >= value_width,
+        show_label: thickness >= 26.0 && chord >= label_width && chord > 12.0,
+    }
+}
+
+fn petal_text_color(fill: D2D1_COLOR_F) -> D2D1_COLOR_F {
+    if crate::ui::tokens::luminance(fill) > 0.58 {
+        D2D1_COLOR_F {
+            r: 0.08,
+            g: 0.10,
+            b: 0.14,
+            a: 1.0,
+        }
+    } else {
+        D2D1_COLOR_F {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 1.0,
+        }
+    }
+}
+
+fn petal_gap_angle(full_span: f64) -> f64 {
+    if !full_span.is_finite() || full_span <= 0.0 {
+        return 0.0;
+    }
+    (full_span * 0.08).clamp(0.012, 0.09)
+}
+
+fn petal_steps(span: f64) -> usize {
+    if !span.is_finite() || span <= 0.0 {
+        return 6;
+    }
+    (span / std::f64::consts::TAU * 96.0)
+        .ceil()
+        .clamp(6.0, 48.0) as usize
 }
 
 /// Center, outer radius and inner radius of a ring gauge.
@@ -1655,6 +2081,7 @@ fn draw_line_body(
     let cutoff_x = plot.x + plot.width * reveal as f64;
     let max_points = (width(plot_bounds) as usize).clamp(2, 1024);
     let area_mode = matches!(input.presentation, ChartPresentation::Area);
+    let dotted_mode = matches!(input.presentation, ChartPresentation::Dotted);
     for (series_index, series) in input.series.iter().enumerate() {
         if !series_drawable(series) {
             continue;
@@ -1687,18 +2114,74 @@ fn draw_line_body(
             clip_polyline_x(&line_points, cutoff_x)
         };
         let brush = series_brush(canvas, color);
-        for pair in shown.windows(2) {
-            canvas.line(
-                pair[0].x as f32,
-                pair[0].y as f32,
-                pair[1].x as f32,
-                pair[1].y as f32,
-                2.0,
-                brush,
-            );
+        if dotted_mode {
+            draw_dotted_polyline(canvas, &shown, brush, 2.1);
+        } else {
+            for pair in shown.windows(2) {
+                canvas.line(
+                    pair[0].x as f32,
+                    pair[0].y as f32,
+                    pair[1].x as f32,
+                    pair[1].y as f32,
+                    2.0,
+                    brush,
+                );
+            }
+            if let Some(last) = line_points.last().filter(|_| reveal >= 1.0) {
+                canvas.fill_circle(last.x as f32, last.y as f32, 2.5, brush);
+            }
         }
-        if let Some(last) = line_points.last().filter(|_| reveal >= 1.0) {
-            canvas.fill_circle(last.x as f32, last.y as f32, 2.5, brush);
+    }
+}
+
+fn draw_dotted_polyline(
+    canvas: &Canvas<'_>,
+    points: &[chart::Point],
+    brush: &ID2D1Brush,
+    radius: f32,
+) {
+    if points.is_empty() || !radius.is_finite() || radius <= 0.0 {
+        return;
+    }
+    let spacing = (radius as f64 * 3.0).max(5.0);
+    for dot in dotted_points(points, spacing) {
+        canvas.fill_circle(dot.x as f32, dot.y as f32, radius, brush);
+    }
+    if let Some(last) = points.last().filter(|point| point.is_finite()) {
+        canvas.fill_circle(last.x as f32, last.y as f32, radius + 0.8, brush);
+    }
+}
+
+fn draw_rounded_bar(canvas: &Canvas<'_>, grown: chart::Rect, radius: f32, color: SeriesColor) {
+    if grown.width <= 0.0 || grown.height <= 0.0 {
+        return;
+    }
+    let bounds = to_d2d(grown);
+    canvas.fill_round(bounds, radius, series_brush(canvas, color));
+    if grown.width > 4.0 && grown.height > 8.0 {
+        let highlight_height = (grown.height as f32 * 0.36)
+            .max(2.0)
+            .min(grown.height as f32 - 2.0);
+        let highlight = rect(
+            bounds.left + 1.0,
+            bounds.top + 1.0,
+            bounds.right - 1.0,
+            bounds.top + 1.0 + highlight_height,
+        );
+        if width(highlight) > 0.0 && height(highlight) > 0.0 {
+            let sheen = D2D1_COLOR_F {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 0.22,
+            };
+            if let Ok(brush) = canvas.brush(sheen) {
+                canvas.fill_round(
+                    highlight,
+                    (radius - 1.0).max(0.5).min(highlight_height * 0.5),
+                    brush_ref(&brush),
+                );
+            }
         }
     }
 }
@@ -1718,6 +2201,11 @@ fn draw_bar_body(
     draw_bar_x_axis(canvas, layout, input, &geometry.categories);
     let plot = pad_d2d(layout.plot);
     let baseline_y = chart::scale_y(geometry.domain, plot, 0.0);
+    let band_width = if geometry.categories.is_empty() {
+        0.0
+    } else {
+        plot.width / geometry.categories.len() as f64
+    };
     let reveal = clamp01(motion.reveal);
     if reveal <= 0.0 {
         return;
@@ -1732,9 +2220,140 @@ fn draw_bar_body(
             continue;
         }
         let color = input.series_color(segment.series);
-        let bounds = to_d2d(grown);
-        let radius = (grown.width.min(grown.height) * 0.25).clamp(0.0, 3.0) as f32;
-        canvas.fill_round(bounds, radius, series_brush(canvas, color));
+        let radius = bar_corner_radius(band_width, grown.width, grown.height);
+        draw_rounded_bar(canvas, grown, radius, color);
+    }
+}
+
+fn draw_combo_body(
+    canvas: &Canvas<'_>,
+    layout: &ChartLayout,
+    input: &ChartInput<'_>,
+    motion: ChartMotion,
+) {
+    let plot_bounds = layout.plot;
+    let plot = pad_d2d(plot_bounds);
+    if plot.is_empty() {
+        return;
+    }
+    let domains = combo_domains(input.series);
+    if domains.x.is_empty() || domains.y.is_empty() {
+        draw_empty_state(canvas, plot_bounds, empty_range_message(input.range));
+        return;
+    }
+    draw_y_axis(canvas, layout, domains.y, input.unit, true);
+    draw_line_x_axis(canvas, layout, input, domains);
+    let reveal = clamp01(motion.reveal);
+    if reveal <= 0.0 {
+        return;
+    }
+    let cutoff_x = plot.x + plot.width * reveal as f64;
+    let geometry = combo_bar_geometry(input, plot_bounds);
+    let baseline_y = chart::scale_y(domains.y, plot, 0.0);
+    let band_width = if geometry.categories.is_empty() {
+        0.0
+    } else {
+        plot.width / geometry.categories.len() as f64
+    };
+    for segment in &geometry.segments {
+        let grown = if reveal >= 1.0 {
+            segment.rect
+        } else {
+            grow_bar(segment.rect, baseline_y, reveal)
+        };
+        if grown.width <= 0.0 || grown.height <= 0.0 {
+            continue;
+        }
+        let color = input.series_color(segment.series);
+        let radius = bar_corner_radius(band_width, grown.width, grown.height);
+        draw_rounded_bar(canvas, grown, radius, color);
+    }
+    if input.series.len() == 1 {
+        let markers: Vec<chart::Point> = geometry
+            .segments
+            .iter()
+            .map(|segment| {
+                chart::Point::new(
+                    segment.rect.x + segment.rect.width * 0.5,
+                    chart::scale_y(domains.y, plot, segment.value),
+                )
+            })
+            .collect();
+        if markers.is_empty() {
+            return;
+        }
+        let shown = if reveal >= 1.0 {
+            markers
+        } else {
+            clip_polyline_x(&markers, cutoff_x)
+        };
+        let color = input.series_color(0);
+        let brush = series_brush(canvas, color);
+        for pair in shown.windows(2) {
+            canvas.line(
+                pair[0].x as f32,
+                pair[0].y as f32,
+                pair[1].x as f32,
+                pair[1].y as f32,
+                2.0,
+                brush,
+            );
+        }
+        for point in &shown {
+            canvas.fill_circle(point.x as f32, point.y as f32, 2.6, brush);
+        }
+        return;
+    }
+    let max_points = (width(plot_bounds) as usize).clamp(2, 1024);
+    for (series_index, series) in input.series.iter().enumerate().skip(1) {
+        if !series_drawable(series) {
+            continue;
+        }
+        let color = input.series_color(series_index);
+        let sampled = chart::downsample_series(series, max_points);
+        if sampled.is_empty() {
+            continue;
+        }
+        if series_index == 1 {
+            let polygon = chart::area_polygon(&sampled, domains.x, domains.y, plot, input.baseline);
+            if polygon.len() >= 3 {
+                let clipped = if reveal >= 1.0 {
+                    polygon
+                } else {
+                    clip_polygon_x(&polygon, cutoff_x)
+                };
+                if clipped.len() >= 3 {
+                    let fill = with_alpha(token_color(canvas.tokens, color), 0.14);
+                    if let Ok(brush) = canvas.brush(fill) {
+                        fill_polygon(canvas, &clipped, brush_ref(&brush));
+                    }
+                }
+            }
+        }
+        let line_points = scaled_points(&sampled, domains.x, domains.y, plot);
+        let shown = if reveal >= 1.0 {
+            line_points.clone()
+        } else {
+            clip_polyline_x(&line_points, cutoff_x)
+        };
+        let brush = series_brush(canvas, color);
+        if series_index % 2 == 0 {
+            draw_dotted_polyline(canvas, &shown, brush, 2.0);
+        } else {
+            for pair in shown.windows(2) {
+                canvas.line(
+                    pair[0].x as f32,
+                    pair[0].y as f32,
+                    pair[1].x as f32,
+                    pair[1].y as f32,
+                    2.2,
+                    brush,
+                );
+            }
+            for point in &shown {
+                canvas.fill_circle(point.x as f32, point.y as f32, 2.4, brush);
+            }
+        }
     }
 }
 

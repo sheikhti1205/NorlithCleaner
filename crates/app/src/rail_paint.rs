@@ -1145,6 +1145,56 @@ fn curve_to(
     }
 }
 
+fn music_source_label(music: &MediaInfo) -> &str {
+    if music.has_session && !music.app.trim().is_empty() {
+        music.app.trim()
+    } else {
+        "Media"
+    }
+}
+
+fn music_status_label(music: &MediaInfo) -> &'static str {
+    if !music.has_session {
+        ""
+    } else if music.playing {
+        "PLAYING"
+    } else {
+        "PAUSED"
+    }
+}
+
+fn music_context_label(music: &MediaInfo) -> &str {
+    if !music.album.trim().is_empty() {
+        music.album.trim()
+    } else if !music.artist.trim().is_empty() {
+        music.artist.trim()
+    } else if !music.app.trim().is_empty() {
+        music.app.trim()
+    } else {
+        "Media session"
+    }
+}
+
+fn music_title_label(music: &MediaInfo) -> &str {
+    if !music.has_session {
+        "Nothing playing"
+    } else if !music.title.trim().is_empty() {
+        music.title.trim()
+    } else {
+        "Untitled"
+    }
+}
+
+fn music_artist_label(music: &MediaInfo) -> &str {
+    if !music.artist.trim().is_empty() {
+        music.artist.trim()
+    } else if !music.app.trim().is_empty() {
+        music.app.trim()
+    } else {
+        "Media session"
+    }
+}
+
 /// The music panel traced from the reference: a 264 by 205 body whose top
 /// edge steps down into the clock through a concave fillet, the clock's top
 /// runs to a flare that falls into the panel's right edge, and the track band
@@ -1272,6 +1322,7 @@ fn draw_music(
     let card = brush(target, palette.music_card)?;
     let face = brush(target, palette.face)?;
     let bar_track = brush(target, palette.bar_track)?;
+    let soft_line = brush(target, palette.face_line)?;
 
     // Real local time in the flare.
     let clock = crate::clock::local_hhmm();
@@ -1291,7 +1342,7 @@ fn draw_music(
         DWRITE_TEXT_ALIGNMENT_TRAILING,
     )?;
 
-    // Header: the music note tile and the source app's name.
+    // Header: generic music tile and the real service name when exposed.
     let tile = rr(area.left + 16.0, area.top + 11.0, 26.0, 26.0, 7.0);
     fill_rr(target, &tile, &green);
     music_note(
@@ -1302,15 +1353,11 @@ fn draw_music(
         16.0,
         &on_music,
     )?;
-    let source = if music_state.has_session && !music_state.app.is_empty() {
-        music_state.app.as_str()
-    } else {
-        "Media"
-    };
+    let source = clip_text(music_source_label(music_state), 14);
     text(
         target,
         write,
-        &clip_text(source, 14),
+        &source,
         16.0,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
         rect(
@@ -1323,12 +1370,13 @@ fn draw_music(
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
 
-    // Track band: art tile with the note, state tagline and context.
+    // Inner now-playing card: placeholder artwork tile and real metadata.
     let band = rounded_rect(
         RectF::new(area.left + 28.0, area.top + 46.0, 236.0, 70.0),
         24.0,
     );
     fill_rr(target, &band, &card);
+    stroke_rr(target, &band, &soft_line, 1.0);
     fill_rect(
         target,
         area.right() - 24.0,
@@ -1339,144 +1387,128 @@ fn draw_music(
     );
     let art = rr(area.left + 36.0, area.top + 54.0, 54.0, 54.0, 10.0);
     fill_rr(target, &art, &face);
+    stroke_rr(target, &art, &border, 1.0);
     music_note(
         target,
         factory,
         area.left + 63.0,
         area.top + 81.0,
-        26.0,
-        &ink,
-    )?;
-    let state = if !music_state.has_session {
-        "NO MEDIA"
-    } else if music_state.playing {
-        "NOW PLAYING"
-    } else {
-        "PAUSED"
-    };
-    circle(target, area.left + 102.5, area.top + 61.5, 1.5, &green);
-    text(
-        target,
-        write,
-        state,
-        8.0,
-        DWRITE_FONT_WEIGHT_BOLD,
-        rect(
-            area.left + 106.0,
-            area.top + 55.0,
-            area.right() - 18.0,
-            area.top + 68.0,
-        ),
-        if music_state.playing { &green } else { &ink2 },
-        DWRITE_TEXT_ALIGNMENT_LEADING,
-    )?;
-    let context = if music_state.has_session {
-        if !music_state.album.trim().is_empty() {
-            music_state.album.as_str()
-        } else if !music_state.artist.trim().is_empty() {
-            music_state.artist.as_str()
-        } else if !music_state.app.is_empty() {
-            music_state.app.as_str()
-        } else {
-            "Media session"
-        }
-    } else {
-        "Open a music app to control it here"
-    };
-    text(
-        target,
-        write,
-        &clip_text(context, 30),
-        11.0,
-        DWRITE_FONT_WEIGHT_NORMAL,
-        rect(
-            area.left + 100.0,
-            area.top + 70.0,
-            area.right() - 16.0,
-            area.top + 86.0,
-        ),
-        &ink2,
-        DWRITE_TEXT_ALIGNMENT_LEADING,
-    )?;
-    let via = if music_state.has_session && !music_state.app.is_empty() {
-        format!("via {}", music_state.app)
-    } else {
-        "Windows media session".to_string()
-    };
-    text(
-        target,
-        write,
-        &clip_text(&via, 30),
-        10.0,
-        DWRITE_FONT_WEIGHT_NORMAL,
-        rect(
-            area.left + 100.0,
-            area.top + 87.0,
-            area.right() - 16.0,
-            area.top + 101.0,
-        ),
-        &ink3,
-        DWRITE_TEXT_ALIGNMENT_LEADING,
+        24.0,
+        if music_state.has_session { &ink2 } else { &ink3 },
     )?;
 
-    // Title and artist under the band.
-    let title = if music_state.has_session && !music_state.title.trim().is_empty() {
-        music_state.title.as_str()
-    } else if music_state.has_session {
-        "Untitled"
-    } else {
-        "Nothing playing"
-    };
-    text(
-        target,
-        write,
-        &clip_text(title, 28),
-        15.0,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(
-            area.left + 16.0,
-            area.top + 120.0,
-            area.right() - 16.0,
-            area.top + 139.0,
-        ),
-        if music_state.has_session { &ink } else { &ink2 },
-        DWRITE_TEXT_ALIGNMENT_LEADING,
-    )?;
-    let artist = if music_state.has_session {
-        if music_state.artist.trim().is_empty() {
-            music_state.app.clone()
-        } else {
-            music_state.artist.clone()
-        }
-    } else {
-        "Play something to control it here".to_string()
-    };
-    text(
-        target,
-        write,
-        &clip_text(&artist, 34),
-        12.0,
-        DWRITE_FONT_WEIGHT_NORMAL,
-        rect(
-            area.left + 16.0,
-            area.top + 139.0,
-            area.right() - 16.0,
-            area.top + 156.0,
-        ),
-        &ink2,
-        DWRITE_TEXT_ALIGNMENT_LEADING,
-    )?;
+    if music_state.has_session {
+        let status = music_status_label(music_state);
+        let dot = if music_state.playing { &green } else { &ink3 };
+        circle(target, area.left + 102.5, area.top + 71.5, 1.5, dot);
+        text(
+            target,
+            write,
+            status,
+            9.0,
+            DWRITE_FONT_WEIGHT_BOLD,
+            rect(
+                area.left + 106.0,
+                area.top + 64.0,
+                area.right() - 18.0,
+                area.top + 79.0,
+            ),
+            if music_state.playing { &green } else { &ink2 },
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+        )?;
+        let context = clip_text(music_context_label(music_state), 24);
+        text(
+            target,
+            write,
+            &context,
+            11.0,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            rect(
+                area.left + 100.0,
+                area.top + 81.0,
+                area.right() - 16.0,
+                area.top + 97.0,
+            ),
+            &ink2,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+        )?;
 
-    // Real timeline when the player reports one.
+        let title = clip_text(music_title_label(music_state), 28);
+        text(
+            target,
+            write,
+            &title,
+            15.0,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            rect(
+                area.left + 16.0,
+                area.top + 120.0,
+                area.right() - 16.0,
+                area.top + 139.0,
+            ),
+            &ink,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+        )?;
+        let artist = clip_text(music_artist_label(music_state), 34);
+        text(
+            target,
+            write,
+            &artist,
+            12.0,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            rect(
+                area.left + 16.0,
+                area.top + 139.0,
+                area.right() - 16.0,
+                area.top + 156.0,
+            ),
+            &ink2,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+        )?;
+    } else {
+        text(
+            target,
+            write,
+            "Nothing playing",
+            12.5,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            rect(
+                area.left + 100.0,
+                area.top + 63.0,
+                area.right() - 16.0,
+                area.top + 79.0,
+            ),
+            &ink2,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+        )?;
+        text(
+            target,
+            write,
+            "Open a media app",
+            10.5,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            rect(
+                area.left + 100.0,
+                area.top + 81.0,
+                area.right() - 16.0,
+                area.top + 97.0,
+            ),
+            &ink3,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+        )?;
+    }
+
+    // Timeline bar and times only when the player reports a real timeline.
     let bar_left = area.left + 24.0;
     let bar_right = area.right() - 24.0;
-    fill_rr(
-        target,
-        &rr(bar_left, area.top + 162.0, bar_right - bar_left, 3.0, 1.5),
-        &bar_track,
-    );
-    if music_state.has_timeline {
-        let fill_width = (bar_right - bar_left) * music_state.position;
+    if music_state.has_session && music_state.has_timeline {
+        fill_rr(
+            target,
+            &rr(bar_left, area.top + 162.0, bar_right - bar_left, 3.0, 1.5),
+            &bar_track,
+        );
+        let share = music_state.position.clamp(0.0, 1.0);
+        let fill_width = (bar_right - bar_left) * share;
         if fill_width > 0.5 {
             fill_rr(
                 target,
@@ -1486,7 +1518,7 @@ fn draw_music(
         }
         circle(
             target,
-            bar_left + (bar_right - bar_left) * music_state.position,
+            bar_left + (bar_right - bar_left) * share,
             area.top + 163.5,
             3.5,
             &green,
@@ -1967,5 +1999,38 @@ mod tests {
         assert!(dark.panel.r > amoled.panel.r);
         assert!(dark.music_card.r > amoled.music_card.r);
         assert_eq!(system_dark.face.r, dark.face.r);
+    }
+
+    #[test]
+    fn music_labels_use_real_session_or_honest_empty_state() {
+        let mut info = MediaInfo::default();
+        assert_eq!(music_source_label(&info), "Media");
+        assert_eq!(music_status_label(&info), "");
+        assert_eq!(music_title_label(&info), "Nothing playing");
+
+        info.has_session = true;
+        info.app = "Spotify".into();
+        info.title = "Track".into();
+        info.artist = "Artist".into();
+        info.album = "Album".into();
+        info.playing = true;
+        assert_eq!(music_source_label(&info), "Spotify");
+        assert_eq!(music_status_label(&info), "PLAYING");
+        assert_eq!(music_context_label(&info), "Album");
+        assert_eq!(music_title_label(&info), "Track");
+        assert_eq!(music_artist_label(&info), "Artist");
+
+        info.playing = false;
+        assert_eq!(music_status_label(&info), "PAUSED");
+        info.album.clear();
+        assert_eq!(music_context_label(&info), "Artist");
+        info.artist.clear();
+        assert_eq!(music_context_label(&info), "Spotify");
+        info.app.clear();
+        assert_eq!(music_source_label(&info), "Media");
+        assert_eq!(music_context_label(&info), "Media session");
+        info.title.clear();
+        assert_eq!(music_title_label(&info), "Untitled");
+        assert_eq!(music_artist_label(&info), "Media session");
     }
 }
