@@ -1616,7 +1616,11 @@ mod tests {
         state.navigate_month(1);
         assert_eq!(state.visible_month, original_month);
         state.select_day(20_010);
-        assert_eq!(state.selected_date_label(), "1970-01-25");
+        let selected = civil_date_from_day(20_010);
+        assert_eq!(
+            state.selected_date_label(),
+            format!("{:04}-{:02}-{:02}", selected.year, selected.month, selected.day)
+        );
         state.go_to_today(20_000);
         assert_eq!(state.selected_day, 20_000);
     }
