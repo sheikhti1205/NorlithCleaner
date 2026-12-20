@@ -64,7 +64,12 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
     let summary = [
         rect(0.0, y, card_width, y + SUMMARY_HEIGHT),
         rect(card_width + gap, y, width, y + SUMMARY_HEIGHT),
-        rect(0.0, y + SUMMARY_HEIGHT + gap, card_width, y + SUMMARY_HEIGHT * 2.0 + gap),
+        rect(
+            0.0,
+            y + SUMMARY_HEIGHT + gap,
+            card_width,
+            y + SUMMARY_HEIGHT * 2.0 + gap,
+        ),
         rect(
             card_width + gap,
             y + SUMMARY_HEIGHT + gap,
@@ -82,7 +87,12 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
         (0..count)
             .map(|index| {
                 let top = start_y + index as f32 * ROW_HEIGHT;
-                rect(SPACE_3, top, (width - SPACE_3).max(SPACE_3), top + ROW_HEIGHT - 2.0)
+                rect(
+                    SPACE_3,
+                    top,
+                    (width - SPACE_3).max(SPACE_3),
+                    top + ROW_HEIGHT - 2.0,
+                )
             })
             .collect()
     };
@@ -139,7 +149,11 @@ fn draw_summary_card(
         bounds.right - SPACE_3,
         bounds.bottom - SPACE_2,
     );
-    canvas.text_caption(label, rect(inner.left, inner.top, inner.right, inner.top + 16.0), brush_ref(&canvas.brushes.muted));
+    canvas.text_caption(
+        label,
+        rect(inner.left, inner.top, inner.right, inner.top + 16.0),
+        brush_ref(&canvas.brushes.muted),
+    );
     canvas.text_heading(
         value,
         rect(inner.left, inner.top + 16.0, inner.right, inner.top + 44.0),
@@ -167,11 +181,26 @@ fn draw_section_card(
         return;
     }
     canvas.card(card);
-    let title_bounds = rect(card.left + SPACE_3, card.top + 14.0, card.right - SPACE_3, card.top + 38.0);
-    draw_card_title(canvas, crate::ui::icons::Icon::Activity, title_bounds, title);
+    let title_bounds = rect(
+        card.left + SPACE_3,
+        card.top + 14.0,
+        card.right - SPACE_3,
+        card.top + 38.0,
+    );
+    draw_card_title(
+        canvas,
+        crate::ui::icons::Icon::Activity,
+        title_bounds,
+        title,
+    );
     canvas.text_caption(
         subtitle,
-        rect(card.left + SPACE_3, card.top + 40.0, card.right - SPACE_3, card.top + 58.0),
+        rect(
+            card.left + SPACE_3,
+            card.top + 40.0,
+            card.right - SPACE_3,
+            card.top + 58.0,
+        ),
         brush_ref(&canvas.brushes.muted),
     );
     if lines.is_empty() {
@@ -197,7 +226,12 @@ fn draw_section_card(
             continue;
         }
         canvas.text_small(line, clipped, brush_ref(&canvas.brushes.ink));
-        let rule = rect(clipped.left, clipped.bottom, clipped.right, clipped.bottom + 1.0);
+        let rule = rect(
+            clipped.left,
+            clipped.bottom,
+            clipped.right,
+            clipped.bottom + 1.0,
+        );
         canvas.fill_rect(rule, brush_ref(&canvas.brushes.border));
     }
 }
@@ -208,7 +242,11 @@ fn metric_lines(context: &PageContext<'_>) -> Vec<String> {
         .metrics
         .into_iter()
         .map(|metric| {
-            let unit = if metric.unit.is_empty() { "" } else { &metric.unit };
+            let unit = if metric.unit.is_empty() {
+                ""
+            } else {
+                &metric.unit
+            };
             let lifetime = metric.lifetime;
             let average = if lifetime.count > 0 {
                 lifetime.sum / lifetime.count as f64
@@ -221,7 +259,11 @@ fn metric_lines(context: &PageContext<'_>) -> Vec<String> {
                 metric.raw.len(),
                 metric.days.len(),
                 average,
-                if unit.is_empty() { String::new() } else { format!(" {unit}") },
+                if unit.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {unit}")
+                },
                 lifetime.min,
                 lifetime.max
             )
@@ -252,9 +294,9 @@ fn activity_lines(records: &[ActivityRecord]) -> Vec<String> {
             } else {
                 "partial"
             };
-            let delta_mb =
-                (record.available_after_bytes as i128 - record.available_before_bytes as i128) as f64
-                    / (1024.0 * 1024.0);
+            let delta_mb = (record.available_after_bytes as i128
+                - record.available_before_bytes as i128) as f64
+                / (1024.0 * 1024.0);
             format!(
                 "{}  ·  {}  ·  {} ops ({} failed)  ·  {:+.1} MiB",
                 local_timestamp_ms(record.started_at_ms),
@@ -360,7 +402,9 @@ mod tests {
     fn section_height_stays_positive_and_grows_with_rows() {
         assert!(section_height(0) > 76.0);
         assert!(section_height(3) > section_height(1));
-        assert!(ROW_HEIGHT > TYPE_CAPTION && ROW_HEIGHT > TYPE_SMALL && SUMMARY_HEIGHT > TYPE_HEADING);
+        assert!(
+            ROW_HEIGHT > TYPE_CAPTION && ROW_HEIGHT > TYPE_SMALL && SUMMARY_HEIGHT > TYPE_HEADING
+        );
         assert!(SPACE_1 > 0.0 && SPACE_2 > SPACE_1 && SPACE_3 > SPACE_2 && SPACE_4 > SPACE_3);
     }
 }
