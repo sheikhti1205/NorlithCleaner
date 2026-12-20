@@ -25,14 +25,11 @@ pub struct MediaInfo {
 }
 
 impl MediaInfo {
-    /// Whether the rail should show the music disc: there is a real session
-    /// with either playback running or actual track metadata to display.
+    /// Whether the rail should show the music disc while auto-hide is on:
+    /// only when a real session is actively playing. A paused session keeps
+    /// the disc hidden until playback resumes.
     pub fn has_rail_media(&self) -> bool {
-        self.has_session
-            && (self.playing
-                || !self.title.trim().is_empty()
-                || !self.artist.trim().is_empty()
-                || !self.album.trim().is_empty())
+        self.has_session && self.playing
     }
 }
 
@@ -244,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn rail_media_requires_a_session_with_playing_or_real_metadata() {
+    fn rail_media_requires_a_session_that_is_actively_playing() {
         let mut info = MediaInfo::default();
         assert!(!info.has_rail_media());
         info.has_session = true;
@@ -252,7 +249,9 @@ mod tests {
         info.playing = true;
         assert!(info.has_rail_media());
         info.playing = false;
-        info.title = "Track".to_string();
+        info.title = "Paused Track".to_string();
+        assert!(!info.has_rail_media());
+        info.playing = true;
         assert!(info.has_rail_media());
     }
 }

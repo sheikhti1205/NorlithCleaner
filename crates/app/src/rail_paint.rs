@@ -1610,7 +1610,9 @@ fn draw_music(
     stroke_rr(target, &band, &soft_line, 1.0);
     let art = rr(x + 25.0, y + 53.5, 54.0, 54.0, 10.0);
     fill_rr(target, &art, &face);
-    fill_rr(target, &art, &tint);
+    if music_state.has_session {
+        fill_rr(target, &art, &tint);
+    }
     stroke_rr(target, &art, &border, 1.0);
     provider_mark(
         target,
@@ -1655,7 +1657,21 @@ fn draw_music(
             line(target, px, by - 2.0, px, by + 2.0, 1.4, &ink2, style);
         }
     }
-    fill_rr(target, &rr(x + 91.0, y + 71.0, 151.0, 20.0, 6.0), &tint);
+    let context_fill = if music_state.has_session {
+        &tint
+    } else {
+        &soft_line
+    };
+    fill_rr(
+        target,
+        &rr(x + 91.0, y + 71.0, 151.0, 20.0, 6.0),
+        context_fill,
+    );
+    let context_ink = if music_state.has_session {
+        &green
+    } else {
+        &ink2
+    };
     text(
         target,
         write,
@@ -1663,7 +1679,7 @@ fn draw_music(
         11.5,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
         rect(x + 97.0, y + 73.0, x + 237.0, y + 90.0),
-        &green,
+        context_ink,
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
     let artist = music_artist_label(music_state);

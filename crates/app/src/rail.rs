@@ -1812,7 +1812,7 @@ mod tests {
             playing: false,
             ..playing
         };
-        assert!(music_disc_visible(&settings, &paused));
+        assert!(!music_disc_visible(&settings, &paused));
 
         let session_without_metadata = MediaInfo {
             has_session: true,
