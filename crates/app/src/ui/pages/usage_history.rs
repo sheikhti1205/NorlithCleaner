@@ -534,39 +534,39 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
     let inner_width = (inner_right - inner_left).max(0.0);
     let calendar_state = context.shell.usage_calendar();
     let calendar_top = y;
-    let calendar_card = rect(0.0, calendar_top, width, calendar_top + 326.0);
+    let calendar_card = rect(0.0, calendar_top, width, calendar_top + 340.0);
     let next_month = rect(
-        (inner_right - 48.0).max(inner_left),
+        (inner_right - 64.0).max(inner_left),
         calendar_top + 10.0,
         inner_right,
         calendar_top + 40.0,
     );
     let today_button = rect(
-        (next_month.left - 6.0 - 60.0).max(inner_left),
+        (next_month.left - 6.0 - 76.0).max(inner_left),
         calendar_top + 10.0,
         (next_month.left - 6.0).max(inner_left),
         calendar_top + 40.0,
     );
     let previous_month = rect(
-        (today_button.left - 6.0 - 48.0).max(inner_left),
+        (today_button.left - 6.0 - 64.0).max(inner_left),
         calendar_top + 10.0,
         (today_button.left - 6.0).max(inner_left),
         calendar_top + 40.0,
     );
     let month_label = rect(
         inner_left,
-        calendar_top + 14.0,
-        (previous_month.left - SPACE_2).max(inner_left),
         calendar_top + 38.0,
+        (previous_month.left - SPACE_2).max(inner_left),
+        calendar_top + 54.0,
     );
     let weekdays = rect(
         inner_left,
-        calendar_top + 46.0,
+        calendar_top + 58.0,
         inner_right,
-        calendar_top + 62.0,
+        calendar_top + 74.0,
     );
     let cell_width = inner_width / CALENDAR_COLUMNS as f32;
-    let grid_top = calendar_top + 66.0;
+    let grid_top = calendar_top + 78.0;
     let calendar_cells = calendar_month_cells(&calendar_state, inner_left, grid_top, cell_width);
     let day_summary = rect(
         inner_left,
@@ -1433,10 +1433,6 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let raw_samples: usize = snapshot.metrics.iter().map(|metric| metric.raw.len()).sum();
     let summary = archive.period_summary(UsageRange::AllTime);
     let battery_summary = archive.battery_summary();
-    let started = snapshot
-        .started_at
-        .map(|at| local_timestamp_ms(at.saturating_mul(1000) as u64))
-        .unwrap_or_else(|| "Not recorded yet".to_string());
 
     draw_summary_card(
         canvas,
@@ -1480,7 +1476,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         measured.summary[3],
         "Recorded days",
         &days.len().to_string(),
-        &format!("Since {started}"),
+        "UTC day buckets with data",
     );
 
     let calendar = context.shell.usage_calendar();

@@ -43,6 +43,8 @@ pub enum Icon {
     Sliders,
     ChevronLeft,
     ChevronRight,
+    ArrowUp,
+    ArrowDown,
     Brand,
 }
 
@@ -314,6 +316,14 @@ pub fn draw(canvas: &Canvas<'_>, icon: Icon, bounds: D2D_RECT_F, brush: &ID2D1Br
         }
         Icon::ChevronLeft => poly(&[(0.62, 0.22), (0.34, 0.50), (0.62, 0.78)]),
         Icon::ChevronRight => poly(&[(0.38, 0.22), (0.66, 0.50), (0.38, 0.78)]),
+        Icon::ArrowUp => {
+            line(0.50, 0.80, 0.50, 0.22);
+            poly(&[(0.24, 0.46), (0.50, 0.22), (0.76, 0.46)]);
+        }
+        Icon::ArrowDown => {
+            line(0.50, 0.20, 0.50, 0.78);
+            poly(&[(0.24, 0.54), (0.50, 0.78), (0.76, 0.54)]);
+        }
         Icon::Brand => {
             poly(&[(0.26, 0.78), (0.26, 0.22), (0.74, 0.78), (0.74, 0.22)]);
         }

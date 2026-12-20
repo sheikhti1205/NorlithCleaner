@@ -27,7 +27,7 @@ const SUMMARY_CARDS: usize = 3;
 const MEMORY_CARD_INDEX: usize = SUMMARY_CARDS + 1;
 
 /// Honest fallback when Windows reports no NPU engine at all.
-pub const NPU_UNAVAILABLE: &str = "No neural processing unit (NPU) engine is detected on this PC.";
+pub const NPU_UNAVAILABLE: &str = "No NPU detected.";
 
 /// Measured content-space geometry of the NPU page.
 #[derive(Clone, Debug, PartialEq)]
@@ -249,7 +249,7 @@ mod tests {
         let layout = layout_for(320.0, 0);
         assert!(layout.memory.message.is_some());
         assert!(layout.content_height > layout.chart.bottom);
-        assert!(NPU_UNAVAILABLE.contains("No neural processing unit"));
+        assert!(NPU_UNAVAILABLE.contains("No NPU"));
         assert!(layout
             .summary
             .cards

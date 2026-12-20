@@ -135,6 +135,8 @@ fn open_screen_clip() -> std::result::Result<(), String> {
 
 /// Brings the first window forward when a later launch asks for it.
 pub const WM_APP_BRING_TO_FRONT: u32 = WM_APP + 20;
+/// Posted by the rail sheet to open Settings straight at its rail controls.
+pub const WM_APP_OPEN_RAIL_CONTROLS: u32 = WM_APP + 23;
 /// Probe query for paint counters and motion state. Selectors live in the probe.
 const WM_APP_PROBE_STATS: u32 = WM_APP + 21;
 /// Posted to the window when a worker process action has finished.
@@ -4395,6 +4397,15 @@ unsafe extern "system" fn window_proc(
         WM_APP_BRING_TO_FRONT | WM_APP_TRAY_ACTIVATED => {
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
+                    app.bring_to_front();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_APP_OPEN_RAIL_CONTROLS => {
+            APP.with(|state| {
+                if let Some(app) = state.borrow_mut().as_mut() {
+                    app.open_settings_row(SettingsRow::RailStyle);
                     app.bring_to_front();
                 }
             });

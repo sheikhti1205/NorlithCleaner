@@ -1470,7 +1470,7 @@ fn build_npu(snapshot: &NpuSnapshot, factory: &EntryFactory) -> NpuSection {
             .map(|reason| reason.trim().to_string())
             .filter(|reason| !reason.is_empty())
             .unwrap_or_else(|| {
-                "No neural processing unit (NPU) engine is detected on this PC.".to_string()
+                "No NPU detected.".to_string()
             });
         return NpuSection {
             present: false,
@@ -2091,7 +2091,7 @@ fn build_battery(
         factory.unavailable(
             ids::BATTERY_CHARGING,
             MetricUnit::Text,
-            "No battery is present.",
+            "No battery.",
         )
     } else {
         match (error, power.charging) {
@@ -2118,7 +2118,7 @@ fn build_battery(
         factory.unavailable(
             ids::BATTERY_PERCENT,
             MetricUnit::Percent,
-            "No battery is present.",
+            "No battery.",
         )
     } else {
         match (error, power.percent) {
@@ -2142,7 +2142,7 @@ fn build_battery(
         factory.unavailable(
             ids::BATTERY_RATE,
             MetricUnit::Watts,
-            "No battery is present.",
+            "No battery.",
         )
     } else {
         match (error, power.rate_watts) {
@@ -2164,7 +2164,7 @@ fn build_battery(
         factory.unavailable(
             ids::BATTERY_FULL_CAPACITY,
             MetricUnit::Text,
-            "No battery is present.",
+            "No battery.",
         )
     } else {
         match (error, power.full_charge_capacity_mwh) {
@@ -2187,7 +2187,7 @@ fn build_battery(
         factory.unavailable(
             ids::BATTERY_DESIGN_CAPACITY,
             MetricUnit::Text,
-            "No battery is present.",
+            "No battery.",
         )
     } else {
         match (error, power.design_capacity_mwh) {
@@ -2214,7 +2214,7 @@ fn build_battery(
         factory.unavailable(
             ids::BATTERY_HEALTH,
             MetricUnit::Percent,
-            "No battery is present.",
+            "No battery.",
         )
     } else {
         match (power.full_charge_capacity_mwh, power.design_capacity_mwh) {
@@ -2245,7 +2245,7 @@ fn build_battery(
         factory.unavailable(
             ids::BATTERY_CYCLE_COUNT,
             MetricUnit::Count,
-            "No battery is present.",
+            "No battery.",
         )
     } else {
         match (error, power.cycle_count) {
@@ -2276,7 +2276,7 @@ fn build_battery(
         factory.unavailable(
             ids::BATTERY_REMAINING_REPORTED,
             MetricUnit::Minutes,
-            "No battery is present.",
+            "No battery.",
         )
     } else {
         match (error, power.remaining_seconds) {
@@ -3078,7 +3078,7 @@ mod tests {
             &bundle.battery.health,
         ] {
             assert_eq!(entry.provenance(), Provenance::Unavailable);
-            assert_eq!(entry.reason(), Some("No battery is present."));
+            assert_eq!(entry.reason(), Some("No battery."));
         }
         assert_eq!(
             bundle.battery.remaining.provenance(),

@@ -1875,7 +1875,7 @@ fn draw_sheet(
 
     let ink = brush(target, palette.ink)?;
     let hover_brush = brush(target, palette.face)?;
-    for (index, row) in ["Settings", "About rail", "Exit"].iter().enumerate() {
+    for (index, row) in ["Settings", "Show rail controls", "Exit"].iter().enumerate() {
         let top = area.top + 6.0 + index as f32 * 34.0;
         if hovered == Some(index) {
             fill_rr(

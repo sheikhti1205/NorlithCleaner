@@ -13,7 +13,9 @@ const WINDOWS_TO_UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
 
 /// Formats a Unix millisecond instant in the user's local timezone.
 pub fn local_timestamp_ms(unix_ms: u64) -> String {
-    let ticks = (unix_ms / 10).saturating_add(WINDOWS_TO_UNIX_EPOCH_TICKS);
+    let ticks = unix_ms
+        .saturating_mul(10_000)
+        .saturating_add(WINDOWS_TO_UNIX_EPOCH_TICKS);
     let filetime = FILETIME {
         dwLowDateTime: ticks as u32,
         dwHighDateTime: (ticks >> 32) as u32,
@@ -92,8 +94,14 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(format_system_time(time), "2026-12-19 20:07:41");
+        let epoch = local_timestamp_ms(0);
+        assert!(epoch.starts_with("1970-01-01"), "{epoch}");
         let text = local_timestamp_ms(1_797_689_258_087);
         assert_eq!(text.len(), 19);
+        assert!(
+            text.starts_with("2026-12-19") || text.starts_with("2026-12-20"),
+            "{text}"
+        );
         assert!(!text.contains("UTC"));
     }
 }

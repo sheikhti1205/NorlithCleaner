@@ -9,11 +9,13 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use norlith_core::motion::Easing;
 
+use crate::ui::charts;
 use crate::ui::focus::{FocusId, FocusState, OverlayKind};
 use crate::ui::icons::Icon;
 use crate::ui::motion::{self, MotionState};
 use crate::ui::tokens::{
-    RADIUS_CONTROL, RADIUS_DIALOG, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5,
+    RADIUS_CONTROL, RADIUS_DIALOG, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5, TYPE_CAPTION,
+    TYPE_SMALL,
 };
 use crate::ui::widgets::{
     brush_ref, contains, height, inset, rect, width, ButtonKind, ButtonVisual, Canvas,
@@ -226,19 +228,47 @@ impl DialogLayout {
     }
 }
 
+/// Wraps dialog body text to the modal's inner width so the layout reserves
+/// the same number of lines the painter draws.
+fn dialog_body_lines(dialog: &Dialog, dialog_width: f32) -> Vec<String> {
+    let inner = (dialog_width - SPACE_5 * 2.0).max(40.0);
+    let max_chars = ((inner / (TYPE_SMALL * 0.58)).floor() as usize).max(8);
+    charts::wrap_lines(&dialog.body, max_chars, 24)
+}
+
+/// Wraps each dialog detail line (for example a long executable path) to the
+/// modal's inner width.
+fn dialog_detail_lines(dialog: &Dialog, dialog_width: f32) -> Vec<String> {
+    let inner = (dialog_width - SPACE_5 * 2.0).max(40.0);
+    let max_chars = ((inner / (TYPE_CAPTION * 0.58)).floor() as usize).max(8);
+    let mut lines = Vec::new();
+    for detail in &dialog.detail_lines {
+        lines.extend(charts::wrap_lines(detail, max_chars, 8));
+    }
+    lines
+}
+
 /// Center a modal in the window and place its close and action buttons.
 pub fn layout(window: D2D_RECT_F, dialog: &Dialog) -> DialogLayout {
     let window_width = width(window).max(0.0);
     let window_height = height(window).max(0.0);
-    let body_lines = dialog.body.lines().count().max(1) as f32;
-    let detail_height = dialog.detail_lines.len() as f32 * 18.0;
+    let dialog_width = 440.0_f32.min((window_width - SPACE_4 * 2.0).max(0.0));
+    let body_lines = dialog_body_lines(dialog, dialog_width).len().max(1) as f32;
+    let detail_lines = dialog_detail_lines(dialog, dialog_width);
+    let detail_height = detail_lines.len() as f32 * 18.0;
+    let detail_gap = if detail_lines.is_empty() { 0.0 } else { SPACE_1 };
     let button_height = if dialog.has_confirm() || dialog.has_cancel() {
         52.0
     } else {
         0.0
     };
-    let desired_height = SPACE_5 * 2.0 + 30.0 + body_lines * 18.0 + detail_height + button_height;
-    let dialog_width = 440.0_f32.min((window_width - SPACE_4 * 2.0).max(0.0));
+    let desired_height = SPACE_5 * 2.0
+        + 30.0
+        + body_lines * 18.0
+        + detail_gap
+        + detail_height
+        + button_height
+        + SPACE_2;
     let dialog_height = desired_height.min((window_height - SPACE_4 * 2.0).max(0.0));
     let left = window.left + (window_width - dialog_width) / 2.0;
     let top = window.top + (window_height - dialog_height) / 2.0;
@@ -380,17 +410,28 @@ pub fn paint(
     };
     let body_top = title_bounds.bottom + SPACE_2;
     let body_bottom = (buttons_top - SPACE_3).max(body_top);
-    let detail_height = dialog.detail_lines.len() as f32 * 18.0;
-    let body_height = (body_bottom - body_top - detail_height).max(22.0);
-    let body_bounds = rect(
-        inner.left,
-        body_top,
-        inner.right,
-        (body_top + body_height).min(body_bottom),
-    );
-    canvas.text_small(&dialog.body, body_bounds, brush_ref(&canvas.brushes.muted));
-    let mut line_top = body_bounds.bottom + SPACE_1;
-    for line in &dialog.detail_lines {
+    let body_lines = dialog_body_lines(dialog, width(bounds));
+    let detail_lines = dialog_detail_lines(dialog, width(bounds));
+    let detail_height = detail_lines.len() as f32 * 18.0;
+    let detail_gap = if detail_lines.is_empty() { 0.0 } else { SPACE_1 };
+    let body_available = (body_bottom - body_top - detail_height - detail_gap).max(0.0);
+    let body_capacity = (body_available / 18.0).floor() as usize;
+    let mut line_top = body_top;
+    for line in body_lines.iter().take(body_capacity.max(1)) {
+        if line_top + 18.0 > body_bottom + 0.5 {
+            break;
+        }
+        canvas.text_small(
+            line,
+            rect(inner.left, line_top, inner.right, line_top + 18.0),
+            brush_ref(&canvas.brushes.muted),
+        );
+        line_top += 18.0;
+    }
+    if !detail_lines.is_empty() {
+        line_top += detail_gap;
+    }
+    for line in &detail_lines {
         if line_top + 18.0 > body_bottom + 0.5 {
             break;
         }

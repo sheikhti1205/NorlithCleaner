@@ -170,13 +170,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_page_heading(canvas, context);
     let gpu = &context.telemetry.gpu;
 
-    let adapter_detail = if gpu.adapter.is_available() {
-        Some(format!("Adapter: {}", gpu.adapter.value.display_value()))
-    } else {
-        gpu.adapter
-            .reason()
-            .map(|reason| format!("Adapter unavailable: {reason}"))
-    };
+
     let cards: [(&'static str, &MetricEntry); SUMMARY_CARDS] = [
         ("Max engine", &gpu.max_engine),
         ("VRAM used", &gpu.vram_used),
@@ -188,11 +182,6 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         .zip(measured.summary.cards.iter())
         .enumerate()
     {
-        let detail = if index == 0 {
-            adapter_detail.as_deref()
-        } else {
-            None
-        };
         draw_metric_card_entrance(
             canvas,
             context,
@@ -200,7 +189,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             screen_rect(context.viewport, *bounds, context.scroll_offset),
             title,
             entry,
-            detail,
+            None,
         );
     }
 

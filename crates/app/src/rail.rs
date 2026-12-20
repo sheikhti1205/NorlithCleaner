@@ -55,7 +55,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_POPUP,
 };
 
-use crate::host::WM_APP_BRING_TO_FRONT;
+use crate::host::{WM_APP_BRING_TO_FRONT, WM_APP_OPEN_RAIL_CONTROLS};
 use crate::media::Media;
 use crate::rail_paint::{draw_scene, CardMetric, Scene, TREND_POINTS};
 use crate::sampler::{Readings, Sampler};
@@ -1606,12 +1606,11 @@ impl RailRuntime {
                                 }
                             }
                             1 => {
-                                self.shell.navigate(Page::About);
                                 self.panel = RailPanel::None;
                                 unsafe {
                                     let _ = PostMessageW(
                                         Some(self.main),
-                                        WM_APP_BRING_TO_FRONT,
+                                        WM_APP_OPEN_RAIL_CONTROLS,
                                         WPARAM(0),
                                         LPARAM(0),
                                     );

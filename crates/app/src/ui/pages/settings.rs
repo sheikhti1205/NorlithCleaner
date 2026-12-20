@@ -1434,7 +1434,11 @@ fn draw_rail_items(
         context.scroll_offset,
     );
     canvas.text_small(
-        "Rail items (shown first; four visible, scroll for more)",
+        &charts::fit_text(
+            "Rail items (first four visible, scroll for more)",
+            width(title),
+            TYPE_SMALL,
+        ),
         title,
         brush_ref(&canvas.brushes.muted),
     );
@@ -1471,21 +1475,21 @@ fn draw_rail_items(
             visible && position.map_or(false, |position| position + 1 < enabled_count);
         let up_action = Action::Command(PageCommand::MoveRailMetric { metric, delta: -1 });
         let down_action = Action::Command(PageCommand::MoveRailMetric { metric, delta: 1 });
-        paint_button_feedback(
+        paint_icon_button_feedback(
             canvas,
             context,
             up,
-            "Up",
+            Icon::ArrowUp,
             ButtonKind::Secondary,
             up_action,
             Some(RAIL_ITEM_UP_FOCUS[metric.index()]),
             up_enabled,
         );
-        paint_button_feedback(
+        paint_icon_button_feedback(
             canvas,
             context,
             down,
-            "Down",
+            Icon::ArrowDown,
             ButtonKind::Secondary,
             down_action,
             Some(RAIL_ITEM_DOWN_FOCUS[metric.index()]),

@@ -121,6 +121,30 @@ pub fn page_has_multi_series(page: Page) -> bool {
     )
 }
 
+const NON_COMPOSITION_PRESENTATIONS: [ChartPresentation; 6] = [
+    ChartPresentation::Combo,
+    ChartPresentation::Line,
+    ChartPresentation::Area,
+    ChartPresentation::Bars,
+    ChartPresentation::Dotted,
+    ChartPresentation::Sparkline,
+];
+
+/// Pages whose chart has disjoint parts of a whole; only those offer Petals.
+pub fn page_supports_composition(page: Page) -> bool {
+    matches!(page, Page::Memory)
+}
+
+/// Presentation buttons and keyboard cycling offered on one page. Petals is
+/// omitted where the series are not a genuine composition.
+pub fn presentations_for_page(page: Page) -> &'static [ChartPresentation] {
+    if page_supports_composition(page) {
+        &PAGE_PRESENTATIONS
+    } else {
+        &NON_COMPOSITION_PRESENTATIONS
+    }
+}
+
 impl PageViewState {
     pub fn default_selection(page: Page) -> ChartSelection {
         ChartSelection {
@@ -167,7 +191,9 @@ impl PageViewState {
     }
 
     pub fn set_presentation(&mut self, page: Page, presentation: ChartPresentation) {
-        if !presentation_is_supported(presentation) {
+        if !presentation_is_supported(presentation)
+            || !presentations_for_page(page).contains(&presentation)
+        {
             return;
         }
         if let Some(selection) = self.selections.get_mut(page.index()) {
@@ -1319,11 +1345,12 @@ pub fn focus_action(page: Page, focus: FocusId, state: &PageViewState) -> Option
         }
         PageControl::Presentation => {
             let current = state.presentation(page);
-            let index = PAGE_PRESENTATIONS
+            let options = presentations_for_page(page);
+            let index = options
                 .iter()
                 .position(|presentation| *presentation == current)
                 .unwrap_or(0);
-            let next = PAGE_PRESENTATIONS[(index + 1) % PAGE_PRESENTATIONS.len()];
+            let next = options[(index + 1) % options.len()];
             Some(Action::SetPresentation(page, next))
         }
         PageControl::Command(command) => Some(Action::Command(command)),
@@ -1634,8 +1661,9 @@ pub fn control_hits(
         }
     }
     let presentation_screen = screen_rect(viewport, controls.presentation, scroll_offset);
-    for (index, presentation) in PAGE_PRESENTATIONS.iter().copied().enumerate() {
-        if let Some(segment) = segment_rect(presentation_screen, index, PAGE_PRESENTATIONS.len()) {
+    let presentations = presentations_for_page(page);
+    for (index, presentation) in presentations.iter().copied().enumerate() {
+        if let Some(segment) = segment_rect(presentation_screen, index, presentations.len()) {
             if let Some(bounds) = clip_rect(segment, viewport) {
                 hits.push(HitRegion {
                     bounds,
@@ -1675,7 +1703,8 @@ pub fn draw_chart_controls(
         controls.presentation,
         context.scroll_offset,
     );
-    let presentation_index = PAGE_PRESENTATIONS
+    let presentations = presentations_for_page(context.page);
+    let presentation_index = presentations
         .iter()
         .position(|&item| item == context.presentation())
         .unwrap_or(0);
@@ -1688,7 +1717,7 @@ pub fn draw_chart_controls(
     charts::draw_presentation_selector_at(
         canvas,
         presentation_bounds,
-        &PAGE_PRESENTATIONS,
+        presentations,
         context.presentation(),
         context.hovered_presentation(),
         presentation_pill,
@@ -4003,6 +4032,18 @@ mod tests {
     }
 
     #[test]
+    fn petals_are_only_offered_on_composition_pages() {
+        assert!(presentations_for_page(Page::Memory).contains(&ChartPresentation::Donut));
+        assert!(!presentations_for_page(Page::Cpu).contains(&ChartPresentation::Donut));
+        assert!(!presentations_for_page(Page::Overview).contains(&ChartPresentation::Donut));
+        let mut state = PageViewState::default();
+        state.set_presentation(Page::Cpu, ChartPresentation::Donut);
+        assert_ne!(state.presentation(Page::Cpu), ChartPresentation::Donut);
+        state.set_presentation(Page::Memory, ChartPresentation::Donut);
+        assert_eq!(state.presentation(Page::Memory), ChartPresentation::Donut);
+    }
+
+    #[test]
     fn chart_controls_stack_on_narrow_pages_and_hit_every_segment() {
         let wide = chart_controls_layout(800.0, 100.0);
         close(wide.height, CONTROL_HEIGHT);
@@ -4012,13 +4053,13 @@ mod tests {
         assert!(compact.range.bottom < compact.presentation.top);
         let viewport = rect(20.0, 40.0, 340.0, 600.0);
         let hits = control_hits(Page::Overview, viewport, 0.0, &compact);
-        assert_eq!(hits.len(), Range::ALL.len() + PAGE_PRESENTATIONS.len());
+        assert_eq!(hits.len(), Range::ALL.len() + presentations_for_page(Page::Overview).len());
         for range in Range::ALL {
             assert!(hits
                 .iter()
                 .any(|hit| hit.action == Action::SetRange(Page::Overview, range)));
         }
-        for presentation in PAGE_PRESENTATIONS {
+        for presentation in presentations_for_page(Page::Overview) {
             assert!(hits.iter().any(|hit| {
                 hit.action == Action::SetPresentation(Page::Overview, presentation)
             }));

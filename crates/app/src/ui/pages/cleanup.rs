@@ -39,7 +39,7 @@ const OPERATION_FOCUS: [FocusId; 8] = [
 const PRESET_FOCUS: FocusId = FocusId::new("cleanup-preset");
 const START_FOCUS: FocusId = FocusId::new("cleanup-start");
 
-const OPERATION_ROW_HEIGHT: f32 = 62.0;
+const OPERATION_ROW_HEIGHT: f32 = 127.0;
 const PREVIEW_ROW_HEIGHT: f32 = 46.0;
 const RECEIPT_ROW_HEIGHT: f32 = 34.0;
 
@@ -498,24 +498,38 @@ fn draw_operations(
             inner_left,
             row_bounds.top + 27.0,
             inner_right,
-            row_bounds.top + 43.0,
+            row_bounds.top + 59.0,
         );
-        canvas.text_small(
-            &charts::fit_text(info.description, width(description), TYPE_SMALL),
-            description,
-            brush_ref(&canvas.brushes.muted),
-        );
+        let desc_chars = ((width(description) / (TYPE_SMALL * 0.60)).floor() as usize).max(8);
+        for (line_index, line) in charts::wrap_lines(info.description, desc_chars, 2)
+            .iter()
+            .enumerate()
+        {
+            let top = description.top + line_index as f32 * 16.0;
+            canvas.text_small(
+                &charts::fit_text(line, width(description), TYPE_SMALL),
+                rect(description.left, top, description.right, top + 16.0),
+                brush_ref(&canvas.brushes.muted),
+            );
+        }
         let trade_off = rect(
             inner_left,
-            row_bounds.top + 43.0,
+            row_bounds.top + 61.0,
             inner_right,
-            row_bounds.top + 58.0,
+            row_bounds.top + 121.0,
         );
-        canvas.text_caption(
-            &charts::fit_text(info.trade_off, width(trade_off), TYPE_CAPTION),
-            trade_off,
-            brush_ref(&canvas.brushes.muted),
-        );
+        let trade_chars = ((width(trade_off) / (TYPE_CAPTION * 0.60)).floor() as usize).max(8);
+        for (line_index, line) in charts::wrap_lines(info.trade_off, trade_chars, 4)
+            .iter()
+            .enumerate()
+        {
+            let top = trade_off.top + line_index as f32 * 15.0;
+            canvas.text_caption(
+                &charts::fit_text(line, width(trade_off), TYPE_CAPTION),
+                rect(trade_off.left, top, trade_off.right, top + 15.0),
+                brush_ref(&canvas.brushes.muted),
+            );
+        }
         let divider_y = row_bounds.bottom;
         canvas.line(
             row_bounds.left + SPACE_3,

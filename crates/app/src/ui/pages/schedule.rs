@@ -862,7 +862,7 @@ pub fn layout_for(
                 inner_left + prev_width,
                 calendar_y + nav_height,
             );
-            let today_width = 56.0_f32.min((inner_width - prev_width).max(0.0));
+            let today_width = 82.0_f32.min((inner_width - prev_width).max(0.0));
             calendar_today = rect(
                 (inner_right - today_width).max(inner_left),
                 calendar_y,
