@@ -245,24 +245,9 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     }
 
     let series = [
-        series_for_metric(
-            context,
-            ids::CPU_TOTAL,
-            MetricUnit::Percent,
-            11,
-        ),
-        series_for_metric(
-            context,
-            ids::CPU_KERNEL,
-            MetricUnit::Percent,
-            12,
-        ),
-        series_for_metric(
-            context,
-            ids::CPU_USER,
-            MetricUnit::Percent,
-            13,
-        ),
+        series_for_metric(context, ids::CPU_TOTAL, MetricUnit::Percent, 11),
+        series_for_metric(context, ids::CPU_KERNEL, MetricUnit::Percent, 12),
+        series_for_metric(context, ids::CPU_USER, MetricUnit::Percent, 13),
     ];
     let labels = ["Total", "Kernel", "User"];
     let colors = [SeriesColor::Blue, SeriesColor::Mauve, SeriesColor::Teal];
