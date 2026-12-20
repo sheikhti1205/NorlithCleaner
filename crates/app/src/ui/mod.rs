@@ -1519,16 +1519,20 @@ mod tests {
                     assert!(item.top >= previous_bottom);
                     previous_bottom = item.bottom;
                 }
-                assert!(previous_bottom <= layout.height);
+                let max_scroll = sidebar_max_scroll(&layout);
+                assert!(previous_bottom <= layout.height + max_scroll + 0.01);
+                let scrolled = sidebar_geometry_scrolled(&layout, max_scroll);
+                let last = scrolled.items[Page::About.index()];
+                assert!(last.top >= layout.brand_button.bottom + SPACE_2);
+                assert!(last.bottom <= layout.height + 0.01);
                 let first = geometry.items[0];
                 assert_eq!(
                     sidebar_hit(&layout, first.left + 4.0, first.top + 4.0),
                     Some(Page::Overview)
                 );
-                let last = geometry.items[Page::Settings.index()];
                 assert_eq!(
-                    sidebar_hit(&layout, last.left + 4.0, last.top + 4.0),
-                    Some(Page::Settings)
+                    sidebar_hit_scrolled(&layout, last.left + 4.0, last.top + 4.0, max_scroll),
+                    Some(Page::About)
                 );
                 let brand = layout.brand_button;
                 assert!(brand_hit(&layout, brand.left + 1.0, brand.top + 1.0));
