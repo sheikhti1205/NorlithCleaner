@@ -56,7 +56,7 @@ pub fn display_name_for_path(path: &str) -> String {
 pub fn foreground_app() -> Result<ForegroundApp, String> {
     unsafe {
         let window = GetForegroundWindow();
-        if window.0 == 0 {
+        if window.0.is_null() {
             return Err("No foreground window is open.".to_string());
         }
         let mut pid = 0u32;

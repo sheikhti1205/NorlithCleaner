@@ -2022,11 +2022,13 @@ impl App {
         self.drain_a11y_actions();
         let interacting = self.process_interaction_active();
         if interacting && self.shell.process_order_snapshot().is_none() {
-            let order: Vec<u32> =
-                pages::sorted_processes(&self.telemetry.cpu.top_processes, self.shell.process_sort())
-                    .into_iter()
-                    .filter_map(|entry| entry.pid)
-                    .collect();
+            let order: Vec<u32> = pages::sorted_processes(
+                &self.telemetry.cpu.top_processes,
+                self.shell.process_sort(),
+            )
+            .into_iter()
+            .filter_map(|entry| entry.pid)
+            .collect();
             self.shell
                 .set_process_order_snapshot((!order.is_empty()).then_some(order));
         } else if !interacting {

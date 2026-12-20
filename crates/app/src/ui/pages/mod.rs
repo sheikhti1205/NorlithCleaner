@@ -2410,7 +2410,11 @@ pub fn sorted_processes<'a>(
             ordering
         };
         ordering
-            .then_with(|| left.name.to_ascii_lowercase().cmp(&right.name.to_ascii_lowercase()))
+            .then_with(|| {
+                left.name
+                    .to_ascii_lowercase()
+                    .cmp(&right.name.to_ascii_lowercase())
+            })
             .then_with(|| left.pid.cmp(&right.pid))
     });
     list
@@ -2420,7 +2424,9 @@ fn numeric_order(left: f64, right: f64) -> std::cmp::Ordering {
     let left_ok = left.is_finite();
     let right_ok = right.is_finite();
     match (left_ok, right_ok) {
-        (true, true) => left.partial_cmp(&right).unwrap_or(std::cmp::Ordering::Equal),
+        (true, true) => left
+            .partial_cmp(&right)
+            .unwrap_or(std::cmp::Ordering::Equal),
         (true, false) => std::cmp::Ordering::Less,
         (false, true) => std::cmp::Ordering::Greater,
         (false, false) => std::cmp::Ordering::Equal,
@@ -2474,16 +2480,13 @@ pub enum ProcessEmphasis {
 
 /// Splits a process row into name, PID, primary value and secondary value
 /// bounds.
-pub fn process_columns(
-    bounds: D2D_RECT_F,
-) -> (D2D_RECT_F, D2D_RECT_F, D2D_RECT_F, D2D_RECT_F) {
+pub fn process_columns(bounds: D2D_RECT_F) -> (D2D_RECT_F, D2D_RECT_F, D2D_RECT_F, D2D_RECT_F) {
     let available = width(bounds);
     let gap = SPACE_3;
     let pid_width = (available * 0.10).clamp(32.0, 56.0);
     let primary_width = (available * 0.18).clamp(56.0, 110.0);
     let secondary_width = (available * 0.22).clamp(64.0, 130.0);
-    let name_width =
-        (available - pid_width - primary_width - secondary_width - gap * 3.0).max(0.0);
+    let name_width = (available - pid_width - primary_width - secondary_width - gap * 3.0).max(0.0);
     let name = rect(
         bounds.left,
         bounds.top,
@@ -2609,8 +2612,7 @@ fn draw_process_table_body(
         context.scroll_offset,
     );
     let header_text = process_row_text_bounds(layout.action_mode, header_bounds);
-    let (header_name, header_pid, header_primary, header_secondary) =
-        process_columns(header_text);
+    let (header_name, header_pid, header_primary, header_secondary) = process_columns(header_text);
     let primary_label = match emphasis {
         ProcessEmphasis::Cpu => "CPU",
         ProcessEmphasis::Memory => "Memory",
