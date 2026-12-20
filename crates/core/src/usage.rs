@@ -86,7 +86,10 @@ impl fmt::Display for UsageError {
                 )
             }
             UsageError::Serialize(message) => {
-                write!(formatter, "The usage archive could not be written: {message}")
+                write!(
+                    formatter,
+                    "The usage archive could not be written: {message}"
+                )
             }
         }
     }
@@ -460,10 +463,7 @@ impl AppUsage {
                 .get("workingSetByteMs")
                 .and_then(Value::as_u64)
                 .unwrap_or(0),
-            cpu_time_ms: object
-                .get("cpuTimeMs")
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
+            cpu_time_ms: object.get("cpuTimeMs").and_then(Value::as_u64).unwrap_or(0),
             daily,
             last_memory_at_ms: object.get("lastMemoryAtMs").and_then(Value::as_i64),
             last_working_set_bytes: object
@@ -507,10 +507,7 @@ fn parse_app_days(value: Option<&Value>) -> BTreeMap<i64, AppDayUsage> {
                     .or_else(|| object.get("activations"))
                     .and_then(Value::as_u64)
                     .unwrap_or(0),
-                cpu_time_ms: object
-                    .get("cpuTimeMs")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0),
+                cpu_time_ms: object.get("cpuTimeMs").and_then(Value::as_u64).unwrap_or(0),
                 working_set_byte_ms: object
                     .get("workingSetByteMs")
                     .and_then(Value::as_u64)
@@ -659,10 +656,7 @@ impl AppForegroundSession {
                 .get("observedActivations")
                 .and_then(Value::as_u64)
                 .unwrap_or(0),
-            cpu_time_ms: object
-                .get("cpuTimeMs")
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
+            cpu_time_ms: object.get("cpuTimeMs").and_then(Value::as_u64).unwrap_or(0),
             peak_working_set_bytes: object
                 .get("peakWorkingSetBytes")
                 .and_then(Value::as_u64)
@@ -825,10 +819,7 @@ impl BatterySession {
         object.insert("sampleCount".to_string(), json!(self.sample_count));
         object.insert("complete".to_string(), json!(self.complete));
         if let Some(reason) = &self.partial_reason {
-            object.insert(
-                "partialReason".to_string(),
-                Value::String(reason.clone()),
-            );
+            object.insert("partialReason".to_string(), Value::String(reason.clone()));
         }
         Value::Object(object)
     }
@@ -867,9 +858,7 @@ impl BatterySession {
             start_ms,
             end_ms,
             kind,
-            start_percent: sanitize_percent(
-                object.get("startPercent").and_then(Value::as_f64),
-            ),
+            start_percent: sanitize_percent(object.get("startPercent").and_then(Value::as_f64)),
             end_percent: sanitize_percent(object.get("endPercent").and_then(Value::as_f64)),
             start_capacity_mwh: sanitize_capacity_mwh(
                 object.get("startCapacityMwh").and_then(Value::as_f64),
@@ -904,11 +893,7 @@ pub struct BatterySummary {
 ///
 /// Returns none unless both capacities are finite and above zero.
 pub fn health_percent(full_mwh: f64, design_mwh: f64) -> Option<f64> {
-    if !full_mwh.is_finite()
-        || !design_mwh.is_finite()
-        || full_mwh <= 0.0
-        || design_mwh <= 0.0
-    {
+    if !full_mwh.is_finite() || !design_mwh.is_finite() || full_mwh <= 0.0 || design_mwh <= 0.0 {
         return None;
     }
     let percent = (full_mwh / design_mwh) * 100.0;
@@ -1754,8 +1739,7 @@ impl UsageStore {
                             if at_ms > session.end_ms {
                                 session.end_ms = at_ms;
                             }
-                            session.foreground_ms =
-                                session.foreground_ms.saturating_add(delta_ms);
+                            session.foreground_ms = session.foreground_ms.saturating_add(delta_ms);
                             if activated {
                                 session.observed_activations =
                                     session.observed_activations.saturating_add(1);
@@ -1824,7 +1808,10 @@ impl UsageStore {
         let Some(key) = normalize_executable_key(executable_path) else {
             return false;
         };
-        if self.touch_app(executable_path, display_name, at_ms).is_none() {
+        if self
+            .touch_app(executable_path, display_name, at_ms)
+            .is_none()
+        {
             return false;
         }
         let day = utc_day_index_from_ms(at_ms);
@@ -1902,8 +1889,7 @@ impl UsageStore {
                 Some(previous_at) if at_ms > previous_at => {
                     let delta_ms = at_ms.saturating_sub(previous_at) as u64;
                     integrated = app.last_working_set_bytes.saturating_mul(delta_ms);
-                    app.working_set_byte_ms =
-                        app.working_set_byte_ms.saturating_add(integrated);
+                    app.working_set_byte_ms = app.working_set_byte_ms.saturating_add(integrated);
                     app.last_memory_at_ms = Some(at_ms);
                     app.last_working_set_bytes = working_set_bytes;
                 }
@@ -1913,9 +1899,7 @@ impl UsageStore {
                 Some(_) => {}
             }
             let bucket = app.day_mut(day);
-            bucket.working_set_byte_ms = bucket
-                .working_set_byte_ms
-                .saturating_add(integrated);
+            bucket.working_set_byte_ms = bucket.working_set_byte_ms.saturating_add(integrated);
             if working_set_bytes > bucket.peak_working_set_bytes {
                 bucket.peak_working_set_bytes = working_set_bytes;
             }
@@ -1930,9 +1914,8 @@ impl UsageStore {
                     if working_set_bytes > session.peak_working_set_bytes {
                         session.peak_working_set_bytes = working_set_bytes;
                     }
-                    session.working_set_byte_ms = session
-                        .working_set_byte_ms
-                        .saturating_add(integrated);
+                    session.working_set_byte_ms =
+                        session.working_set_byte_ms.saturating_add(integrated);
                 }
             }
         }
@@ -2137,20 +2120,10 @@ impl UsageStore {
                         peak = usage.peak_working_set_bytes;
                     }
                 }
-                (
-                    foreground_ms,
-                    observed_activations,
-                    peak,
-                    weighted,
-                    cpu,
-                )
+                (foreground_ms, observed_activations, peak, weighted, cpu)
             }
         };
-        if foreground_ms == 0
-            && observed_activations == 0
-            && peak == 0
-            && weighted == 0
-            && cpu == 0
+        if foreground_ms == 0 && observed_activations == 0 && peak == 0 && weighted == 0 && cpu == 0
         {
             return None;
         }
@@ -2177,9 +2150,7 @@ impl UsageStore {
         }
         self.apps
             .values()
-            .filter_map(|app| {
-                self.app_summary_in_bounds(app, Some((start_day, end_day_exclusive)))
-            })
+            .filter_map(|app| self.app_summary_in_bounds(app, Some((start_day, end_day_exclusive))))
             .collect()
     }
 
@@ -2304,14 +2275,12 @@ impl UsageStore {
     /// averages still use only complete discharging sessions with real readings
     /// that overlap the range. Averages never include partial sessions.
     pub fn battery_summary_in_range(&self, range: UsageRange) -> BatterySummary {
-        let bounds = range
-            .day_bounds()
-            .map(|(start_day, end_day)| {
-                (
-                    day_start_ms(start_day),
-                    day_end_ms_exclusive(end_day.saturating_sub(1)),
-                )
-            });
+        let bounds = range.day_bounds().map(|(start_day, end_day)| {
+            (
+                day_start_ms(start_day),
+                day_end_ms_exclusive(end_day.saturating_sub(1)),
+            )
+        });
         let mut summary = BatterySummary::default();
         let mut rate_sum = 0.0;
         let mut rate_count = 0u32;
@@ -2352,8 +2321,7 @@ impl UsageStore {
                 watts_count += 1;
             }
         }
-        summary.total_on_battery_seconds =
-            u64::try_from(on_battery_ms / 1000).unwrap_or(u64::MAX);
+        summary.total_on_battery_seconds = u64::try_from(on_battery_ms / 1000).unwrap_or(u64::MAX);
         if rate_count > 0 {
             let average = rate_sum / f64::from(rate_count);
             if average.is_finite() {
@@ -2377,9 +2345,7 @@ impl UsageStore {
                 let end_ms_exclusive = day_end_ms_exclusive(end_day.saturating_sub(1));
                 self.battery_sessions
                     .iter()
-                    .filter(|session| {
-                        battery_session_overlaps(session, start_ms, end_ms_exclusive)
-                    })
+                    .filter(|session| battery_session_overlaps(session, start_ms, end_ms_exclusive))
                     .collect()
             }
             None if matches!(range, UsageRange::AllTime) => self.battery_sessions.iter().collect(),
@@ -2468,8 +2434,7 @@ impl UsageStore {
             }
             app_count += 1;
             foreground_ms = foreground_ms.saturating_add(usage.foreground_ms);
-            observed_activations =
-                observed_activations.saturating_add(usage.observed_activations);
+            observed_activations = observed_activations.saturating_add(usage.observed_activations);
             cpu_time_ms = cpu_time_ms.saturating_add(usage.cpu_time_ms);
             working_set_byte_ms = working_set_byte_ms.saturating_add(usage.working_set_byte_ms);
             if usage.peak_working_set_bytes > peak_working_set_bytes {
@@ -2749,8 +2714,7 @@ impl UsageStore {
             };
             let end = match session_days {
                 Some((_, end_day_exclusive)) => session.end_ms.min(
-                    day_end_ms_exclusive(end_day_exclusive.saturating_sub(1))
-                        .saturating_sub(1),
+                    day_end_ms_exclusive(end_day_exclusive.saturating_sub(1)).saturating_sub(1),
                 ),
                 None => session.end_ms,
             };
@@ -2777,8 +2741,7 @@ impl UsageStore {
             };
             let end = match bounds {
                 Some((_, end_day_exclusive)) => session.end_ms.min(
-                    day_end_ms_exclusive(end_day_exclusive.saturating_sub(1))
-                        .saturating_sub(1),
+                    day_end_ms_exclusive(end_day_exclusive.saturating_sub(1)).saturating_sub(1),
                 ),
                 None => session.end_ms,
             };
@@ -3045,10 +3008,7 @@ impl UsageStore {
             output.push(',');
             output.push_str(if session.complete { "true" } else { "false" });
             output.push(',');
-            push_csv_field(
-                &mut output,
-                session.partial_reason.as_deref().unwrap_or(""),
-            );
+            push_csv_field(&mut output, session.partial_reason.as_deref().unwrap_or(""));
             output.push(',');
             push_optional_f64_csv(&mut output, session.discharge_percent_per_hour());
             output.push(',');
@@ -3321,8 +3281,7 @@ impl UsageStore {
 }
 
 fn metric_archive_is_usable(archive: &MetricUsage) -> bool {
-    archive.lifetime.is_valid()
-        && archive.days.values().all(|aggregate| aggregate.is_valid())
+    archive.lifetime.is_valid() && archive.days.values().all(|aggregate| aggregate.is_valid())
 }
 
 fn session_overlaps(session: &AppForegroundSession, start_ms: i64, end_ms_exclusive: i64) -> bool {
@@ -3433,9 +3392,9 @@ fn finalize_session(session: &mut BatterySession) {
 }
 
 fn push_csv_field(output: &mut String, field: &str) {
-    let needs_quotes = field.chars().any(|character| {
-        matches!(character, ',' | '"' | '\r' | '\n')
-    });
+    let needs_quotes = field
+        .chars()
+        .any(|character| matches!(character, ',' | '"' | '\r' | '\n'));
     if !needs_quotes {
         output.push_str(field);
         return;
@@ -3516,9 +3475,13 @@ mod tests {
         assert!(store.top_by_peak_memory(5).is_empty());
         assert!(store.top_by_weighted_memory(5).is_empty());
         assert!(store.top_by_cpu(5).is_empty());
-        assert!(store.top_apps_in_range(UsageRange::AllTime, AppMetric::Cpu, 5).is_empty());
+        assert!(store
+            .top_apps_in_range(UsageRange::AllTime, AppMetric::Cpu, 5)
+            .is_empty());
         assert!(store.foreground_sessions().is_empty());
-        assert!(store.battery_sessions_in_range(UsageRange::AllTime).is_empty());
+        assert!(store
+            .battery_sessions_in_range(UsageRange::AllTime)
+            .is_empty());
         let summary = store.battery_summary();
         assert_eq!(summary.total_sessions, 0);
         assert_eq!(summary.completed_sessions, 0);
@@ -3527,7 +3490,9 @@ mod tests {
         assert!(summary.average_discharge_percent_per_hour.is_none());
         assert!(summary.average_watts.is_none());
         assert!(store.metric_day_summaries(0).is_empty());
-        assert!(store.metric_aggregate_in_range("missing", UsageRange::AllTime).is_none());
+        assert!(store
+            .metric_aggregate_in_range("missing", UsageRange::AllTime)
+            .is_none());
         let day = store.calendar_day(0);
         assert!(!day.has_data);
         assert_eq!(day.year, 1970);
@@ -3695,8 +3660,14 @@ mod tests {
         assert_eq!(ranked, vec!["c:\\apps\\edit.exe", "c:\\apps\\browser.exe"]);
         assert_eq!(store.top_by_cpu(10).len(), 1);
         assert_eq!(store.top_by_cpu(10)[0].cpu_time_ms, 300);
-        assert_eq!(store.top_by_peak_memory(10)[0].peak_working_set_bytes, 2_000);
-        assert_eq!(store.top_by_weighted_memory(10)[0].working_set_byte_ms, 2_000_000);
+        assert_eq!(
+            store.top_by_peak_memory(10)[0].peak_working_set_bytes,
+            2_000
+        );
+        assert_eq!(
+            store.top_by_weighted_memory(10)[0].working_set_byte_ms,
+            2_000_000
+        );
         assert_eq!(store.top_by_activations(10).len(), 2);
         assert!(store.top_by_foreground(0).is_empty());
 
@@ -3718,10 +3689,7 @@ mod tests {
         assert!(store.finish_foreground_session(day1_t + 6_000));
         assert!(!store.finish_foreground_session(day1_t + 7_000));
         assert!(store.open_foreground_session_id.is_none());
-        assert_eq!(
-            store.foreground_sessions[1].end_ms,
-            day1_t + 6_000
-        );
+        assert_eq!(store.foreground_sessions[1].end_ms, day1_t + 6_000);
         assert!(store.validate().is_ok());
     }
 
@@ -3774,7 +3742,13 @@ mod tests {
         assert!(restored.battery_sessions[0].complete);
         assert_eq!(restored.metrics["cpu.total"].days.len(), 2);
         assert!(restored.metrics["cpu.total"].days.contains_key(&old_day));
-        assert_eq!(restored.metric_aggregate_in_range("cpu.total", UsageRange::AllTime).unwrap().count, 2);
+        assert_eq!(
+            restored
+                .metric_aggregate_in_range("cpu.total", UsageRange::AllTime)
+                .unwrap()
+                .count,
+            2
+        );
         let old_summary = restored.calendar_day(old_day);
         assert!(old_summary.has_data);
         assert_eq!(old_summary.year, 1968);
@@ -3864,12 +3838,7 @@ mod tests {
             Some(32_500.0),
             Some(20.0),
         );
-        assert!(store.finish_battery_session(
-            3 * HOUR_MS,
-            Some(50.0),
-            Some(25_000.0),
-            Some(20.0)
-        ));
+        assert!(store.finish_battery_session(3 * HOUR_MS, Some(50.0), Some(25_000.0), Some(20.0)));
         let summary = store.battery_summary();
         assert_eq!(summary.total_sessions, 3);
         assert_eq!(summary.completed_sessions, 2);
@@ -3884,7 +3853,9 @@ mod tests {
         assert_eq!(day1.total_sessions, 0);
         assert_eq!(day1.total_on_battery_seconds, 0);
         assert!(day1.average_discharge_percent_per_hour.is_none());
-        assert!(store.battery_sessions_in_range(UsageRange::Day(1)).is_empty());
+        assert!(store
+            .battery_sessions_in_range(UsageRange::Day(1))
+            .is_empty());
 
         let mut partial_store = UsageStore::new(0);
         let id = partial_store.record_battery_sample(
@@ -3978,7 +3949,10 @@ mod tests {
 
         let lifespan = battery_lifespan();
         assert!(lifespan.expected_years.is_none());
-        assert_eq!(lifespan.unavailable_reason, BATTERY_LIFESPAN_UNAVAILABLE_REASON);
+        assert_eq!(
+            lifespan.unavailable_reason,
+            BATTERY_LIFESPAN_UNAVAILABLE_REASON
+        );
         assert!(BATTERY_LIFESPAN_UNAVAILABLE_REASON.contains("does not expose"));
         assert!(PER_PROCESS_BATTERY_UNAVAILABLE_REASON.contains("no per-app battery"));
     }
@@ -4065,10 +4039,7 @@ mod tests {
                 .len(),
             31
         );
-        assert_eq!(
-            store.calendar_days_in_range(UsageRange::Day(feb1)).len(),
-            1
-        );
+        assert_eq!(store.calendar_days_in_range(UsageRange::Day(feb1)).len(), 1);
         assert_eq!(store.calendar_days_in_range(UsageRange::AllTime), recorded);
         assert!(store.calendar_month_parts(2024, 13).is_empty());
         assert_eq!(store.calendar_month_parts(2024, 2).len(), 29);
@@ -4122,12 +4093,7 @@ mod tests {
 
         let mut memory = MetricAggregate::single(50.0);
         memory.push(70.0);
-        assert!(store.record_metric_day_aggregate(
-            "memory.free.gb",
-            "GB",
-            day0,
-            memory
-        ));
+        assert!(store.record_metric_day_aggregate("memory.free.gb", "GB", day0, memory));
 
         let cpu_day0 = store
             .metric_aggregate_in_range("cpu.total", UsageRange::Day(day0))
@@ -4283,10 +4249,7 @@ mod tests {
             no_baseline.foreground.percent_unavailable_reason,
             Some(NO_BASELINE_DATA_REASON)
         );
-        assert_eq!(
-            no_baseline.recorded_duration.current,
-            (DAY_MS - 1) as u64
-        );
+        assert_eq!(no_baseline.recorded_duration.current, (DAY_MS - 1) as u64);
         assert_eq!(no_baseline.recorded_duration.baseline, 0);
         assert_eq!(
             no_baseline.recorded_duration.percent_unavailable_reason,
@@ -4336,12 +4299,7 @@ mod tests {
             None,
             Some(20.0),
         );
-        assert!(battery_store.finish_battery_session(
-            b1 + 2 * HOUR_MS,
-            None,
-            None,
-            None
-        ));
+        assert!(battery_store.finish_battery_session(b1 + 2 * HOUR_MS, None, None, None));
         let battery_comparison = battery_store
             .compare_with_previous(UsageRange::Day(1))
             .unwrap();
@@ -4357,13 +4315,20 @@ mod tests {
             battery_comparison.recorded_duration.absolute_delta,
             HOUR_MS as i128
         );
-        assert_eq!(battery_comparison.recorded_duration.percent_change, Some(100.0));
         assert_eq!(
-            battery_comparison.battery_discharging_duration.absolute_delta,
+            battery_comparison.recorded_duration.percent_change,
+            Some(100.0)
+        );
+        assert_eq!(
+            battery_comparison
+                .battery_discharging_duration
+                .absolute_delta,
             HOUR_MS as i128
         );
         assert_eq!(
-            battery_comparison.battery_discharging_duration.percent_change,
+            battery_comparison
+                .battery_discharging_duration
+                .percent_change,
             Some(100.0)
         );
         assert_eq!(battery_comparison.battery_charging_duration.current, 0);
@@ -4587,26 +4552,20 @@ mod tests {
         assert!(apps.contains("\"c:\\apps\\my, \"\"app\"\".exe\""));
         assert!(apps.contains("\"C:\\Apps\\My, \"\"App\"\".exe\""));
         assert!(apps.contains("\"My \"\"App\"\", Main\""));
-        assert!(apps.contains(
-            format!(",{},{},2500,1,8192,4096000,250\r", t, t + 2_500).as_str()
-        ));
+        assert!(apps.contains(format!(",{},{},2500,1,8192,4096000,250\r", t, t + 2_500).as_str()));
 
         let range_apps = store.range_apps_csv(UsageRange::Day(0));
         assert!(range_apps.starts_with("executable_key,executable_path,display_name,foreground_ms,observed_activations,peak_working_set_bytes,working_set_byte_ms,cpu_time_ms\r\n"));
         assert_eq!(range_apps.lines().count(), 2);
         assert!(range_apps.contains(",2500,1,8192,4096000,250\r"));
-        assert_eq!(
-            store.range_apps_csv(UsageRange::Day(2)).lines().count(),
-            1
-        );
+        assert_eq!(store.range_apps_csv(UsageRange::Day(2)).lines().count(), 1);
 
         let sessions = store.foreground_sessions_csv();
         assert!(sessions.starts_with("id,executable_key,executable_path,display_name,start_ms,end_ms,duration_ms,foreground_ms,observed_activations,cpu_time_ms,peak_working_set_bytes,working_set_byte_ms\r\n"));
         assert_eq!(sessions.lines().count(), 2);
         assert!(sessions.contains("\"My \"\"App\"\", Main\""));
-        assert!(sessions.contains(
-            format!(",{},{},2500,2500,1,250,8192,4096000\r", t, t + 2_500).as_str()
-        ));
+        assert!(sessions
+            .contains(format!(",{},{},2500,2500,1,250,8192,4096000\r", t, t + 2_500).as_str()));
 
         let battery_csv = store.battery_sessions_csv();
         assert!(battery_csv.starts_with("id,kind,start_ms,end_ms,duration_ms,start_percent,end_percent,start_capacity_mwh,end_capacity_mwh,start_watts,end_watts,sample_count,complete,partial_reason,discharge_percent_per_hour,average_watts\r\n"));
@@ -4646,10 +4605,7 @@ mod tests {
             value["period"]["workingSetByteMs"].as_u64(),
             Some(4_096_000)
         );
-        assert_eq!(
-            value["period"]["peakWorkingSetBytes"].as_u64(),
-            Some(8_192)
-        );
+        assert_eq!(value["period"]["peakWorkingSetBytes"].as_u64(), Some(8_192));
         assert_eq!(
             value["period"]["batteryDischargingMs"].as_u64(),
             Some(3_600_000)
@@ -4673,7 +4629,10 @@ mod tests {
         assert_eq!(value["battery"]["totalSessions"].as_u64(), Some(1));
         assert_eq!(value["battery"]["completedSessions"].as_u64(), Some(1));
         assert_eq!(value["battery"]["partialSessions"].as_u64(), Some(0));
-        assert_eq!(value["battery"]["totalOnBatterySeconds"].as_u64(), Some(3_600));
+        assert_eq!(
+            value["battery"]["totalOnBatterySeconds"].as_u64(),
+            Some(3_600)
+        );
         assert_eq!(
             value["battery"]["averageDischargePercentPerHour"].as_f64(),
             Some(10.0)

@@ -24,8 +24,7 @@ use crate::ui::tokens::{
     RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL,
 };
 use crate::ui::widgets::{
-    brush_ref, height, inset, rect, segment_rect, width, ButtonKind, ButtonVisual, Canvas,
-    ChipTone,
+    brush_ref, height, inset, rect, segment_rect, width, ButtonKind, ButtonVisual, Canvas, ChipTone,
 };
 
 use super::{
@@ -87,8 +86,7 @@ const SCHEDULE_DISCLOSURE: &str =
     "In-app interval and low-memory monitoring runs only while the cleaner is running.";
 const SELECTED_SUBTITLE_FALLBACK: &str =
     "Recorded runs are read from local Activity for the selected day only.";
-const SELECTED_SUBTITLE_SUFFIX: &str =
-    "recorded runs from local Activity for this day only.";
+const SELECTED_SUBTITLE_SUFFIX: &str = "recorded runs from local Activity for this day only.";
 const SELECTED_EMPTY_MESSAGE: &str =
     "No runs recorded on the selected day. Calendar dots and this list come only from Activity.";
 const SELECTED_UNAVAILABLE_MESSAGE: &str =
@@ -629,11 +627,7 @@ pub fn next_interval_slot_ms(schedule: &CleanupSchedule, now_unix_ms: u64) -> Op
     match schedule.last_run_ms {
         Some(last) => {
             let due = last.saturating_add(gap);
-            Some(if due <= now_unix_ms {
-                now_unix_ms
-            } else {
-                due
-            })
+            Some(if due <= now_unix_ms { now_unix_ms } else { due })
         }
         None => Some(now_unix_ms),
     }
@@ -714,26 +708,28 @@ pub fn upcoming_entries(schedules: &[CleanupSchedule], now_unix_ms: u64) -> Vec<
                     format!("Event-based while running | {base_detail}"),
                     ChipTone::Accent,
                 ),
-                ScheduleTrigger::Interval { minutes } => match next_interval_slot_ms(schedule, now_unix_ms) {
-                    Some(slot) if slot <= now_unix_ms => (
-                        "Due now".to_string(),
-                        "Due now at next evaluation".to_string(),
-                        format!("Every {minutes} min | {base_detail}"),
-                        ChipTone::Warning,
-                    ),
-                    Some(slot) => (
-                        "Projected".to_string(),
-                        format!("Next projected: {}", crate::clock::local_timestamp_ms(slot)),
-                        format!("Every {minutes} min | {base_detail}"),
-                        ChipTone::Accent,
-                    ),
-                    None => (
-                        "Not scheduled".to_string(),
-                        "Not scheduled".to_string(),
-                        base_detail,
-                        ChipTone::Neutral,
-                    ),
-                },
+                ScheduleTrigger::Interval { minutes } => {
+                    match next_interval_slot_ms(schedule, now_unix_ms) {
+                        Some(slot) if slot <= now_unix_ms => (
+                            "Due now".to_string(),
+                            "Due now at next evaluation".to_string(),
+                            format!("Every {minutes} min | {base_detail}"),
+                            ChipTone::Warning,
+                        ),
+                        Some(slot) => (
+                            "Projected".to_string(),
+                            format!("Next projected: {}", crate::clock::local_timestamp_ms(slot)),
+                            format!("Every {minutes} min | {base_detail}"),
+                            ChipTone::Accent,
+                        ),
+                        None => (
+                            "Not scheduled".to_string(),
+                            "Not scheduled".to_string(),
+                            base_detail,
+                            ChipTone::Neutral,
+                        ),
+                    }
+                }
             },
         };
         entries.push(UpcomingEntry {
@@ -877,7 +873,8 @@ pub fn layout_for(
             calendar_next = rect(next_left, calendar_y, next_right, calendar_y + nav_height);
             let label_left = (calendar_prev.right + SPACE_2).min(calendar_next.left);
             let label_right = (calendar_next.left - SPACE_2).max(label_left);
-            calendar_month_label = rect(label_left, calendar_y, label_right, calendar_y + nav_height);
+            calendar_month_label =
+                rect(label_left, calendar_y, label_right, calendar_y + nav_height);
             calendar_y += nav_height + SPACE_2;
 
             let cell_width =
@@ -948,7 +945,12 @@ pub fn layout_for(
     );
     let mut selected_y = selected_subtitle.bottom + SPACE_2;
     let selected_note = if activity_notice {
-        let bounds = rect(inner_left, selected_y, inner_right, selected_y + NOTE_HEIGHT);
+        let bounds = rect(
+            inner_left,
+            selected_y,
+            inner_right,
+            selected_y + NOTE_HEIGHT,
+        );
         selected_y = bounds.bottom + SPACE_2;
         Some(bounds)
     } else {
@@ -1039,7 +1041,12 @@ pub fn layout_for(
     );
     let position_left = (schedule_prev.right + SPACE_2).min(schedule_next.left);
     let position_right = (schedule_next.left - SPACE_2).max(position_left);
-    let schedule_position = rect(position_left, editor_y, position_right, editor_y + BUTTON_HEIGHT);
+    let schedule_position = rect(
+        position_left,
+        editor_y,
+        position_right,
+        editor_y + BUTTON_HEIGHT,
+    );
     editor_y += BUTTON_HEIGHT + SPACE_2;
     let half = ((inner_width - SPACE_2) / 2.0).max(0.0);
     let schedule_add = rect(
@@ -1058,8 +1065,7 @@ pub fn layout_for(
 
     let columns = if inner_width >= 560.0 { 2 } else { 1 };
     let col_gap = SPACE_3;
-    let col_width =
-        ((inner_width - col_gap * (columns as f32 - 1.0)) / columns as f32).max(0.0);
+    let col_width = ((inner_width - col_gap * (columns as f32 - 1.0)) / columns as f32).max(0.0);
     let schedule_message;
     let schedule_enabled_row;
     let schedule_name_label;
@@ -1081,12 +1087,7 @@ pub fn layout_for(
         editor_y += TOGGLE_ROW_HEIGHT;
         schedule_name_label = Some(rect(inner_left, editor_y, inner_right, editor_y + 18.0));
         editor_y += 20.0;
-        schedule_name_field = Some(rect(
-            inner_left,
-            editor_y,
-            inner_right,
-            editor_y + 34.0,
-        ));
+        schedule_name_field = Some(rect(inner_left, editor_y, inner_right, editor_y + 34.0));
         editor_y += 38.0;
         schedule_validation = Some(rect(inner_left, editor_y, inner_right, editor_y + 16.0));
         editor_y += 22.0;
@@ -1370,8 +1371,7 @@ fn draw_calendar_cell(
         return;
     }
     let spacing = 8.0;
-    let start_x =
-        bounds.left + (width(bounds) - spacing * (visible_dots as f32 - 1.0)) / 2.0;
+    let start_x = bounds.left + (width(bounds) - spacing * (visible_dots as f32 - 1.0)) / 2.0;
     let cy = bounds.top + 32.0;
     let mut drawn = 0usize;
     for (count, brush) in [
@@ -1456,7 +1456,12 @@ fn draw_calendar_card(
         measured.calendar_today,
         context.scroll_offset,
     );
-    canvas.button(today, "Today", ButtonKind::Secondary, ButtonVisual::Disabled);
+    canvas.button(
+        today,
+        "Today",
+        ButtonKind::Secondary,
+        ButtonVisual::Disabled,
+    );
     let month_bounds = screen_rect(
         context.viewport,
         measured.calendar_month_label,
@@ -1484,7 +1489,15 @@ fn draw_calendar_card(
         );
     }
     for cell in &measured.calendar_cells {
-        draw_calendar_cell(canvas, context, cell, state, activity, schedules, now_unix_ms);
+        draw_calendar_cell(
+            canvas,
+            context,
+            cell,
+            state,
+            activity,
+            schedules,
+            now_unix_ms,
+        );
     }
     let legend = screen_rect(
         context.viewport,
@@ -1510,11 +1523,7 @@ fn selected_record_summary(record: &ActivityRecord) -> String {
     )
 }
 
-fn draw_selected_run_row(
-    canvas: &Canvas<'_>,
-    record: &ActivityRecord,
-    row_bounds: D2D_RECT_F,
-) {
+fn draw_selected_run_row(canvas: &Canvas<'_>, record: &ActivityRecord, row_bounds: D2D_RECT_F) {
     let (status, tone) = record_status(record);
     let chip_width = charts::badge_width(status).min(width(row_bounds));
     let chip_bounds = rect(
@@ -1835,10 +1844,7 @@ fn draw_segment_row(
         .motion
         .control_spring(motion_key, selected as f32, context.now_ms);
     canvas.segmented(control, labels, selected, Some(pill), hovered);
-    if context
-        .focused
-        .is_some_and(|id| focus_ids.contains(&id))
-    {
+    if context.focused.is_some_and(|id| focus_ids.contains(&id)) {
         canvas.focus_ring(control, RADIUS_CONTROL);
     }
 }
@@ -1880,7 +1886,11 @@ fn draw_editor_card(
     paint_icon_button_feedback(
         canvas,
         context,
-        screen_rect(context.viewport, measured.schedule_prev, context.scroll_offset),
+        screen_rect(
+            context.viewport,
+            measured.schedule_prev,
+            context.scroll_offset,
+        ),
         Icon::ChevronLeft,
         ButtonKind::Secondary,
         Action::Command(PageCommand::SelectSchedule(-1)),
@@ -1890,7 +1900,11 @@ fn draw_editor_card(
     paint_icon_button_feedback(
         canvas,
         context,
-        screen_rect(context.viewport, measured.schedule_next, context.scroll_offset),
+        screen_rect(
+            context.viewport,
+            measured.schedule_next,
+            context.scroll_offset,
+        ),
         Icon::ChevronRight,
         ButtonKind::Secondary,
         Action::Command(PageCommand::SelectSchedule(1)),
@@ -2185,10 +2199,7 @@ fn draw_editor_card(
     }
 }
 
-fn schedule_hit_regions(
-    context: &PageContext<'_>,
-    measured: &ScheduleLayout,
-) -> Vec<HitRegion> {
+fn schedule_hit_regions(context: &PageContext<'_>, measured: &ScheduleLayout) -> Vec<HitRegion> {
     let mut hits = Vec::new();
     let total = context.shell.current_settings().schedules.len();
     let selected = context.shell.selected_schedule();
@@ -2377,13 +2388,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         1,
         measured.selected_card,
         |canvas, context| {
-            draw_selected_card(
-                canvas,
-                context,
-                &measured,
-                calendar.as_ref(),
-                &activity,
-            );
+            draw_selected_card(canvas, context, &measured, calendar.as_ref(), &activity);
         },
     );
     with_card_entrance(
@@ -2626,7 +2631,8 @@ mod tests {
             Some("Select at least one operation for the schedule.")
         );
 
-        item.operations.push(MemoryOperation::LowPriorityStandbyList);
+        item.operations
+            .push(MemoryOperation::LowPriorityStandbyList);
         item.trigger = interval(0);
         assert_eq!(
             schedule_validation_message(&item, Some("Nightly")).as_deref(),
@@ -2720,7 +2726,10 @@ mod tests {
                 }
             );
             if columns == 2 {
-                assert!(layout.schedule_operation_rows[1].row.left > layout.schedule_operation_rows[0].row.left);
+                assert!(
+                    layout.schedule_operation_rows[1].row.left
+                        > layout.schedule_operation_rows[0].row.left
+                );
                 assert_eq!(
                     layout.schedule_operation_rows[0].row.top,
                     layout.schedule_operation_rows[1].row.top
@@ -2729,13 +2738,19 @@ mod tests {
                     layout.schedule_operation_rows[2].row.top,
                     layout.schedule_operation_rows[3].row.top
                 );
-                assert!(layout.schedule_operation_rows[2].row.top > layout.schedule_operation_rows[0].row.top);
+                assert!(
+                    layout.schedule_operation_rows[2].row.top
+                        > layout.schedule_operation_rows[0].row.top
+                );
             } else {
                 assert_eq!(
                     layout.schedule_operation_rows[1].row.left,
                     layout.schedule_operation_rows[0].row.left
                 );
-                assert!(layout.schedule_operation_rows[1].row.top > layout.schedule_operation_rows[0].row.top);
+                assert!(
+                    layout.schedule_operation_rows[1].row.top
+                        > layout.schedule_operation_rows[0].row.top
+                );
             }
         }
     }
