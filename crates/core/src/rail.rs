@@ -479,11 +479,12 @@ impl RailLayout {
         let top = (ring_y - height / 2.0)
             .min(self.panel_work_height - height - pad)
             .max(pad);
-        let (slab_left, _) = self.to_panel_point(self.slab.left, 0.0);
-        let (slab_right, _) = self.to_panel_point(self.slab.right(), 0.0);
+        let bounds = self.rail_bounds();
+        let (bounds_left, _) = self.to_panel_point(bounds.left, 0.0);
+        let (bounds_right, _) = self.to_panel_point(bounds.right(), 0.0);
         let left = match self.edge {
-            RailEdge::Right => slab_left - CARD_GAP_DIP - CARD_WIDTH_DIP,
-            RailEdge::Left => slab_right + CARD_GAP_DIP,
+            RailEdge::Right => bounds_left - CARD_GAP_DIP - CARD_WIDTH_DIP,
+            RailEdge::Left => bounds_right + CARD_GAP_DIP,
         };
         let left = left.clamp(0.0, (self.panel_work_width - CARD_WIDTH_DIP).max(0.0));
         RectF::new(left, top, CARD_WIDTH_DIP, height)
@@ -974,10 +975,10 @@ mod tests {
         let eps = 0.01_f32;
         for edge in [RailEdge::Left, RailEdge::Right] {
             let small = RailLayout::compute(work, 96.0, 34, edge);
-            let default = RailLayout::compute(work, 96.0, 68, edge);
+            let default = RailLayout::compute(work, 96.0, 51, edge);
             assert!((small.scale - 0.5).abs() < 0.001);
             assert!((small.panel_scale - 0.75).abs() < 0.001);
-            assert!((small.panel_scale - default.scale).abs() < 0.001);
+            assert!((small.panel_scale - default.panel_scale).abs() < 0.001);
             assert!((small.card_rect(0).width - CARD_WIDTH_DIP).abs() < 0.001);
             assert!((small.music_rect().width - MUSIC_WIDTH_DIP).abs() < 0.001);
             for ring in 0..RING_COUNT {
