@@ -1619,7 +1619,10 @@ mod tests {
         let selected = civil_date_from_day(20_010);
         assert_eq!(
             state.selected_date_label(),
-            format!("{:04}-{:02}-{:02}", selected.year, selected.month, selected.day)
+            format!(
+                "{:04}-{:02}-{:02}",
+                selected.year, selected.month, selected.day
+            )
         );
         state.go_to_today(20_000);
         assert_eq!(state.selected_day, 20_000);
