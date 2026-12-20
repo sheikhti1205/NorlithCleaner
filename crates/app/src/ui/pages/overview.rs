@@ -223,34 +223,18 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         measured.processes.column_header,
     );
     let (header_name, header_pid, header_primary, header_secondary) = process_columns(header_text);
-    for (bounds, key, focus) in [
-        (
-            header_name,
-            crate::state::ProcessSortKey::Name,
-            "page-overview-sort-name",
-        ),
-        (
-            header_pid,
-            crate::state::ProcessSortKey::Pid,
-            "page-overview-sort-pid",
-        ),
-        (
-            header_primary,
-            crate::state::ProcessSortKey::Cpu,
-            "page-overview-sort-primary",
-        ),
-        (
-            header_secondary,
-            crate::state::ProcessSortKey::Memory,
-            "page-overview-sort-secondary",
-        ),
+    for (bounds, key) in [
+        (header_name, crate::state::ProcessSortKey::Name),
+        (header_pid, crate::state::ProcessSortKey::Pid),
+        (header_primary, crate::state::ProcessSortKey::Cpu),
+        (header_secondary, crate::state::ProcessSortKey::Memory),
     ] {
         add_hit(
             &mut hits,
             context,
             bounds,
             Action::Command(PageCommand::SortProcesses(key)),
-            Some(crate::ui::focus::FocusId::new(focus)),
+            None,
         );
     }
     hits

@@ -387,7 +387,7 @@ pub struct FocusEntry {
     pub label: &'static str,
 }
 
-pub const OVERVIEW_FOCUS: [FocusEntry; 6] = [
+pub const OVERVIEW_FOCUS: [FocusEntry; 2] = [
     FocusEntry {
         focus: FocusId::new("page-overview-range"),
         page: Page::Overview,
@@ -399,30 +399,6 @@ pub const OVERVIEW_FOCUS: [FocusEntry; 6] = [
         page: Page::Overview,
         control: PageControl::Presentation,
         label: "Overview chart presentation",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-overview-sort-name"),
-        page: Page::Overview,
-        control: PageControl::Command(PageCommand::SortProcesses(ProcessSortKey::Name)),
-        label: "Sort processes by name",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-overview-sort-pid"),
-        page: Page::Overview,
-        control: PageControl::Command(PageCommand::SortProcesses(ProcessSortKey::Pid)),
-        label: "Sort processes by PID",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-overview-sort-primary"),
-        page: Page::Overview,
-        control: PageControl::Command(PageCommand::SortProcesses(ProcessSortKey::Cpu)),
-        label: "Sort processes by CPU",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-overview-sort-secondary"),
-        page: Page::Overview,
-        control: PageControl::Command(PageCommand::SortProcesses(ProcessSortKey::Memory)),
-        label: "Sort processes by memory",
     },
 ];
 
@@ -3737,6 +3713,7 @@ mod tests {
     #[test]
     fn focus_metadata_lists_controls_for_every_rich_page() {
         for page in [
+            Page::Overview,
             Page::Cpu,
             Page::Memory,
             Page::Gpu,
@@ -3749,10 +3726,6 @@ mod tests {
             assert!(presentation_focus_id(page).is_some());
             assert_eq!(surface(page), PageSurface::Rich);
         }
-        assert_eq!(focus_order(Page::Overview).len(), 6);
-        assert!(range_focus_id(Page::Overview).is_some());
-        assert!(presentation_focus_id(Page::Overview).is_some());
-        assert_eq!(surface(Page::Overview), PageSurface::Rich);
         for (page, len) in [
             (Page::Network, 0),
             (Page::Usage, 0),
