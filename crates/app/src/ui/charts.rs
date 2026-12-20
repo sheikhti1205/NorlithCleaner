@@ -1092,7 +1092,24 @@ pub fn truncate_label(value: &str, max_chars: usize) -> String {
     out
 }
 
-/// Fits a label to an approximate pixel width for the given font size.
+fn estimated_glyph_width(character: char, font_size: f32) -> f32 {
+    let factor = match character {
+        ' ' => 0.30,
+        'i' | 'l' | 'I' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' => 0.28,
+        '0'..='9' => 0.58,
+        'A'..='Z' => 0.68,
+        'a'..='z' => 0.52,
+        '-' | '_' | '(' | ')' | '/' | '\\' | '+' | '=' => 0.38,
+        '…' => 0.80,
+        other if other as u32 > 0x2E80 => 1.0,
+        _ => 0.62,
+    };
+    factor * font_size
+}
+
+/// Fits a label to an estimated pixel width for the given font size, using
+/// narrower estimates for lowercase and punctuation than wide capitals and
+/// digits so ordinary values are not truncated early.
 pub fn fit_text(value: &str, available_width: f32, font_size: f32) -> String {
     if value.is_empty() || !available_width.is_finite() || available_width <= 0.0 {
         return String::new();
@@ -1100,9 +1117,26 @@ pub fn fit_text(value: &str, available_width: f32, font_size: f32) -> String {
     if !font_size.is_finite() || font_size <= 0.0 {
         return String::new();
     }
-    let char_width = font_size * 0.62;
-    let max_chars = (available_width / char_width).floor() as usize;
-    truncate_label(value, max_chars)
+    let total = value.chars().count();
+    let mut width = 0.0_f32;
+    let mut fitting = 0usize;
+    for character in value.chars() {
+        let next = width + estimated_glyph_width(character, font_size);
+        if next > available_width {
+            break;
+        }
+        width = next;
+        fitting += 1;
+    }
+    if fitting >= total {
+        return value.to_string();
+    }
+    if fitting == 0 {
+        return String::new();
+    }
+    let mut out: String = value.chars().take(fitting.saturating_sub(1)).collect();
+    out.push('…');
+    out
 }
 
 /// Wraps text into at most `max_lines` lines of `max_chars` characters without
@@ -3528,6 +3562,8 @@ mod tests {
         assert_eq!(fit_text("abcdef", 1000.0, 12.0), "abcdef");
         assert!(fit_text("abcdef", 20.0, 12.0).chars().count() <= 3);
         assert_eq!(fit_text("abcdef", 0.0, 12.0), "");
+        assert_eq!(fit_text("12.5 GB", 60.0, 12.0), "12.5 GB");
+        assert_eq!(fit_text("Memory  75.97%", 120.0, 12.0), "Memory  75.97%");
         let wrapped = wrap_lines("one two three four", 7, 2);
         assert_eq!(wrapped.len(), 2);
         assert_eq!(wrapped[0], "one two");
