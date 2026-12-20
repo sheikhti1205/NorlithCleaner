@@ -38,7 +38,7 @@ function Stop-MusicBrowsers {
 }
 
 function New-ToneWav {
-    param([string]$Path, [double]$Frequency = 440.0, [double]$Seconds = 45.0)
+    param([string]$Path, [double]$Frequency = 440.0, [double]$Seconds = 90.0)
     $sampleRate = 44100
     $samples = [int]($sampleRate * $Seconds)
     $dataBytes = $samples * 2
@@ -99,7 +99,7 @@ const media = document.getElementById('media');
 const status = document.getElementById('status');
 function makeGeneratedWav() {
   const sampleRate = 22050;
-  const seconds = 45;
+  const seconds = 90;
   const samples = sampleRate * seconds;
   const buffer = new ArrayBuffer(44 + samples * 2);
   const view = new DataView(buffer);
@@ -278,48 +278,53 @@ try {
         $htmlPath = Join-Path $work "music-$slug.html"
         New-MusicPage -Path $htmlPath -Title $run.Title -Artist $run.Artist -Album $run.Album -Mode $run.Mode
         $url = ([System.Uri]::new($htmlPath)).AbsoluteUri
-        $profileDir = Join-Path $work "profile-$slug"
-        if (Test-Path -LiteralPath $profileDir) {
-            Remove-Item -LiteralPath $profileDir -Recurse -Force
-        }
-        $script:LaunchProfiles.Add($profileDir)
-        $arguments = @(
-            "--user-data-dir=`"$profileDir`"",
-            '--no-first-run',
-            '--no-default-browser-check',
-            '--disable-extensions',
-            '--disable-background-networking',
-            '--disable-background-timer-throttling',
-            '--disable-backgrounding-occluded-windows',
-            '--disable-renderer-backgrounding',
-            '--autoplay-policy=no-user-gesture-required',
-            '--window-size=460,280',
-            '--window-position=40,40',
-            "--app=`"$url`""
-        )
-        $browser = Start-Process -FilePath $run.Provider.Path -ArgumentList ($arguments -join ' ') -PassThru
         $matched = $false
         $lastText = ''
-        for ($attempt = 1; $attempt -le 7; $attempt++) {
-            if ($attempt -eq 1) {
-                Start-Sleep -Milliseconds 2200
-            } else {
-                Start-Sleep -Milliseconds 900
+        for ($launch = 1; $launch -le 2 -and -not $matched; $launch++) {
+            Stop-MusicBrowsers
+            $profileDir = Join-Path $work "profile-$slug-$launch"
+            if (Test-Path -LiteralPath $profileDir) {
+                Remove-Item -LiteralPath $profileDir -Recurse -Force
             }
-            $attemptFolder = Join-Path $providerOut ("attempt-$attempt")
-            if (Test-Path -LiteralPath $attemptFolder) {
-                Remove-Item -LiteralPath $attemptFolder -Recurse -Force
+            $script:LaunchProfiles.Add($profileDir)
+            $arguments = @(
+                "--user-data-dir=`"$profileDir`"",
+                '--no-first-run',
+                '--no-default-browser-check',
+                '--disable-extensions',
+                '--disable-background-networking',
+                '--disable-background-timer-throttling',
+                '--disable-backgrounding-occluded-windows',
+                '--disable-renderer-backgrounding',
+                '--autoplay-policy=no-user-gesture-required',
+                '--window-size=460,280',
+                '--window-position=40,40',
+                "--app=`"$url`""
+            )
+            $browser = Start-Process -FilePath $run.Provider.Path -ArgumentList ($arguments -join ' ') -PassThru
+            for ($attempt = 1; $attempt -le 7; $attempt++) {
+                if ($attempt -eq 1) {
+                    Start-Sleep -Milliseconds 2800
+                } else {
+                    Start-Sleep -Milliseconds 900
+                }
+                $attemptFolder = Join-Path $providerOut ("attempt-$launch-$attempt")
+                if (Test-Path -LiteralPath $attemptFolder) {
+                    Remove-Item -LiteralPath $attemptFolder -Recurse -Force
+                }
+                $lastText = Invoke-MusicProbe -App $AppPath -Folder $attemptFolder
+                if (Test-Capture -Text $lastText -Title $run.Title -Artist $run.Artist -AppName $run.Provider.App -ExpectPlaying $true) {
+                    $matched = $true
+                    Copy-Item -LiteralPath (Join-Path $attemptFolder 'music-panel.png') -Destination (Join-Path $providerOut 'music-panel.png') -Force
+                    Copy-Item -LiteralPath (Join-Path $attemptFolder 'rail-auto-hide.png') -Destination (Join-Path $providerOut 'rail-auto-hide.png') -Force
+                    Copy-Item -LiteralPath (Join-Path $attemptFolder 'music-probe.txt') -Destination (Join-Path $providerOut 'music-probe.txt') -Force
+                    break
+                }
             }
-            $lastText = Invoke-MusicProbe -App $AppPath -Folder $attemptFolder
-            if (Test-Capture -Text $lastText -Title $run.Title -Artist $run.Artist -AppName $run.Provider.App -ExpectPlaying $true) {
-                $matched = $true
-                Copy-Item -LiteralPath (Join-Path $attemptFolder 'music-panel.png') -Destination (Join-Path $providerOut 'music-panel.png') -Force
-                Copy-Item -LiteralPath (Join-Path $attemptFolder 'rail-auto-hide.png') -Destination (Join-Path $providerOut 'rail-auto-hide.png') -Force
-                Copy-Item -LiteralPath (Join-Path $attemptFolder 'music-probe.txt') -Destination (Join-Path $providerOut 'music-probe.txt') -Force
-                Remove-Item -LiteralPath $attemptFolder -Recurse -Force -ErrorAction SilentlyContinue
-                break
-            }
+            Stop-MusicBrowsers
         }
+        Get-ChildItem -LiteralPath $providerOut -Directory -Filter 'attempt-*' -ErrorAction SilentlyContinue |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
         if (-not $matched) {
             Set-Content -LiteralPath (Join-Path $providerOut 'last-output.txt') -Value $lastText -Encoding utf8
             $failures += "Provider $($run.Tag) did not expose the expected live media session, metadata and panel captures."
