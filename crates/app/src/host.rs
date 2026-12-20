@@ -2381,6 +2381,7 @@ impl App {
         self.shell.end_usage_search_edit();
         self.shell.clear_selected_process();
         self.shell.navigate(page);
+        self.reveal_sidebar_page(page);
         if self.focus.overlay_depth() == 0 {
             self.focus.set_order(base_focus_order(page));
         }
@@ -2410,6 +2411,25 @@ impl App {
         );
         self.sync_sidebar_layout();
         invalidate(self.window);
+    }
+
+    fn reveal_sidebar_page(&mut self, page: Page) {
+        let geometry = ui::sidebar_geometry(&self.layout);
+        let base = geometry.items[page.index()];
+        let top_area = self.layout.brand_button.bottom + 8.0;
+        let bottom_area = self.layout.height.max(top_area);
+        let max_scroll = ui::sidebar_max_scroll(&self.layout);
+        let current = self.shell.sidebar_scroll();
+        let next = if base.top - current < top_area {
+            (base.top - top_area).clamp(0.0, max_scroll)
+        } else if base.bottom - current > bottom_area {
+            (base.bottom - bottom_area).clamp(0.0, max_scroll)
+        } else {
+            current
+        };
+        if (next - current).abs() > 0.01 {
+            self.shell.set_sidebar_scroll(next);
+        }
     }
 
     fn open_search(&mut self) {

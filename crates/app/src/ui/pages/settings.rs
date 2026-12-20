@@ -1,5 +1,5 @@
-//! Settings page: theme, startup, rail, health alerts, protected processes,
-//! maintenance actions and an honest About section.
+//! Settings page: theme, startup, rail style/items/preview, health alerts,
+//! protected processes, data actions and a link to the dedicated Schedule page.
 
 use norlith_core::operations::{MemoryOperation, MemoryOperationCatalog};
 use norlith_core::rail::{
@@ -42,24 +42,6 @@ const THEMES: [AppTheme; 4] = [
     AppTheme::System,
 ];
 
-/// Plain-language guide shown in the About card, including the search shortcut.
-pub const ABOUT_GUIDE_LINES: [&str; 15] = [
-    "Monitor CPU, memory, GPU, storage, battery and network.",
-    "Search: click the magnifier or press Ctrl+K.",
-    "Search finds pages, settings and actions.",
-    "Cleanup: choose operations and presets.",
-    "Manual and scheduled runs appear in Activity.",
-    "Schedules: memory-level or time-based triggers.",
-    "A schedule is saved only while it exists.",
-    "Processes: Overview Stop/Restart blocks Windows",
-    "and protected processes; Explorer can restart.",
-    "Every process action is logged locally.",
-    "Rail: Settings controls edge, size and theme.",
-    "The preview matches the open rail.",
-    "Local only: settings, history, activity, usage",
-    "and process logs stay on this PC.",
-    "Nothing is uploaded; cloud sync/updates are not built.",
-];
 const THEME_LABELS: [&str; 4] = ["Light", "Dark", "AMOLED", "System"];
 const EDGE_LABELS: [&str; 2] = ["Left", "Right"];
 const PROTECTED_LABELS: [&str; 3] = [

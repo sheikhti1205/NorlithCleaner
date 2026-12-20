@@ -459,16 +459,20 @@ mod tests {
     #[test]
     fn retention_limits_are_enforced_by_the_store() {
         let mut store = HistoryStore::new_in_memory();
-        for index in 0_i64..300 {
-            assert!(store.record_live(index * 1_000, "cpu.total", "percent", index as f64));
+        let total = RAW_RETENTION_MAX_SAMPLES as i64 + 100;
+        for index in 0_i64..total {
+            assert!(store.record_live(index * 400, "cpu.total", "percent", index as f64));
         }
         let snapshot = store.snapshot();
         let metric = &snapshot.metrics[0];
         assert_eq!(metric.raw.len(), RAW_RETENTION_MAX_SAMPLES);
-        assert_eq!(metric.raw.first().unwrap().at, 60);
-        assert_eq!(metric.raw.last().unwrap().at, 299);
-        assert_eq!(store.series("cpu.total", Range::Live).unwrap().len(), 240);
-        assert_eq!(store.lifetime("cpu.total").unwrap().count, 300);
+        assert_eq!(metric.raw.first().unwrap().at, 40);
+        assert_eq!(metric.raw.last().unwrap().at, 519);
+        assert_eq!(
+            store.series("cpu.total", Range::Live).unwrap().len(),
+            RAW_RETENTION_MAX_SAMPLES
+        );
+        assert_eq!(store.lifetime("cpu.total").unwrap().count, total as u64);
 
         let mut windowed = HistoryStore::new_in_memory();
         assert!(windowed.record_live(0, "m", "count", 1.0));
