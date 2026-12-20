@@ -427,10 +427,12 @@ struct ResizeProbeState {
     before_rect_ok: bool,
     before_width: i32,
     before_layout_width: f32,
+    before_scale: f32,
     after_visible: bool,
     after_rect_ok: bool,
     after_width: i32,
     after_layout_width: f32,
+    after_scale: f32,
 }
 
 struct Capture {
@@ -993,12 +995,18 @@ impl RailRuntime {
 
     /// Captures the rail window's visible flag, rect validity, physical width
     /// and layout width for the resize probe.
-    fn resize_snapshot(&self) -> (bool, bool, i32, f32) {
+    fn resize_snapshot(&self) -> (bool, bool, i32, f32, f32) {
         let visible = unsafe { IsWindowVisible(self.hwnd).as_bool() };
         let mut rect = RECT::default();
         let rect_ok = unsafe { GetWindowRect(self.hwnd, &mut rect).is_ok() };
         let width = rect.right - rect.left;
-        (visible, rect_ok, width, self.layout.window.width)
+        (
+            visible,
+            rect_ok,
+            width,
+            self.layout.window.width,
+            self.layout.scale,
+        )
     }
 
     /// Records the current rail geometry and requests an alternate size through
@@ -1013,7 +1021,7 @@ impl RailRuntime {
         } else {
             RAIL_SIZE_MIN_DIP
         };
-        let (visible, rect_ok, width, layout_width) = self.resize_snapshot();
+        let (visible, rect_ok, width, layout_width, scale) = self.resize_snapshot();
         self.resize_state = Some(ResizeProbeState {
             original,
             alternate,
@@ -1021,10 +1029,12 @@ impl RailRuntime {
             before_rect_ok: rect_ok,
             before_width: width,
             before_layout_width: layout_width,
+            before_scale: scale,
             after_visible: false,
             after_rect_ok: false,
             after_width: 0,
             after_layout_width: 0.0,
+            after_scale: 0.0,
         });
         self.shell.set_rail_size(alternate);
     }
@@ -1032,12 +1042,13 @@ impl RailRuntime {
     /// Records geometry after the alternate size has been applied and requests
     /// the original size through the same asynchronous path.
     fn finish_live_resize_after(&mut self) {
-        let (visible, rect_ok, width, layout_width) = self.resize_snapshot();
+        let (visible, rect_ok, width, layout_width, scale) = self.resize_snapshot();
         let original = if let Some(state) = self.resize_state.as_mut() {
             state.after_visible = visible;
             state.after_rect_ok = rect_ok;
             state.after_width = width;
             state.after_layout_width = layout_width;
+            state.after_scale = scale;
             Some(state.original)
         } else {
             None
@@ -1052,12 +1063,12 @@ impl RailRuntime {
         let Some(state) = self.resize_state.take() else {
             return;
         };
-        let (visible_restored, rect_ok_restored, width_restored, layout_restored) =
+        let (visible_restored, rect_ok_restored, width_restored, layout_restored, scale_restored) =
             self.resize_snapshot();
-        let changed = (state.after_layout_width - state.before_layout_width).abs() > 0.01
-            && state.after_width != state.before_width;
+        let changed = (state.after_scale - state.before_scale).abs() > 0.0001;
         let restored = (layout_restored - state.before_layout_width).abs() <= 0.01
-            && width_restored == state.before_width;
+            && width_restored == state.before_width
+            && (scale_restored - state.before_scale).abs() <= 0.0001;
         self.resize_probe = Some(format!(
             "live-resize: original={} alternate={} visible={}/{}/{} rect-ok={}/{}/{} width-changed={} width-restored={} draw={}",
             state.original,
