@@ -2214,12 +2214,33 @@ pub fn process_action_buttons(
     let Some(pid) = entry.pid else {
         return Vec::new();
     };
+    const CRITICAL_NAMES: [&str; 15] = [
+        "system",
+        "registry",
+        "memory compression",
+        "secure system",
+        "system idle process",
+        "smss.exe",
+        "csrss.exe",
+        "wininit.exe",
+        "winlogon.exe",
+        "services.exe",
+        "lsass.exe",
+        "dwm.exe",
+        "fontdrvhost.exe",
+        "msmpeng.exe",
+        "norlithcleaner.exe",
+    ];
+    let lower = entry.name.trim().to_ascii_lowercase();
+    if CRITICAL_NAMES.contains(&lower.as_str()) || pid == 4 {
+        return Vec::new();
+    }
     let single = [("Restart Explorer", PageCommand::RestartExplorer)];
     let pair = [
         ("Stop", PageCommand::StopProcess(pid)),
         ("Restart", PageCommand::RestartProcess(pid)),
     ];
-    let specs: &[(&'static str, PageCommand)] = if entry.name.eq_ignore_ascii_case("explorer.exe") {
+    let specs: &[(&'static str, PageCommand)] = if lower == "explorer.exe" {
         &single[..]
     } else {
         &pair[..]
