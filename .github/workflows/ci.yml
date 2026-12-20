@@ -183,7 +183,6 @@ jobs:
           if (Test-Path -LiteralPath $folder) {
             throw "The music playback folder already exists at $folder. Refusing to reuse stale evidence."
           }
-          New-Item -ItemType Directory -Path $folder | Out-Null
           ./.github/scripts/verify-music-playback.ps1 -AppPath target\release\NorlithCleaner.exe -OutFolder $folder
           Get-Content -LiteralPath (Join-Path $folder "music-summary.txt")
 
