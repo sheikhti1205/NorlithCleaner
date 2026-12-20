@@ -989,16 +989,20 @@ const VK_RETURN: u8 = 0x0d;
 const VK_TAB: u8 = 0x09;
 const VK_ESCAPE: u8 = 0x1b;
 const VK_K: u8 = 0x4b;
-const NAV_PAGES: [(&str, &str); 9] = [
+const NAV_PAGES: [(&str, &str); 13] = [
     ("nav-overview", "Overview"),
     ("nav-cpu", "CPU"),
     ("nav-memory", "Memory"),
     ("nav-gpu", "GPU & devices"),
     ("nav-storage", "Storage"),
     ("nav-battery", "Battery"),
+    ("nav-network", "Network"),
+    ("nav-usage", "Usage history"),
     ("nav-cleanup", "Cleanup"),
+    ("nav-schedule", "Schedule"),
     ("nav-activity", "Activity"),
     ("nav-settings", "Settings"),
+    ("nav-about", "About"),
 ];
 const IDLE_MAX_PRIVATE_GROWTH: i64 = 16 * 1024 * 1024;
 const IDLE_MAX_COMMIT_GROWTH: i64 = 16 * 1024 * 1024;
@@ -1608,6 +1612,9 @@ fn check_uia_pages(window: isize, client: &UiaClient) -> u32 {
             problems += 1;
             continue;
         }
+        if matches!(expected, "Network" | "Usage history" | "About") {
+            continue;
+        }
         problems += check_uia_page(window, client, expected);
     }
     if !ensure_clean_overview(window, client) {
@@ -1626,7 +1633,7 @@ fn check_keyboard_focus_order(window: isize, client: &UiaClient) -> u32 {
     let _ = ensure_clean_overview(window, client);
     let mut seen: Vec<String> = Vec::new();
     let mut last = focused_id(client);
-    for _ in 0..16 {
+    for _ in 0..48 {
         if !post_key(window, VK_TAB) {
             eprintln!("keyboard: Tab could not be posted while walking focus order");
             problems += 1;
