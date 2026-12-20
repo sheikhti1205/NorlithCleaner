@@ -152,8 +152,6 @@ const TELEMETRY_TIMER_ID: usize = 2;
 const TOAST_TIMER_ID: usize = 3;
 /// Timer id for the short live-value tween after a telemetry refresh.
 const VALUE_TIMER_ID: usize = 4;
-/// How long one status toast stays readable before fading.
-const TOAST_VISIBLE_MS: u32 = 2_400;
 /// Telemetry cadence defaults to one second and follows the saved update
 /// latency setting.
 /// Number of telemetry ticks between periodic history flushes; five ticks
@@ -2397,7 +2395,8 @@ impl App {
             );
             unsafe {
                 let _ = KillTimer(Some(self.window), TOAST_TIMER_ID);
-                let _ = SetTimer(Some(self.window), TOAST_TIMER_ID, TOAST_VISIBLE_MS, None);
+                let duration = self.shell.current_settings().toast_duration_ms.max(1);
+                let _ = SetTimer(Some(self.window), TOAST_TIMER_ID, duration, None);
             }
         }
         if self.toast_exiting {
@@ -3596,9 +3595,16 @@ fn settings_row_bounds(layout: &pages::settings::SettingsLayout, row: SettingsRo
         SettingsRow::MusicAutohide => layout.rail_music_autohide_row.row,
         SettingsRow::RailEdge => layout.rail_edge_row.control,
         SettingsRow::RailStyle => layout.rail_style_row.control,
+        SettingsRow::RailVariant => layout.rail_variant_row.control,
+        SettingsRow::RailTheme => layout.rail_theme_row.control,
+        SettingsRow::RailGradient => layout.rail_gradient_row.row,
+        SettingsRow::RailColors => layout.rail_accent_rows[0].row,
+        SettingsRow::RailTiming => layout.rail_timing_rows[0].row,
         SettingsRow::RailItems => layout.rail_items_title,
         SettingsRow::RailSize => layout.rail_size_row.row,
         SettingsRow::UpdateLatency => layout.update_latency_row.field,
+        SettingsRow::AlertClearance => layout.hysteresis_title,
+        SettingsRow::QuietHours => layout.quiet_hours_row.control,
     }
 }
 

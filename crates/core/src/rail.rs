@@ -71,6 +71,25 @@ pub const POLL_NEAR_MS: u64 = 33;
 /// Frame period while something is moving.
 pub const FRAME_MS: u64 = 16;
 
+/// Bounded timing values the Settings page may override for the activation
+/// state machine. Defaults match the reviewed constants above.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RailTiming {
+    pub dwell_ms: u64,
+    pub close_grace_ms: u64,
+    pub retract_ms: u64,
+}
+
+impl Default for RailTiming {
+    fn default() -> Self {
+        RailTiming {
+            dwell_ms: DWELL_MS,
+            close_grace_ms: CLOSE_GRACE_MS,
+            retract_ms: RETRACT_MS,
+        }
+    }
+}
+
 /// Default glow length for the arrival light, in milliseconds.
 pub const GLOW_LENGTH_MS: u64 = 300;
 /// How long the balloon swell takes.
@@ -788,8 +807,19 @@ impl Machine {
         self.phase_since_ms
     }
 
-    /// Advances the machine to `now_ms`. The result is the phase afterwards.
+    /// Advances the machine to `now_ms` using the reviewed default timing.
+    /// The result is the phase afterwards.
     pub fn tick(&mut self, now_ms: u64, input: PointerInput) -> Phase {
+        self.tick_with_timing(now_ms, input, RailTiming::default())
+    }
+
+    /// Advances the machine to `now_ms` with user-configured timing values.
+    pub fn tick_with_timing(
+        &mut self,
+        now_ms: u64,
+        input: PointerInput,
+        timing: RailTiming,
+    ) -> Phase {
         if input.suppressed {
             self.hide(now_ms);
             return self.phase;
@@ -805,7 +835,7 @@ impl Machine {
             Phase::Armed => {
                 if !input.in_zone || input.button_down || input.over_taskbar {
                     self.hide(now_ms);
-                } else if now_ms.saturating_sub(self.phase_since_ms) >= DWELL_MS {
+                } else if now_ms.saturating_sub(self.phase_since_ms) >= timing.dwell_ms {
                     self.phase = Phase::Open;
                     self.phase_since_ms = now_ms;
                     self.opened_at_ms = Some(now_ms);
@@ -817,18 +847,20 @@ impl Machine {
                     self.outside_since_ms = None;
                 } else {
                     let since = *self.outside_since_ms.get_or_insert(now_ms);
-                    if now_ms.saturating_sub(since) >= CLOSE_GRACE_MS {
+                    if now_ms.saturating_sub(since) >= timing.close_grace_ms {
                         self.phase = Phase::Closing;
                         self.phase_since_ms = now_ms;
                     }
                 }
             }
             Phase::Closing => {
-                if input.keep_open && now_ms.saturating_sub(self.phase_since_ms) < RETRACT_MS {
+                if input.keep_open
+                    && now_ms.saturating_sub(self.phase_since_ms) < timing.retract_ms
+                {
                     self.phase = Phase::Open;
                     self.phase_since_ms = now_ms;
                     self.outside_since_ms = None;
-                } else if now_ms.saturating_sub(self.phase_since_ms) >= RETRACT_MS {
+                } else if now_ms.saturating_sub(self.phase_since_ms) >= timing.retract_ms {
                     self.hide(now_ms);
                 }
             }
@@ -1264,6 +1296,44 @@ mod tests {
         let disc_gap_y = (layout.music_disc.bottom() + layout.settings_disc.top) / 2.0;
         assert!(layout.keeps_open(cx, disc_gap_y, RailPanel::None));
         assert!(!layout.keeps_open(cx, layout.slab.top - 120.0, RailPanel::None));
+    }
+
+    #[test]
+    fn custom_activation_timing_controls_dwell_grace_and_retract() {
+        let mut machine = Machine::new();
+        let custom = RailTiming {
+            dwell_ms: 200,
+            close_grace_ms: 600,
+            retract_ms: 300,
+        };
+        let enter = PointerInput {
+            in_zone: true,
+            keep_open: true,
+            ..PointerInput::idle()
+        };
+        assert_eq!(machine.tick_with_timing(0, enter, custom), Phase::Armed);
+        assert_eq!(machine.tick_with_timing(199, enter, custom), Phase::Armed);
+        assert_eq!(machine.tick_with_timing(200, enter, custom), Phase::Open);
+        assert_eq!(
+            machine.tick_with_timing(1000, PointerInput::idle(), custom),
+            Phase::Open
+        );
+        assert_eq!(
+            machine.tick_with_timing(1599, PointerInput::idle(), custom),
+            Phase::Open
+        );
+        assert_eq!(
+            machine.tick_with_timing(1600, PointerInput::idle(), custom),
+            Phase::Closing
+        );
+        assert_eq!(
+            machine.tick_with_timing(1899, PointerInput::idle(), custom),
+            Phase::Closing
+        );
+        assert_eq!(
+            machine.tick_with_timing(1900, PointerInput::idle(), custom),
+            Phase::Hidden
+        );
     }
 
     #[test]

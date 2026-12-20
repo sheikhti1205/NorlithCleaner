@@ -9,11 +9,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use norlith_core::rail::{
-    Machine, Phase, PointerInput, RailLayout, RailMetric, RailPanel, RailVariant, RailVisualStyle,
-    RectF, DISC_DIAMETER_DIP, DISC_GAP_SLAB_DIP, FRAME_MS, NEAR_EDGE_DIP, POLL_FAR_MS,
-    POLL_NEAR_MS, RING_COUNT, SLAB_HEIGHT_DIP, STACK_HEIGHT_DIP,
+    Machine, Phase, PointerInput, RailLayout, RailMetric, RailPanel, RailTiming, RailVariant,
+    RailVisualStyle, RectF, DISC_DIAMETER_DIP, DISC_GAP_SLAB_DIP, FRAME_MS, NEAR_EDGE_DIP,
+    POLL_FAR_MS, POLL_NEAR_MS, RING_COUNT, SLAB_HEIGHT_DIP, STACK_HEIGHT_DIP,
 };
-use norlith_core::settings::{AppTheme, CleanerSettings, RailEdge};
+use norlith_core::settings::{AppTheme, CleanerSettings, RailAccent, RailEdge, RailTheme};
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
@@ -159,6 +159,11 @@ type SettingsKey = (
     AppTheme,
     Vec<RailMetric>,
     bool,
+    RailTheme,
+    bool,
+    [RailAccent; RailMetric::COUNT],
+    RailAccent,
+    RailAccent,
 );
 
 fn settings_key(settings: &CleanerSettings) -> SettingsKey {
@@ -172,6 +177,11 @@ fn settings_key(settings: &CleanerSettings) -> SettingsKey {
         resolved,
         settings.rail_items.clone(),
         settings.rail_music_autohide,
+        settings.rail_theme,
+        settings.rail_gradient_rings,
+        settings.rail_metric_accents,
+        settings.rail_music_accent,
+        settings.rail_settings_accent,
     )
 }
 
@@ -1204,6 +1214,7 @@ impl RailRuntime {
             .unwrap_or(1.0);
         let scene = Scene {
             theme: resolved,
+            look: crate::rail_paint::RailLook::from_settings(&settings),
             variant: settings.rail_variant,
             elapsed_ms: elapsed,
             panel: self.panel,
@@ -1375,7 +1386,13 @@ impl RailRuntime {
             over_taskbar,
             keep_open,
         };
-        let phase = self.machine.tick(now, input);
+        let timing_settings = self.shell.current_settings();
+        let timing = RailTiming {
+            dwell_ms: u64::from(timing_settings.rail_dwell_ms),
+            close_grace_ms: u64::from(timing_settings.rail_close_grace_ms),
+            retract_ms: u64::from(timing_settings.rail_retract_ms),
+        };
+        let phase = self.machine.tick_with_timing(now, input, timing);
 
         match phase {
             Phase::Hidden => {

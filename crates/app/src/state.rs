@@ -23,15 +23,18 @@ use norlith_core::operations::{
     CleanupCoordinator, CleanupPreset, CleanupPresetCatalog, CleanupReport, MemoryOperation,
     MemoryOperationCatalog,
 };
-use norlith_core::rail::{RailMetric, RailVisualStyle};
+use norlith_core::rail::{RailMetric, RailVariant, RailVisualStyle};
 use norlith_core::report::{ReportDocument, ReportRow};
 use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 #[cfg(feature = "product")]
 use norlith_core::settings::JsonSettingsStore;
 use norlith_core::settings::{
-    clamp_rail_position_percent, clamp_update_latency_ms, AppTheme, CleanerSettings,
-    HealthAlertSettings, RailEdge, SettingsSession, SettingsStore, RAIL_SIZE_MAX_DIP,
-    RAIL_SIZE_MIN_DIP,
+    clamp_rail_close_grace_ms, clamp_rail_dwell_ms, clamp_rail_position_percent,
+    clamp_rail_retract_ms, clamp_toast_duration_ms, clamp_update_latency_ms, AppTheme,
+    CleanerSettings, HealthAlertSettings, RailAccent, RailAccentSlot, RailEdge, RailTheme,
+    SettingsSession, SettingsStore, RAIL_CLOSE_GRACE_MAX_MS, RAIL_CLOSE_GRACE_MIN_MS,
+    RAIL_DWELL_MAX_MS, RAIL_DWELL_MIN_MS, RAIL_RETRACT_MAX_MS, RAIL_RETRACT_MIN_MS,
+    RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP, TOAST_DURATION_MAX_MS, TOAST_DURATION_MIN_MS,
 };
 use norlith_core::startup::{
     capture_sign_in, reconcile_sign_in, AutoStartRegistration, AutoStartState,
@@ -200,6 +203,15 @@ pub enum AlertField {
     DiskFree,
     BatteryLow,
     BatteryHealth,
+}
+
+/// Rail timing fields the Settings page can adjust.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RailTimingField {
+    Dwell,
+    CloseGrace,
+    Retract,
+    Toast,
 }
 
 /// Process names offered as quick protected-process choices in Settings.
@@ -387,6 +399,19 @@ pub enum PageCommand {
     SetRailSize(u32),
     CycleRailSize,
     SetRailPosition(u8),
+    SetRailVariant(RailVariant),
+    CycleRailVariant,
+    SetRailTheme(RailTheme),
+    CycleRailTheme,
+    ToggleRailGradientRings,
+    CycleRailAccent {
+        slot: RailAccentSlot,
+        delta: i8,
+    },
+    AdjustRailTiming {
+        field: RailTimingField,
+        delta_ms: i32,
+    },
     SetRailVisualStyle(RailVisualStyle),
     CycleRailVisualStyle,
     ToggleRailMusicAutohide,
@@ -405,11 +430,19 @@ pub enum PageCommand {
         field: AlertField,
         delta_percent: i32,
     },
+    AdjustAlertHysteresis {
+        field: AlertField,
+        delta_percent: i32,
+    },
     AdjustAlertCooldown(i32),
     ToggleTrayNotifications,
     ToggleQuietMode,
     SetQuietWindowPreset(u8),
     CycleQuietWindowPreset,
+    AdjustQuietWindow {
+        start: bool,
+        delta_minutes: i32,
+    },
     OpenSchedule,
     AddSchedule,
     ToggleSchedule(usize),
@@ -2194,6 +2227,15 @@ impl Shell {
                 self.set_rail_size(next_rail_size(self.settings.current().rail_size_dip));
             }
             PageCommand::SetRailPosition(percent) => self.set_rail_position_percent(percent),
+            PageCommand::SetRailVariant(variant) => self.set_rail_variant(variant),
+            PageCommand::CycleRailVariant => self.cycle_rail_variant(),
+            PageCommand::SetRailTheme(theme) => self.set_rail_theme(theme),
+            PageCommand::CycleRailTheme => self.cycle_rail_theme(),
+            PageCommand::ToggleRailGradientRings => self.toggle_rail_gradient_rings(),
+            PageCommand::CycleRailAccent { slot, delta } => self.cycle_rail_accent(slot, delta),
+            PageCommand::AdjustRailTiming { field, delta_ms } => {
+                self.adjust_rail_timing(field, delta_ms)
+            }
             PageCommand::SetRailVisualStyle(style) => self.set_rail_visual_style(style),
             PageCommand::CycleRailVisualStyle => self.cycle_rail_visual_style(),
             PageCommand::ToggleRailMusicAutohide => self.toggle_rail_music_autohide(),
@@ -2209,6 +2251,10 @@ impl Shell {
                 field,
                 delta_percent,
             } => self.adjust_alert_threshold(field, delta_percent as f32),
+            PageCommand::AdjustAlertHysteresis {
+                field,
+                delta_percent,
+            } => self.adjust_alert_hysteresis(field, delta_percent as f32),
             PageCommand::AdjustAlertCooldown(delta) => self.adjust_alert_cooldown(delta),
             PageCommand::ToggleTrayNotifications => self.toggle_tray_notifications(),
             PageCommand::ToggleQuietMode => self.toggle_quiet_mode(),
@@ -2218,6 +2264,10 @@ impl Shell {
                     quiet_window_preset_index(self.settings.current().health_alerts.quiet_window);
                 self.set_quiet_window_preset((current + 1) % QUIET_WINDOW_PRESET_COUNT);
             }
+            PageCommand::AdjustQuietWindow {
+                start,
+                delta_minutes,
+            } => self.adjust_quiet_window(start, delta_minutes),
             PageCommand::OpenSchedule => {}
             PageCommand::AddSchedule => {
                 let _ = self.add_default_schedule();
@@ -2713,6 +2763,244 @@ impl Shell {
             .unwrap_or(0);
         let next = RailVisualStyle::ALL[(index + 1) % RailVisualStyle::ALL.len()];
         self.set_rail_visual_style(next);
+    }
+
+    pub fn set_rail_variant(&self, variant: RailVariant) {
+        if self.settings.current().rail_variant == variant {
+            return;
+        }
+        match self.settings.change(|settings| CleanerSettings {
+            rail_variant: variant,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!("Rail motion: {}.", variant.name()));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn cycle_rail_variant(&self) {
+        let current = self.settings.current().rail_variant;
+        let index = RailVariant::ALL
+            .iter()
+            .position(|variant| *variant == current)
+            .unwrap_or(0);
+        self.set_rail_variant(RailVariant::ALL[(index + 1) % RailVariant::ALL.len()]);
+    }
+
+    pub fn set_rail_theme(&self, theme: RailTheme) {
+        if self.settings.current().rail_theme == theme {
+            return;
+        }
+        match self.settings.change(|settings| CleanerSettings {
+            rail_theme: theme,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!("Rail theme: {}.", theme.name()));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn cycle_rail_theme(&self) {
+        let current = self.settings.current().rail_theme;
+        let index = RailTheme::ALL
+            .iter()
+            .position(|theme| *theme == current)
+            .unwrap_or(0);
+        self.set_rail_theme(RailTheme::ALL[(index + 1) % RailTheme::ALL.len()]);
+    }
+
+    pub fn toggle_rail_gradient_rings(&self) {
+        let next = !self.settings.current().rail_gradient_rings;
+        match self.settings.change(|settings| CleanerSettings {
+            rail_gradient_rings: next,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!(
+                    "Rail gradient rings: {}.",
+                    if next { "on" } else { "off" }
+                ));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn cycle_rail_accent(&self, slot: RailAccentSlot, delta: i8) {
+        if delta == 0 {
+            return;
+        }
+        let current = self.settings.current();
+        let accent = match slot {
+            RailAccentSlot::Metric(metric) => current.rail_metric_accents[metric.index()],
+            RailAccentSlot::Music => current.rail_music_accent,
+            RailAccentSlot::Settings => current.rail_settings_accent,
+        };
+        let next = if delta > 0 {
+            accent.next()
+        } else {
+            accent.previous()
+        };
+        let result = self.settings.change(|settings| {
+            let mut next_settings = settings.clone();
+            match slot {
+                RailAccentSlot::Metric(metric) => {
+                    next_settings.rail_metric_accents[metric.index()] = next;
+                }
+                RailAccentSlot::Music => next_settings.rail_music_accent = next,
+                RailAccentSlot::Settings => next_settings.rail_settings_accent = next,
+            }
+            next_settings
+        });
+        match result {
+            Ok(()) => {
+                self.set_status(format!("{}: {}.", slot.label(), next.name()));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn adjust_rail_timing(&self, field: RailTimingField, delta_ms: i32) {
+        let current = self.settings.current();
+        let (before, after) = match field {
+            RailTimingField::Dwell => (
+                current.rail_dwell_ms,
+                clamp_rail_dwell_ms(
+                    (i64::from(current.rail_dwell_ms) + i64::from(delta_ms))
+                        .clamp(i64::from(RAIL_DWELL_MIN_MS), i64::from(RAIL_DWELL_MAX_MS))
+                        as u32,
+                ),
+            ),
+            RailTimingField::CloseGrace => (
+                current.rail_close_grace_ms,
+                clamp_rail_close_grace_ms(
+                    (i64::from(current.rail_close_grace_ms) + i64::from(delta_ms)).clamp(
+                        i64::from(RAIL_CLOSE_GRACE_MIN_MS),
+                        i64::from(RAIL_CLOSE_GRACE_MAX_MS),
+                    ) as u32,
+                ),
+            ),
+            RailTimingField::Retract => (
+                current.rail_retract_ms,
+                clamp_rail_retract_ms(
+                    (i64::from(current.rail_retract_ms) + i64::from(delta_ms))
+                        .clamp(i64::from(RAIL_RETRACT_MIN_MS), i64::from(RAIL_RETRACT_MAX_MS))
+                        as u32,
+                ),
+            ),
+            RailTimingField::Toast => (
+                current.toast_duration_ms,
+                clamp_toast_duration_ms(
+                    (i64::from(current.toast_duration_ms) + i64::from(delta_ms)).clamp(
+                        i64::from(TOAST_DURATION_MIN_MS),
+                        i64::from(TOAST_DURATION_MAX_MS),
+                    ) as u32,
+                ),
+            ),
+        };
+        if after == before {
+            return;
+        }
+        let result = self.settings.change(|settings| match field {
+            RailTimingField::Dwell => CleanerSettings {
+                rail_dwell_ms: after,
+                ..settings.clone()
+            },
+            RailTimingField::CloseGrace => CleanerSettings {
+                rail_close_grace_ms: after,
+                ..settings.clone()
+            },
+            RailTimingField::Retract => CleanerSettings {
+                rail_retract_ms: after,
+                ..settings.clone()
+            },
+            RailTimingField::Toast => CleanerSettings {
+                toast_duration_ms: after,
+                ..settings.clone()
+            },
+        });
+        match result {
+            Ok(()) => {
+                let label = match field {
+                    RailTimingField::Dwell => "Rail activation delay",
+                    RailTimingField::CloseGrace => "Rail close grace",
+                    RailTimingField::Retract => "Rail retract time",
+                    RailTimingField::Toast => "Toast duration",
+                };
+                self.set_status(format!("{label}: {after} ms."));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn adjust_alert_hysteresis(&self, field: AlertField, delta_percent: f32) {
+        if !delta_percent.is_finite() {
+            return;
+        }
+        let health = self.settings.current().health_alerts;
+        let before = match field {
+            AlertField::MemoryUsed => health.memory_used_hysteresis,
+            AlertField::DiskFree => health.disk_free_hysteresis,
+            AlertField::BatteryLow => health.battery_low_hysteresis,
+            AlertField::BatteryHealth => health.battery_health_hysteresis,
+        };
+        let next = (before + delta_percent).clamp(0.0, 30.0);
+        if !next.is_finite() || (next - before).abs() < f32::EPSILON {
+            return;
+        }
+        self.change_health_alerts(
+            |health| match field {
+                AlertField::MemoryUsed => health.memory_used_hysteresis = next,
+                AlertField::DiskFree => health.disk_free_hysteresis = next,
+                AlertField::BatteryLow => health.battery_low_hysteresis = next,
+                AlertField::BatteryHealth => health.battery_health_hysteresis = next,
+            },
+            |_| format!("Alert clearance margin: {next:.0}%."),
+        );
+    }
+
+    pub fn adjust_quiet_window(&self, start: bool, delta_minutes: i32) {
+        let current = self.settings.current().health_alerts.quiet_window;
+        let base = current.unwrap_or(QuietWindow {
+            start_minute: 22 * 60,
+            end_minute: 7 * 60,
+        });
+        let next = if start {
+            QuietWindow {
+                start_minute: (i64::from(base.start_minute) + i64::from(delta_minutes))
+                    .clamp(0, i64::from(QuietWindow::MINUTES_PER_DAY - 1))
+                    as u16,
+                end_minute: base.end_minute,
+            }
+        } else {
+            QuietWindow {
+                start_minute: base.start_minute,
+                end_minute: (i64::from(base.end_minute) + i64::from(delta_minutes))
+                    .clamp(0, i64::from(QuietWindow::MINUTES_PER_DAY - 1))
+                    as u16,
+            }
+        };
+        if current == Some(next) {
+            return;
+        }
+        self.change_health_alerts(
+            |health| health.quiet_window = Some(next),
+            |_| {
+                format!(
+                    "Quiet hours: {} to {}.",
+                    format_minute(next.start_minute),
+                    format_minute(next.end_minute)
+                )
+            },
+        );
     }
 
     pub fn toggle_rail_item(&self, metric: RailMetric) {

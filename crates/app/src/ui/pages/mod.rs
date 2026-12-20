@@ -656,7 +656,7 @@ pub const ACTIVITY_FOCUS: [FocusEntry; 5] = [
     },
 ];
 
-pub const SETTINGS_FOCUS: [FocusEntry; 51] = [
+pub const SETTINGS_FOCUS: [FocusEntry; 82] = [
     FocusEntry {
         focus: FocusId::new("settings-theme"),
         page: Page::Settings,
@@ -1022,6 +1022,288 @@ pub const SETTINGS_FOCUS: [FocusEntry; 51] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::CopyDiagnostics),
         label: "Copy diagnostics",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-variant"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleRailVariant),
+        label: "Rail motion",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-theme"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleRailTheme),
+        label: "Rail theme",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-gradient"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleRailGradientRings),
+        label: "Gradient rings",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-accent-0"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleRailAccent {
+            slot: norlith_core::settings::RailAccentSlot::Metric(
+                norlith_core::rail::RailMetric::Cpu,
+            ),
+            delta: 1,
+        }),
+        label: "CPU ring color",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-accent-1"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleRailAccent {
+            slot: norlith_core::settings::RailAccentSlot::Metric(
+                norlith_core::rail::RailMetric::Gpu,
+            ),
+            delta: 1,
+        }),
+        label: "GPU ring color",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-accent-2"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleRailAccent {
+            slot: norlith_core::settings::RailAccentSlot::Metric(
+                norlith_core::rail::RailMetric::Memory,
+            ),
+            delta: 1,
+        }),
+        label: "Memory ring color",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-accent-3"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleRailAccent {
+            slot: norlith_core::settings::RailAccentSlot::Metric(
+                norlith_core::rail::RailMetric::Disk,
+            ),
+            delta: 1,
+        }),
+        label: "Disk ring color",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-accent-4"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleRailAccent {
+            slot: norlith_core::settings::RailAccentSlot::Metric(
+                norlith_core::rail::RailMetric::Battery,
+            ),
+            delta: 1,
+        }),
+        label: "Battery ring color",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-accent-5"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleRailAccent {
+            slot: norlith_core::settings::RailAccentSlot::Metric(
+                norlith_core::rail::RailMetric::Network,
+            ),
+            delta: 1,
+        }),
+        label: "Network ring color",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-accent-6"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleRailAccent {
+            slot: norlith_core::settings::RailAccentSlot::Music,
+            delta: 1,
+        }),
+        label: "Music disc color",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-accent-7"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleRailAccent {
+            slot: norlith_core::settings::RailAccentSlot::Settings,
+            delta: 1,
+        }),
+        label: "Settings disc color",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-dwell-minus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustRailTiming {
+            field: crate::state::RailTimingField::Dwell,
+            delta_ms: -20,
+        }),
+        label: "Lower rail activation delay",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-dwell-plus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustRailTiming {
+            field: crate::state::RailTimingField::Dwell,
+            delta_ms: 20,
+        }),
+        label: "Raise rail activation delay",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-grace-minus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustRailTiming {
+            field: crate::state::RailTimingField::CloseGrace,
+            delta_ms: -50,
+        }),
+        label: "Lower rail close grace",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-grace-plus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustRailTiming {
+            field: crate::state::RailTimingField::CloseGrace,
+            delta_ms: 50,
+        }),
+        label: "Raise rail close grace",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-retract-minus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustRailTiming {
+            field: crate::state::RailTimingField::Retract,
+            delta_ms: -20,
+        }),
+        label: "Lower rail retract time",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-retract-plus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustRailTiming {
+            field: crate::state::RailTimingField::Retract,
+            delta_ms: 20,
+        }),
+        label: "Raise rail retract time",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-toast-minus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustRailTiming {
+            field: crate::state::RailTimingField::Toast,
+            delta_ms: -250,
+        }),
+        label: "Lower toast duration",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-toast-plus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustRailTiming {
+            field: crate::state::RailTimingField::Toast,
+            delta_ms: 250,
+        }),
+        label: "Raise toast duration",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-hysteresis-memory-minus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustAlertHysteresis {
+            field: crate::state::AlertField::MemoryUsed,
+            delta_percent: -1,
+        }),
+        label: "Lower memory alert clearance margin",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-hysteresis-memory-plus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustAlertHysteresis {
+            field: crate::state::AlertField::MemoryUsed,
+            delta_percent: 1,
+        }),
+        label: "Raise memory alert clearance margin",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-hysteresis-disk-minus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustAlertHysteresis {
+            field: crate::state::AlertField::DiskFree,
+            delta_percent: -1,
+        }),
+        label: "Lower disk alert clearance margin",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-hysteresis-disk-plus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustAlertHysteresis {
+            field: crate::state::AlertField::DiskFree,
+            delta_percent: 1,
+        }),
+        label: "Raise disk alert clearance margin",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-hysteresis-battery-low-minus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustAlertHysteresis {
+            field: crate::state::AlertField::BatteryLow,
+            delta_percent: -1,
+        }),
+        label: "Lower battery low clearance margin",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-hysteresis-battery-low-plus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustAlertHysteresis {
+            field: crate::state::AlertField::BatteryLow,
+            delta_percent: 1,
+        }),
+        label: "Raise battery low clearance margin",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-hysteresis-battery-health-minus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustAlertHysteresis {
+            field: crate::state::AlertField::BatteryHealth,
+            delta_percent: -1,
+        }),
+        label: "Lower battery health clearance margin",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-hysteresis-battery-health-plus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustAlertHysteresis {
+            field: crate::state::AlertField::BatteryHealth,
+            delta_percent: 1,
+        }),
+        label: "Raise battery health clearance margin",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-quiet-start-minus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustQuietWindow {
+            start: true,
+            delta_minutes: -30,
+        }),
+        label: "Move quiet start earlier",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-quiet-start-plus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustQuietWindow {
+            start: true,
+            delta_minutes: 30,
+        }),
+        label: "Move quiet start later",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-quiet-end-minus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustQuietWindow {
+            start: false,
+            delta_minutes: -30,
+        }),
+        label: "Move quiet end earlier",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-quiet-end-plus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustQuietWindow {
+            start: false,
+            delta_minutes: 30,
+        }),
+        label: "Move quiet end later",
     },
 ];
 
@@ -4166,7 +4448,7 @@ mod tests {
             (Page::Cleanup, 10),
             (Page::Schedule, 28),
             (Page::Activity, 5),
-            (Page::Settings, 51),
+            (Page::Settings, 82),
             (Page::About, 0),
         ] {
             assert_eq!(focus_order(page).len(), len);

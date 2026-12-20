@@ -11,7 +11,7 @@ use norlith_core::rail::{
     GLYPH_SIZE_DIP, RING_COUNT, RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP, SLAB_CORNER_DIP,
     SLAB_HEIGHT_DIP, SLAB_WIDTH_DIP,
 };
-use norlith_core::settings::{AppTheme, RailEdge};
+use norlith_core::settings::{AppTheme, RailAccent, RailEdge, RailTheme};
 
 use crate::media::MediaInfo;
 
@@ -56,12 +56,62 @@ pub struct CardMetric {
 /// Number of real samples kept for the rail's Graph style trend line.
 pub const TREND_POINTS: usize = 12;
 
+/// The rail's accent choices: the preset theme, whether ring arcs are painted
+/// as a gradient, and any per-ring or per-disc colour overrides. It is a copy
+/// of the matching settings fields, so painting never touches the settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RailLook {
+    pub rail_theme: RailTheme,
+    pub gradient_rings: bool,
+    pub metric_accents: [RailAccent; RailMetric::COUNT],
+    pub music_accent: RailAccent,
+    pub settings_accent: RailAccent,
+}
+
+impl Default for RailLook {
+    fn default() -> Self {
+        RailLook {
+            rail_theme: RailTheme::System,
+            gradient_rings: false,
+            metric_accents: [RailAccent::Theme; RailMetric::COUNT],
+            music_accent: RailAccent::Theme,
+            settings_accent: RailAccent::Theme,
+        }
+    }
+}
+
+impl RailLook {
+    /// Reads the rail's accent choices from the saved settings.
+    #[allow(dead_code)]
+    pub fn from_settings(settings: &norlith_core::settings::CleanerSettings) -> Self {
+        RailLook {
+            rail_theme: settings.rail_theme,
+            gradient_rings: settings.rail_gradient_rings,
+            metric_accents: settings.rail_metric_accents,
+            music_accent: settings.rail_music_accent,
+            settings_accent: settings.rail_settings_accent,
+        }
+    }
+}
+
+/// How one ring or card paints its accent: a flat colour, or a gradient the
+/// caller may split into short arcs. The Settings preview uses the same
+/// resolution so its sample matches the rail exactly.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RingAccentPaint {
+    pub solid: D2D1_COLOR_F,
+    pub stops: [D2D1_COLOR_F; 3],
+    pub gradient: bool,
+}
+
 /// What the rail shows at one instant. Slots are the four visible rail ring
 /// positions; the app maps the configured item order and scroll offset into
 /// them before painting.
 #[allow(dead_code)]
 pub struct Scene {
     pub theme: AppTheme,
+    /// Accent theme, gradient flag and per-ring overrides in force.
+    pub look: RailLook,
     pub variant: RailVariant,
     /// Milliseconds since the opening began; `u64::MAX` means settled.
     pub elapsed_ms: u64,
@@ -108,6 +158,13 @@ struct RailPalette {
     on_music: D2D1_COLOR_F,
     time_ink: D2D1_COLOR_F,
     time_tab: D2D1_COLOR_F,
+    /// Whether the palette sits on a light rail surface, for Mono contrast.
+    light_surface: bool,
+    rail_theme: RailTheme,
+    gradient_rings: bool,
+    metric_accents: [RailAccent; RailMetric::COUNT],
+    music_accent: RailAccent,
+    settings_accent: RailAccent,
 }
 
 fn color(r: u8, g: u8, b: u8, a: f32) -> D2D1_COLOR_F {
@@ -183,6 +240,17 @@ impl RailPalette {
         }
     }
 
+    /// The theme's colours plus the accent look the rail paints with.
+    fn for_look(theme: AppTheme, look: RailLook) -> RailPalette {
+        let mut palette = RailPalette::for_theme(theme);
+        palette.rail_theme = look.rail_theme;
+        palette.gradient_rings = look.gradient_rings;
+        palette.metric_accents = look.metric_accents;
+        palette.music_accent = look.music_accent;
+        palette.settings_accent = look.settings_accent;
+        palette
+    }
+
     fn new(light: bool) -> RailPalette {
         if light {
             RailPalette {
@@ -203,6 +271,12 @@ impl RailPalette {
                 on_music: color(0xff, 0xff, 0xff, 1.0),
                 time_ink: color(0x00, 0x00, 0x00, 1.0),
                 time_tab: color(0x39, 0xdf, 0x78, 1.0),
+                light_surface: true,
+                rail_theme: RailTheme::System,
+                gradient_rings: false,
+                metric_accents: [RailAccent::Theme; RailMetric::COUNT],
+                music_accent: RailAccent::Theme,
+                settings_accent: RailAccent::Theme,
             }
         } else {
             RailPalette {
@@ -223,6 +297,12 @@ impl RailPalette {
                 on_music: color(0x06, 0x21, 0x0f, 1.0),
                 time_ink: color(0x00, 0x00, 0x00, 1.0),
                 time_tab: color(0x1e, 0xd7, 0x60, 1.0),
+                light_surface: false,
+                rail_theme: RailTheme::System,
+                gradient_rings: false,
+                metric_accents: [RailAccent::Theme; RailMetric::COUNT],
+                music_accent: RailAccent::Theme,
+                settings_accent: RailAccent::Theme,
             }
         }
     }
@@ -255,7 +335,130 @@ impl RailPalette {
             on_music: faded(self.on_music, opacity),
             time_ink: faded(self.time_ink, opacity),
             time_tab: faded(self.time_tab, opacity),
+            light_surface: self.light_surface,
+            rail_theme: self.rail_theme,
+            gradient_rings: self.gradient_rings,
+            metric_accents: self.metric_accents,
+            music_accent: self.music_accent,
+            settings_accent: self.settings_accent,
         }
+    }
+
+    /// The accent a ring or card paints with. An explicit per-metric override
+    /// is always solid; otherwise the rail theme decides, with the System
+    /// theme keeping the good-to-bad ramp.
+    fn ring_accent(&self, metric: RailMetric, share: Option<f32>) -> RingAccentPaint {
+        let Some(value) = share.map(|reading| reading.clamp(0.0, 1.0)) else {
+            return RingAccentPaint {
+                solid: self.track,
+                stops: [self.track; 3],
+                gradient: false,
+            };
+        };
+        if let Some(solid) = accent_solid(self.metric_accents[metric.index()], self.light_surface) {
+            return RingAccentPaint {
+                solid,
+                stops: [solid; 3],
+                gradient: false,
+            };
+        }
+        let stops = theme_stops(self.rail_theme, self.light_surface);
+        let solid = if self.rail_theme == RailTheme::System {
+            ramp(value)
+        } else {
+            stops[1]
+        };
+        RingAccentPaint {
+            solid,
+            stops,
+            gradient: self.gradient_rings,
+        }
+    }
+}
+
+/// The ring accent the Settings preview shows: the same resolution the rail
+/// paints with, at the given reading.
+#[allow(dead_code)]
+pub(crate) fn preview_ring_accent(
+    theme: AppTheme,
+    look: &RailLook,
+    metric: RailMetric,
+    share: f32,
+) -> RingAccentPaint {
+    let palette = RailPalette::for_look(theme, *look);
+    palette.ring_accent(metric, Some(share))
+}
+
+/// A fixed accent override as a paint colour, darkened for Mono on a light
+/// surface so it stays visible. `None` means follow the rail theme.
+fn accent_solid(accent: RailAccent, light_surface: bool) -> Option<D2D1_COLOR_F> {
+    let (r, g, b) = accent.rgb()?;
+    if accent == RailAccent::Mono && light_surface {
+        return Some(color(0x2f, 0x36, 0x40, 1.0));
+    }
+    Some(color(r, g, b, 1.0))
+}
+
+/// Three colour stops for a rail theme on a dark or light rail surface.
+fn theme_stops(theme: RailTheme, light_surface: bool) -> [D2D1_COLOR_F; 3] {
+    match theme {
+        RailTheme::System => [ramp(0.0), ramp(0.5), ramp(1.0)],
+        RailTheme::Aurora => [
+            color(0x5f, 0xd3, 0x9a, 1.0),
+            color(0x35, 0xc8, 0xff, 1.0),
+            color(0x7a, 0x7b, 0xff, 1.0),
+        ],
+        RailTheme::Sunset => [
+            color(0xff, 0xc2, 0x4d, 1.0),
+            color(0xff, 0x6b, 0x8a, 1.0),
+            color(0x9b, 0x5b, 0xff, 1.0),
+        ],
+        RailTheme::Ocean => [
+            color(0x2e, 0xd4, 0xb5, 1.0),
+            color(0x3f, 0xa9, 0xff, 1.0),
+            color(0x45, 0x5c, 0xe8, 1.0),
+        ],
+        RailTheme::Neon => [
+            color(0xff, 0x3d, 0xc8, 1.0),
+            color(0x9b, 0x4d, 0xff, 1.0),
+            color(0x2f, 0xe6, 0xff, 1.0),
+        ],
+        RailTheme::Mono => {
+            if light_surface {
+                [
+                    color(0x1f, 0x1f, 0x1f, 1.0),
+                    color(0x45, 0x45, 0x45, 1.0),
+                    color(0x6b, 0x6b, 0x6b, 1.0),
+                ]
+            } else {
+                [
+                    color(0xff, 0xff, 0xff, 1.0),
+                    color(0xc9, 0xc9, 0xc9, 1.0),
+                    color(0x8a, 0x8a, 0x8a, 1.0),
+                ]
+            }
+        }
+    }
+}
+
+/// Blends two colours; amounts outside 0..=1 clamp.
+fn mix(from: D2D1_COLOR_F, to: D2D1_COLOR_F, amount: f32) -> D2D1_COLOR_F {
+    let t = amount.clamp(0.0, 1.0);
+    D2D1_COLOR_F {
+        r: from.r + (to.r - from.r) * t,
+        g: from.g + (to.g - from.g) * t,
+        b: from.b + (to.b - from.b) * t,
+        a: from.a + (to.a - from.a) * t,
+    }
+}
+
+/// The colour at `t` along three stops, 0 at the first and 1 at the last.
+fn stops_at(stops: &[D2D1_COLOR_F; 3], t: f32) -> D2D1_COLOR_F {
+    let value = t.clamp(0.0, 1.0);
+    if value <= 0.5 {
+        mix(stops[0], stops[1], value * 2.0)
+    } else {
+        mix(stops[1], stops[2], value * 2.0 - 1.0)
     }
 }
 
@@ -473,6 +676,47 @@ fn arc(
         sink.Close()?;
     }
     unsafe { target.DrawGeometry(&path, stroke_brush, width, Some(style)) };
+    Ok(())
+}
+
+/// Draws a ring arc in the theme's three stops as short solid arcs, anchored
+/// at the top, so a full ring shows all three stops without a gradient brush.
+#[allow(clippy::too_many_arguments)]
+fn gradient_arc(
+    target: &ID2D1RenderTarget,
+    factory: &ID2D1Factory,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    sweep_deg: f32,
+    width: f32,
+    stops: &[D2D1_COLOR_F; 3],
+    opacity: f32,
+    style: &ID2D1StrokeStyle,
+) -> Result<()> {
+    let sweep = sweep_deg.clamp(0.0, 360.0);
+    if sweep <= 0.5 {
+        return Ok(());
+    }
+    let segments = ((sweep / 6.0).ceil() as usize).clamp(12, 60);
+    let step = sweep / segments as f32;
+    let overlap = (step * 0.15).min(1.5);
+    for index in 0..segments {
+        let offset = index as f32 * step;
+        let segment = brush(target, faded(stops_at(stops, offset / 360.0), opacity))?;
+        arc(
+            target,
+            factory,
+            cx,
+            cy,
+            radius,
+            -90.0 + offset,
+            step + overlap,
+            width,
+            &segment,
+            style,
+        )?;
+    }
     Ok(())
 }
 
@@ -949,10 +1193,8 @@ fn draw_ring(
     let share = available.unwrap_or(0.0);
     let track = brush(target, palette.track)?;
     let bar_track = brush(target, palette.bar_track)?;
-    let accent = brush(
-        target,
-        faded(available.map(ramp).unwrap_or(palette.track), opacity),
-    )?;
+    let accent_paint = palette.ring_accent(metric, available);
+    let accent = brush(target, faded(accent_paint.solid, opacity))?;
     let ink = brush(target, palette.ink)?;
 
     let centre_y = match kind {
@@ -980,18 +1222,34 @@ fn draw_ring(
             ring_ellipse(target, cx, cy, RING_RADIUS_DIP, RING_STROKE_DIP, &track);
             if let Some(share) = available {
                 if share > 0.004 {
-                    arc(
-                        target,
-                        factory,
-                        cx,
-                        cy,
-                        RING_RADIUS_DIP,
-                        -90.0,
-                        360.0 * share,
-                        RING_STROKE_DIP,
-                        &accent,
-                        style,
-                    )?;
+                    let sweep = 360.0 * share;
+                    if accent_paint.gradient && sweep > 0.5 {
+                        gradient_arc(
+                            target,
+                            factory,
+                            cx,
+                            cy,
+                            RING_RADIUS_DIP,
+                            sweep,
+                            RING_STROKE_DIP,
+                            &accent_paint.stops,
+                            opacity,
+                            style,
+                        )?;
+                    } else {
+                        arc(
+                            target,
+                            factory,
+                            cx,
+                            cy,
+                            RING_RADIUS_DIP,
+                            -90.0,
+                            sweep,
+                            RING_STROKE_DIP,
+                            &accent,
+                            style,
+                        )?;
+                    }
                 }
             }
             mark(target, metric, cx, cy, GLYPH_SIZE_DIP, &ink, style);
@@ -1136,16 +1394,29 @@ fn draw_discs(
     let circle_brush = brush(target, palette.island)?;
     let border = brush(target, palette.island_line)?;
     let ink = brush(target, palette.ink)?;
+    let music_tint = accent_solid(palette.music_accent, palette.light_surface);
+    let settings_tint = accent_solid(palette.settings_accent, palette.light_surface);
     if layout.music_visible {
         let x = layout.music_disc.centre_x();
         let y = layout.music_disc.centre_y();
         let track = brush(target, palette.track)?;
         circle(target, x, y, 27.0, &circle_brush);
-        ring_ellipse(target, x, y, 26.5, 1.0, &border);
+        match music_tint {
+            // A chosen disc colour shows on the outer ring even with no
+            // timeline, so the selection is visible without faking progress.
+            Some(tint) => {
+                let outer = brush(target, faded(tint, opacity))?;
+                ring_ellipse(target, x, y, 26.5, 1.0, &outer);
+            }
+            None => ring_ellipse(target, x, y, 26.5, 1.0, &border),
+        }
         music_note(target, factory, x, y, 22.0, &ink)?;
         ring_ellipse(target, x, y, 22.75, 1.75, &track);
         if media.has_session && media.has_timeline {
-            let fg = brush(target, palette.music)?;
+            let fg = match music_tint {
+                Some(tint) => brush(target, faded(tint, opacity))?,
+                None => brush(target, palette.music)?,
+            };
             let sweep = 360.0 * media.position.clamp(0.0, 1.0);
             arc(target, factory, x, y, 22.75, -90.0, sweep, 1.75, &fg, style)?;
         }
@@ -1159,14 +1430,27 @@ fn draw_discs(
         27.0,
         &circle_brush,
     );
-    ring_ellipse(
-        target,
-        settings.centre_x(),
-        settings.centre_y(),
-        26.5,
-        1.0,
-        &border,
-    );
+    match settings_tint {
+        Some(tint) => {
+            let outer = brush(target, faded(tint, opacity))?;
+            ring_ellipse(
+                target,
+                settings.centre_x(),
+                settings.centre_y(),
+                26.5,
+                1.0,
+                &outer,
+            );
+        }
+        None => ring_ellipse(
+            target,
+            settings.centre_x(),
+            settings.centre_y(),
+            26.5,
+            1.0,
+            &border,
+        ),
+    }
     gear(
         target,
         factory,
@@ -1196,7 +1480,7 @@ fn draw_card(
     fill_rr(target, &shape, &background);
     stroke_rr(target, &shape, &border, 1.0);
 
-    let accent = brush(target, value.map(ramp).unwrap_or(palette.track))?;
+    let accent = brush(target, palette.ring_accent(metric, value).solid)?;
     let ink = brush(target, palette.ink)?;
     let ink2 = brush(target, palette.ink2)?;
     let bar_track = brush(target, palette.bar_track)?;
@@ -1957,7 +2241,7 @@ pub fn draw_scene(
     layout: &RailLayout,
     scene: &Scene,
 ) -> Result<()> {
-    let palette = RailPalette::for_theme(scene.theme);
+    let palette = RailPalette::for_look(scene.theme, scene.look);
     let style = stroke_style(factory)?;
     let base = work_transform(layout);
     let settled_scene = scene.elapsed_ms == u64::MAX;
@@ -2301,5 +2585,157 @@ mod tests {
         assert_eq!(music_source_label(&info), "Media");
         assert_eq!(music_context_label(&info), "No active session");
         assert_eq!(music_artist_label(&info), "Play music in a media app");
+    }
+
+    fn same_color(left: D2D1_COLOR_F, right: D2D1_COLOR_F) -> bool {
+        (left.r - right.r).abs() < 1e-6
+            && (left.g - right.g).abs() < 1e-6
+            && (left.b - right.b).abs() < 1e-6
+            && (left.a - right.a).abs() < 1e-6
+    }
+
+    fn look(theme: RailTheme, gradient: bool) -> RailLook {
+        RailLook {
+            rail_theme: theme,
+            gradient_rings: gradient,
+            ..RailLook::default()
+        }
+    }
+
+    fn dark_accent(theme: RailTheme, gradient: bool, share: f32) -> RingAccentPaint {
+        let accent_look = look(theme, gradient);
+        preview_ring_accent(AppTheme::Dark, &accent_look, RailMetric::Cpu, share)
+    }
+
+    fn luminance(value: D2D1_COLOR_F) -> f32 {
+        0.2126 * value.r + 0.7152 * value.g + 0.0722 * value.b
+    }
+
+    #[test]
+    fn default_look_matches_the_default_settings() {
+        let settings = norlith_core::settings::CleanerSettings::default_settings();
+        assert_eq!(RailLook::from_settings(&settings), RailLook::default());
+        let default = RailLook::default();
+        assert_eq!(default.rail_theme, RailTheme::System);
+        assert!(!default.gradient_rings);
+        for accent in default.metric_accents {
+            assert_eq!(accent, RailAccent::Theme);
+        }
+        assert_eq!(default.music_accent, RailAccent::Theme);
+        assert_eq!(default.settings_accent, RailAccent::Theme);
+
+        let mut custom = norlith_core::settings::CleanerSettings::default_settings();
+        custom.rail_theme = RailTheme::Neon;
+        custom.rail_gradient_rings = true;
+        custom.rail_metric_accents[RailMetric::Disk.index()] = RailAccent::Rose;
+        custom.rail_music_accent = RailAccent::Cyan;
+        custom.rail_settings_accent = RailAccent::Violet;
+        let mapped = RailLook::from_settings(&custom);
+        assert_eq!(mapped.rail_theme, RailTheme::Neon);
+        assert!(mapped.gradient_rings);
+        assert_eq!(
+            mapped.metric_accents[RailMetric::Disk.index()],
+            RailAccent::Rose
+        );
+        assert_eq!(mapped.music_accent, RailAccent::Cyan);
+        assert_eq!(mapped.settings_accent, RailAccent::Violet);
+    }
+
+    #[test]
+    fn preset_themes_supply_distinct_stops_and_follow_the_gradient_flag() {
+        let system_flat = dark_accent(RailTheme::System, false, 0.25);
+        assert!(!system_flat.gradient);
+        assert!(same_color(system_flat.solid, ramp(0.25)));
+        assert!(same_color(system_flat.stops[0], ramp(0.0)));
+        assert!(same_color(system_flat.stops[2], ramp(1.0)));
+
+        let system_gradient = dark_accent(RailTheme::System, true, 0.25);
+        assert!(system_gradient.gradient);
+        assert!(same_color(system_gradient.solid, ramp(0.25)));
+
+        let mut seen: Vec<D2D1_COLOR_F> = Vec::new();
+        for theme in [
+            RailTheme::Aurora,
+            RailTheme::Sunset,
+            RailTheme::Ocean,
+            RailTheme::Neon,
+            RailTheme::Mono,
+        ] {
+            let flat = dark_accent(theme, false, 0.9);
+            assert!(!flat.gradient);
+            assert!(same_color(flat.solid, flat.stops[1]));
+
+            let gradient = dark_accent(theme, true, 0.9);
+            assert!(gradient.gradient);
+            assert!(same_color(gradient.solid, gradient.stops[1]));
+            assert!(!same_color(gradient.stops[0], gradient.stops[2]));
+
+            // A preset keeps its colour whatever the reading.
+            let low = dark_accent(theme, false, 0.05);
+            assert!(same_color(flat.solid, low.solid));
+
+            assert!(!seen.iter().any(|middle| same_color(*middle, flat.solid)));
+            seen.push(flat.solid);
+        }
+    }
+
+    #[test]
+    fn per_metric_accent_overrides_are_solid_and_match_their_rgb() {
+        let mut look = RailLook {
+            rail_theme: RailTheme::Aurora,
+            gradient_rings: true,
+            ..RailLook::default()
+        };
+        look.metric_accents[RailMetric::Gpu.index()] = RailAccent::Pink;
+        let paint = preview_ring_accent(AppTheme::Dark, &look, RailMetric::Gpu, 0.8);
+        assert!(!paint.gradient);
+        let (r, g, b) = RailAccent::Pink.rgb().expect("Pink is a fixed accent");
+        assert!(same_color(paint.solid, color(r, g, b, 1.0)));
+        for stop in paint.stops {
+            assert!(same_color(stop, paint.solid));
+        }
+
+        // Other metrics keep the theme.
+        let other = preview_ring_accent(AppTheme::Dark, &look, RailMetric::Cpu, 0.8);
+        assert!(other.gradient);
+        assert!(same_color(other.solid, other.stops[1]));
+
+        // An override beats the System ramp and its gradient flag too.
+        let system = RailLook {
+            gradient_rings: true,
+            metric_accents: [RailAccent::Cyan; RailMetric::COUNT],
+            ..RailLook::default()
+        };
+        let cyan = preview_ring_accent(AppTheme::Dark, &system, RailMetric::Memory, 0.3);
+        assert!(!cyan.gradient);
+        let (r, g, b) = RailAccent::Cyan.rgb().expect("Cyan is a fixed accent");
+        assert!(same_color(cyan.solid, color(r, g, b, 1.0)));
+    }
+
+    #[test]
+    fn mono_theme_stays_visible_on_a_light_rail() {
+        let light = preview_ring_accent(
+            AppTheme::Light,
+            &look(RailTheme::Mono, false),
+            RailMetric::Cpu,
+            0.5,
+        );
+        let dark = preview_ring_accent(
+            AppTheme::Dark,
+            &look(RailTheme::Mono, false),
+            RailMetric::Cpu,
+            0.5,
+        );
+        assert!(light.stops.iter().all(|stop| luminance(*stop) < 0.45));
+        assert!(dark.stops.iter().all(|stop| luminance(*stop) > 0.5));
+        assert!(!same_color(light.stops[1], dark.stops[1]));
+
+        // An explicit Mono accent follows the same rule.
+        let mut mono = RailLook::default();
+        mono.metric_accents[RailMetric::Cpu.index()] = RailAccent::Mono;
+        let on_light = preview_ring_accent(AppTheme::Light, &mono, RailMetric::Cpu, 0.5);
+        let on_dark = preview_ring_accent(AppTheme::Dark, &mono, RailMetric::Cpu, 0.5);
+        assert!(luminance(on_light.solid) < 0.45);
+        assert!(luminance(on_dark.solid) > 0.5);
     }
 }

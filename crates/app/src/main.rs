@@ -41,7 +41,8 @@ use norlith_core::rail::{
 };
 use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 use norlith_core::settings::{
-    AppTheme, CleanerSettings, RailEdge, SettingsLoadResult, SettingsStore, SettingsStoreError,
+    AppTheme, CleanerSettings, RailAccent, RailEdge, RailTheme, SettingsLoadResult, SettingsStore,
+    SettingsStoreError,
 };
 use norlith_core::startup::is_supported_windows_build;
 use norlith_platform::diagnostics::windows_version;
@@ -190,6 +191,7 @@ fn run_rail_render(folder: &Path) -> u8 {
         }
         rail_paint::Scene {
             theme,
+            look: rail_paint::RailLook::from_settings(&settings),
             variant,
             elapsed_ms,
             panel,
@@ -205,6 +207,35 @@ fn run_rail_render(folder: &Path) -> u8 {
             sheet_hover: None,
             music: music.clone(),
         }
+    };
+    let scene_with_look = |theme,
+                           variant,
+                           style,
+                           elapsed_ms,
+                           panel,
+                           scroll_offset: usize,
+                           look: rail_paint::RailLook| {
+        let mut built = scene(theme, variant, style, elapsed_ms, panel, scroll_offset);
+        built.look = look;
+        built
+    };
+    let aurora_look = rail_paint::RailLook {
+        rail_theme: RailTheme::Aurora,
+        gradient_rings: true,
+        ..rail_paint::RailLook::default()
+    };
+    let custom_look = rail_paint::RailLook {
+        metric_accents: [
+            RailAccent::Mint,
+            RailAccent::Cyan,
+            RailAccent::Sky,
+            RailAccent::Blue,
+            RailAccent::Violet,
+            RailAccent::Amber,
+        ],
+        music_accent: RailAccent::Pink,
+        settings_accent: RailAccent::Mono,
+        ..rail_paint::RailLook::default()
     };
     let work = RectF::new(0.0, 0.0, 1280.0, 720.0);
     let cases = [
@@ -316,6 +347,32 @@ fn run_rail_render(folder: &Path) -> u8 {
                 0,
             ),
         ),
+        (
+            "rail-gradient-aurora",
+            RailLayout::compute(work, 96.0, 68, RailEdge::Right),
+            scene_with_look(
+                AppTheme::Dark,
+                RailVariant::Balloon,
+                RailVisualStyle::Ring,
+                u64::MAX,
+                RailPanel::Card(0),
+                0,
+                aurora_look,
+            ),
+        ),
+        (
+            "rail-colors-custom",
+            RailLayout::compute(work, 96.0, 68, RailEdge::Right),
+            scene_with_look(
+                AppTheme::Dark,
+                RailVariant::Balloon,
+                RailVisualStyle::Ring,
+                u64::MAX,
+                RailPanel::Card(2),
+                0,
+                custom_look,
+            ),
+        ),
     ];
 
     let mut failed = false;
@@ -404,6 +461,7 @@ fn run_music_probe(folder: &Path) -> u8 {
     let layout = RailLayout::compute(work, 96.0, 51, RailEdge::Right);
     let scene = rail_paint::Scene {
         theme: AppTheme::Dark,
+        look: rail_paint::RailLook::from_settings(&settings),
         variant: RailVariant::Balloon,
         elapsed_ms: u64::MAX,
         panel: RailPanel::Music,

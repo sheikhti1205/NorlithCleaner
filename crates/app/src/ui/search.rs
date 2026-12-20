@@ -46,13 +46,20 @@ pub enum SettingsRow {
     MusicAutohide,
     RailEdge,
     RailStyle,
+    RailVariant,
+    RailTheme,
+    RailGradient,
+    RailColors,
+    RailTiming,
     RailItems,
     RailSize,
     UpdateLatency,
+    AlertClearance,
+    QuietHours,
 }
 
 impl SettingsRow {
-    pub const ALL: [SettingsRow; 10] = [
+    pub const ALL: [SettingsRow; 17] = [
         SettingsRow::Theme,
         SettingsRow::StartWithWindows,
         SettingsRow::CloseToTray,
@@ -60,9 +67,16 @@ impl SettingsRow {
         SettingsRow::MusicAutohide,
         SettingsRow::RailEdge,
         SettingsRow::RailStyle,
+        SettingsRow::RailVariant,
+        SettingsRow::RailTheme,
+        SettingsRow::RailGradient,
+        SettingsRow::RailColors,
+        SettingsRow::RailTiming,
         SettingsRow::RailItems,
         SettingsRow::RailSize,
         SettingsRow::UpdateLatency,
+        SettingsRow::AlertClearance,
+        SettingsRow::QuietHours,
     ];
 
     pub fn label(self) -> &'static str {
@@ -74,9 +88,16 @@ impl SettingsRow {
             SettingsRow::MusicAutohide => "Auto-hide music disc",
             SettingsRow::RailEdge => "Rail side",
             SettingsRow::RailStyle => "Rail usage style",
+            SettingsRow::RailVariant => "Rail motion",
+            SettingsRow::RailTheme => "Rail theme",
+            SettingsRow::RailGradient => "Gradient rings",
+            SettingsRow::RailColors => "Ring and disc colors",
+            SettingsRow::RailTiming => "Rail and toast timing",
             SettingsRow::RailItems => "Rail items and order",
             SettingsRow::RailSize => "Rail size",
             SettingsRow::UpdateLatency => "Update latency",
+            SettingsRow::AlertClearance => "Alert clearance margins",
+            SettingsRow::QuietHours => "Quiet hours",
         }
     }
 
@@ -89,9 +110,16 @@ impl SettingsRow {
             SettingsRow::MusicAutohide => "settings-rail-music-autohide",
             SettingsRow::RailEdge => "settings-rail-edge",
             SettingsRow::RailStyle => "settings-rail-style",
+            SettingsRow::RailVariant => "settings-rail-variant",
+            SettingsRow::RailTheme => "settings-rail-theme",
+            SettingsRow::RailGradient => "settings-rail-gradient",
+            SettingsRow::RailColors => "settings-rail-accent-0",
+            SettingsRow::RailTiming => "settings-rail-dwell-minus",
             SettingsRow::RailItems => "settings-rail-item-toggle-0",
             SettingsRow::RailSize => "settings-rail-size",
             SettingsRow::UpdateLatency => "settings-update-latency",
+            SettingsRow::AlertClearance => "settings-hysteresis-memory-minus",
+            SettingsRow::QuietHours => "settings-quiet-window",
         }
     }
 
@@ -104,11 +132,28 @@ impl SettingsRow {
             SettingsRow::MusicAutohide => "auto hide music disc media playing spotify",
             SettingsRow::RailEdge => "rail side left right edge placement",
             SettingsRow::RailStyle => "rail style ring bar graph trend usage look",
+            SettingsRow::RailVariant => "rail motion balloon slide fade glow animation",
+            SettingsRow::RailTheme => {
+                "rail theme preset aurora sunset ocean neon mono gradient colors"
+            }
+            SettingsRow::RailGradient => "gradient rings circular rainbow color",
+            SettingsRow::RailColors => {
+                "rail ring disc color accent palette cpu gpu memory disk battery network music settings"
+            }
+            SettingsRow::RailTiming => {
+                "rail timing delay dwell grace retract toast duration milliseconds"
+            }
             SettingsRow::RailItems => {
                 "rail items order visibility battery network memory cpu gpu disk scroll"
             }
             SettingsRow::RailSize => "rail scale size slider width",
             SettingsRow::UpdateLatency => "update latency refresh interval timer speed seconds",
+            SettingsRow::AlertClearance => {
+                "alert hysteresis clearance margin memory disk battery threshold"
+            }
+            SettingsRow::QuietHours => {
+                "quiet hours window schedule notifications start end time"
+            }
         }
     }
 }

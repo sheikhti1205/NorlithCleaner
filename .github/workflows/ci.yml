@@ -146,7 +146,8 @@ jobs:
             "rail-68-dark.png", "rail-51-dark.png", "rail-51-light.png",
             "rail-balloon-260.png", "rail-balloon-540.png",
             "rail-slide-110.png", "rail-glow-140.png",
-            "rail-bar-51.png", "rail-graph-34.png"
+            "rail-bar-51.png", "rail-graph-34.png",
+            "rail-gradient-aurora.png", "rail-colors-custom.png"
           )
 
           $entries = @{}

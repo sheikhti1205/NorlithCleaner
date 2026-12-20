@@ -3,19 +3,20 @@
 
 use norlith_core::operations::{MemoryOperation, MemoryOperationCatalog};
 use norlith_core::rail::{
-    RailMetric, RailVisualStyle, DISC_DIAMETER_DIP, DISC_GAP_DIP, DISC_GAP_SLAB_DIP, EDGE_GAP_DIP,
-    FIRST_RING_DIP, RING_COUNT, RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP, SLAB_CORNER_DIP,
-    SLAB_HEIGHT_DIP, SLAB_WIDTH_DIP,
+    RailMetric, RailVariant, RailVisualStyle, DISC_DIAMETER_DIP, DISC_GAP_DIP, DISC_GAP_SLAB_DIP,
+    EDGE_GAP_DIP, FIRST_RING_DIP, RING_COUNT, RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP,
+    SLAB_CORNER_DIP, SLAB_HEIGHT_DIP, SLAB_WIDTH_DIP,
 };
 use norlith_core::settings::{
-    clamp_rail_position_percent, AppTheme, RailEdge, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP,
-    UPDATE_LATENCY_OPTIONS_MS,
+    clamp_rail_position_percent, AppTheme, CleanerSettings, RailAccent, RailAccentSlot, RailEdge,
+    RailTheme, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP, UPDATE_LATENCY_OPTIONS_MS,
 };
-use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 
+use crate::rail_paint::{self, RailLook};
 use crate::state::{
     next_rail_size, quiet_window_preset_index, AlertField, AutoStart, PageCommand,
-    PROTECTED_PROCESS_CANDIDATES, QUIET_WINDOW_PRESET_LABELS, RAIL_SIZE_STEPS,
+    RailTimingField, PROTECTED_PROCESS_CANDIDATES, QUIET_WINDOW_PRESET_LABELS, RAIL_SIZE_STEPS,
 };
 use crate::ui::charts;
 use crate::ui::focus::FocusId;
@@ -25,7 +26,7 @@ use crate::ui::tokens::{
     RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL,
 };
 use crate::ui::widgets::{
-    brush_ref, height, rect, segment_rect, width, ButtonKind, Canvas, ChipTone,
+    brush_ref, height, rect, segment_rect, solid, width, ButtonKind, Canvas, ChipTone,
 };
 
 use super::{
@@ -56,6 +57,31 @@ const START_FOCUS: FocusId = FocusId::new("settings-start-with-windows");
 const TRAY_FOCUS: FocusId = FocusId::new("settings-close-to-tray");
 const RAIL_FOCUS: FocusId = FocusId::new("settings-rail");
 const RAIL_MUSIC_AUTOHIDE_FOCUS: FocusId = FocusId::new("settings-rail-music-autohide");
+const RAIL_VARIANT_FOCUS: FocusId = FocusId::new("settings-rail-variant");
+const RAIL_THEME_FOCUS: FocusId = FocusId::new("settings-rail-theme");
+const RAIL_GRADIENT_FOCUS: FocusId = FocusId::new("settings-rail-gradient");
+const RAIL_ACCENT_FOCUS: [FocusId; 8] = [
+    FocusId::new("settings-rail-accent-0"),
+    FocusId::new("settings-rail-accent-1"),
+    FocusId::new("settings-rail-accent-2"),
+    FocusId::new("settings-rail-accent-3"),
+    FocusId::new("settings-rail-accent-4"),
+    FocusId::new("settings-rail-accent-5"),
+    FocusId::new("settings-rail-accent-6"),
+    FocusId::new("settings-rail-accent-7"),
+];
+const RAIL_TIMING_MINUS_FOCUS: [FocusId; 4] = [
+    FocusId::new("settings-rail-dwell-minus"),
+    FocusId::new("settings-rail-grace-minus"),
+    FocusId::new("settings-rail-retract-minus"),
+    FocusId::new("settings-toast-minus"),
+];
+const RAIL_TIMING_PLUS_FOCUS: [FocusId; 4] = [
+    FocusId::new("settings-rail-dwell-plus"),
+    FocusId::new("settings-rail-grace-plus"),
+    FocusId::new("settings-rail-retract-plus"),
+    FocusId::new("settings-toast-plus"),
+];
 const RAIL_EDGE_FOCUS: FocusId = FocusId::new("settings-rail-edge");
 const RAIL_SIZE_FOCUS: FocusId = FocusId::new("settings-rail-size");
 const RAIL_STYLE_FOCUS: FocusId = FocusId::new("settings-rail-style");
@@ -95,6 +121,22 @@ const BATTERY_HEALTH_MINUS_FOCUS: FocusId = FocusId::new("settings-alert-battery
 const BATTERY_HEALTH_PLUS_FOCUS: FocusId = FocusId::new("settings-alert-battery-health-plus");
 const COOLDOWN_MINUS_FOCUS: FocusId = FocusId::new("settings-alert-cooldown-minus");
 const COOLDOWN_PLUS_FOCUS: FocusId = FocusId::new("settings-alert-cooldown-plus");
+const HYSTERESIS_MINUS_FOCUS: [FocusId; 4] = [
+    FocusId::new("settings-hysteresis-memory-minus"),
+    FocusId::new("settings-hysteresis-disk-minus"),
+    FocusId::new("settings-hysteresis-battery-low-minus"),
+    FocusId::new("settings-hysteresis-battery-health-minus"),
+];
+const HYSTERESIS_PLUS_FOCUS: [FocusId; 4] = [
+    FocusId::new("settings-hysteresis-memory-plus"),
+    FocusId::new("settings-hysteresis-disk-plus"),
+    FocusId::new("settings-hysteresis-battery-low-plus"),
+    FocusId::new("settings-hysteresis-battery-health-plus"),
+];
+const QUIET_START_MINUS_FOCUS: FocusId = FocusId::new("settings-quiet-start-minus");
+const QUIET_START_PLUS_FOCUS: FocusId = FocusId::new("settings-quiet-start-plus");
+const QUIET_END_MINUS_FOCUS: FocusId = FocusId::new("settings-quiet-end-minus");
+const QUIET_END_PLUS_FOCUS: FocusId = FocusId::new("settings-quiet-end-plus");
 const TRAY_NOTIFY_FOCUS: FocusId = FocusId::new("settings-tray-notifications");
 const QUIET_MODE_FOCUS: FocusId = FocusId::new("settings-quiet-mode");
 const QUIET_WINDOW_FOCUS: FocusId = FocusId::new("settings-quiet-window");
@@ -113,6 +155,8 @@ const SCHEDULE_LINK_FOCUS: FocusId = FocusId::new("settings-open-schedule");
 const TOGGLE_ROW_HEIGHT: f32 = 56.0;
 const SEGMENT_ROW_HEIGHT: f32 = 64.0;
 const ADJUST_ROW_HEIGHT: f32 = 48.0;
+const ACCENT_ROW_HEIGHT: f32 = 44.0;
+const SECTION_LABEL_HEIGHT: f32 = 28.0;
 const RAIL_SIZE_ROW_HEIGHT: f32 = 78.0;
 const RAIL_ITEM_ROW_HEIGHT: f32 = 42.0;
 const UPDATE_LATENCY_ROW_HEIGHT: f32 = 78.0;
@@ -261,7 +305,8 @@ fn rail_preview_note_text(rail_enabled: bool, suppressed: bool) -> String {
     if suppressed {
         "Preview only - suppressed while quiet mode or fullscreen is active.".to_string()
     } else if rail_enabled {
-        "Preview only. Rail changes apply immediately to the live rail.".to_string()
+        "Preview reflects the saved theme, colors and auto-hide. Rail changes apply immediately."
+            .to_string()
     } else {
         "Edge rail is currently off. Preview only; changes apply immediately.".to_string()
     }
@@ -311,6 +356,14 @@ pub struct AdjustRowLayout {
     pub slider: D2D_RECT_F,
 }
 
+/// One label and value field clicked to cycle a color accent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RailAccentRowLayout {
+    pub row: D2D_RECT_F,
+    pub label: D2D_RECT_F,
+    pub value: D2D_RECT_F,
+}
+
 /// Measured content-space geometry of the Settings page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SettingsLayout {
@@ -333,10 +386,17 @@ pub struct SettingsLayout {
     pub rail_music_autohide_row: ToggleRowLayout,
     pub rail_edge_row: SegmentRowLayout,
     pub rail_style_row: SegmentRowLayout,
+    pub rail_variant_row: SegmentRowLayout,
+    pub rail_theme_row: SegmentRowLayout,
+    pub rail_gradient_row: ToggleRowLayout,
     pub rail_items_title: D2D_RECT_F,
     pub rail_item_rows: [RailItemRowLayout; 6],
     pub rail_size_row: AdjustRowLayout,
     pub update_latency_row: UpdateLatencyRowLayout,
+    pub rail_accents_title: D2D_RECT_F,
+    pub rail_accent_rows: [RailAccentRowLayout; 8],
+    pub rail_timing_title: D2D_RECT_F,
+    pub rail_timing_rows: [AdjustRowLayout; 4],
     pub rail_preview_heading: D2D_RECT_F,
     pub rail_preview: D2D_RECT_F,
     pub rail_preview_note: D2D_RECT_F,
@@ -346,9 +406,13 @@ pub struct SettingsLayout {
     pub alerts_enabled_row: ToggleRowLayout,
     pub threshold_rows: [AdjustRowLayout; 4],
     pub cooldown_row: AdjustRowLayout,
+    pub hysteresis_title: D2D_RECT_F,
+    pub hysteresis_rows: [AdjustRowLayout; 4],
     pub tray_notify_row: ToggleRowLayout,
     pub quiet_mode_row: ToggleRowLayout,
     pub quiet_hours_row: SegmentRowLayout,
+    pub quiet_start_row: AdjustRowLayout,
+    pub quiet_end_row: AdjustRowLayout,
     pub schedule_card: D2D_RECT_F,
     pub schedule_title: D2D_RECT_F,
     pub schedule_subtitle: D2D_RECT_F,
@@ -526,6 +590,39 @@ fn rail_size_row(y: f32, left: f32, right: f32) -> AdjustRowLayout {
     }
 }
 
+fn rail_accent_row(y: f32, left: f32, right: f32) -> RailAccentRowLayout {
+    let row = rect(left, y, right, y + ACCENT_ROW_HEIGHT - 4.0);
+    let value = rect((right - 176.0).max(left), y + 4.0, right, y + 36.0);
+    let label = rect(left, y + 4.0, (value.left - SPACE_2).max(left), y + 36.0);
+    RailAccentRowLayout { row, label, value }
+}
+
+fn format_timing_ms(ms: u32) -> String {
+    format!("{ms} ms")
+}
+
+fn format_quiet_minute(minute: u16) -> String {
+    format!("{:02}:{:02}", minute / 60, minute % 60)
+}
+
+fn timing_specs() -> [(RailTimingField, &'static str, i32); 4] {
+    [
+        (RailTimingField::Dwell, "Activation delay", 20),
+        (RailTimingField::CloseGrace, "Close grace", 50),
+        (RailTimingField::Retract, "Retract time", 20),
+        (RailTimingField::Toast, "Toast duration", 250),
+    ]
+}
+
+fn timing_value(settings: &norlith_core::settings::CleanerSettings, field: RailTimingField) -> u32 {
+    match field {
+        RailTimingField::Dwell => settings.rail_dwell_ms,
+        RailTimingField::CloseGrace => settings.rail_close_grace_ms,
+        RailTimingField::Retract => settings.rail_retract_ms,
+        RailTimingField::Toast => settings.toast_duration_ms,
+    }
+}
+
 fn layout_with(width: f32) -> SettingsLayout {
     let width = width.max(0.0);
     let header = page_header_layout(width);
@@ -590,6 +687,12 @@ fn layout_with(width: f32) -> SettingsLayout {
     row_y += SEGMENT_ROW_HEIGHT;
     let rail_style_row = segment_row(row_y, inner_left, inner_right);
     row_y += SEGMENT_ROW_HEIGHT;
+    let rail_variant_row = segment_row(row_y, inner_left, inner_right);
+    row_y += SEGMENT_ROW_HEIGHT;
+    let rail_theme_row = segment_row(row_y, inner_left, inner_right);
+    row_y += SEGMENT_ROW_HEIGHT;
+    let rail_gradient_row = toggle_row(row_y, inner_left, inner_right);
+    row_y += TOGGLE_ROW_HEIGHT;
     let rail_items_title = rect(
         inner_left,
         row_y + SPACE_1,
@@ -609,6 +712,36 @@ fn layout_with(width: f32) -> SettingsLayout {
     row_y += RAIL_SIZE_ROW_HEIGHT;
     let update_latency_row = update_latency_row(row_y, inner_left, inner_right);
     row_y += UPDATE_LATENCY_ROW_HEIGHT;
+    let rail_accents_title = rect(
+        inner_left,
+        row_y + SPACE_1,
+        inner_right,
+        row_y + SPACE_1 + 20.0,
+    );
+    row_y += SECTION_LABEL_HEIGHT;
+    let rail_accent_rows = std::array::from_fn(|index| {
+        rail_accent_row(
+            row_y + index as f32 * ACCENT_ROW_HEIGHT,
+            inner_left,
+            inner_right,
+        )
+    });
+    row_y += ACCENT_ROW_HEIGHT * 8.0 + SPACE_1;
+    let rail_timing_title = rect(
+        inner_left,
+        row_y + SPACE_1,
+        inner_right,
+        row_y + SPACE_1 + 20.0,
+    );
+    row_y += SECTION_LABEL_HEIGHT;
+    let rail_timing_rows = std::array::from_fn(|index| {
+        adjust_row(
+            row_y + index as f32 * ADJUST_ROW_HEIGHT,
+            inner_left,
+            inner_right,
+        )
+    });
+    row_y += ADJUST_ROW_HEIGHT * 4.0 + SPACE_2;
     let rail_preview_heading = rect(
         inner_left,
         row_y + SPACE_2,
@@ -637,12 +770,31 @@ fn layout_with(width: f32) -> SettingsLayout {
     row_y += ADJUST_ROW_HEIGHT * 4.0;
     let cooldown_row = adjust_row(row_y, inner_left, inner_right);
     row_y += ADJUST_ROW_HEIGHT;
+    let hysteresis_title = rect(
+        inner_left,
+        row_y + SPACE_1,
+        inner_right,
+        row_y + SPACE_1 + 20.0,
+    );
+    row_y += SECTION_LABEL_HEIGHT;
+    let hysteresis_rows = std::array::from_fn(|index| {
+        adjust_row(
+            row_y + index as f32 * ADJUST_ROW_HEIGHT,
+            inner_left,
+            inner_right,
+        )
+    });
+    row_y += ADJUST_ROW_HEIGHT * 4.0 + SPACE_2;
     let tray_notify_row = toggle_row(row_y, inner_left, inner_right);
     row_y += TOGGLE_ROW_HEIGHT;
     let quiet_mode_row = toggle_row(row_y, inner_left, inner_right);
     row_y += TOGGLE_ROW_HEIGHT;
     let quiet_hours_row = segment_row(row_y, inner_left, inner_right);
     row_y += SEGMENT_ROW_HEIGHT;
+    let quiet_start_row = adjust_row(row_y, inner_left, inner_right);
+    row_y += ADJUST_ROW_HEIGHT;
+    let quiet_end_row = adjust_row(row_y, inner_left, inner_right);
+    row_y += ADJUST_ROW_HEIGHT;
     let alerts_card = rect(0.0, y, width, row_y + SPACE_3);
     y = alerts_card.bottom + SECTION_GAP;
 
@@ -746,10 +898,17 @@ fn layout_with(width: f32) -> SettingsLayout {
         rail_music_autohide_row,
         rail_edge_row,
         rail_style_row,
+        rail_variant_row,
+        rail_theme_row,
+        rail_gradient_row,
         rail_items_title,
         rail_item_rows,
         rail_size_row,
         update_latency_row,
+        rail_accents_title,
+        rail_accent_rows,
+        rail_timing_title,
+        rail_timing_rows,
         rail_preview_heading,
         rail_preview,
         rail_preview_note,
@@ -759,9 +918,13 @@ fn layout_with(width: f32) -> SettingsLayout {
         alerts_enabled_row,
         threshold_rows,
         cooldown_row,
+        hysteresis_title,
+        hysteresis_rows,
         tray_notify_row,
         quiet_mode_row,
         quiet_hours_row,
+        quiet_start_row,
+        quiet_end_row,
         schedule_card,
         schedule_title,
         schedule_subtitle,
@@ -801,6 +964,47 @@ fn edge_index(edge: RailEdge) -> usize {
 
 fn quiet_window_index(window: Option<norlith_core::alerts::QuietWindow>) -> usize {
     usize::from(quiet_window_preset_index(window))
+}
+
+fn rail_variant_index(variant: RailVariant) -> usize {
+    RailVariant::ALL
+        .iter()
+        .position(|item| *item == variant)
+        .unwrap_or(0)
+}
+
+fn rail_theme_index(theme: RailTheme) -> usize {
+    RailTheme::ALL
+        .iter()
+        .position(|item| *item == theme)
+        .unwrap_or(0)
+}
+
+fn accent_for_slot(settings: &CleanerSettings, slot: RailAccentSlot) -> RailAccent {
+    match slot {
+        RailAccentSlot::Metric(metric) => settings.rail_metric_accents[metric.index()],
+        RailAccentSlot::Music => settings.rail_music_accent,
+        RailAccentSlot::Settings => settings.rail_settings_accent,
+    }
+}
+
+fn accent_color(accent: RailAccent, fallback: D2D1_COLOR_F) -> D2D1_COLOR_F {
+    match accent.rgb() {
+        Some((r, g, b)) => D2D1_COLOR_F {
+            r: r as f32 / 255.0,
+            g: g as f32 / 255.0,
+            b: b as f32 / 255.0,
+            a: 1.0,
+        },
+        None => fallback,
+    }
+}
+
+fn quiet_window_values(health: &norlith_core::settings::HealthAlertSettings) -> (u16, u16) {
+    match health.quiet_window {
+        Some(window) => (window.start_minute, window.end_minute),
+        None => (22 * 60, 7 * 60),
+    }
 }
 
 fn previous_rail_size(current: u32) -> u32 {
@@ -947,6 +1151,32 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         RAIL_STYLE_FOCUS,
         true,
     );
+    add_segment_hits(
+        &mut hits,
+        context,
+        measured.rail_variant_row.control,
+        RailVariant::ALL.len(),
+        |index| Action::Command(PageCommand::SetRailVariant(RailVariant::ALL[index])),
+        RAIL_VARIANT_FOCUS,
+        true,
+    );
+    add_segment_hits(
+        &mut hits,
+        context,
+        measured.rail_theme_row.control,
+        RailTheme::ALL.len(),
+        |index| Action::Command(PageCommand::SetRailTheme(RailTheme::ALL[index])),
+        RAIL_THEME_FOCUS,
+        true,
+    );
+    command_hit(
+        &mut hits,
+        context,
+        measured.rail_gradient_row.row,
+        Action::Command(PageCommand::ToggleRailGradientRings),
+        Some(RAIL_GRADIENT_FOCUS),
+        true,
+    );
     let display = rail_item_display(&settings.rail_items);
     let enabled_count = settings.rail_items.len();
     for (row, (metric, visible)) in measured.rail_item_rows.iter().zip(display.into_iter()) {
@@ -1032,6 +1262,41 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
             }
         }
     }
+    for (index, slot) in RailAccentSlot::ALL.iter().copied().enumerate() {
+        if let Some(row) = measured.rail_accent_rows.get(index) {
+            add_hit(
+                &mut hits,
+                context,
+                row.row,
+                Action::Command(PageCommand::CycleRailAccent { slot, delta: 1 }),
+                RAIL_ACCENT_FOCUS.get(index).copied(),
+            );
+        }
+    }
+    for (index, (field, _, step)) in timing_specs().iter().copied().enumerate() {
+        if let Some(row) = measured.rail_timing_rows.get(index) {
+            add_hit(
+                &mut hits,
+                context,
+                row.minus,
+                Action::Command(PageCommand::AdjustRailTiming {
+                    field,
+                    delta_ms: -step,
+                }),
+                RAIL_TIMING_MINUS_FOCUS.get(index).copied(),
+            );
+            add_hit(
+                &mut hits,
+                context,
+                row.plus,
+                Action::Command(PageCommand::AdjustRailTiming {
+                    field,
+                    delta_ms: step,
+                }),
+                RAIL_TIMING_PLUS_FOCUS.get(index).copied(),
+            );
+        }
+    }
     command_hit(
         &mut hits,
         context,
@@ -1098,6 +1363,39 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Action::Command(PageCommand::AdjustAlertCooldown(5)),
         Some(COOLDOWN_PLUS_FOCUS),
     );
+    let hysteresis_fields: [AlertField; 4] = [
+        AlertField::MemoryUsed,
+        AlertField::DiskFree,
+        AlertField::BatteryLow,
+        AlertField::BatteryHealth,
+    ];
+    for (index, (row, field)) in measured
+        .hysteresis_rows
+        .iter()
+        .zip(hysteresis_fields.into_iter())
+        .enumerate()
+    {
+        add_hit(
+            &mut hits,
+            context,
+            row.minus,
+            Action::Command(PageCommand::AdjustAlertHysteresis {
+                field,
+                delta_percent: -1,
+            }),
+            HYSTERESIS_MINUS_FOCUS.get(index).copied(),
+        );
+        add_hit(
+            &mut hits,
+            context,
+            row.plus,
+            Action::Command(PageCommand::AdjustAlertHysteresis {
+                field,
+                delta_percent: 1,
+            }),
+            HYSTERESIS_PLUS_FOCUS.get(index).copied(),
+        );
+    }
     command_hit(
         &mut hits,
         context,
@@ -1123,6 +1421,41 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         QUIET_WINDOW_FOCUS,
         true,
     );
+    for (row, start, minus_focus, plus_focus) in [
+        (
+            &measured.quiet_start_row,
+            true,
+            QUIET_START_MINUS_FOCUS,
+            QUIET_START_PLUS_FOCUS,
+        ),
+        (
+            &measured.quiet_end_row,
+            false,
+            QUIET_END_MINUS_FOCUS,
+            QUIET_END_PLUS_FOCUS,
+        ),
+    ] {
+        add_hit(
+            &mut hits,
+            context,
+            row.minus,
+            Action::Command(PageCommand::AdjustQuietWindow {
+                start,
+                delta_minutes: -30,
+            }),
+            Some(minus_focus),
+        );
+        add_hit(
+            &mut hits,
+            context,
+            row.plus,
+            Action::Command(PageCommand::AdjustQuietWindow {
+                start,
+                delta_minutes: 30,
+            }),
+            Some(plus_focus),
+        );
+    }
 
     add_hit(
         &mut hits,
@@ -1547,6 +1880,72 @@ fn draw_rail_items(
     }
 }
 
+fn draw_rail_accent_row(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    row: &RailAccentRowLayout,
+    slot: RailAccentSlot,
+    accent: RailAccent,
+    focus: FocusId,
+) {
+    let action = Action::Command(PageCommand::CycleRailAccent { slot, delta: 1 });
+    let row_bounds = screen_rect(context.viewport, row.row, context.scroll_offset);
+    if context.hover == Some(action) {
+        canvas.fill_round(
+            row_bounds,
+            RADIUS_SMALL,
+            brush_ref(&canvas.brushes.card_hover),
+        );
+    }
+    let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
+    canvas.text_small(
+        &charts::fit_text(slot.label(), width(label_bounds), TYPE_SMALL),
+        label_bounds,
+        brush_ref(&canvas.brushes.ink),
+    );
+    let value_bounds = screen_rect(context.viewport, row.value, context.scroll_offset);
+    if width(value_bounds) > 0.0 && height(value_bounds) > 0.0 {
+        canvas.fill_round(
+            value_bounds,
+            RADIUS_CONTROL,
+            brush_ref(&canvas.brushes.card_alt),
+        );
+        canvas.stroke_round(
+            value_bounds,
+            RADIUS_CONTROL,
+            brush_ref(if context.focused == Some(focus) {
+                &canvas.brushes.accent
+            } else {
+                &canvas.brushes.border
+            }),
+            1.0,
+        );
+        let color = accent_color(accent, canvas.tokens.accent);
+        if let Ok(swatch) = solid(canvas.target, color) {
+            canvas.fill_circle(
+                value_bounds.left + 14.0,
+                value_bounds.top + height(value_bounds) * 0.5,
+                5.5,
+                brush_ref(&swatch),
+            );
+        }
+        let text_bounds = rect(
+            value_bounds.left + 26.0,
+            value_bounds.top,
+            value_bounds.right - 8.0,
+            value_bounds.bottom,
+        );
+        canvas.text_small(
+            &charts::fit_text(accent.name(), width(text_bounds), TYPE_SMALL),
+            text_bounds,
+            brush_ref(&canvas.brushes.ink),
+        );
+        if context.focused == Some(focus) {
+            canvas.focus_ring(value_bounds, RADIUS_CONTROL);
+        }
+    }
+}
+
 fn draw_rail_preview(
     canvas: &Canvas<'_>,
     context: &PageContext<'_>,
@@ -1557,6 +1956,7 @@ fn draw_rail_preview(
     style: RailVisualStyle,
     items: &[RailMetric],
     music_visible: bool,
+    look: &RailLook,
 ) {
     let heading_bounds = screen_rect(
         context.viewport,
@@ -1628,34 +2028,43 @@ fn draw_rail_preview(
                 brush_ref(&canvas.brushes.border_strong),
                 1.0,
             );
-            let ring_brushes = if suppressed {
-                [
-                    brush_ref(&canvas.brushes.muted),
-                    brush_ref(&canvas.brushes.muted),
-                    brush_ref(&canvas.brushes.muted),
-                    brush_ref(&canvas.brushes.muted),
-                ]
-            } else {
-                [
-                    brush_ref(&canvas.brushes.mint),
-                    brush_ref(&canvas.brushes.accent),
-                    brush_ref(&canvas.brushes.amber),
-                    brush_ref(&canvas.brushes.rose),
-                ]
-            };
             let visible = items.len().min(RING_COUNT);
+            let preview_theme =
+                crate::theme::resolved_theme(&context.shell.current_settings(), crate::theme::system_is_light());
             for slot in 0..visible {
                 let (cx, cy) = geometry.ring_centres[slot];
-                let brush = ring_brushes[items[slot].index() % ring_brushes.len()];
+                let metric = items[slot];
+                let accent = rail_paint::preview_ring_accent(preview_theme, look, metric, 0.62);
+                let solid_color = if suppressed {
+                    canvas.tokens.muted
+                } else {
+                    accent.solid
+                };
+                let accent_brush = solid(canvas.target, solid_color).ok();
+                let brush = accent_brush
+                    .as_ref()
+                    .map(brush_ref)
+                    .unwrap_or_else(|| brush_ref(&canvas.brushes.accent));
                 match style {
                     RailVisualStyle::Ring => {
-                        canvas.stroke_circle(
-                            cx,
-                            cy,
-                            geometry.ring_radius,
-                            brush,
-                            geometry.ring_stroke,
-                        );
+                        if !suppressed && accent.gradient {
+                            draw_preview_gradient_ring(
+                                canvas,
+                                cx,
+                                cy,
+                                geometry.ring_radius,
+                                geometry.ring_stroke,
+                                &accent.stops,
+                            );
+                        } else {
+                            canvas.stroke_circle(
+                                cx,
+                                cy,
+                                geometry.ring_radius,
+                                brush,
+                                geometry.ring_stroke,
+                            );
+                        }
                     }
                     RailVisualStyle::Bar => {
                         let bar_width = geometry.ring_radius * 1.9;
@@ -1710,15 +2119,24 @@ fn draw_rail_preview(
                 brush_ref(&canvas.brushes.card)
             };
             let icon_size = (geometry.disc_radius * 1.15).max(6.0);
-            let disc_icon = |center: D2D_RECT_F, icon: Icon| {
+            let disc_icon = |center: D2D_RECT_F, icon: Icon, accent: RailAccent| {
                 let cx = center.left + width(center) * 0.5;
                 let cy = center.top + height(center) * 0.5;
                 canvas.fill_circle(cx, cy, geometry.disc_radius, disc_brush);
+                let ring_color = if suppressed {
+                    canvas.tokens.border_strong
+                } else {
+                    accent_color(accent, canvas.tokens.border_strong)
+                };
+                let ring_brush = solid(canvas.target, ring_color).ok();
                 canvas.stroke_circle(
                     cx,
                     cy,
                     geometry.disc_radius,
-                    brush_ref(&canvas.brushes.border_strong),
+                    ring_brush
+                        .as_ref()
+                        .map(brush_ref)
+                        .unwrap_or_else(|| brush_ref(&canvas.brushes.border_strong)),
                     1.0,
                 );
                 let icon_bounds = rect(
@@ -1736,9 +2154,9 @@ fn draw_rail_preview(
                 );
             };
             if music_visible {
-                disc_icon(geometry.music_disc, Icon::Music);
+                disc_icon(geometry.music_disc, Icon::Music, look.music_accent);
             }
-            disc_icon(geometry.settings_disc, Icon::Settings);
+            disc_icon(geometry.settings_disc, Icon::Settings, look.settings_accent);
         }
     }
 
@@ -1757,6 +2175,50 @@ fn draw_rail_preview(
             &canvas.brushes.amber
         }),
     );
+}
+
+fn preview_gradient_sample(stops: &[D2D1_COLOR_F; 3], t: f32) -> D2D1_COLOR_F {
+    let t = t.clamp(0.0, 1.0);
+    let (from, to, amount) = if t <= 0.5 {
+        (stops[0], stops[1], t * 2.0)
+    } else {
+        (stops[1], stops[2], (t - 0.5) * 2.0)
+    };
+    D2D1_COLOR_F {
+        r: from.r + (to.r - from.r) * amount,
+        g: from.g + (to.g - from.g) * amount,
+        b: from.b + (to.b - from.b) * amount,
+        a: 1.0,
+    }
+}
+
+fn draw_preview_gradient_ring(
+    canvas: &Canvas<'_>,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    thickness: f32,
+    stops: &[D2D1_COLOR_F; 3],
+) {
+    let segments = 48usize;
+    let tau = std::f32::consts::TAU;
+    for index in 0..segments {
+        let t0 = index as f32 / segments as f32;
+        let t1 = (index + 1) as f32 / segments as f32;
+        let a0 = -std::f32::consts::FRAC_PI_2 + tau * t0;
+        let a1 = -std::f32::consts::FRAC_PI_2 + tau * t1;
+        let color = preview_gradient_sample(stops, (t0 + t1) * 0.5);
+        if let Ok(brush) = solid(canvas.target, color) {
+            canvas.line(
+                cx + radius * a0.cos(),
+                cy + radius * a0.sin(),
+                cx + radius * a1.cos(),
+                cy + radius * a1.sin(),
+                thickness,
+                brush_ref(&brush),
+            );
+        }
+    }
 }
 
 fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &SettingsLayout) {
@@ -2015,6 +2477,43 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             hovered_style,
             RAIL_STYLE_FOCUS,
         );
+        let hovered_variant = RailVariant::ALL.iter().position(|variant| {
+            context.hover == Some(Action::Command(PageCommand::SetRailVariant(*variant)))
+        });
+        draw_segmented_row(
+            canvas,
+            context,
+            &measured.rail_variant_row,
+            "Rail motion",
+            &["Balloon", "Slide", "Fade", "Glow only"],
+            rail_variant_index(settings.rail_variant),
+            hovered_variant,
+            RAIL_VARIANT_FOCUS,
+        );
+        let hovered_theme = RailTheme::ALL.iter().position(|theme| {
+            context.hover == Some(Action::Command(PageCommand::SetRailTheme(*theme)))
+        });
+        draw_segmented_row(
+            canvas,
+            context,
+            &measured.rail_theme_row,
+            "Rail theme",
+            &["System", "Aurora", "Sunset", "Ocean", "Neon", "Mono"],
+            rail_theme_index(settings.rail_theme),
+            hovered_theme,
+            RAIL_THEME_FOCUS,
+        );
+        draw_toggle_row(
+            canvas,
+            context,
+            &measured.rail_gradient_row,
+            "Gradient rings",
+            "Paint rail ring arcs and progress with the theme gradient.",
+            settings.rail_gradient_rings,
+            Action::Command(PageCommand::ToggleRailGradientRings),
+            RAIL_GRADIENT_FOCUS,
+            true,
+        );
         draw_rail_items(canvas, context, &measured, &settings.rail_items);
         draw_rail_size_slider(
             canvas,
@@ -2029,7 +2528,70 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             &measured.update_latency_row,
             settings.update_latency_ms,
         );
+        let accents_title = screen_rect(
+            context.viewport,
+            measured.rail_accents_title,
+            context.scroll_offset,
+        );
+        canvas.text_small(
+            &charts::fit_text(
+                "Ring and disc colors (click a row to cycle)",
+                width(accents_title),
+                TYPE_SMALL,
+            ),
+            accents_title,
+            brush_ref(&canvas.brushes.muted),
+        );
+        for (index, slot) in RailAccentSlot::ALL.iter().copied().enumerate() {
+            if let (Some(row), Some(focus)) = (
+                measured.rail_accent_rows.get(index),
+                RAIL_ACCENT_FOCUS.get(index).copied(),
+            ) {
+                let accent = accent_for_slot(&settings, slot);
+                draw_rail_accent_row(canvas, context, row, slot, accent, focus);
+            }
+        }
+        let timing_title = screen_rect(
+            context.viewport,
+            measured.rail_timing_title,
+            context.scroll_offset,
+        );
+        canvas.text_small(
+            &charts::fit_text(
+                "Rail and toast timing",
+                width(timing_title),
+                TYPE_SMALL,
+            ),
+            timing_title,
+            brush_ref(&canvas.brushes.muted),
+        );
+        for (index, (field, label, step)) in timing_specs().into_iter().enumerate() {
+            if let (Some(row), Some(minus_focus), Some(plus_focus)) = (
+                measured.rail_timing_rows.get(index),
+                RAIL_TIMING_MINUS_FOCUS.get(index).copied(),
+                RAIL_TIMING_PLUS_FOCUS.get(index).copied(),
+            ) {
+                draw_adjust_row(
+                    canvas,
+                    context,
+                    row,
+                    label,
+                    &format_timing_ms(timing_value(&settings, field)),
+                    Action::Command(PageCommand::AdjustRailTiming {
+                        field,
+                        delta_ms: -step,
+                    }),
+                    Action::Command(PageCommand::AdjustRailTiming {
+                        field,
+                        delta_ms: step,
+                    }),
+                    minus_focus,
+                    plus_focus,
+                );
+            }
+        }
         let music_visible = !settings.rail_music_autohide || context.shell.music_playing();
+        let look = RailLook::from_settings(&settings);
         draw_rail_preview(
             canvas,
             context,
@@ -2040,6 +2602,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             settings.rail_visual_style,
             &settings.rail_items,
             music_visible,
+            &look,
         );
         draw_update_latency_menu(
             canvas,
@@ -2141,6 +2704,71 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
                     plus_focus,
                 );
             }
+            let hysteresis_title = screen_rect(
+                context.viewport,
+                measured.hysteresis_title,
+                context.scroll_offset,
+            );
+            canvas.text_small(
+                &charts::fit_text(
+                    "Alert clearance margins (hysteresis)",
+                    width(hysteresis_title),
+                    TYPE_SMALL,
+                ),
+                hysteresis_title,
+                brush_ref(&canvas.brushes.muted),
+            );
+            let hysteresis_specs: [(&str, f32, AlertField); 4] = [
+                (
+                    "Memory clearance",
+                    health.memory_used_hysteresis,
+                    AlertField::MemoryUsed,
+                ),
+                (
+                    "Disk clearance",
+                    health.disk_free_hysteresis,
+                    AlertField::DiskFree,
+                ),
+                (
+                    "Battery low clearance",
+                    health.battery_low_hysteresis,
+                    AlertField::BatteryLow,
+                ),
+                (
+                    "Battery health clearance",
+                    health.battery_health_hysteresis,
+                    AlertField::BatteryHealth,
+                ),
+            ];
+            for (index, (row, (label, value, field))) in measured
+                .hysteresis_rows
+                .iter()
+                .zip(hysteresis_specs.into_iter())
+                .enumerate()
+            {
+                if let (Some(minus_focus), Some(plus_focus)) = (
+                    HYSTERESIS_MINUS_FOCUS.get(index).copied(),
+                    HYSTERESIS_PLUS_FOCUS.get(index).copied(),
+                ) {
+                    draw_adjust_row(
+                        canvas,
+                        context,
+                        row,
+                        label,
+                        &format!("{value:.0}%"),
+                        Action::Command(PageCommand::AdjustAlertHysteresis {
+                            field,
+                            delta_percent: -1,
+                        }),
+                        Action::Command(PageCommand::AdjustAlertHysteresis {
+                            field,
+                            delta_percent: 1,
+                        }),
+                        minus_focus,
+                        plus_focus,
+                    );
+                }
+            }
             draw_adjust_row(
                 canvas,
                 context,
@@ -2189,6 +2817,41 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
                 quiet_window_index(health.quiet_window),
                 hovered_quiet,
                 QUIET_WINDOW_FOCUS,
+            );
+            let (quiet_start, quiet_end) = quiet_window_values(health);
+            draw_adjust_row(
+                canvas,
+                context,
+                &measured.quiet_start_row,
+                "Quiet starts",
+                &format_quiet_minute(quiet_start),
+                Action::Command(PageCommand::AdjustQuietWindow {
+                    start: true,
+                    delta_minutes: -30,
+                }),
+                Action::Command(PageCommand::AdjustQuietWindow {
+                    start: true,
+                    delta_minutes: 30,
+                }),
+                QUIET_START_MINUS_FOCUS,
+                QUIET_START_PLUS_FOCUS,
+            );
+            draw_adjust_row(
+                canvas,
+                context,
+                &measured.quiet_end_row,
+                "Quiet ends",
+                &format_quiet_minute(quiet_end),
+                Action::Command(PageCommand::AdjustQuietWindow {
+                    start: false,
+                    delta_minutes: -30,
+                }),
+                Action::Command(PageCommand::AdjustQuietWindow {
+                    start: false,
+                    delta_minutes: 30,
+                }),
+                QUIET_END_MINUS_FOCUS,
+                QUIET_END_PLUS_FOCUS,
             );
         },
     );
@@ -2346,6 +3009,12 @@ mod tests {
         assert!(layout.schedule_card.bottom <= layout.data_card.top);
         assert!(layout.content_height > layout.data_card.bottom);
         assert_eq!(layout.threshold_rows.len(), 4);
+        assert_eq!(layout.rail_accent_rows.len(), 8);
+        assert_eq!(layout.rail_timing_rows.len(), 4);
+        assert_eq!(layout.hysteresis_rows.len(), 4);
+        assert!(layout.rail_timing_rows[3].row.bottom <= layout.rail_preview_heading.top);
+        assert!(layout.hysteresis_rows[3].row.bottom <= layout.cooldown_row.row.top);
+        assert!(layout.quiet_end_row.row.bottom <= layout.alerts_card.bottom);
         assert_eq!(layout.protected_rows.len(), 3);
         assert_eq!(layout.data_buttons.len(), 4);
         for row in &layout.protected_rows {

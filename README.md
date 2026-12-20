@@ -39,9 +39,10 @@ until a stable release exists here.
 - Shows dedicated Overview, CPU, Memory, GPU, NPU, Storage, Battery, Network, Usage history,
   Cleanup, Schedule, Activity, Settings and About pages, with honest unavailable states.
 - Keeps a compact floating rail at the screen edge with CPU, GPU, memory, disk, battery and
-  network readings, Ring/Bar/Graph styles, item visibility and order, a music panel and a
-  settings sheet; it stays hidden until the pointer reaches the edge and scrolls when more
-  than four items are enabled.
+  network readings, Ring/Bar/Graph styles, motion variants, rail theme presets, gradient
+  rings, per-ring and per-disc accent colors, item visibility and order, timing controls,
+  a music panel and a settings sheet; it stays hidden until the pointer reaches the edge
+  and scrolls when more than four items are enabled.
 - Records a complete local usage archive (foreground apps, sessions, battery sessions and
   metric day summaries) with calendar browsing, day timelines, search, sorting and JSON/CSV
   export, separate from cleanup Activity and metric history.

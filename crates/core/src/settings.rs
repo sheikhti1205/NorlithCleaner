@@ -106,6 +106,219 @@ pub fn clamp_update_latency_ms(value: u32) -> u32 {
     value.clamp(UPDATE_LATENCY_MIN_MS, UPDATE_LATENCY_MAX_MS)
 }
 
+/// Preset accent themes for the rail's rings and circular indicators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RailTheme {
+    System,
+    Aurora,
+    Sunset,
+    Ocean,
+    Neon,
+    Mono,
+}
+
+impl RailTheme {
+    pub const ALL: [RailTheme; 6] = [
+        RailTheme::System,
+        RailTheme::Aurora,
+        RailTheme::Sunset,
+        RailTheme::Ocean,
+        RailTheme::Neon,
+        RailTheme::Mono,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            RailTheme::System => "System",
+            RailTheme::Aurora => "Aurora",
+            RailTheme::Sunset => "Sunset",
+            RailTheme::Ocean => "Ocean",
+            RailTheme::Neon => "Neon",
+            RailTheme::Mono => "Mono",
+        }
+    }
+
+    pub fn parse(value: &str) -> RailTheme {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "aurora" => RailTheme::Aurora,
+            "sunset" => RailTheme::Sunset,
+            "ocean" => RailTheme::Ocean,
+            "neon" => RailTheme::Neon,
+            "mono" | "monochrome" => RailTheme::Mono,
+            _ => RailTheme::System,
+        }
+    }
+}
+
+impl fmt::Display for RailTheme {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+/// Accent colour choices for one rail ring or disc. `Theme` follows the
+/// selected rail theme; the rest are fixed, readable accents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RailAccent {
+    Theme,
+    Mint,
+    Cyan,
+    Sky,
+    Blue,
+    Violet,
+    Pink,
+    Amber,
+    Rose,
+    Mono,
+}
+
+impl RailAccent {
+    pub const ALL: [RailAccent; 10] = [
+        RailAccent::Theme,
+        RailAccent::Mint,
+        RailAccent::Cyan,
+        RailAccent::Sky,
+        RailAccent::Blue,
+        RailAccent::Violet,
+        RailAccent::Pink,
+        RailAccent::Amber,
+        RailAccent::Rose,
+        RailAccent::Mono,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            RailAccent::Theme => "Theme",
+            RailAccent::Mint => "Mint",
+            RailAccent::Cyan => "Cyan",
+            RailAccent::Sky => "Sky",
+            RailAccent::Blue => "Blue",
+            RailAccent::Violet => "Violet",
+            RailAccent::Pink => "Pink",
+            RailAccent::Amber => "Amber",
+            RailAccent::Rose => "Rose",
+            RailAccent::Mono => "Mono",
+        }
+    }
+
+    pub fn parse(value: &str) -> RailAccent {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "mint" => RailAccent::Mint,
+            "cyan" => RailAccent::Cyan,
+            "sky" => RailAccent::Sky,
+            "blue" => RailAccent::Blue,
+            "violet" => RailAccent::Violet,
+            "pink" => RailAccent::Pink,
+            "amber" => RailAccent::Amber,
+            "rose" => RailAccent::Rose,
+            "mono" | "monochrome" => RailAccent::Mono,
+            _ => RailAccent::Theme,
+        }
+    }
+
+    /// RGB for a fixed accent; `None` means follow the rail theme.
+    pub fn rgb(self) -> Option<(u8, u8, u8)> {
+        match self {
+            RailAccent::Theme => None,
+            RailAccent::Mint => Some((0x5f, 0xd3, 0x9a)),
+            RailAccent::Cyan => Some((0x35, 0xc8, 0xff)),
+            RailAccent::Sky => Some((0x5a, 0xa9, 0xff)),
+            RailAccent::Blue => Some((0x4f, 0x7d, 0xff)),
+            RailAccent::Violet => Some((0xa7, 0x7b, 0xff)),
+            RailAccent::Pink => Some((0xff, 0x7a, 0xc8)),
+            RailAccent::Amber => Some((0xff, 0xc2, 0x4d)),
+            RailAccent::Rose => Some((0xff, 0x6b, 0x5e)),
+            RailAccent::Mono => Some((0xd7, 0xdc, 0xe3)),
+        }
+    }
+
+    pub fn next(self) -> RailAccent {
+        let index = Self::ALL
+            .iter()
+            .position(|accent| *accent == self)
+            .unwrap_or(0);
+        Self::ALL[(index + 1) % Self::ALL.len()]
+    }
+
+    pub fn previous(self) -> RailAccent {
+        let index = Self::ALL
+            .iter()
+            .position(|accent| *accent == self)
+            .unwrap_or(0);
+        Self::ALL[(index + Self::ALL.len() - 1) % Self::ALL.len()]
+    }
+}
+
+impl fmt::Display for RailAccent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+/// A circular rail element whose accent colour can be overridden.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RailAccentSlot {
+    Metric(RailMetric),
+    Music,
+    Settings,
+}
+
+impl RailAccentSlot {
+    pub const ALL: [RailAccentSlot; RailMetric::COUNT + 2] = [
+        RailAccentSlot::Metric(RailMetric::Cpu),
+        RailAccentSlot::Metric(RailMetric::Gpu),
+        RailAccentSlot::Metric(RailMetric::Memory),
+        RailAccentSlot::Metric(RailMetric::Disk),
+        RailAccentSlot::Metric(RailMetric::Battery),
+        RailAccentSlot::Metric(RailMetric::Network),
+        RailAccentSlot::Music,
+        RailAccentSlot::Settings,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RailAccentSlot::Metric(RailMetric::Cpu) => "CPU ring color",
+            RailAccentSlot::Metric(RailMetric::Gpu) => "GPU ring color",
+            RailAccentSlot::Metric(RailMetric::Memory) => "Memory ring color",
+            RailAccentSlot::Metric(RailMetric::Disk) => "Disk ring color",
+            RailAccentSlot::Metric(RailMetric::Battery) => "Battery ring color",
+            RailAccentSlot::Metric(RailMetric::Network) => "Network ring color",
+            RailAccentSlot::Music => "Music disc color",
+            RailAccentSlot::Settings => "Settings disc color",
+        }
+    }
+}
+
+/// Bounded rail timing values, in milliseconds.
+pub const RAIL_DWELL_MIN_MS: u32 = 0;
+pub const RAIL_DWELL_MAX_MS: u32 = 500;
+pub const RAIL_DWELL_DEFAULT_MS: u32 = 80;
+pub const RAIL_CLOSE_GRACE_MIN_MS: u32 = 0;
+pub const RAIL_CLOSE_GRACE_MAX_MS: u32 = 1500;
+pub const RAIL_CLOSE_GRACE_DEFAULT_MS: u32 = 350;
+pub const RAIL_RETRACT_MIN_MS: u32 = 0;
+pub const RAIL_RETRACT_MAX_MS: u32 = 800;
+pub const RAIL_RETRACT_DEFAULT_MS: u32 = 140;
+pub const TOAST_DURATION_MIN_MS: u32 = 500;
+pub const TOAST_DURATION_MAX_MS: u32 = 8000;
+pub const TOAST_DURATION_DEFAULT_MS: u32 = 2400;
+
+pub fn clamp_rail_dwell_ms(value: u32) -> u32 {
+    value.clamp(RAIL_DWELL_MIN_MS, RAIL_DWELL_MAX_MS)
+}
+
+pub fn clamp_rail_close_grace_ms(value: u32) -> u32 {
+    value.clamp(RAIL_CLOSE_GRACE_MIN_MS, RAIL_CLOSE_GRACE_MAX_MS)
+}
+
+pub fn clamp_rail_retract_ms(value: u32) -> u32 {
+    value.clamp(RAIL_RETRACT_MIN_MS, RAIL_RETRACT_MAX_MS)
+}
+
+pub fn clamp_toast_duration_ms(value: u32) -> u32 {
+    value.clamp(TOAST_DURATION_MIN_MS, TOAST_DURATION_MAX_MS)
+}
+
 /// Clamps a rail vertical position to the supported percentage range.
 pub fn clamp_rail_position_percent(value: u32) -> u8 {
     value.min(100) as u8
@@ -209,6 +422,24 @@ pub struct CleanerSettings {
     pub rail_items: Vec<RailMetric>,
     /// Hide the music disc until a real media session has a track or is playing.
     pub rail_music_autohide: bool,
+    /// Preset accent theme for the rail rings and circular indicators.
+    pub rail_theme: RailTheme,
+    /// Paint ring arcs and progress as a gradient using the theme stops.
+    pub rail_gradient_rings: bool,
+    /// Optional per-metric ring color overrides, in `RailMetric::ALL` order.
+    pub rail_metric_accents: [RailAccent; RailMetric::COUNT],
+    /// Optional accent override for the music disc.
+    pub rail_music_accent: RailAccent,
+    /// Optional accent override for the Settings disc.
+    pub rail_settings_accent: RailAccent,
+    /// How long the pointer must stay in the activation zone, in milliseconds.
+    pub rail_dwell_ms: u32,
+    /// How long the pointer may leave the rail before retracting starts.
+    pub rail_close_grace_ms: u32,
+    /// How long the retract animation runs before the rail hides.
+    pub rail_retract_ms: u32,
+    /// How long a status toast stays readable, in milliseconds.
+    pub toast_duration_ms: u32,
     /// Global telemetry interval, in milliseconds, shared by the main window
     /// and the rail.
     pub update_latency_ms: u32,
@@ -235,6 +466,15 @@ impl CleanerSettings {
             rail_visual_style: RailVisualStyle::Ring,
             rail_items: RailMetric::ALL.to_vec(),
             rail_music_autohide: true,
+            rail_theme: RailTheme::System,
+            rail_gradient_rings: false,
+            rail_metric_accents: [RailAccent::Theme; RailMetric::COUNT],
+            rail_music_accent: RailAccent::Theme,
+            rail_settings_accent: RailAccent::Theme,
+            rail_dwell_ms: RAIL_DWELL_DEFAULT_MS,
+            rail_close_grace_ms: RAIL_CLOSE_GRACE_DEFAULT_MS,
+            rail_retract_ms: RAIL_RETRACT_DEFAULT_MS,
+            toast_duration_ms: TOAST_DURATION_DEFAULT_MS,
             update_latency_ms: UPDATE_LATENCY_DEFAULT_MS,
             health_alerts: HealthAlertSettings::default_settings(),
             schedules: Vec::new(),
@@ -472,6 +712,46 @@ impl SettingsStore for JsonSettingsStore {
             .and_then(Value::as_bool)
             .unwrap_or(true);
 
+        let rail_theme = get_ci(&document, "railTheme")
+            .and_then(Value::as_str)
+            .map(RailTheme::parse)
+            .unwrap_or(RailTheme::System);
+        let rail_gradient_rings = get_ci(&document, "railGradientRings")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let mut rail_metric_accents = [RailAccent::Theme; RailMetric::COUNT];
+        if let Some(entries) = get_ci(&document, "railMetricAccents").and_then(Value::as_array) {
+            for (index, accent) in rail_metric_accents.iter_mut().enumerate() {
+                if let Some(name) = entries.get(index).and_then(Value::as_str) {
+                    *accent = RailAccent::parse(name);
+                }
+            }
+        }
+        let rail_music_accent = get_ci(&document, "railMusicAccent")
+            .and_then(Value::as_str)
+            .map(RailAccent::parse)
+            .unwrap_or(RailAccent::Theme);
+        let rail_settings_accent = get_ci(&document, "railSettingsAccent")
+            .and_then(Value::as_str)
+            .map(RailAccent::parse)
+            .unwrap_or(RailAccent::Theme);
+        let rail_dwell_ms = get_ci(&document, "railDwellMs")
+            .and_then(Value::as_u64)
+            .map(|value| clamp_rail_dwell_ms(value as u32))
+            .unwrap_or(RAIL_DWELL_DEFAULT_MS);
+        let rail_close_grace_ms = get_ci(&document, "railCloseGraceMs")
+            .and_then(Value::as_u64)
+            .map(|value| clamp_rail_close_grace_ms(value as u32))
+            .unwrap_or(RAIL_CLOSE_GRACE_DEFAULT_MS);
+        let rail_retract_ms = get_ci(&document, "railRetractMs")
+            .and_then(Value::as_u64)
+            .map(|value| clamp_rail_retract_ms(value as u32))
+            .unwrap_or(RAIL_RETRACT_DEFAULT_MS);
+        let toast_duration_ms = get_ci(&document, "toastDurationMs")
+            .and_then(Value::as_u64)
+            .map(|value| clamp_toast_duration_ms(value as u32))
+            .unwrap_or(TOAST_DURATION_DEFAULT_MS);
+
         let update_latency_ms = get_ci(&document, "updateLatencyMs")
             .and_then(Value::as_u64)
             .map(|value| clamp_update_latency_ms(value as u32))
@@ -501,6 +781,15 @@ impl SettingsStore for JsonSettingsStore {
                 rail_visual_style,
                 rail_items,
                 rail_music_autohide,
+                rail_theme,
+                rail_gradient_rings,
+                rail_metric_accents,
+                rail_music_accent,
+                rail_settings_accent,
+                rail_dwell_ms,
+                rail_close_grace_ms,
+                rail_retract_ms,
+                toast_duration_ms,
                 update_latency_ms,
                 health_alerts,
                 schedules,
@@ -571,6 +860,45 @@ impl SettingsStore for JsonSettingsStore {
         document.insert(
             "railMusicAutohide".to_string(),
             json!(settings.rail_music_autohide),
+        );
+        document.insert("railTheme".to_string(), json!(settings.rail_theme.name()));
+        document.insert(
+            "railGradientRings".to_string(),
+            json!(settings.rail_gradient_rings),
+        );
+        document.insert(
+            "railMetricAccents".to_string(),
+            Value::Array(
+                settings
+                    .rail_metric_accents
+                    .iter()
+                    .map(|accent| Value::String(accent.name().to_string()))
+                    .collect(),
+            ),
+        );
+        document.insert(
+            "railMusicAccent".to_string(),
+            json!(settings.rail_music_accent.name()),
+        );
+        document.insert(
+            "railSettingsAccent".to_string(),
+            json!(settings.rail_settings_accent.name()),
+        );
+        document.insert(
+            "railDwellMs".to_string(),
+            json!(clamp_rail_dwell_ms(settings.rail_dwell_ms)),
+        );
+        document.insert(
+            "railCloseGraceMs".to_string(),
+            json!(clamp_rail_close_grace_ms(settings.rail_close_grace_ms)),
+        );
+        document.insert(
+            "railRetractMs".to_string(),
+            json!(clamp_rail_retract_ms(settings.rail_retract_ms)),
+        );
+        document.insert(
+            "toastDurationMs".to_string(),
+            json!(clamp_toast_duration_ms(settings.toast_duration_ms)),
         );
         document.insert(
             "updateLatencyMs".to_string(),
@@ -1559,6 +1887,75 @@ mod tests {
         let result = store.load();
         assert_eq!(result.settings.theme, AppTheme::Amoled);
         assert!(result.warning.is_none());
+    }
+
+    #[test]
+    fn rail_appearance_colors_and_timing_survive_a_save_and_load() {
+        let dir = TempDir::new();
+        let store = JsonSettingsStore::new(dir.file());
+        let saved = CleanerSettings {
+            rail_theme: RailTheme::Neon,
+            rail_gradient_rings: true,
+            rail_metric_accents: [
+                RailAccent::Mint,
+                RailAccent::Cyan,
+                RailAccent::Sky,
+                RailAccent::Blue,
+                RailAccent::Violet,
+                RailAccent::Amber,
+            ],
+            rail_music_accent: RailAccent::Pink,
+            rail_settings_accent: RailAccent::Mono,
+            rail_dwell_ms: 160,
+            rail_close_grace_ms: 500,
+            rail_retract_ms: 300,
+            toast_duration_ms: 4000,
+            ..CleanerSettings::default_settings()
+        };
+        store.save(&saved).unwrap();
+        let result = store.load();
+        assert!(result.warning.is_none());
+        assert_eq!(result.settings.rail_theme, RailTheme::Neon);
+        assert!(result.settings.rail_gradient_rings);
+        assert_eq!(result.settings.rail_metric_accents, saved.rail_metric_accents);
+        assert_eq!(result.settings.rail_music_accent, RailAccent::Pink);
+        assert_eq!(result.settings.rail_settings_accent, RailAccent::Mono);
+        assert_eq!(result.settings.rail_dwell_ms, 160);
+        assert_eq!(result.settings.rail_close_grace_ms, 500);
+        assert_eq!(result.settings.rail_retract_ms, 300);
+        assert_eq!(result.settings.toast_duration_ms, 4000);
+    }
+
+    #[test]
+    fn out_of_range_rail_timing_values_are_clamped_on_load() {
+        let dir = TempDir::new();
+        fs::write(
+            dir.file(),
+            r#"{
+                "operations": ["StandbyList"],
+                "railTheme": "Ocean",
+                "railGradientRings": true,
+                "railMetricAccents": ["Mint", "Bogus", "Cyan"],
+                "railMusicAccent": "Amber",
+                "railSettingsAccent": "Mono",
+                "railDwellMs": 99999,
+                "railCloseGraceMs": 99999,
+                "railRetractMs": 99999,
+                "toastDurationMs": 99999
+            }"#,
+        )
+        .unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        let result = store.load();
+        assert_eq!(result.settings.rail_theme, RailTheme::Ocean);
+        assert_eq!(result.settings.rail_metric_accents[0], RailAccent::Mint);
+        assert_eq!(result.settings.rail_metric_accents[1], RailAccent::Theme);
+        assert_eq!(result.settings.rail_metric_accents[2], RailAccent::Cyan);
+        assert_eq!(result.settings.rail_music_accent, RailAccent::Amber);
+        assert_eq!(result.settings.rail_dwell_ms, RAIL_DWELL_MAX_MS);
+        assert_eq!(result.settings.rail_close_grace_ms, RAIL_CLOSE_GRACE_MAX_MS);
+        assert_eq!(result.settings.rail_retract_ms, RAIL_RETRACT_MAX_MS);
+        assert_eq!(result.settings.toast_duration_ms, TOAST_DURATION_MAX_MS);
     }
 
     #[test]
