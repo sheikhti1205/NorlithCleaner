@@ -59,7 +59,7 @@ pub const SECTION_GAP: f32 = SPACE_4;
 pub const BOTTOM_PADDING: f32 = SPACE_6;
 
 /// Summary card measurements.
-pub const SUMMARY_CARD_HEIGHT: f32 = 104.0;
+pub const SUMMARY_CARD_HEIGHT: f32 = 126.0;
 pub const SUMMARY_CARD_MIN_WIDTH: f32 = 176.0;
 
 /// Chart controls and chart card measurements.
@@ -2268,20 +2268,23 @@ fn draw_metric_card_text(
     if chip_width > 0.0 && chip_height > 0.0 {
         canvas.chip(chip_bounds, badge_label, badge_tone);
     }
-    let note_left = (chip_bounds.right + SPACE_2).min(bottom_bounds.right);
     let note = entry.reason().or(detail).unwrap_or("");
-    if !note.is_empty() && bottom_bounds.right > note_left {
-        let note_bounds = rect(
-            note_left,
-            bottom_bounds.top,
-            bottom_bounds.right,
-            bottom_bounds.bottom,
-        );
-        canvas.text_small(
-            &charts::fit_text(note, width(note_bounds), TYPE_SMALL),
-            note_bounds,
-            brush_ref(&canvas.brushes.muted),
-        );
+    let note_top = inner.top + 50.0;
+    let note_bottom = (bottom_top - 2.0).max(note_top);
+    if !note.is_empty() && note_bottom > note_top {
+        let note_bounds = rect(inner.left, note_top, inner.right, note_bottom);
+        let chars = ((width(note_bounds) / (TYPE_SMALL * 0.58)).floor() as usize).max(8);
+        for (line_index, line) in charts::wrap_lines(note, chars, 2).iter().enumerate() {
+            let top = note_top + line_index as f32 * 16.0;
+            if top + 15.0 > note_bounds.bottom + 1.0 {
+                break;
+            }
+            canvas.text_small(
+                &charts::fit_text(line, width(note_bounds), TYPE_SMALL),
+                rect(inner.left, top, inner.right, (top + 16.0).min(note_bounds.bottom)),
+                brush_ref(&canvas.brushes.muted),
+            );
+        }
     }
 }
 

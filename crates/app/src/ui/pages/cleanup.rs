@@ -40,7 +40,7 @@ const PRESET_FOCUS: FocusId = FocusId::new("cleanup-preset");
 const START_FOCUS: FocusId = FocusId::new("cleanup-start");
 
 const OPERATION_ROW_HEIGHT: f32 = 127.0;
-const PREVIEW_ROW_HEIGHT: f32 = 46.0;
+const PREVIEW_ROW_HEIGHT: f32 = 90.0;
 const RECEIPT_ROW_HEIGHT: f32 = 34.0;
 
 /// Measured content-space geometry of the Cleanup page.
@@ -597,9 +597,9 @@ fn draw_preview_rows(
         }
         let line_two = rect(
             row_bounds.left,
-            row_bounds.top + 24.0,
+            row_bounds.top + 25.0,
             row_bounds.right,
-            row_bounds.top + 42.0,
+            row_bounds.top + 85.0,
         );
         let unavailable = row.estimated_reclaim_bytes.is_none();
         let detail = if unavailable {
@@ -610,15 +610,19 @@ fn draw_preview_rows(
         } else {
             row.impact.to_string()
         };
-        canvas.text_caption(
-            &charts::fit_text(&detail, width(line_two), TYPE_CAPTION),
-            line_two,
-            if unavailable {
-                brush_ref(&canvas.brushes.amber)
-            } else {
-                brush_ref(&canvas.brushes.muted)
-            },
-        );
+        let detail_chars = ((width(line_two) / (TYPE_CAPTION * 0.58)).floor() as usize).max(8);
+        for (line_index, line) in charts::wrap_lines(&detail, detail_chars, 4).iter().enumerate() {
+            let top = line_two.top + line_index as f32 * 15.0;
+            canvas.text_caption(
+                &charts::fit_text(line, width(line_two), TYPE_CAPTION),
+                rect(line_two.left, top, line_two.right, top + 15.0),
+                if unavailable {
+                    brush_ref(&canvas.brushes.amber)
+                } else {
+                    brush_ref(&canvas.brushes.muted)
+                },
+            );
+        }
         canvas.line(
             row_bounds.left,
             row_bounds.bottom,
