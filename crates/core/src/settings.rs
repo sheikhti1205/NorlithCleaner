@@ -737,9 +737,7 @@ impl SettingsStore for JsonSettingsStore {
             .unwrap_or(RailAccent::Theme);
         let rail_dwell_ms = get_ci(&document, "railDwellMs")
             .and_then(Value::as_u64)
-            .map(|value| {
-                clamp_rail_dwell_ms(value.min(u64::from(RAIL_DWELL_MAX_MS)) as u32)
-            })
+            .map(|value| clamp_rail_dwell_ms(value.min(u64::from(RAIL_DWELL_MAX_MS)) as u32))
             .unwrap_or(RAIL_DWELL_DEFAULT_MS);
         let rail_close_grace_ms = get_ci(&document, "railCloseGraceMs")
             .and_then(Value::as_u64)
@@ -749,22 +747,20 @@ impl SettingsStore for JsonSettingsStore {
             .unwrap_or(RAIL_CLOSE_GRACE_DEFAULT_MS);
         let rail_retract_ms = get_ci(&document, "railRetractMs")
             .and_then(Value::as_u64)
-            .map(|value| {
-                clamp_rail_retract_ms(value.min(u64::from(RAIL_RETRACT_MAX_MS)) as u32)
-            })
+            .map(|value| clamp_rail_retract_ms(value.min(u64::from(RAIL_RETRACT_MAX_MS)) as u32))
             .unwrap_or(RAIL_RETRACT_DEFAULT_MS);
         let toast_duration_ms = get_ci(&document, "toastDurationMs")
             .and_then(Value::as_u64)
-            .map(|value| {
-                clamp_toast_duration_ms(value.min(u64::from(TOAST_DURATION_MAX_MS)) as u32)
-            })
+            .map(
+                |value| clamp_toast_duration_ms(value.min(u64::from(TOAST_DURATION_MAX_MS)) as u32),
+            )
             .unwrap_or(TOAST_DURATION_DEFAULT_MS);
 
         let update_latency_ms = get_ci(&document, "updateLatencyMs")
             .and_then(Value::as_u64)
-            .map(|value| {
-                clamp_update_latency_ms(value.min(u64::from(UPDATE_LATENCY_MAX_MS)) as u32)
-            })
+            .map(
+                |value| clamp_update_latency_ms(value.min(u64::from(UPDATE_LATENCY_MAX_MS)) as u32),
+            )
             .unwrap_or(UPDATE_LATENCY_DEFAULT_MS);
 
         let health_alerts = parse_health_alerts(&document, &mut warnings);

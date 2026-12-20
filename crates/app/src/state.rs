@@ -354,13 +354,8 @@ pub const QUIET_WINDOW_PRESET_COUNT: u8 = 4;
 pub const QUIET_WINDOW_CUSTOM_INDEX: u8 = 4;
 
 /// Labels for the quiet-hour presets and the custom choice.
-pub const QUIET_WINDOW_PRESET_LABELS: [&str; 5] = [
-    "Off",
-    "22:00-07:00",
-    "23:00-06:00",
-    "00:00-08:00",
-    "Custom",
-];
+pub const QUIET_WINDOW_PRESET_LABELS: [&str; 5] =
+    ["Off", "22:00-07:00", "23:00-06:00", "00:00-08:00", "Custom"];
 
 /// Commands emitted by the Cleanup, Activity, Overview and Settings pages.
 ///
@@ -1424,7 +1419,9 @@ impl Shell {
         let current = self.settings.current().health_alerts.quiet_window;
         let window = if preset == QUIET_WINDOW_CUSTOM_INDEX {
             match current {
-                Some(window) if quiet_window_preset_index(Some(window)) == QUIET_WINDOW_CUSTOM_INDEX => {
+                Some(window)
+                    if quiet_window_preset_index(Some(window)) == QUIET_WINDOW_CUSTOM_INDEX =>
+                {
                     Some(window)
                 }
                 _ => Some(QuietWindow {
