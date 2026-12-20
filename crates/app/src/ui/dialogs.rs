@@ -581,16 +581,11 @@ mod tests {
             .position(|line| line.contains("Second alert"))
             .expect("second paragraph line");
         assert!(first < second);
-        let detail = Dialog::confirmation(
-            "Stop process?",
-            "Body",
-            "Stop",
-            true,
-        );
+        let detail = Dialog::confirmation("Stop process?", "Body", "Stop", true);
         let mut detail = detail;
-        detail
-            .detail_lines
-            .push("C:\\A\\VERY\\LONG\\PATH\\THAT\\SHOULD\\WRAP\\WITHOUT\\CLIPPING\\tool.exe".to_string());
+        detail.detail_lines.push(
+            "C:\\A\\VERY\\LONG\\PATH\\THAT\\SHOULD\\WRAP\\WITHOUT\\CLIPPING\\tool.exe".to_string(),
+        );
         let wrapped_details = dialog_detail_lines(&detail, 440.0);
         assert!(wrapped_details.len() > 1);
         assert!(wrapped_details.iter().all(|line| !line.is_empty()));
