@@ -2204,7 +2204,7 @@ fn tweened_metric_value_text(
 }
 
 /// Short, honest card notes so the summary row never ends in an ellipsis; the
-/// full reason remains visible on the page and in tooltips.
+/// full reason text stays on the detail page when the summary omits it.
 fn compact_metric_note(note: &str) -> &str {
     let trimmed = note.trim();
     if trimmed.starts_with("No neural") || trimmed.starts_with("No NPU") {
@@ -2300,6 +2300,8 @@ fn draw_metric_card_text(
         );
         if charts::fit_text(note, width(note_bounds), TYPE_SMALL) == note {
             canvas.text_small(note, note_bounds, brush_ref(&canvas.brushes.muted));
+        } else if charts::fit_text("See page", width(note_bounds), TYPE_SMALL) == "See page" {
+            canvas.text_small("See page", note_bounds, brush_ref(&canvas.brushes.muted));
         }
     }
 }

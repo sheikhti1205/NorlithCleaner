@@ -228,22 +228,39 @@ impl DialogLayout {
     }
 }
 
+/// Wraps one dialog message while preserving explicit line breaks between
+/// paragraphs, such as several health alerts joined with newlines.
+fn wrap_dialog_paragraphs(value: &str, max_chars: usize, max_lines: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    for paragraph in value.split('\n') {
+        if paragraph.trim().is_empty() {
+            lines.push(String::new());
+        } else {
+            lines.extend(charts::wrap_lines(paragraph, max_chars, max_lines));
+        }
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
 /// Wraps dialog body text to the modal's inner width so the layout reserves
 /// the same number of lines the painter draws.
 fn dialog_body_lines(dialog: &Dialog, dialog_width: f32) -> Vec<String> {
     let inner = (dialog_width - SPACE_5 * 2.0).max(40.0);
-    let max_chars = ((inner / (TYPE_SMALL * 0.58)).floor() as usize).max(8);
-    charts::wrap_lines(&dialog.body, max_chars, 24)
+    let max_chars = ((inner / (TYPE_SMALL * 0.68)).floor() as usize).max(8);
+    wrap_dialog_paragraphs(&dialog.body, max_chars, 24)
 }
 
 /// Wraps each dialog detail line (for example a long executable path) to the
 /// modal's inner width.
 fn dialog_detail_lines(dialog: &Dialog, dialog_width: f32) -> Vec<String> {
     let inner = (dialog_width - SPACE_5 * 2.0).max(40.0);
-    let max_chars = ((inner / (TYPE_CAPTION * 0.58)).floor() as usize).max(8);
+    let max_chars = ((inner / (TYPE_CAPTION * 0.68)).floor() as usize).max(8);
     let mut lines = Vec::new();
     for detail in &dialog.detail_lines {
-        lines.extend(charts::wrap_lines(detail, max_chars, 8));
+        lines.extend(wrap_dialog_paragraphs(detail, max_chars, 8));
     }
     lines
 }
@@ -425,12 +442,19 @@ pub fn paint(
     let body_available = (body_bottom - body_top - detail_height - detail_gap).max(0.0);
     let body_capacity = (body_available / 18.0).floor() as usize;
     let mut line_top = body_top;
-    for line in body_lines.iter().take(body_capacity.max(1)) {
+    let shown_body = body_lines.len().min(body_capacity.max(1));
+    for (index, line) in body_lines.iter().take(shown_body).enumerate() {
         if line_top + 18.0 > body_bottom + 0.5 {
             break;
         }
+        let more = index + 1 == shown_body && body_lines.len() > shown_body;
+        let text = if more {
+            format!("{} ...", line.trim_end())
+        } else {
+            line.clone()
+        };
         canvas.text_small(
-            line,
+            &charts::fit_text(&text, width(inner), TYPE_SMALL),
             rect(inner.left, line_top, inner.right, line_top + 18.0),
             brush_ref(&canvas.brushes.muted),
         );
@@ -439,12 +463,19 @@ pub fn paint(
     if !detail_lines.is_empty() {
         line_top += detail_gap;
     }
-    for line in &detail_lines {
+    for (index, line) in detail_lines.iter().enumerate() {
         if line_top + 18.0 > body_bottom + 0.5 {
             break;
         }
+        let no_room_for_next = line_top + 36.0 > body_bottom + 0.5;
+        let more = no_room_for_next && index + 1 < detail_lines.len();
+        let text = if more {
+            format!("{} ...", line.trim_end())
+        } else {
+            line.clone()
+        };
         canvas.text_caption(
-            line,
+            &charts::fit_text(&text, width(inner), TYPE_CAPTION),
             rect(inner.left, line_top, inner.right, line_top + 18.0),
             brush_ref(&canvas.brushes.muted),
         );
@@ -533,6 +564,37 @@ pub fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dialog_wrapping_preserves_paragraph_breaks_and_reserves_lines() {
+        let dialog = Dialog::alert(
+            "Alerts",
+            "First alert message is long enough to wrap at the modal width.\nSecond alert message stays separate.",
+        );
+        let lines = dialog_body_lines(&dialog, 440.0);
+        let first = lines
+            .iter()
+            .position(|line| line.contains("First alert"))
+            .expect("first paragraph line");
+        let second = lines
+            .iter()
+            .position(|line| line.contains("Second alert"))
+            .expect("second paragraph line");
+        assert!(first < second);
+        let detail = Dialog::confirmation(
+            "Stop process?",
+            "Body",
+            "Stop",
+            true,
+        );
+        let mut detail = detail;
+        detail
+            .detail_lines
+            .push("C:\\A\\VERY\\LONG\\PATH\\THAT\\SHOULD\\WRAP\\WITHOUT\\CLIPPING\\tool.exe".to_string());
+        let wrapped_details = dialog_detail_lines(&detail, 440.0);
+        assert!(wrapped_details.len() > 1);
+        assert!(wrapped_details.iter().all(|line| !line.is_empty()));
+    }
 
     #[test]
     fn constructors_set_kind_buttons_and_destructive_flag() {

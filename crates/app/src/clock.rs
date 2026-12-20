@@ -12,10 +12,14 @@ use windows::Win32::System::Time::{
 const WINDOWS_TO_UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
 
 /// Formats a Unix millisecond instant in the user's local timezone.
-pub fn local_timestamp_ms(unix_ms: u64) -> String {
-    let ticks = unix_ms
+fn filetime_ticks_from_unix_ms(unix_ms: u64) -> u64 {
+    unix_ms
         .saturating_mul(10_000)
-        .saturating_add(WINDOWS_TO_UNIX_EPOCH_TICKS);
+        .saturating_add(WINDOWS_TO_UNIX_EPOCH_TICKS)
+}
+
+pub fn local_timestamp_ms(unix_ms: u64) -> String {
+    let ticks = filetime_ticks_from_unix_ms(unix_ms);
     let filetime = FILETIME {
         dwLowDateTime: ticks as u32,
         dwHighDateTime: (ticks >> 32) as u32,
@@ -94,8 +98,16 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(format_system_time(time), "2026-12-19 20:07:41");
+        assert_eq!(filetime_ticks_from_unix_ms(0), WINDOWS_TO_UNIX_EPOCH_TICKS);
+        assert_eq!(
+            filetime_ticks_from_unix_ms(1_000),
+            WINDOWS_TO_UNIX_EPOCH_TICKS + 10_000_000
+        );
         let epoch = local_timestamp_ms(0);
-        assert!(epoch.starts_with("1970-01-01"), "{epoch}");
+        assert!(
+            epoch.starts_with("1970-01-01") || epoch.starts_with("1969-12-31"),
+            "{epoch}"
+        );
         let text = local_timestamp_ms(1_797_689_258_087);
         assert_eq!(text.len(), 19);
         assert!(
