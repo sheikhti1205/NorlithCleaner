@@ -657,7 +657,7 @@ fn run_self_check(
             ("cleanup", Page::Cleanup),
             ("activity", Page::Activity),
             ("settings", Page::Settings),
-        ("about", Page::About),
+            ("about", Page::About),
         ] {
             shell.navigate(page);
             tray::pump_for(600);

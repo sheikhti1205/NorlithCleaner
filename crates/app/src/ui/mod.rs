@@ -165,7 +165,7 @@ pub enum PageRoute {
 /// Paint fallback for routes whose dedicated module is not built yet.
 pub fn page_route(page: Page) -> PageRoute {
     match page {
-        Page::Overview | Page::Cleanup | Page::Settings => PageRoute::Legacy,
+        Page::Overview | Page::Cleanup | Page::Settings | Page::About => PageRoute::Legacy,
         Page::Cpu
         | Page::Memory
         | Page::Gpu
@@ -1399,7 +1399,7 @@ mod tests {
     fn routes_keep_the_three_legacy_pages_and_placeholder_for_the_rest() {
         for page in Page::ALL {
             match page {
-                Page::Overview | Page::Cleanup | Page::Settings => {
+                Page::Overview | Page::Cleanup | Page::Settings | Page::About => {
                     assert_eq!(page_route(page), PageRoute::Legacy)
                 }
                 _ => assert_eq!(page_route(page), PageRoute::Placeholder),

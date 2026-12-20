@@ -358,12 +358,7 @@ fn chars_per_line(width: f32, font_size: f32) -> usize {
     ((width / (font_size * CHAR_WIDTH_FACTOR)).floor() as usize).max(1)
 }
 
-fn layout_entries(
-    entries: &[EntrySpec],
-    left: f32,
-    right: f32,
-    top: f32,
-) -> (Vec<AboutLine>, f32) {
+fn layout_entries(entries: &[EntrySpec], left: f32, right: f32, top: f32) -> (Vec<AboutLine>, f32) {
     let width = (right - left).max(0.0);
     let mut lines = Vec::new();
     let mut y = top;
@@ -423,12 +418,7 @@ fn layout_card(entries: &[EntrySpec], left: f32, top: f32, right: f32) -> AboutC
     let pad = CARD_PADDING.min((right - left) * 0.5);
     let inner_left = left + pad;
     let inner_right = (right - pad).max(inner_left);
-    let title = rect(
-        inner_left,
-        top + pad,
-        inner_right,
-        top + pad + TITLE_HEIGHT,
-    );
+    let title = rect(inner_left, top + pad, inner_right, top + pad + TITLE_HEIGHT);
     let body_top = title.bottom + TITLE_BODY_GAP;
     let (lines, body_height) = layout_entries(entries, inner_left, inner_right, body_top);
     let card = rect(left, top, right, body_top + body_height + pad);

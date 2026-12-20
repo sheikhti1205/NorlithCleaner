@@ -172,7 +172,8 @@ fn draw_page(
         | Page::Storage
         | Page::Battery
         | Page::Network
-        | Page::Activity => draw_placeholder(
+        | Page::Activity
+        | Page::About => draw_placeholder(
             target, write, page, right, &ink, &secondary, &panel, &border,
         )?,
     }
@@ -1184,7 +1185,8 @@ pub fn hit(shell: &Shell, width: f32, x: f32, y: f32) -> Option<Action> {
         | Page::Storage
         | Page::Battery
         | Page::Network
-        | Page::Activity => {}
+        | Page::Activity
+        | Page::About => {}
     }
     None
 }

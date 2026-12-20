@@ -226,7 +226,7 @@ pub struct SearchEntry {
     pub action: Action,
 }
 
-pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 14] = [
+pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 15] = [
     SearchEntry {
         title: "Overview",
         subtitle: "Live system summary",

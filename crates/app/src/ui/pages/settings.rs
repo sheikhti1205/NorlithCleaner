@@ -2889,8 +2889,7 @@ mod tests {
             assert!(preview.bottom <= layout.rail_preview_note.top);
             assert!(layout.rail_preview_note.bottom <= layout.rail_card.bottom);
             assert!(layout.rail_card.bottom <= layout.alerts_card.top);
-            assert!(layout.data_card.bottom <= layout.about_card.top);
-            assert!(layout.content_height > layout.about_card.bottom);
+            assert!(layout.content_height > layout.data_card.bottom);
         }
     }
 
