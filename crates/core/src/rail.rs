@@ -314,14 +314,7 @@ impl RailLayout {
         edge: RailEdge,
         rail_position_percent: u8,
     ) -> RailLayout {
-        Self::compute_at_with_music(
-            work,
-            dpi,
-            rail_size_dip,
-            edge,
-            rail_position_percent,
-            true,
-        )
+        Self::compute_at_with_music(work, dpi, rail_size_dip, edge, rail_position_percent, true)
     }
 
     /// Computes the rail layout with or without the music disc. When hidden,
@@ -953,9 +946,7 @@ mod tests {
         assert!(
             (hidden.settings_disc.top - hidden.slab.bottom() - DISC_GAP_SLAB_DIP).abs() < 0.001
         );
-        assert!(
-            (full.settings_disc.top - full.music_disc.bottom() - DISC_GAP_DIP).abs() < 0.001
-        );
+        assert!((full.settings_disc.top - full.music_disc.bottom() - DISC_GAP_DIP).abs() < 0.001);
     }
 
     #[test]

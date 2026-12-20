@@ -452,9 +452,7 @@ fn run_music_probe(folder: &Path) -> u8 {
     match (capture, auto_capture) {
         (Ok((colours, bytes)), Ok((hide_colours, hide_bytes))) => {
             println!("music-panel=ok colours={colours} bytes={bytes}");
-            println!(
-                "music-auto-hide-panel=ok colours={hide_colours} bytes={hide_bytes}"
-            );
+            println!("music-auto-hide-panel=ok colours={hide_colours} bytes={hide_bytes}");
             0
         }
         (Err(error), _) => {

@@ -218,13 +218,28 @@ mod tests {
     #[test]
     fn provider_ids_map_to_real_short_names() {
         assert_eq!(friendly_app("Spotify.exe"), "Spotify");
-        assert_eq!(friendly_app("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"), "Spotify");
-        assert_eq!(friendly_app("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"), "Media Player");
-        assert_eq!(friendly_app("Microsoft.MicrosoftEdge_8wekyb3d8bbwe!MicrosoftEdge"), "Edge");
+        assert_eq!(
+            friendly_app("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"),
+            "Spotify"
+        );
+        assert_eq!(
+            friendly_app("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"),
+            "Media Player"
+        );
+        assert_eq!(
+            friendly_app("Microsoft.MicrosoftEdge_8wekyb3d8bbwe!MicrosoftEdge"),
+            "Edge"
+        );
         assert_eq!(friendly_app("Chrome"), "Chrome");
         assert_eq!(friendly_app("vlc.exe"), "VLC");
-        assert_eq!(friendly_app("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App"), "Apple Music");
-        assert_eq!(friendly_app("SomeLongMediaApplicationName.exe"), "SomeLongMediaAppl\u{2026}");
+        assert_eq!(
+            friendly_app("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App"),
+            "Apple Music"
+        );
+        assert_eq!(
+            friendly_app("SomeLongMediaApplicationName.exe"),
+            "SomeLongMediaAppl\u{2026}"
+        );
         assert_eq!(friendly_app(""), "Media");
     }
 
