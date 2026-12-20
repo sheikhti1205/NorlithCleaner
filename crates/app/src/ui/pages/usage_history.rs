@@ -25,7 +25,7 @@ use crate::ui::widgets::{brush_ref, height, rect, width, ButtonKind, Canvas};
 
 use super::{
     add_hit, draw_card_title, draw_page_heading, page_header_layout, paint_button_feedback,
-    screen_rect, HitRegion, PageContext, PageOutput, Action, BOTTOM_PADDING, SECTION_GAP,
+    screen_rect, Action, HitRegion, PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -285,11 +285,7 @@ fn filtered_apps(context: &PageContext<'_>) -> Vec<AppUsageSummary> {
         .filter(|app| {
             matches_query(
                 &query,
-                &[
-                    &app.display_name,
-                    &app.executable_key,
-                    &app.executable_path,
-                ],
+                &[&app.display_name, &app.executable_key, &app.executable_path],
             )
         })
         .collect();
@@ -600,9 +596,9 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
         y + 104.0,
     );
     let export_json = rect(
-        (export_csv.right() + 6.0).min(inner_right),
+        (export_csv.right + 6.0).min(inner_right),
         y + 74.0,
-        (export_csv.right() + 6.0 + 96.0).min(inner_right),
+        (export_csv.right + 6.0 + 96.0).min(inner_right),
         y + 104.0,
     );
     let sort_label = rect(inner_left, y + 110.0, inner_right, y + 126.0);
@@ -646,12 +642,7 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
     };
 
     let timeline_card = rect(0.0, y, width, y + timeline_height(rows.timeline.len()));
-    let timeline_summary = rect(
-        SPACE_3,
-        y + 62.0,
-        (width - SPACE_3).max(SPACE_3),
-        y + 86.0,
-    );
+    let timeline_summary = rect(SPACE_3, y + 62.0, (width - SPACE_3).max(SPACE_3), y + 86.0);
     let timeline_rows = make_rows(rows.timeline.len(), y + 94.0);
     y = timeline_card.bottom + SECTION_GAP;
 
@@ -916,7 +907,12 @@ fn draw_section_card(
             }
             canvas.text_small(
                 &charts::fit_text(text, width(clipped), TYPE_SMALL),
-                rect(clipped.left, top, clipped.right, (top + 16.0).min(clipped.bottom)),
+                rect(
+                    clipped.left,
+                    top,
+                    clipped.right,
+                    (top + 16.0).min(clipped.bottom),
+                ),
                 brush_ref(&canvas.brushes.ink),
             );
         }
@@ -937,7 +933,11 @@ fn draw_calendar_card(
     archive: &norlith_core::usage::UsageStore,
     calendar: &UsageCalendarState,
 ) {
-    let card = screen_rect(context.viewport, measured.calendar_card, context.scroll_offset);
+    let card = screen_rect(
+        context.viewport,
+        measured.calendar_card,
+        context.scroll_offset,
+    );
     if width(card) <= 0.0 || height(card) <= 0.0 {
         return;
     }
@@ -947,13 +947,17 @@ fn draw_calendar_card(
         rect(
             SPACE_4,
             measured.calendar_card.top + 12.0,
-            measured.calendar_card.right() - SPACE_4,
+            measured.calendar_card.right - SPACE_4,
             measured.calendar_card.top + 38.0,
         ),
         context.scroll_offset,
     );
     draw_card_title(canvas, Icon::Calendar, title_bounds, "Usage calendar");
-    let label_bounds = screen_rect(context.viewport, measured.month_label, context.scroll_offset);
+    let label_bounds = screen_rect(
+        context.viewport,
+        measured.month_label,
+        context.scroll_offset,
+    );
     canvas.text_small(
         &calendar.month_label(),
         label_bounds,
@@ -1012,8 +1016,7 @@ fn draw_calendar_card(
         }
         let summary = archive.calendar_day(day);
         let selected = day == calendar.selected_day;
-        let hovered =
-            context.hover == Some(Action::Command(PageCommand::SelectUsageDate { day }));
+        let hovered = context.hover == Some(Action::Command(PageCommand::SelectUsageDate { day }));
         if selected {
             canvas.fill_round(bounds, RADIUS_SMALL, brush_ref(&canvas.brushes.accent_soft));
         } else if hovered {
@@ -1022,7 +1025,12 @@ fn draw_calendar_card(
         let date = civil_date_from_day(day);
         canvas.text_caption_centered(
             &date.day.to_string(),
-            rect(bounds.left, bounds.top + 3.0, bounds.right, bounds.top + 20.0),
+            rect(
+                bounds.left,
+                bounds.top + 3.0,
+                bounds.right,
+                bounds.top + 20.0,
+            ),
             brush_ref(if selected || summary.has_data {
                 &canvas.brushes.ink
             } else {
@@ -1039,7 +1047,11 @@ fn draw_calendar_card(
             canvas.fill_round(dot, 2.0, brush_ref(&canvas.brushes.accent));
         }
     }
-    let day_bounds = screen_rect(context.viewport, measured.day_summary, context.scroll_offset);
+    let day_bounds = screen_rect(
+        context.viewport,
+        measured.day_summary,
+        context.scroll_offset,
+    );
     let day = archive.calendar_day(calendar.selected_day);
     let date = civil_date_from_day(calendar.selected_day);
     let line = if day.has_data {
@@ -1067,8 +1079,16 @@ fn draw_calendar_card(
     );
 }
 
-fn draw_toolbar_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &UsageHistoryLayout) {
-    let card = screen_rect(context.viewport, measured.toolbar_card, context.scroll_offset);
+fn draw_toolbar_card(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    measured: &UsageHistoryLayout,
+) {
+    let card = screen_rect(
+        context.viewport,
+        measured.toolbar_card,
+        context.scroll_offset,
+    );
     if width(card) <= 0.0 || height(card) <= 0.0 {
         return;
     }
@@ -1078,7 +1098,7 @@ fn draw_toolbar_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &
         rect(
             SPACE_4,
             measured.toolbar_card.top + 10.0,
-            measured.toolbar_card.right() - SPACE_4,
+            measured.toolbar_card.right - SPACE_4,
             measured.toolbar_card.top + 34.0,
         ),
         context.scroll_offset,
@@ -1091,7 +1111,11 @@ fn draw_toolbar_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &
     );
     let query = context.shell.usage_search_query();
     let editing = context.shell.usage_search_editing();
-    let search = screen_rect(context.viewport, measured.search_field, context.scroll_offset);
+    let search = screen_rect(
+        context.viewport,
+        measured.search_field,
+        context.scroll_offset,
+    );
     if width(search) > 0.0 && height(search) > 0.0 {
         canvas.fill_round(
             search,
@@ -1202,7 +1226,11 @@ fn draw_toolbar_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &
             true,
         );
     }
-    let direction = screen_rect(context.viewport, measured.sort_direction, context.scroll_offset);
+    let direction = screen_rect(
+        context.viewport,
+        measured.sort_direction,
+        context.scroll_offset,
+    );
     paint_button_feedback(
         canvas,
         context,
@@ -1222,7 +1250,11 @@ fn draw_timeline_card(
     subtitle: &str,
     rows: &[String],
 ) {
-    let card = screen_rect(context.viewport, measured.timeline_card, context.scroll_offset);
+    let card = screen_rect(
+        context.viewport,
+        measured.timeline_card,
+        context.scroll_offset,
+    );
     if width(card) <= 0.0 || height(card) <= 0.0 {
         return;
     }
@@ -1232,18 +1264,17 @@ fn draw_timeline_card(
         rect(
             SPACE_4,
             measured.timeline_card.top + 14.0,
-            measured.timeline_card.right() - SPACE_4,
+            measured.timeline_card.right - SPACE_4,
             measured.timeline_card.top + 38.0,
         ),
         context.scroll_offset,
     );
-    draw_card_title(
-        canvas,
-        Icon::Clock,
-        title_bounds,
-        "Selected day timeline",
+    draw_card_title(canvas, Icon::Clock, title_bounds, "Selected day timeline");
+    let subtitle_bounds = screen_rect(
+        context.viewport,
+        measured.timeline_summary,
+        context.scroll_offset,
     );
-    let subtitle_bounds = screen_rect(context.viewport, measured.timeline_summary, context.scroll_offset);
     canvas.text_small(
         &charts::fit_text(subtitle, width(subtitle_bounds), TYPE_SMALL),
         subtitle_bounds,
@@ -1291,7 +1322,12 @@ fn draw_timeline_card(
             }
             canvas.text_small(
                 &charts::fit_text(text, width(clipped), TYPE_SMALL),
-                rect(clipped.left, top, clipped.right, (top + 16.0).min(clipped.bottom)),
+                rect(
+                    clipped.left,
+                    top,
+                    clipped.right,
+                    (top + 16.0).min(clipped.bottom),
+                ),
                 brush_ref(&canvas.brushes.ink),
             );
         }
@@ -1573,7 +1609,9 @@ mod tests {
         let (year, month) = month_parts(state.visible_month);
         assert_eq!(
             state.selected_day,
-            month_day_bounds(month_index(year, month).unwrap()).unwrap().0
+            month_day_bounds(month_index(year, month).unwrap())
+                .unwrap()
+                .0
         );
         state.navigate_month(1);
         assert_eq!(state.visible_month, original_month);
@@ -1594,7 +1632,7 @@ mod tests {
             Some(month_day_bounds(state.visible_month).unwrap().0)
         );
         assert!(days.windows(2).all(|pair| pair[1] == pair[0] + 1));
-        assert!(cells[41].bounds.bottom() > cells[0].bounds.bottom());
+        assert!(cells[41].bounds.bottom > cells[0].bounds.bottom);
     }
 
     #[test]

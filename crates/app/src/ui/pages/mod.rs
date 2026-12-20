@@ -1183,17 +1183,13 @@ pub const USAGE_FOCUS: [FocusEntry; 13] = [
     FocusEntry {
         focus: FocusId::new("page-usage-sort-3"),
         page: Page::Usage,
-        control: PageControl::Command(PageCommand::SetUsageSort(
-            crate::state::UsageSortKey::Cpu,
-        )),
+        control: PageControl::Command(PageCommand::SetUsageSort(crate::state::UsageSortKey::Cpu)),
         label: "Sort usage by CPU time",
     },
     FocusEntry {
         focus: FocusId::new("page-usage-sort-4"),
         page: Page::Usage,
-        control: PageControl::Command(PageCommand::SetUsageSort(
-            crate::state::UsageSortKey::Name,
-        )),
+        control: PageControl::Command(PageCommand::SetUsageSort(crate::state::UsageSortKey::Name)),
         label: "Sort usage by app name",
     },
     FocusEntry {

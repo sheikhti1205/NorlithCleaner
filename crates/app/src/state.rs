@@ -977,7 +977,10 @@ impl Shell {
         if !ui.usage_search_editing {
             return;
         }
-        let cleaned: String = text.chars().filter(|character| !character.is_control()).collect();
+        let cleaned: String = text
+            .chars()
+            .filter(|character| !character.is_control())
+            .collect();
         if cleaned.is_empty() {
             return;
         }
