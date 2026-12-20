@@ -833,7 +833,7 @@ impl App {
     fn record_usage_samples(&mut self, bundle: &TelemetryBundle) -> bool {
         let mut changed = record_usage_metrics(bundle, &mut self.usage);
         let observation = norlith_platform::usage::observe();
-        let now_ms = crate::activity_store::system_time_to_unix_ms(SystemTime::now());
+        let now_ms = crate::activity_store::system_time_to_unix_ms(SystemTime::now()) as i64;
         let idle_allows = observation
             .idle_seconds
             .map_or(true, |seconds| seconds <= IDLE_FOREGROUND_CUTOFF_SECONDS);

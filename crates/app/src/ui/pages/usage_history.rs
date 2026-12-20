@@ -156,7 +156,7 @@ fn usage_rows(context: &PageContext<'_>) -> (Vec<String>, Vec<String>, Vec<Strin
                 UsageRange::Day(latest.day.saturating_sub(1)),
             );
             let date = civil_date_from_day(latest.day);
-            [
+            vec![
                 format!(
                     "{:04}-{:02}-{:02} vs previous day  |  foreground {}  |  opens {}",
                     date.year,

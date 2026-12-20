@@ -47,6 +47,7 @@ mod state;
 mod theme;
 mod tray;
 mod ui;
+mod usage_store;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
