@@ -150,39 +150,39 @@ pub fn apply_settings(main: HWND, shell: &Arc<Shell>, identity: RailIdentity) {
     });
 }
 
-type SettingsKey = (
-    u32,
-    u8,
-    RailEdge,
-    RailVariant,
-    RailVisualStyle,
-    AppTheme,
-    Vec<RailMetric>,
-    bool,
-    RailTheme,
-    bool,
-    [RailAccent; RailMetric::COUNT],
-    RailAccent,
-    RailAccent,
-);
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SettingsKey {
+    rail_size_dip: u32,
+    rail_position_percent: u8,
+    rail_edge: RailEdge,
+    rail_variant: RailVariant,
+    rail_visual_style: RailVisualStyle,
+    resolved_theme: AppTheme,
+    rail_items: Vec<RailMetric>,
+    rail_music_autohide: bool,
+    rail_theme: RailTheme,
+    rail_gradient_rings: bool,
+    rail_metric_accents: [RailAccent; RailMetric::COUNT],
+    rail_music_accent: RailAccent,
+    rail_settings_accent: RailAccent,
+}
 
 fn settings_key(settings: &CleanerSettings) -> SettingsKey {
-    let resolved = theme::resolved_theme(settings, theme::system_is_light());
-    (
-        settings.rail_size_dip,
-        settings.rail_position_percent,
-        settings.rail_edge,
-        settings.rail_variant,
-        settings.rail_visual_style,
-        resolved,
-        settings.rail_items.clone(),
-        settings.rail_music_autohide,
-        settings.rail_theme,
-        settings.rail_gradient_rings,
-        settings.rail_metric_accents,
-        settings.rail_music_accent,
-        settings.rail_settings_accent,
-    )
+    SettingsKey {
+        rail_size_dip: settings.rail_size_dip,
+        rail_position_percent: settings.rail_position_percent,
+        rail_edge: settings.rail_edge,
+        rail_variant: settings.rail_variant,
+        rail_visual_style: settings.rail_visual_style,
+        resolved_theme: theme::resolved_theme(settings, theme::system_is_light()),
+        rail_items: settings.rail_items.clone(),
+        rail_music_autohide: settings.rail_music_autohide,
+        rail_theme: settings.rail_theme,
+        rail_gradient_rings: settings.rail_gradient_rings,
+        rail_metric_accents: settings.rail_metric_accents,
+        rail_music_accent: settings.rail_music_accent,
+        rail_settings_accent: settings.rail_settings_accent,
+    }
 }
 
 pub(crate) fn music_disc_visible(settings: &CleanerSettings, media: &MediaInfo) -> bool {
@@ -725,11 +725,11 @@ impl RailRuntime {
         if key == self.settings_key {
             return;
         }
-        let layout_changed = key.0 != self.settings_key.0
-            || key.1 != self.settings_key.1
-            || key.2 != self.settings_key.2
-            || key.7 != self.settings_key.7;
-        let items_changed = key.6 != self.settings_key.6;
+        let layout_changed = key.rail_size_dip != self.settings_key.rail_size_dip
+            || key.rail_position_percent != self.settings_key.rail_position_percent
+            || key.rail_edge != self.settings_key.rail_edge
+            || key.rail_music_autohide != self.settings_key.rail_music_autohide;
+        let items_changed = key.rail_items != self.settings_key.rail_items;
         self.settings_key = key;
         if items_changed {
             let limit = settings.rail_items.len().saturating_sub(RING_COUNT);
