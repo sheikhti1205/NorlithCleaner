@@ -290,6 +290,8 @@ pub struct RailLayout {
     /// The work area's size in popup-DIPs.
     pub panel_work_width: f32,
     pub panel_work_height: f32,
+    /// Whether the music disc is present; auto-hide removes it until media plays.
+    pub music_visible: bool,
 }
 
 impl RailLayout {
@@ -304,13 +306,33 @@ impl RailLayout {
     }
 
     /// Computes the rail layout at a persisted vertical position percentage
-    /// (0 top, 50 centred, 100 bottom of the available travel).
+    /// with the music disc visible, matching the full stack.
     pub fn compute_at(
         work: RectF,
         dpi: f32,
         rail_size_dip: u32,
         edge: RailEdge,
         rail_position_percent: u8,
+    ) -> RailLayout {
+        Self::compute_at_with_music(
+            work,
+            dpi,
+            rail_size_dip,
+            edge,
+            rail_position_percent,
+            true,
+        )
+    }
+
+    /// Computes the rail layout with or without the music disc. When hidden,
+    /// the settings disc moves into the music slot so no blank gap remains.
+    pub fn compute_at_with_music(
+        work: RectF,
+        dpi: f32,
+        rail_size_dip: u32,
+        edge: RailEdge,
+        rail_position_percent: u8,
+        music_visible: bool,
     ) -> RailLayout {
         let dpi_scale = (dpi / 96.0).max(0.5);
         let rail_scale = rail_size_dip.clamp(34, 68) as f32 / SLAB_WIDTH_DIP;
@@ -321,7 +343,12 @@ impl RailLayout {
         let panel_work_width = work.width / panel_scale;
         let panel_work_height = work.height / panel_scale;
 
-        let fit = work_height_rail - STACK_HEIGHT_DIP;
+        let stack_height = if music_visible {
+            STACK_HEIGHT_DIP
+        } else {
+            SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP + DISC_DIAMETER_DIP
+        };
+        let fit = work_height_rail - stack_height;
         let fallback_reach = REACH_DIP + INBOARD_DISC_SHIFT_DIP;
         let inboard_discs = fit < 0.0
             && work_height_rail >= SLAB_HEIGHT_DIP + PANEL_INK_PAD_DIP * 2.0
@@ -361,7 +388,11 @@ impl RailLayout {
                 RailEdge::Right => slab.left - DISC_GAP_SLAB_DIP - DISC_DIAMETER_DIP,
                 RailEdge::Left => slab.right() + DISC_GAP_SLAB_DIP,
             };
-            let pair_height = DISC_DIAMETER_DIP * 2.0 + DISC_GAP_DIP;
+            let pair_height = if music_visible {
+                DISC_DIAMETER_DIP * 2.0 + DISC_GAP_DIP
+            } else {
+                DISC_DIAMETER_DIP
+            };
             (left, slab.top + (SLAB_HEIGHT_DIP - pair_height) / 2.0)
         } else {
             (
@@ -369,13 +400,22 @@ impl RailLayout {
                 rail_top + SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP,
             )
         };
-        let music_disc = RectF::new(disc_left, music_top, DISC_DIAMETER_DIP, DISC_DIAMETER_DIP);
+        let settings_top = if music_visible {
+            music_top + DISC_DIAMETER_DIP + DISC_GAP_DIP
+        } else {
+            music_top
+        };
         let settings_disc = RectF::new(
             disc_left,
-            music_top + DISC_DIAMETER_DIP + DISC_GAP_DIP,
+            settings_top,
             DISC_DIAMETER_DIP,
             DISC_DIAMETER_DIP,
         );
+        let music_disc = if music_visible {
+            RectF::new(disc_left, music_top, DISC_DIAMETER_DIP, DISC_DIAMETER_DIP)
+        } else {
+            settings_disc
+        };
 
         // The window covers the reach inboard from the edge and follows the
         // slab vertically, clamped to the work area. The inboard fallback
@@ -426,6 +466,7 @@ impl RailLayout {
             work_height_rail,
             panel_work_width,
             panel_work_height,
+            music_visible,
         };
 
         // Popup panels keep a readable minimum scale, so the window must grow
@@ -899,6 +940,22 @@ mod tests {
             (layout.settings_disc.top - layout.music_disc.bottom() - DISC_GAP_DIP).abs() < 0.001
         );
         assert!((layout.music_disc.centre_x() - layout.slab.centre_x()).abs() < 0.001);
+    }
+
+    #[test]
+    fn hiding_the_music_disc_moves_the_settings_disc_into_its_slot() {
+        let full = RailLayout::compute_at_with_music(work(), 96.0, 51, RailEdge::Right, 50, true);
+        let hidden =
+            RailLayout::compute_at_with_music(work(), 96.0, 51, RailEdge::Right, 50, false);
+        assert!(full.music_visible);
+        assert!(!hidden.music_visible);
+        assert_eq!(hidden.music_disc, hidden.settings_disc);
+        assert!(
+            (hidden.settings_disc.top - hidden.slab.bottom() - DISC_GAP_SLAB_DIP).abs() < 0.001
+        );
+        assert!(
+            (full.settings_disc.top - full.music_disc.bottom() - DISC_GAP_DIP).abs() < 0.001
+        );
     }
 
     #[test]

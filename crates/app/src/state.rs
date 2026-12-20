@@ -389,6 +389,7 @@ pub enum PageCommand {
     SetRailPosition(u8),
     SetRailVisualStyle(RailVisualStyle),
     CycleRailVisualStyle,
+    ToggleRailMusicAutohide,
     ToggleRailItem(RailMetric),
     MoveRailMetric {
         metric: RailMetric,
@@ -2183,6 +2184,7 @@ impl Shell {
             PageCommand::SetRailPosition(percent) => self.set_rail_position_percent(percent),
             PageCommand::SetRailVisualStyle(style) => self.set_rail_visual_style(style),
             PageCommand::CycleRailVisualStyle => self.cycle_rail_visual_style(),
+            PageCommand::ToggleRailMusicAutohide => self.toggle_rail_music_autohide(),
             PageCommand::ToggleRailItem(metric) => self.toggle_rail_item(metric),
             PageCommand::MoveRailMetric { metric, delta } => self.move_rail_metric(metric, delta),
             PageCommand::SetUpdateLatency(ms) => self.set_update_latency_ms(ms),
@@ -2655,6 +2657,27 @@ impl Shell {
     pub fn toggle_update_latency_open(&self) {
         let mut ui = self.ui.lock().unwrap();
         ui.update_latency_open = !ui.update_latency_open;
+    }
+
+    pub fn set_rail_music_autohide(&self, enabled: bool) {
+        match self.settings.change(|settings| CleanerSettings {
+            rail_music_autohide: enabled,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!(
+                    "Rail music auto-hide: {}.",
+                    if enabled { "on" } else { "off" }
+                ));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn toggle_rail_music_autohide(&self) {
+        let current = self.settings.current().rail_music_autohide;
+        self.set_rail_music_autohide(!current);
     }
 
     pub fn set_rail_visual_style(&self, style: RailVisualStyle) {

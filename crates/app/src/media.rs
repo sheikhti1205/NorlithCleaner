@@ -24,6 +24,18 @@ pub struct MediaInfo {
     pub total: String,
 }
 
+impl MediaInfo {
+    /// Whether the rail should show the music disc: there is a real session
+    /// with either playback running or actual track metadata to display.
+    pub fn has_rail_media(&self) -> bool {
+        self.has_session
+            && (self.playing
+                || !self.title.trim().is_empty()
+                || !self.artist.trim().is_empty()
+                || !self.album.trim().is_empty())
+    }
+}
+
 /// Holds the session manager and the last sampled media state.
 pub struct Media {
     manager: Option<GlobalSystemMediaTransportControlsSessionManager>,
@@ -141,8 +153,42 @@ fn text(value: windows::core::Result<windows::core::HSTRING>) -> String {
 }
 
 /// Turns a source app user model id such as `Spotify.exe` or
-/// `Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic` into a short name.
+/// `Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic` into a short,
+/// recognisable provider name for the music panel branding.
 fn friendly_app(app_id: &str) -> String {
+    let lower = app_id.to_ascii_lowercase();
+    let known = [
+        ("spotify", "Spotify"),
+        ("applemusic", "Apple Music"),
+        ("apple music", "Apple Music"),
+        ("youtube", "YouTube Music"),
+        ("msedge", "Edge"),
+        ("microsoftedge", "Edge"),
+        ("chrome", "Chrome"),
+        ("firefox", "Firefox"),
+        ("brave", "Brave"),
+        ("opera", "Opera"),
+        ("vivaldi", "Vivaldi"),
+        ("vlc", "VLC"),
+        ("wmplayer", "Media Player"),
+        ("windows media player", "Media Player"),
+        ("zunemusic", "Media Player"),
+        ("groove", "Media Player"),
+        ("amazon", "Amazon Music"),
+        ("deezer", "Deezer"),
+        ("tidal", "Tidal"),
+        ("foobar", "foobar2000"),
+        ("musicbee", "MusicBee"),
+        ("itunes", "iTunes"),
+        ("aimp", "AIMP"),
+        ("audacity", "Audacity"),
+        ("mpv", "mpv"),
+    ];
+    for (needle, label) in known {
+        if lower.contains(needle) {
+            return label.to_string();
+        }
+    }
     let tail = app_id
         .rsplit(['!', '\\', '/'])
         .next()
@@ -150,14 +196,48 @@ fn friendly_app(app_id: &str) -> String {
         .trim();
     let tail = tail.strip_suffix(".exe").unwrap_or(tail);
     let mut name = tail.to_string();
-    if name.len() > 18 {
+    if name.chars().count() > 18 {
         name = name.chars().take(17).collect();
         name.push('\u{2026}');
     }
-    name
+    if name.is_empty() {
+        "Media".to_string()
+    } else {
+        name
+    }
 }
-
 fn format_time(seconds: f64) -> String {
     let total = seconds.max(0.0).round() as u64;
     format!("{}:{:02}", total / 60, total % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_ids_map_to_real_short_names() {
+        assert_eq!(friendly_app("Spotify.exe"), "Spotify");
+        assert_eq!(friendly_app("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"), "Spotify");
+        assert_eq!(friendly_app("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"), "Media Player");
+        assert_eq!(friendly_app("Microsoft.MicrosoftEdge_8wekyb3d8bbwe!MicrosoftEdge"), "Edge");
+        assert_eq!(friendly_app("Chrome"), "Chrome");
+        assert_eq!(friendly_app("vlc.exe"), "VLC");
+        assert_eq!(friendly_app("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App"), "Apple Music");
+        assert_eq!(friendly_app("SomeLongMediaApplicationName.exe"), "SomeLongMediaAppl\u{2026}");
+        assert_eq!(friendly_app(""), "Media");
+    }
+
+    #[test]
+    fn rail_media_requires_a_session_with_playing_or_real_metadata() {
+        let mut info = MediaInfo::default();
+        assert!(!info.has_rail_media());
+        info.has_session = true;
+        assert!(!info.has_rail_media());
+        info.playing = true;
+        assert!(info.has_rail_media());
+        info.playing = false;
+        info.title = "Track".to_string();
+        assert!(info.has_rail_media());
+    }
 }

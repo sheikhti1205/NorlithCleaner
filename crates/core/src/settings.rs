@@ -207,6 +207,8 @@ pub struct CleanerSettings {
     /// Enabled rail readings in their display order. The rail shows four
     /// slots at a time and scrolls through longer lists.
     pub rail_items: Vec<RailMetric>,
+    /// Hide the music disc until a real media session has a track or is playing.
+    pub rail_music_autohide: bool,
     /// Global telemetry interval, in milliseconds, shared by the main window
     /// and the rail.
     pub update_latency_ms: u32,
@@ -232,6 +234,7 @@ impl CleanerSettings {
             rail_variant: RailVariant::Balloon,
             rail_visual_style: RailVisualStyle::Ring,
             rail_items: RailMetric::ALL.to_vec(),
+            rail_music_autohide: true,
             update_latency_ms: UPDATE_LATENCY_DEFAULT_MS,
             health_alerts: HealthAlertSettings::default_settings(),
             schedules: Vec::new(),
@@ -465,6 +468,10 @@ impl SettingsStore for JsonSettingsStore {
 
         let rail_items = parse_rail_items(&document);
 
+        let rail_music_autohide = get_ci(&document, "railMusicAutohide")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+
         let update_latency_ms = get_ci(&document, "updateLatencyMs")
             .and_then(Value::as_u64)
             .map(|value| clamp_update_latency_ms(value as u32))
@@ -493,6 +500,7 @@ impl SettingsStore for JsonSettingsStore {
                 rail_variant,
                 rail_visual_style,
                 rail_items,
+                rail_music_autohide,
                 update_latency_ms,
                 health_alerts,
                 schedules,
@@ -559,6 +567,10 @@ impl SettingsStore for JsonSettingsStore {
                     .map(|metric| Value::String(metric.name().to_string()))
                     .collect(),
             ),
+        );
+        document.insert(
+            "railMusicAutohide".to_string(),
+            json!(settings.rail_music_autohide),
         );
         document.insert(
             "updateLatencyMs".to_string(),
@@ -1870,12 +1882,14 @@ mod tests {
             .save(&CleanerSettings {
                 rail_visual_style: RailVisualStyle::Graph,
                 rail_items: items.clone(),
+                rail_music_autohide: false,
                 ..CleanerSettings::default_settings()
             })
             .unwrap();
         let result = store.load();
         assert_eq!(result.settings.rail_visual_style, RailVisualStyle::Graph);
         assert_eq!(result.settings.rail_items, items);
+        assert!(!result.settings.rail_music_autohide);
     }
 
     #[test]

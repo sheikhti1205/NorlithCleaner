@@ -3586,6 +3586,7 @@ fn settings_row_bounds(layout: &pages::settings::SettingsLayout, row: SettingsRo
         SettingsRow::StartWithWindows => layout.start_row.row,
         SettingsRow::CloseToTray => layout.tray_row.row,
         SettingsRow::Rail => layout.rail_enabled_row.row,
+        SettingsRow::MusicAutohide => layout.rail_music_autohide_row.row,
         SettingsRow::RailEdge => layout.rail_edge_row.control,
         SettingsRow::RailStyle => layout.rail_style_row.control,
         SettingsRow::RailItems => layout.rail_items_title,

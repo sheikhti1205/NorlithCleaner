@@ -1127,69 +1127,29 @@ fn draw_discs(
     factory: &ID2D1Factory,
     palette: &RailPalette,
     layout: &RailLayout,
+    media: &MediaInfo,
     style: &ID2D1StrokeStyle,
     opacity: f32,
 ) -> Result<()> {
     let palette = palette.faded(opacity);
-    let music = layout.music_disc;
     let settings = layout.settings_disc;
     let circle_brush = brush(target, palette.island)?;
     let border = brush(target, palette.island_line)?;
     let ink = brush(target, palette.ink)?;
-    let track = brush(target, palette.track)?;
-    let green = brush(target, palette.music)?;
-
-    // Music disc: the note mark inside a green progress ring.
-    circle(
-        target,
-        music.centre_x(),
-        music.centre_y(),
-        27.0,
-        &circle_brush,
-    );
-    ring_ellipse(
-        target,
-        music.centre_x(),
-        music.centre_y(),
-        26.5,
-        1.0,
-        &border,
-    );
-    circle(
-        target,
-        music.centre_x(),
-        music.centre_y(),
-        20.0,
-        &circle_brush,
-    );
-    music_note(
-        target,
-        factory,
-        music.centre_x(),
-        music.centre_y(),
-        22.0,
-        &ink,
-    )?;
-    ring_ellipse(
-        target,
-        music.centre_x(),
-        music.centre_y(),
-        22.75,
-        1.75,
-        &track,
-    );
-    arc(
-        target,
-        factory,
-        music.centre_x(),
-        music.centre_y(),
-        22.75,
-        -90.0,
-        360.0 * (74.0 / 202.0),
-        1.75,
-        &green,
-        style,
-    )?;
+    if layout.music_visible {
+        let x = layout.music_disc.centre_x();
+        let y = layout.music_disc.centre_y();
+        let track = brush(target, palette.track)?;
+        circle(target, x, y, 27.0, &circle_brush);
+        ring_ellipse(target, x, y, 26.5, 1.0, &border);
+        music_note(target, factory, x, y, 22.0, &ink)?;
+        ring_ellipse(target, x, y, 22.75, 1.75, &track);
+        if media.has_session && media.has_timeline {
+            let fg = brush(target, palette.music)?;
+            let sweep = 360.0 * media.position.clamp(0.0, 1.0);
+            arc(target, factory, x, y, 22.75, -90.0, sweep, 1.75, &fg, style)?;
+        }
+    }
 
     // Settings disc: a circle with the cog mark.
     circle(
@@ -1344,32 +1304,126 @@ fn curve_to(
 }
 
 fn music_source_label(music: &MediaInfo) -> &str {
-    if music.has_session && !music.app.trim().is_empty() {
-        music.app.trim()
-    } else {
-        "Media"
+    let app = music.app.trim();
+    if !music.has_session || app.is_empty() {
+        return "Media";
     }
+    let id = app.to_ascii_lowercase();
+    if id.contains("spotify") {
+        "Spotify"
+    } else if id.contains("youtube music") || id.contains("youtubemusic") {
+        "YouTube Music"
+    } else if id.contains("youtube") {
+        "YouTube"
+    } else if id.contains("applemusic") || id.contains("apple music") {
+        "Apple Music"
+    } else if id.contains("vlc") {
+        "VLC"
+    } else if id == "edge"
+        || id.contains("msedge")
+        || id.contains("microsoftedge")
+        || id.contains("microsoft edge")
+    {
+        "Edge"
+    } else if id.contains("chrome") {
+        "Chrome"
+    } else if id.contains("firefox") {
+        "Firefox"
+    } else {
+        app
+    }
+}
+
+fn provider_mark(
+    target: &ID2D1RenderTarget,
+    factory: &ID2D1Factory,
+    style: &ID2D1StrokeStyle,
+    source: &str,
+    tile: RectF,
+    base: &ID2D1Brush,
+    glyph: &ID2D1Brush,
+) -> Result<()> {
+    let x = tile.centre_x();
+    let y = tile.centre_y();
+    let u = tile.width / 24.0;
+    let point = |dx: f32, dy: f32| Vector2 {
+        x: x + dx * u,
+        y: y + dy * u,
+    };
+    let square = rr(tile.left, tile.top, tile.width, tile.height, 6.0 * u);
+    match source {
+        "Spotify" => {
+            circle(target, x, y, 12.0 * u, base);
+            let waves = [(13.0, 48.0, 2.0), (16.7, 42.0, 1.7), (20.0, 36.0, 1.5)];
+            for (dy, sweep, weight) in waves {
+                arc(
+                    target,
+                    factory,
+                    x - 2.0 * u,
+                    y + dy * u,
+                    17.0 * u,
+                    277.0 - sweep / 2.0,
+                    sweep,
+                    weight * u,
+                    glyph,
+                    style,
+                )?;
+            }
+        }
+        "YouTube" | "YouTube Music" => {
+            let video = rr(tile.left, y - 8.5 * u, tile.width, 17.0 * u, 5.0 * u);
+            fill_rr(target, &video, base);
+            let play = [point(-3.0, -4.5), point(5.0, 0.0), point(-3.0, 4.5)];
+            fill_polygon(target, factory, &play, glyph)?;
+        }
+        "VLC" => {
+            fill_rr(target, &square, base);
+            let cone = [point(0.0, -9.0), point(-6.5, 6.0), point(6.5, 6.0)];
+            fill_polygon(target, factory, &cone, glyph)?;
+            for (dy, half) in [(-3.5, 3.5), (1.0, 5.5)] {
+                let w = half * u;
+                fill_rect(target, x - w, y + dy * u, 2.0 * w, 1.6 * u, base);
+            }
+            let foot = rr(x - 8.0 * u, y + 5.0 * u, 16.0 * u, 2.5 * u, u);
+            fill_rr(target, &foot, glyph);
+        }
+        "Edge" | "Chrome" | "Firefox" | "Browser" => {
+            circle(target, x, y, 12.0 * u, base);
+            ring_ellipse(target, x, y, 7.5 * u, 1.4 * u, glyph);
+            ellipse_fill(target, x, y, 4.0 * u, 7.5 * u, glyph);
+            ellipse_fill(target, x, y, 2.6 * u, 6.8 * u, base);
+            let r = 7.5 * u;
+            line(target, x - r, y, x + r, y, 1.4 * u, glyph, style);
+        }
+        "Apple Music" => {
+            fill_rr(target, &square, base);
+            music_note(target, factory, x - u, y, tile.width, glyph)?;
+        }
+        _ => {
+            circle(target, x, y, 12.0 * u, base);
+            music_note(target, factory, x - u, y, 20.0 * u, glyph)?;
+        }
+    }
+    Ok(())
 }
 
 fn music_status_label(music: &MediaInfo) -> &'static str {
     if !music.has_session {
-        ""
+        "NOTHING PLAYING"
     } else if music.playing {
-        "PLAYING"
+        "NOW PLAYING"
     } else {
         "PAUSED"
     }
 }
 
 fn music_context_label(music: &MediaInfo) -> &str {
-    if !music.album.trim().is_empty() {
+    if !music.has_session {
+        "No active session"
+    } else if !music.album.trim().is_empty() {
         music.album.trim()
-    } else if !music.artist.trim().is_empty() {
-        music.artist.trim()
-    } else if !music.app.trim().is_empty() {
-        music.app.trim()
     } else {
-        "Media session"
+        music_artist_label(music)
     }
 }
 
@@ -1384,37 +1438,29 @@ fn music_title_label(music: &MediaInfo) -> &str {
 }
 
 fn music_artist_label(music: &MediaInfo) -> &str {
-    if !music.artist.trim().is_empty() {
+    if !music.has_session {
+        "Play music in a media app"
+    } else if !music.artist.trim().is_empty() {
         music.artist.trim()
     } else if !music.app.trim().is_empty() {
-        music.app.trim()
+        music_source_label(music)
     } else {
         "Media session"
     }
 }
 
-/// The music panel traced from the reference: a 264 by 205 body whose top
-/// edge steps down into the clock through a concave fillet, the clock's top
-/// runs to a flare that falls into the panel's right edge, and the track band
-/// runs off that edge with only its left corners rounded. It shows the live
-/// media session: real title, artist, app, state, timeline and transport.
+/// Keep the clock at the right of the 264 by 205 panel on either rail edge.
 fn draw_music(
     target: &ID2D1RenderTarget,
     factory: &ID2D1Factory,
     write: &IDWriteFactory,
     palette: &RailPalette,
-    layout: &RailLayout,
+    style: &ID2D1StrokeStyle,
     area: RectF,
     music_state: &MediaInfo,
 ) -> Result<()> {
-    let mirror = layout.edge == RailEdge::Left;
-    let width = area.width;
     let point = |x: f32, y: f32| Vector2 {
-        x: if mirror {
-            area.left + width - x
-        } else {
-            area.left + x
-        },
+        x: area.left + x,
         y: area.top + y,
     };
 
@@ -1428,25 +1474,24 @@ fn draw_music(
             curve_to(
                 &sink,
                 point(138.0, 0.0),
-                point(146.0, 2.0),
-                point(158.0, 9.0),
-                point(165.0, 17.0),
+                point(150.0, 0.0),
+                point(156.0, 7.0),
+                point(161.0, 17.0),
             );
-            sink.AddLine(point(222.0, 17.0));
             curve_to(
                 &sink,
-                point(222.0, 17.0),
-                point(231.0, 17.0),
-                point(237.0, 22.0),
-                point(241.0, 29.0),
+                point(161.0, 17.0),
+                point(170.0, 35.0),
+                point(181.0, 45.0),
+                point(198.0, 45.0),
             );
-            sink.AddLine(point(258.0, 55.0));
+            sink.AddLine(point(243.0, 45.0));
             curve_to(
                 &sink,
-                point(258.0, 55.0),
-                point(261.0, 59.0),
-                point(264.0, 60.0),
-                point(264.0, 63.0),
+                point(243.0, 45.0),
+                point(255.0, 45.0),
+                point(264.0, 54.0),
+                point(264.0, 66.0),
             );
             sink.AddLine(point(264.0, 177.0));
             curve_to(
@@ -1486,23 +1531,22 @@ fn draw_music(
     {
         let sink = unsafe { tab.Open()? };
         unsafe {
-            sink.BeginFigure(point(165.0, 17.0), D2D1_FIGURE_BEGIN_FILLED);
-            sink.AddLine(point(222.0, 17.0));
+            sink.BeginFigure(point(160.0, 17.0), D2D1_FIGURE_BEGIN_FILLED);
+            sink.AddLine(point(219.0, 17.0));
             curve_to(
                 &sink,
-                point(222.0, 17.0),
-                point(234.0, 14.0),
-                point(244.0, 21.0),
-                point(252.0, 34.0),
+                point(219.0, 17.0),
+                point(234.0, 17.0),
+                point(246.0, 29.0),
+                point(246.0, 46.0),
             );
-            sink.AddLine(point(264.0, 46.0));
-            sink.AddLine(point(195.0, 46.0));
+            sink.AddLine(point(198.0, 46.0));
             curve_to(
                 &sink,
-                point(195.0, 46.0),
-                point(181.0, 39.0),
-                point(168.0, 28.0),
-                point(165.0, 17.0),
+                point(198.0, 46.0),
+                point(180.0, 46.0),
+                point(169.0, 35.0),
+                point(160.0, 17.0),
             );
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             sink.Close()?;
@@ -1522,209 +1566,159 @@ fn draw_music(
     let bar_track = brush(target, palette.bar_track)?;
     let soft_line = brush(target, palette.face_line)?;
 
-    // Real local time in the flare.
-    let clock = crate::clock::local_hhmm();
+    let x = area.left;
+    let y = area.top;
+    let playing = music_state.has_session && music_state.playing;
+    let source = music_source_label(music_state);
+    let tint = brush(target, faded(palette.music, 0.10))?;
+    let clock = crate::clock::local_hhmm_ampm();
     text(
         target,
         write,
         &clock,
-        11.0,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(
-            area.right() - 58.0,
-            area.top + 23.0,
-            area.right() - 14.0,
-            area.top + 42.0,
-        ),
+        10.5,
+        DWRITE_FONT_WEIGHT_BOLD,
+        rect(x + 184.0, y + 23.0, x + 239.0, y + 41.0),
         &time_ink,
-        DWRITE_TEXT_ALIGNMENT_TRAILING,
+        DWRITE_TEXT_ALIGNMENT_CENTER,
     )?;
 
-    // Header: generic music tile and the real service name when exposed.
-    let tile = rr(area.left + 16.0, area.top + 11.0, 26.0, 26.0, 7.0);
-    fill_rr(target, &tile, &green);
-    music_note(
+    let compact = source.chars().count() > 8;
+    let start = x + if compact { 15.0 } else { 34.0 };
+    provider_mark(
         target,
         factory,
-        area.left + 29.0,
-        area.top + 24.0,
-        16.0,
+        style,
+        source,
+        RectF::new(start, y + 11.0, 25.0, 25.0),
+        &green,
         &on_music,
     )?;
-    let source = clip_text(music_source_label(music_state), 14);
     text(
         target,
         write,
-        &source,
-        16.0,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(
-            area.left + 50.0,
-            area.top + 13.0,
-            area.left + 162.0,
-            area.top + 38.0,
-        ),
-        &ink,
+        &clip_text(source, 14),
+        if compact { 14.0 } else { 17.0 },
+        DWRITE_FONT_WEIGHT_BOLD,
+        rect(start + 30.0, y + 12.0, x + 160.0, y + 37.0),
+        &green,
         DWRITE_TEXT_ALIGNMENT_LEADING,
     )?;
 
-    // Inner now-playing card: placeholder artwork tile and real metadata.
-    let band = rounded_rect(
-        RectF::new(area.left + 28.0, area.top + 46.0, 236.0, 70.0),
-        24.0,
-    );
+    let band = rr(x + 0.5, y + 45.0, area.width - 1.0, 71.0, 21.0);
     fill_rr(target, &band, &card);
     stroke_rr(target, &band, &soft_line, 1.0);
-    fill_rect(
-        target,
-        area.right() - 24.0,
-        area.top + 46.0,
-        24.0,
-        70.0,
-        &card,
-    );
-    let art = rr(area.left + 36.0, area.top + 54.0, 54.0, 54.0, 10.0);
+    let art = rr(x + 25.0, y + 53.5, 54.0, 54.0, 10.0);
     fill_rr(target, &art, &face);
+    fill_rr(target, &art, &tint);
     stroke_rr(target, &art, &border, 1.0);
-    music_note(
+    provider_mark(
         target,
         factory,
-        area.left + 63.0,
-        area.top + 81.0,
-        24.0,
+        style,
+        source,
+        RectF::new(x + 36.0, y + 64.5, 32.0, 32.0),
         if music_state.has_session {
-            &ink2
+            &green
         } else {
             &ink3
         },
+        &on_music,
     )?;
 
-    if music_state.has_session {
-        let status = music_status_label(music_state);
-        let dot = if music_state.playing { &green } else { &ink3 };
-        circle(target, area.left + 102.5, area.top + 71.5, 1.5, dot);
-        text(
+    circle(target, x + 94.0, y + 60.0, 1.6, &ink);
+    text(
+        target,
+        write,
+        music_status_label(music_state),
+        10.0,
+        DWRITE_FONT_WEIGHT_BOLD,
+        rect(x + 99.0, y + 53.0, x + 219.0, y + 68.0),
+        &ink,
+        DWRITE_TEXT_ALIGNMENT_LEADING,
+    )?;
+    let bx = x + 230.0;
+    let by = y + 60.0;
+    if playing {
+        circle(target, bx, by, 5.8, &green);
+        polyline(
             target,
-            write,
-            status,
-            9.0,
-            DWRITE_FONT_WEIGHT_BOLD,
-            rect(
-                area.left + 106.0,
-                area.top + 64.0,
-                area.right() - 18.0,
-                area.top + 79.0,
-            ),
-            if music_state.playing { &green } else { &ink2 },
-            DWRITE_TEXT_ALIGNMENT_LEADING,
-        )?;
-        let context = clip_text(music_context_label(music_state), 24);
-        text(
-            target,
-            write,
-            &context,
-            11.0,
-            DWRITE_FONT_WEIGHT_NORMAL,
-            rect(
-                area.left + 100.0,
-                area.top + 81.0,
-                area.right() - 16.0,
-                area.top + 97.0,
-            ),
-            &ink2,
-            DWRITE_TEXT_ALIGNMENT_LEADING,
-        )?;
-
-        let title = clip_text(music_title_label(music_state), 28);
-        text(
-            target,
-            write,
-            &title,
-            15.0,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            rect(
-                area.left + 16.0,
-                area.top + 120.0,
-                area.right() - 16.0,
-                area.top + 139.0,
-            ),
-            &ink,
-            DWRITE_TEXT_ALIGNMENT_LEADING,
-        )?;
-        let artist = clip_text(music_artist_label(music_state), 34);
-        text(
-            target,
-            write,
-            &artist,
-            12.0,
-            DWRITE_FONT_WEIGHT_NORMAL,
-            rect(
-                area.left + 16.0,
-                area.top + 139.0,
-                area.right() - 16.0,
-                area.top + 156.0,
-            ),
-            &ink2,
-            DWRITE_TEXT_ALIGNMENT_LEADING,
-        )?;
+            &[(bx - 2.5, by), (bx - 0.5, by + 2.0), (bx + 2.6, by - 1.5)],
+            1.4,
+            &on_music,
+            style,
+        );
     } else {
-        text(
-            target,
-            write,
-            "Nothing playing",
-            12.5,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            rect(
-                area.left + 100.0,
-                area.top + 63.0,
-                area.right() - 16.0,
-                area.top + 79.0,
-            ),
-            &ink2,
-            DWRITE_TEXT_ALIGNMENT_LEADING,
-        )?;
-        text(
-            target,
-            write,
-            "Open a media app",
-            10.5,
-            DWRITE_FONT_WEIGHT_NORMAL,
-            rect(
-                area.left + 100.0,
-                area.top + 81.0,
-                area.right() - 16.0,
-                area.top + 97.0,
-            ),
-            &ink3,
-            DWRITE_TEXT_ALIGNMENT_LEADING,
-        )?;
+        ring_ellipse(target, bx, by, 5.2, 1.2, &ink3);
+        for dx in [-1.5, 1.5] {
+            let px = bx + dx;
+            line(target, px, by - 2.0, px, by + 2.0, 1.4, &ink2, style);
+        }
     }
+    fill_rr(target, &rr(x + 91.0, y + 71.0, 151.0, 20.0, 6.0), &tint);
+    text(
+        target,
+        write,
+        &clip_text(music_context_label(music_state), 22),
+        11.5,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        rect(x + 97.0, y + 73.0, x + 237.0, y + 90.0),
+        &green,
+        DWRITE_TEXT_ALIGNMENT_LEADING,
+    )?;
+    let artist = music_artist_label(music_state);
+    let secondary = if music_state.has_session && !music_state.album.trim().is_empty() {
+        artist
+    } else {
+        source
+    };
+    text(
+        target,
+        write,
+        &clip_text(secondary, 25),
+        10.5,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        rect(x + 97.0, y + 93.0, x + 237.0, y + 109.0),
+        &ink2,
+        DWRITE_TEXT_ALIGNMENT_LEADING,
+    )?;
+    text(
+        target,
+        write,
+        &clip_text(music_title_label(music_state), 28),
+        14.0,
+        DWRITE_FONT_WEIGHT_BOLD,
+        rect(x + 12.0, y + 118.0, area.right() - 12.0, y + 138.0),
+        &ink,
+        DWRITE_TEXT_ALIGNMENT_CENTER,
+    )?;
+    text(
+        target,
+        write,
+        &clip_text(artist, 34),
+        12.0,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        rect(x + 12.0, y + 136.0, area.right() - 12.0, y + 153.0),
+        &ink2,
+        DWRITE_TEXT_ALIGNMENT_CENTER,
+    )?;
 
     // Timeline bar and times only when the player reports a real timeline.
-    let bar_left = area.left + 24.0;
-    let bar_right = area.right() - 24.0;
+    let bar_left = area.left + 28.0;
+    let bar_right = area.right() - 28.0;
     if music_state.has_session && music_state.has_timeline {
         fill_rr(
             target,
-            &rr(bar_left, area.top + 162.0, bar_right - bar_left, 3.0, 1.5),
+            &rr(bar_left, y + 155.0, bar_right - bar_left, 3.0, 1.5),
             &bar_track,
         );
         let share = music_state.position.clamp(0.0, 1.0);
         let fill_width = (bar_right - bar_left) * share;
         if fill_width > 0.5 {
-            fill_rr(
-                target,
-                &rr(bar_left, area.top + 162.0, fill_width, 3.0, 1.5),
-                &green,
-            );
+            let progress = rr(bar_left, y + 155.0, fill_width, 3.0, 1.5);
+            fill_rr(target, &progress, &green);
         }
-        circle(
-            target,
-            bar_left + (bar_right - bar_left) * share,
-            area.top + 163.5,
-            3.5,
-            &green,
-        );
+        circle(target, bar_left + fill_width, y + 156.5, 3.0, &green);
         let middle = (bar_left + bar_right) / 2.0;
         text(
             target,
@@ -1732,7 +1726,7 @@ fn draw_music(
             &music_state.elapsed,
             9.5,
             DWRITE_FONT_WEIGHT_NORMAL,
-            rect(bar_left, area.top + 169.0, middle, area.top + 181.0),
+            rect(bar_left, y + 160.0, middle, y + 174.0),
             &ink2,
             DWRITE_TEXT_ALIGNMENT_LEADING,
         )?;
@@ -1742,16 +1736,16 @@ fn draw_music(
             &music_state.total,
             9.5,
             DWRITE_FONT_WEIGHT_NORMAL,
-            rect(middle, area.top + 169.0, bar_right, area.top + 181.0),
+            rect(middle, y + 160.0, bar_right, y + 174.0),
             &ink2,
             DWRITE_TEXT_ALIGNMENT_TRAILING,
         )?;
     }
 
     // Transport controls, wired to the media session.
-    let cy = area.top + 188.0;
+    let cy = area.top + 184.0;
     let cx = area.centre_x();
-    let u = 21.0 / 24.0;
+    let u = 26.0 / 24.0;
     let prev = cx - 49.5;
     let next = cx + 49.5;
     let icon = |bx: f32, by: f32, centre: f32| Vector2 {
@@ -1805,19 +1799,9 @@ fn draw_music(
         ),
         control_brush,
     );
-    circle(
-        target,
-        cx,
-        cy,
-        12.5,
-        if music_state.has_session {
-            &green
-        } else {
-            &bar_track
-        },
-    );
-    let p = 14.0 / 24.0;
-    if music_state.playing {
+    circle(target, cx, cy, 13.0, &green);
+    let p = 16.0 / 24.0;
+    if playing {
         for bx in [6.0_f32, 14.0] {
             fill_rr(
                 target,
@@ -1832,11 +1816,6 @@ fn draw_music(
             );
         }
     } else {
-        let play_brush = if music_state.has_session {
-            &on_music
-        } else {
-            &ink3
-        };
         fill_polygon(
             target,
             factory,
@@ -1854,7 +1833,7 @@ fn draw_music(
                     y: cy,
                 },
             ],
-            play_brush,
+            &on_music,
         )?;
     }
     Ok(())
@@ -2163,7 +2142,15 @@ pub fn draw_scene(
     }
 
     if discs_opacity > 0.001 {
-        draw_discs(target, factory, &palette, layout, &style, discs_opacity)?;
+        draw_discs(
+            target,
+            factory,
+            &palette,
+            layout,
+            &scene.music,
+            &style,
+            discs_opacity,
+        )?;
     }
 
     set_transform(target, panel_work_transform(layout));
@@ -2186,7 +2173,7 @@ pub fn draw_scene(
         }
         RailPanel::Music => {
             let area = layout.music_rect();
-            draw_music(target, factory, write, &palette, layout, area, &scene.music)?;
+            draw_music(target, factory, write, &palette, &style, area, &scene.music)?;
         }
         RailPanel::Sheet => {
             let area = layout.sheet_rect();
@@ -2230,10 +2217,30 @@ mod tests {
     }
 
     #[test]
+    fn media_sources_recognize_app_ids_and_preserve_unknown_names() {
+        let mut info = MediaInfo {
+            has_session: true,
+            ..MediaInfo::default()
+        };
+        for (app, label) in [
+            ("SpotifyAB.SpotifyMusic_xyz!Spotify", "Spotify"),
+            ("YouTube Music", "YouTube Music"),
+            ("YOUTUBE", "YouTube"),
+            ("AppleInc.AppleMusic_xyz!App", "Apple Music"),
+            ("vlc.exe", "VLC"),
+            ("MSEdge.exe", "Edge"),
+            ("  My Player  ", "My Player"),
+        ] {
+            info.app = app.into();
+            assert_eq!(music_source_label(&info), label);
+        }
+    }
+
+    #[test]
     fn music_labels_use_real_session_or_honest_empty_state() {
         let mut info = MediaInfo::default();
         assert_eq!(music_source_label(&info), "Media");
-        assert_eq!(music_status_label(&info), "");
+        assert_eq!(music_status_label(&info), "NOTHING PLAYING");
         assert_eq!(music_title_label(&info), "Nothing playing");
 
         info.has_session = true;
@@ -2243,7 +2250,7 @@ mod tests {
         info.album = "Album".into();
         info.playing = true;
         assert_eq!(music_source_label(&info), "Spotify");
-        assert_eq!(music_status_label(&info), "PLAYING");
+        assert_eq!(music_status_label(&info), "NOW PLAYING");
         assert_eq!(music_context_label(&info), "Album");
         assert_eq!(music_title_label(&info), "Track");
         assert_eq!(music_artist_label(&info), "Artist");
@@ -2260,5 +2267,13 @@ mod tests {
         info.title.clear();
         assert_eq!(music_title_label(&info), "Untitled");
         assert_eq!(music_artist_label(&info), "Media session");
+
+        info.has_session = false;
+        info.app = "Spotify".into();
+        info.album = "Stale album".into();
+        info.artist = "Stale artist".into();
+        assert_eq!(music_source_label(&info), "Media");
+        assert_eq!(music_context_label(&info), "No active session");
+        assert_eq!(music_artist_label(&info), "Play music in a media app");
     }
 }

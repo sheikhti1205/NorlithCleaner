@@ -55,6 +55,7 @@ const DARK_STYLE_FOCUS: FocusId = FocusId::new("settings-dark-style");
 const START_FOCUS: FocusId = FocusId::new("settings-start-with-windows");
 const TRAY_FOCUS: FocusId = FocusId::new("settings-close-to-tray");
 const RAIL_FOCUS: FocusId = FocusId::new("settings-rail");
+const RAIL_MUSIC_AUTOHIDE_FOCUS: FocusId = FocusId::new("settings-rail-music-autohide");
 const RAIL_EDGE_FOCUS: FocusId = FocusId::new("settings-rail-edge");
 const RAIL_SIZE_FOCUS: FocusId = FocusId::new("settings-rail-size");
 const RAIL_STYLE_FOCUS: FocusId = FocusId::new("settings-rail-style");
@@ -303,6 +304,7 @@ pub struct SettingsLayout {
     pub rail_title: D2D_RECT_F,
     pub rail_subtitle: D2D_RECT_F,
     pub rail_enabled_row: ToggleRowLayout,
+    pub rail_music_autohide_row: ToggleRowLayout,
     pub rail_edge_row: SegmentRowLayout,
     pub rail_style_row: SegmentRowLayout,
     pub rail_items_title: D2D_RECT_F,
@@ -556,6 +558,8 @@ fn layout_with(width: f32) -> SettingsLayout {
     let mut row_y = y + 64.0;
     let rail_enabled_row = toggle_row(row_y, inner_left, inner_right);
     row_y += TOGGLE_ROW_HEIGHT;
+    let rail_music_autohide_row = toggle_row(row_y, inner_left, inner_right);
+    row_y += TOGGLE_ROW_HEIGHT;
     let rail_edge_row = segment_row(row_y, inner_left, inner_right);
     row_y += SEGMENT_ROW_HEIGHT;
     let rail_style_row = segment_row(row_y, inner_left, inner_right);
@@ -713,6 +717,7 @@ fn layout_with(width: f32) -> SettingsLayout {
         rail_title,
         rail_subtitle,
         rail_enabled_row,
+        rail_music_autohide_row,
         rail_edge_row,
         rail_style_row,
         rail_items_title,
@@ -882,6 +887,14 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         measured.rail_enabled_row.row,
         Action::Command(PageCommand::ToggleRailEnabled),
         Some(RAIL_FOCUS),
+        true,
+    );
+    command_hit(
+        &mut hits,
+        context,
+        measured.rail_music_autohide_row.row,
+        Action::Command(PageCommand::ToggleRailMusicAutohide),
+        Some(RAIL_MUSIC_AUTOHIDE_FOCUS),
         true,
     );
     add_segment_hits(
@@ -1928,6 +1941,17 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             settings.rail_enabled,
             Action::Command(PageCommand::ToggleRailEnabled),
             RAIL_FOCUS,
+            true,
+        );
+        draw_toggle_row(
+            canvas,
+            context,
+            &measured.rail_music_autohide_row,
+            "Auto-hide music",
+            "Hide the music disc until a media session is playing.",
+            settings.rail_music_autohide,
+            Action::Command(PageCommand::ToggleRailMusicAutohide),
+            RAIL_MUSIC_AUTOHIDE_FOCUS,
             true,
         );
         let hovered_edge = (0..2).find(|index| {

@@ -43,6 +43,7 @@ pub enum SettingsRow {
     StartWithWindows,
     CloseToTray,
     Rail,
+    MusicAutohide,
     RailEdge,
     RailStyle,
     RailItems,
@@ -51,11 +52,12 @@ pub enum SettingsRow {
 }
 
 impl SettingsRow {
-    pub const ALL: [SettingsRow; 9] = [
+    pub const ALL: [SettingsRow; 10] = [
         SettingsRow::Theme,
         SettingsRow::StartWithWindows,
         SettingsRow::CloseToTray,
         SettingsRow::Rail,
+        SettingsRow::MusicAutohide,
         SettingsRow::RailEdge,
         SettingsRow::RailStyle,
         SettingsRow::RailItems,
@@ -69,6 +71,7 @@ impl SettingsRow {
             SettingsRow::StartWithWindows => "Start with Windows",
             SettingsRow::CloseToTray => "Close to tray",
             SettingsRow::Rail => "Edge rail",
+            SettingsRow::MusicAutohide => "Auto-hide music disc",
             SettingsRow::RailEdge => "Rail side",
             SettingsRow::RailStyle => "Rail usage style",
             SettingsRow::RailItems => "Rail items and order",
@@ -83,6 +86,7 @@ impl SettingsRow {
             SettingsRow::StartWithWindows => "settings-start-with-windows",
             SettingsRow::CloseToTray => "settings-close-to-tray",
             SettingsRow::Rail => "settings-rail",
+            SettingsRow::MusicAutohide => "settings-rail-music-autohide",
             SettingsRow::RailEdge => "settings-rail-edge",
             SettingsRow::RailStyle => "settings-rail-style",
             SettingsRow::RailItems => "settings-rail-item-toggle-0",
@@ -97,6 +101,7 @@ impl SettingsRow {
             SettingsRow::StartWithWindows => "startup logon sign-in task automatic launch",
             SettingsRow::CloseToTray => "tray notification area close window hide",
             SettingsRow::Rail => "edge rail floating overlay enable show hide",
+            SettingsRow::MusicAutohide => "auto hide music disc media playing spotify",
             SettingsRow::RailEdge => "rail side left right edge placement",
             SettingsRow::RailStyle => "rail style ring bar graph trend usage look",
             SettingsRow::RailItems => {

@@ -114,7 +114,7 @@ static SECTIONS: [SectionSpec; 10] = [
                 "Music: the compact music card uses the real media session on this PC for service, status, title, artist, progress and play controls. When nothing is playing it says so instead of showing sample track data.",
             ),
             EntrySpec::Bullet(
-                "Settings: rail visibility, side, size, position, usage style, item visibility and order, and update latency are stored for this PC. The preview reflects the saved position and style.",
+                "Settings: rail visibility, side, size, position, usage style, item visibility and order, music auto-hide and update latency are stored for this PC. Auto-hide keeps the music disc hidden until a real media session is playing; the preview reflects the saved position and style.",
             ),
             EntrySpec::Bullet(
                 "Readable popups: quick cards and the music and settings panels keep a minimum readable scale when the rail itself is shrunk, and stay inside the work area.",

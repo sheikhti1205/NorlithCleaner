@@ -374,7 +374,7 @@ pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 18] = [
         title: "Settings",
         subtitle: "Theme, rail, alerts and maintenance",
         group: "Pages",
-        keywords: "settings preferences theme amoled alerts quiet rail style ring bar graph items order scroll update latency schedule link version",
+        keywords: "settings preferences theme amoled alerts quiet rail style ring bar graph items order scroll auto-hide music update latency schedule link version",
         action: Action::Navigate(Page::Settings),
     },
     SearchEntry {
@@ -656,7 +656,7 @@ pub const ACTIVITY_FOCUS: [FocusEntry; 5] = [
     },
 ];
 
-pub const SETTINGS_FOCUS: [FocusEntry; 50] = [
+pub const SETTINGS_FOCUS: [FocusEntry; 51] = [
     FocusEntry {
         focus: FocusId::new("settings-theme"),
         page: Page::Settings,
@@ -686,6 +686,12 @@ pub const SETTINGS_FOCUS: [FocusEntry; 50] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::ToggleRailEnabled),
         label: "Edge rail",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-music-autohide"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleRailMusicAutohide),
+        label: "Auto-hide music disc",
     },
     FocusEntry {
         focus: FocusId::new("settings-rail-edge"),
@@ -4160,7 +4166,7 @@ mod tests {
             (Page::Cleanup, 10),
             (Page::Schedule, 28),
             (Page::Activity, 5),
-            (Page::Settings, 50),
+            (Page::Settings, 51),
             (Page::About, 0),
         ] {
             assert_eq!(focus_order(page).len(), len);

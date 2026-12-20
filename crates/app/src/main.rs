@@ -342,6 +342,132 @@ fn run_rail_render(folder: &Path) -> u8 {
     }
 }
 
+fn sanitized_media_line(value: &str) -> String {
+    value
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// `--music-probe <folder>`: waits briefly for a real Windows media session,
+/// reports the metadata the rail observes, and renders the music panel using
+/// the live session so CI can verify real playback sources and providers.
+fn run_music_probe(folder: &Path) -> u8 {
+    if let Err(error) = std::fs::create_dir_all(folder) {
+        eprintln!("Norlith Cleaner music probe: the folder could not be created: {error}");
+        return 2;
+    }
+    let mut media = crate::media::Media::new();
+    let started = std::time::Instant::now();
+    let deadline = started + std::time::Duration::from_secs(4);
+    loop {
+        let _ = media.refresh();
+        let info = media.info();
+        let ready = info.has_rail_media()
+            && (info.has_timeline || started.elapsed() >= std::time::Duration::from_millis(1500));
+        if ready || std::time::Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(120));
+    }
+    let info = media.info().clone();
+    let mut sampler = crate::sampler::Sampler::new();
+    let _ = sampler.sample();
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    let readings = sampler.sample();
+    let settings = CleanerSettings::default_settings();
+    let items = settings.rail_items.clone();
+    let visible_slots = items.len().min(RING_COUNT);
+    let mut values = [None; RING_COUNT];
+    let mut cards: [rail_paint::CardMetric; RING_COUNT] =
+        std::array::from_fn(|_| readings.cards[0].clone());
+    let mut mapped = [RailMetric::Cpu; RING_COUNT];
+    let mut trends = [[0.0_f32; rail_paint::TREND_POINTS]; RING_COUNT];
+    for slot in 0..visible_slots {
+        let metric = items[slot];
+        let index = metric.index();
+        mapped[slot] = metric;
+        values[slot] = readings.values[index];
+        cards[slot] = readings.cards[index].clone();
+        let sample = readings.values[index].unwrap_or(0.0);
+        trends[slot] = [sample; rail_paint::TREND_POINTS];
+    }
+    let work = RectF::new(0.0, 0.0, 1280.0, 720.0);
+    let layout = RailLayout::compute(work, 96.0, 51, RailEdge::Right);
+    let scene = rail_paint::Scene {
+        theme: AppTheme::Dark,
+        variant: RailVariant::Balloon,
+        elapsed_ms: u64::MAX,
+        panel: RailPanel::Music,
+        style: RailVisualStyle::Ring,
+        values,
+        cards,
+        items: mapped,
+        trends,
+        visible_slots,
+        item_count: items.len(),
+        scroll_offset: 0,
+        scroll_progress: 1.0,
+        sheet_hover: None,
+        music: info.clone(),
+    };
+    let image_path = folder.join("music-panel.png");
+    let capture = render::capture_rail(&layout, &scene, &image_path, 1280, 720);
+
+    // With auto-hide enabled (the product default), the music disc is present
+    // only for a real session and removed while nothing is playing. Render the
+    // live rail in that layout too so CI sees the disc appear and disappear.
+    let session_visible = info.has_rail_media();
+    let auto_layout =
+        RailLayout::compute_at_with_music(work, 96.0, 51, RailEdge::Right, 50, session_visible);
+    let mut auto_scene = scene;
+    auto_scene.panel = RailPanel::None;
+    let auto_path = folder.join("rail-auto-hide.png");
+    let auto_capture = render::capture_rail(&auto_layout, &auto_scene, &auto_path, 1280, 720);
+
+    println!("music-session={}", info.has_session);
+    println!("music-playing={}", info.playing);
+    println!("music-app={}", sanitized_media_line(&info.app));
+    println!("music-title={}", sanitized_media_line(&info.title));
+    println!("music-artist={}", sanitized_media_line(&info.artist));
+    println!("music-album={}", sanitized_media_line(&info.album));
+    println!("music-timeline={}", info.has_timeline);
+    println!("music-elapsed={}", sanitized_media_line(&info.elapsed));
+    println!("music-total={}", sanitized_media_line(&info.total));
+    println!("music-position={:.3}", info.position);
+    println!("music-rail-visible={session_visible}");
+    println!("music-disc-visible={}", auto_layout.music_visible);
+    println!(
+        "music-auto-hide={}",
+        auto_layout.music_visible == session_visible
+    );
+    match (capture, auto_capture) {
+        (Ok((colours, bytes)), Ok((hide_colours, hide_bytes))) => {
+            println!("music-panel=ok colours={colours} bytes={bytes}");
+            println!(
+                "music-auto-hide-panel=ok colours={hide_colours} bytes={hide_bytes}"
+            );
+            0
+        }
+        (Err(error), _) => {
+            eprintln!("Norlith Cleaner music probe: the panel render failed: {error}");
+            2
+        }
+        (_, Err(error)) => {
+            eprintln!("Norlith Cleaner music probe: the auto-hide rail render failed: {error}");
+            2
+        }
+    }
+}
+
 fn run() -> u8 {
     crate::rail::mark_process_start();
     unsafe {
@@ -374,6 +500,9 @@ fn run() -> u8 {
     }
     if let Some(folder) = named_folder(&arguments, "--rail-render") {
         return run_rail_render(&folder);
+    }
+    if let Some(folder) = named_folder(&arguments, "--music-probe") {
+        return run_music_probe(&folder);
     }
     let self_check = folder_from(&arguments);
     let rail_capture = named_folder(&arguments, "--rail-show");

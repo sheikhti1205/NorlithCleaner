@@ -65,6 +65,24 @@ pub fn local_hhmm() -> String {
     format!("{:02}:{:02}", local.wHour, local.wMinute)
 }
 
+/// Formats an hour/minute pair as the reference's compact 12-hour label,
+/// for example `6:46PM` or `12:05AM`.
+pub fn format_hhmm_ampm(hour: u16, minute: u16) -> String {
+    let hour = hour % 24;
+    let suffix = if hour < 12 { "AM" } else { "PM" };
+    let display_hour = match hour % 12 {
+        0 => 12,
+        value => value,
+    };
+    format!("{display_hour}:{:02}{suffix}", minute % 60)
+}
+
+/// Current local time in the compact `6:46PM` form for the music badge.
+pub fn local_hhmm_ampm() -> String {
+    let (local, _) = local_now();
+    format_hhmm_ampm(local.wHour, local.wMinute)
+}
+
 pub fn timestamp_line() -> String {
     let (local, offset_minutes) = local_now();
     let sign = if offset_minutes < 0 { '-' } else { '+' };
@@ -85,6 +103,14 @@ pub fn timestamp_line() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_clock_label_matches_the_music_reference_shape() {
+        assert_eq!(format_hhmm_ampm(18, 46), "6:46PM");
+        assert_eq!(format_hhmm_ampm(0, 5), "12:05AM");
+        assert_eq!(format_hhmm_ampm(12, 0), "12:00PM");
+        assert_eq!(format_hhmm_ampm(9, 7), "9:07AM");
+    }
 
     #[test]
     fn local_timestamp_renders_local_date_and_time_without_utc_label() {

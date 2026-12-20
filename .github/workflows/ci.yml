@@ -172,6 +172,21 @@ jobs:
             if ($length -ne $entry.Bytes) { throw "The frame $frame is $length bytes on disk but the report says $($entry.Bytes)." }
           }
 
+      # Plays real audio in the runner's Edge and Chrome windows and reads the
+      # live Windows media session back through the product's music probe. It
+      # checks provider/metadata reporting, panel rendering and auto-hide.
+      - name: Verify live music playback and auto-hide
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $folder = Join-Path "${{ runner.temp }}\self-check" "music-playback"
+          if (Test-Path -LiteralPath $folder) {
+            throw "The music playback folder already exists at $folder. Refusing to reuse stale evidence."
+          }
+          New-Item -ItemType Directory -Path $folder | Out-Null
+          ./.github/scripts/verify-music-playback.ps1 -AppPath target\release\NorlithCleaner.exe -OutFolder $folder
+          Get-Content -LiteralPath (Join-Path $folder "music-summary.txt")
+
       # Starts the program, parks the pointer on the 8 DIP edge activator, lets the
       # real layered window open, and photographs the composed desktop. The rail
       # must be visible on screen for the picture to be taken.

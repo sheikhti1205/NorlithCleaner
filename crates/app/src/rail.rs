@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use norlith_core::rail::{
     Machine, Phase, PointerInput, RailLayout, RailMetric, RailPanel, RailVariant, RailVisualStyle,
-    RectF, FRAME_MS, NEAR_EDGE_DIP, POLL_FAR_MS, POLL_NEAR_MS, RING_COUNT, STACK_HEIGHT_DIP,
+    RectF, DISC_DIAMETER_DIP, DISC_GAP_SLAB_DIP, FRAME_MS, NEAR_EDGE_DIP, POLL_FAR_MS,
+    POLL_NEAR_MS, RING_COUNT, SLAB_HEIGHT_DIP, STACK_HEIGHT_DIP,
 };
 use norlith_core::settings::{AppTheme, CleanerSettings, RailEdge};
 use windows::core::{Interface, PCWSTR};
@@ -56,7 +57,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::host::{WM_APP_BRING_TO_FRONT, WM_APP_OPEN_RAIL_CONTROLS};
-use crate::media::Media;
+use crate::media::{Media, MediaInfo};
 use crate::rail_paint::{draw_scene, CardMetric, Scene, TREND_POINTS};
 use crate::sampler::{Readings, Sampler};
 use crate::state::{Page, Shell};
@@ -157,6 +158,7 @@ type SettingsKey = (
     RailVisualStyle,
     AppTheme,
     Vec<RailMetric>,
+    bool,
 );
 
 fn settings_key(settings: &CleanerSettings) -> SettingsKey {
@@ -169,7 +171,12 @@ fn settings_key(settings: &CleanerSettings) -> SettingsKey {
         settings.rail_visual_style,
         resolved,
         settings.rail_items.clone(),
+        settings.rail_music_autohide,
     )
+}
+
+fn music_disc_visible(settings: &CleanerSettings, media: &MediaInfo) -> bool {
+    !settings.rail_music_autohide || media.has_rail_media()
 }
 
 /// Drives the real edge activation for CI: parks the pointer on the activator,
@@ -600,12 +607,15 @@ impl RailRuntime {
         let settings = shell.current_settings();
         let point = cursor_point();
         let (work, dpi) = unsafe { monitor_work(point) };
-        let layout = RailLayout::compute_at(
+        let mut media = Media::new();
+        let _ = media.refresh();
+        let layout = RailLayout::compute_at_with_music(
             work,
             dpi,
             settings.rail_size_dip,
             settings.rail_edge,
             settings.rail_position_percent,
+            music_disc_visible(&settings, media.info()),
         );
         let width = layout.window.width.max(1.0) as i32;
         let height = layout.window.height.max(1.0) as i32;
@@ -652,8 +662,6 @@ impl RailRuntime {
 
         let mut sampler = Sampler::new();
         let readings = sampler.sample();
-        let mut media = Media::new();
-        let _ = media.refresh();
         let mut runtime = RailRuntime {
             hwnd,
             main,
@@ -707,7 +715,8 @@ impl RailRuntime {
         }
         let layout_changed = key.0 != self.settings_key.0
             || key.1 != self.settings_key.1
-            || key.2 != self.settings_key.2;
+            || key.2 != self.settings_key.2
+            || key.7 != self.settings_key.7;
         let items_changed = key.6 != self.settings_key.6;
         self.settings_key = key;
         if items_changed {
@@ -786,12 +795,13 @@ impl RailRuntime {
 
     fn rebuild_layout(&mut self) {
         let settings = self.shell.current_settings();
-        let next = RailLayout::compute_at(
+        let next = RailLayout::compute_at_with_music(
             self.work,
             self.dpi,
             settings.rail_size_dip,
             settings.rail_edge,
             settings.rail_position_percent,
+            music_disc_visible(&settings, self.media.info()),
         );
         if next == self.layout {
             return;
@@ -1094,7 +1104,13 @@ impl RailRuntime {
         let scale = self.layout.scale.max(0.01);
         let pointer_y = (point.y as f32 - self.work.top) / scale;
         let desired_top = pointer_y - self.drag_grab_offset;
-        let fit = self.layout.work_height_rail - STACK_HEIGHT_DIP;
+        let music_visible = music_disc_visible(&settings, self.media.info());
+        let stack_height = if music_visible {
+            STACK_HEIGHT_DIP
+        } else {
+            SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP + DISC_DIAMETER_DIP
+        };
+        let fit = self.layout.work_height_rail - stack_height;
         let percent = if fit > 0.0 {
             (((desired_top / fit) * 100.0).round() as i32).clamp(0, 100) as u8
         } else {
@@ -1104,12 +1120,13 @@ impl RailRuntime {
             return;
         }
         self.drag_percent = percent;
-        let next = RailLayout::compute_at(
+        let next = RailLayout::compute_at_with_music(
             self.work,
             self.dpi,
             settings.rail_size_dip,
             settings.rail_edge,
             percent,
+            music_visible,
         );
         if next == self.layout {
             return;
@@ -1256,6 +1273,12 @@ impl RailRuntime {
                 self.readings = sample;
                 self.dirty = true;
             }
+            if media_changed {
+                let show = music_disc_visible(&self.shell.current_settings(), self.media.info());
+                if show != self.layout.music_visible {
+                    self.rebuild_layout();
+                }
+            }
         }
 
         let scroll_animating = self
@@ -1324,7 +1347,7 @@ impl RailRuntime {
                         .map(|_| RailPanel::Card(slot))
                 })
                 .unwrap_or(RailPanel::None)
-        } else if self.layout.in_music_disc(rx, ry) {
+        } else if self.layout.music_visible && self.layout.in_music_disc(rx, ry) {
             RailPanel::Music
         } else if self.layout.in_settings_disc(rx, ry) {
             RailPanel::Sheet
@@ -1574,7 +1597,7 @@ impl RailRuntime {
                         }
                     }
                     self.dirty = true;
-                } else if self.layout.in_music_disc(rx, ry) {
+                } else if self.layout.music_visible && self.layout.in_music_disc(rx, ry) {
                     self.panel = if self.panel == RailPanel::Music {
                         RailPanel::None
                     } else {
@@ -1763,5 +1786,41 @@ unsafe extern "system" fn rail_window_proc(
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_hide_hides_the_music_disc_until_real_media_exists() {
+        let mut settings = CleanerSettings::default_settings();
+        let empty = MediaInfo::default();
+        assert!(settings.rail_music_autohide);
+        assert!(!music_disc_visible(&settings, &empty));
+
+        let playing = MediaInfo {
+            has_session: true,
+            playing: true,
+            title: "Track".to_string(),
+            ..MediaInfo::default()
+        };
+        assert!(music_disc_visible(&settings, &playing));
+
+        let paused = MediaInfo {
+            playing: false,
+            ..playing
+        };
+        assert!(music_disc_visible(&settings, &paused));
+
+        let session_without_metadata = MediaInfo {
+            has_session: true,
+            ..MediaInfo::default()
+        };
+        assert!(!music_disc_visible(&settings, &session_without_metadata));
+
+        settings.rail_music_autohide = false;
+        assert!(music_disc_visible(&settings, &empty));
     }
 }
