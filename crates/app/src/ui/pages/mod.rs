@@ -33,7 +33,9 @@ use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
 
 use crate::alerts::{AlertSeverity, AlertStatus};
 use crate::history_store::HistoryStore;
-use crate::sampler::telemetry::{\n    CoreReading, MetricEntry, ProcessActionMask, ProcessReading, TelemetryBundle,\n};
+use crate::sampler::telemetry::{
+    CoreReading, MetricEntry, ProcessActionMask, ProcessReading, TelemetryBundle,
+};
 use crate::state::{Page, PageCommand, ProcessSort, ProcessSortKey, Shell};
 use crate::ui::charts::{self, ChartInput, ChartMotion, ChartPresentation};
 use crate::ui::focus::FocusId;
