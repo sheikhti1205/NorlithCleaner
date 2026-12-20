@@ -1299,6 +1299,39 @@ fn run_self_check(
         &mut summary,
         &mut failures,
     );
+    capture_with(
+        &schedule_shell,
+        folder,
+        "settings-rail-themes",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some((settings_layout.rail_theme_row.label.top - 130.0).max(0.0)),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+    let mut gradient_settings = CleanerSettings::default_settings();
+    gradient_settings.rail_theme = RailTheme::Aurora;
+    gradient_settings.rail_gradient_rings = true;
+    let gradient_shell = capture_shell(folder, gradient_settings);
+    gradient_shell.navigate(Page::Settings);
+    capture_with(
+        &gradient_shell,
+        folder,
+        "settings-rail-gradient",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(rail_scroll),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
 
     shell.navigate(Page::Overview);
     capture_with(
