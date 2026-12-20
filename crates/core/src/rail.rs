@@ -854,8 +854,7 @@ impl Machine {
                 }
             }
             Phase::Closing => {
-                if input.keep_open
-                    && now_ms.saturating_sub(self.phase_since_ms) < timing.retract_ms
+                if input.keep_open && now_ms.saturating_sub(self.phase_since_ms) < timing.retract_ms
                 {
                     self.phase = Phase::Open;
                     self.phase_since_ms = now_ms;

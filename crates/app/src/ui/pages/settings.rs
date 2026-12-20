@@ -15,8 +15,8 @@ use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 
 use crate::rail_paint::{self, RailLook};
 use crate::state::{
-    next_rail_size, quiet_window_preset_index, AlertField, AutoStart, PageCommand,
-    RailTimingField, PROTECTED_PROCESS_CANDIDATES, QUIET_WINDOW_PRESET_LABELS, RAIL_SIZE_STEPS,
+    next_rail_size, quiet_window_preset_index, AlertField, AutoStart, PageCommand, RailTimingField,
+    PROTECTED_PROCESS_CANDIDATES, QUIET_WINDOW_PRESET_LABELS, RAIL_SIZE_STEPS,
 };
 use crate::ui::charts;
 use crate::ui::focus::FocusId;
@@ -2029,8 +2029,10 @@ fn draw_rail_preview(
                 1.0,
             );
             let visible = items.len().min(RING_COUNT);
-            let preview_theme =
-                crate::theme::resolved_theme(&context.shell.current_settings(), crate::theme::system_is_light());
+            let preview_theme = crate::theme::resolved_theme(
+                &context.shell.current_settings(),
+                crate::theme::system_is_light(),
+            );
             for slot in 0..visible {
                 let (cx, cy) = geometry.ring_centres[slot];
                 let metric = items[slot];
@@ -2557,11 +2559,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             context.scroll_offset,
         );
         canvas.text_small(
-            &charts::fit_text(
-                "Rail and toast timing",
-                width(timing_title),
-                TYPE_SMALL,
-            ),
+            &charts::fit_text("Rail and toast timing", width(timing_title), TYPE_SMALL),
             timing_title,
             brush_ref(&canvas.brushes.muted),
         );

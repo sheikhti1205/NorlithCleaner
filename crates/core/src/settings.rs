@@ -1917,7 +1917,10 @@ mod tests {
         assert!(result.warning.is_none());
         assert_eq!(result.settings.rail_theme, RailTheme::Neon);
         assert!(result.settings.rail_gradient_rings);
-        assert_eq!(result.settings.rail_metric_accents, saved.rail_metric_accents);
+        assert_eq!(
+            result.settings.rail_metric_accents,
+            saved.rail_metric_accents
+        );
         assert_eq!(result.settings.rail_music_accent, RailAccent::Pink);
         assert_eq!(result.settings.rail_settings_accent, RailAccent::Mono);
         assert_eq!(result.settings.rail_dwell_ms, 160);

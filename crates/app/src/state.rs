@@ -2890,9 +2890,10 @@ impl Shell {
             RailTimingField::Retract => (
                 current.rail_retract_ms,
                 clamp_rail_retract_ms(
-                    (i64::from(current.rail_retract_ms) + i64::from(delta_ms))
-                        .clamp(i64::from(RAIL_RETRACT_MIN_MS), i64::from(RAIL_RETRACT_MAX_MS))
-                        as u32,
+                    (i64::from(current.rail_retract_ms) + i64::from(delta_ms)).clamp(
+                        i64::from(RAIL_RETRACT_MIN_MS),
+                        i64::from(RAIL_RETRACT_MAX_MS),
+                    ) as u32,
                 ),
             ),
             RailTimingField::Toast => (
