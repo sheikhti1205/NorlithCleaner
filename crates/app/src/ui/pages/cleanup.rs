@@ -611,7 +611,10 @@ fn draw_preview_rows(
             row.impact.to_string()
         };
         let detail_chars = ((width(line_two) / (TYPE_CAPTION * 0.58)).floor() as usize).max(8);
-        for (line_index, line) in charts::wrap_lines(&detail, detail_chars, 4).iter().enumerate() {
+        for (line_index, line) in charts::wrap_lines(&detail, detail_chars, 4)
+            .iter()
+            .enumerate()
+        {
             let top = line_two.top + line_index as f32 * 15.0;
             canvas.text_caption(
                 &charts::fit_text(line, width(line_two), TYPE_CAPTION),

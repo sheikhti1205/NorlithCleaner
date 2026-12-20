@@ -2281,7 +2281,12 @@ fn draw_metric_card_text(
             }
             canvas.text_small(
                 &charts::fit_text(line, width(note_bounds), TYPE_SMALL),
-                rect(inner.left, top, inner.right, (top + 16.0).min(note_bounds.bottom)),
+                rect(
+                    inner.left,
+                    top,
+                    inner.right,
+                    (top + 16.0).min(note_bounds.bottom),
+                ),
                 brush_ref(&canvas.brushes.muted),
             );
         }
