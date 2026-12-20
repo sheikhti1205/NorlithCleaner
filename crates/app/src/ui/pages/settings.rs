@@ -345,11 +345,6 @@ pub struct SettingsLayout {
     pub data_buttons: [D2D_RECT_F; 3],
     pub history_note: D2D_RECT_F,
     pub import_note: D2D_RECT_F,
-    pub about_card: D2D_RECT_F,
-    pub about_title: D2D_RECT_F,
-    pub about_version: D2D_RECT_F,
-    pub about_note: D2D_RECT_F,
-    pub about_lines: Vec<D2D_RECT_F>,
     pub content_height: f32,
 }
 
@@ -788,19 +783,7 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
     let import_note = rect(inner_left, row_y, inner_right, row_y + 18.0);
     row_y += 18.0;
     let data_card = rect(0.0, y, width, row_y + SPACE_3);
-    y = data_card.bottom + SECTION_GAP;
-
-    let about_title = rect(inner_left, y + 16.0, inner_right, y + 38.0);
-    let about_version = rect(inner_left, y + 44.0, inner_right, y + 62.0);
-    let about_note = rect(inner_left, y + 66.0, inner_right, y + 82.0);
-    let mut line_y = y + 88.0;
-    let mut about_lines = Vec::with_capacity(ABOUT_GUIDE_LINES.len());
-    for _ in ABOUT_GUIDE_LINES {
-        about_lines.push(rect(inner_left, line_y, inner_right, line_y + 16.0));
-        line_y += 18.0;
-    }
-    let about_card = rect(0.0, y, width, line_y + 10.0);
-    let content_height = about_card.bottom + BOTTOM_PADDING;
+    let content_height = data_card.bottom + BOTTOM_PADDING;
 
     SettingsLayout {
         header,
@@ -864,11 +847,6 @@ fn layout_with(width: f32, has_schedule: bool, trigger: Option<ScheduleTrigger>)
         data_buttons,
         history_note,
         import_note,
-        about_card,
-        about_title,
-        about_version,
-        about_note,
-        about_lines,
         content_height,
     }
 }
@@ -2735,53 +2713,6 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         );
     });
 
-    with_card_entrance(
-        canvas,
-        context,
-        5,
-        measured.about_card,
-        |canvas, context| {
-            let card = screen_rect(context.viewport, measured.about_card, context.scroll_offset);
-            canvas.card(card);
-            let title = screen_rect(
-                context.viewport,
-                measured.about_title,
-                context.scroll_offset,
-            );
-            draw_card_title(canvas, Icon::Info, title, "About");
-            let version_bounds = screen_rect(
-                context.viewport,
-                measured.about_version,
-                context.scroll_offset,
-            );
-            canvas.text_small(
-                &format!("Norlith Cleaner version {}", env!("CARGO_PKG_VERSION")),
-                version_bounds,
-                brush_ref(&canvas.brushes.ink),
-            );
-            let note_bounds =
-                screen_rect(context.viewport, measured.about_note, context.scroll_offset);
-            let note = if context.shell.diagnostic {
-                "Diagnostic build: settings changes stay in memory."
-            } else {
-                "Settings are saved locally on this PC."
-            };
-            canvas.text_caption(
-                &charts::fit_text(note, width(note_bounds), TYPE_CAPTION),
-                note_bounds,
-                brush_ref(&canvas.brushes.muted),
-            );
-            for (bounds, text) in measured.about_lines.iter().zip(ABOUT_GUIDE_LINES) {
-                let line_bounds = screen_rect(context.viewport, *bounds, context.scroll_offset);
-                canvas.text_caption(
-                    &charts::fit_text(text, width(line_bounds), TYPE_CAPTION),
-                    line_bounds,
-                    brush_ref(&canvas.brushes.muted),
-                );
-            }
-        },
-    );
-
     PageOutput {
         content_height: measured.content_height,
         hits: hit_regions(context),
@@ -2800,8 +2731,7 @@ mod tests {
         assert!(layout.rail_card.bottom <= layout.alerts_card.top);
         assert!(layout.alerts_card.bottom <= layout.schedule_card.top);
         assert!(layout.schedule_card.bottom <= layout.data_card.top);
-        assert!(layout.data_card.bottom <= layout.about_card.top);
-        assert!(layout.content_height > layout.about_card.bottom);
+        assert!(layout.content_height > layout.data_card.bottom);
         assert_eq!(layout.threshold_rows.len(), 4);
         assert_eq!(layout.protected_rows.len(), 3);
         assert_eq!(layout.data_buttons.len(), 3);

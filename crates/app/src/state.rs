@@ -97,6 +97,7 @@ pub enum Page {
     Cleanup = 7,
     Activity = 8,
     Settings = 9,
+    About = 10,
 }
 
 impl Page {
@@ -112,10 +113,11 @@ impl Page {
         Page::Cleanup,
         Page::Activity,
         Page::Settings,
+        Page::About,
     ];
 
     /// Number of routes in the registry.
-    pub const COUNT: usize = 10;
+    pub const COUNT: usize = 11;
 
     pub fn from_u8(value: u8) -> Page {
         match value {
@@ -129,6 +131,7 @@ impl Page {
             7 => Page::Cleanup,
             8 => Page::Activity,
             9 => Page::Settings,
+            10 => Page::About,
             _ => Page::Overview,
         }
     }
@@ -149,6 +152,7 @@ impl Page {
             Page::Cleanup => "Cleanup",
             Page::Activity => "Activity",
             Page::Settings => "Settings",
+            Page::About => "About",
         }
     }
 
@@ -166,6 +170,7 @@ impl Page {
             }
             Page::Activity => "Cleanup history kept on this PC.",
             Page::Settings => "These settings belong to this PC and this account.",
+            Page::About => "What each page, control and limit does.",
         }
     }
 }

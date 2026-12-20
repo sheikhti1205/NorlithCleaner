@@ -7,6 +7,7 @@
 //! which pages have a dedicated rich module and which keep the honest shared
 //! placeholder.
 
+pub mod about;
 pub mod activity;
 pub mod battery;
 pub mod cleanup;
@@ -215,7 +216,8 @@ pub fn surface(page: Page) -> PageSurface {
         | Page::Network
         | Page::Cleanup
         | Page::Activity
-        | Page::Settings => PageSurface::Rich,
+        | Page::Settings
+        | Page::About => PageSurface::Rich,
     }
 }
 
@@ -300,6 +302,13 @@ pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 14] = [
         group: "Pages",
         keywords: "settings preferences theme amoled alerts quiet rail schedules version",
         action: Action::Navigate(Page::Settings),
+    },
+    SearchEntry {
+        title: "About",
+        subtitle: "What each page, control and limit does",
+        group: "Pages",
+        keywords: "about help guide features rail charts cleanup privacy limits version",
+        action: Action::Navigate(Page::About),
     },
     SearchEntry {
         title: "Refresh telemetry",
@@ -909,6 +918,7 @@ pub fn focus_entries(page: Page) -> &'static [FocusEntry] {
         Page::Cleanup => &CLEANUP_FOCUS[..],
         Page::Activity => &ACTIVITY_FOCUS[..],
         Page::Settings => &SETTINGS_FOCUS[..],
+        Page::About => &[],
     }
 }
 
@@ -3158,6 +3168,7 @@ pub fn draw(canvas: &Canvas<'_>, layout: &ShellLayout, context: &PageContext<'_>
         Page::Cleanup => cleanup::draw(canvas, context),
         Page::Activity => activity::draw(canvas, context),
         Page::Settings => settings::draw(canvas, context),
+        Page::About => about::draw(canvas, context),
     };
     unsafe {
         canvas.target.PopAxisAlignedClip();
@@ -3178,6 +3189,7 @@ pub fn content_height(context: &PageContext<'_>) -> f32 {
         Page::Cleanup => cleanup::layout(context).content_height,
         Page::Activity => activity::layout(context).content_height,
         Page::Settings => settings::layout(context).content_height,
+        Page::About => about::content_height(context),
     }
 }
 
@@ -3194,6 +3206,7 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Page::Cleanup => cleanup::hit_regions(context),
         Page::Activity => activity::hit_regions(context),
         Page::Settings => settings::hit_regions(context),
+        Page::About => about::hit_regions(context),
     }
 }
 
@@ -3492,6 +3505,7 @@ mod tests {
             (Page::Cleanup, 10),
             (Page::Activity, 5),
             (Page::Settings, 54),
+            (Page::About, 0),
         ] {
             assert_eq!(focus_order(page).len(), len);
             assert_eq!(surface(page), PageSurface::Rich);
@@ -3508,6 +3522,7 @@ mod tests {
             Page::Cleanup,
             Page::Activity,
             Page::Settings,
+            Page::About,
         ] {
             assert!(search_entries()
                 .iter()

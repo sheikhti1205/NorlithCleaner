@@ -58,6 +58,7 @@ pub fn for_page(page: Page) -> Icon {
         Page::Cleanup => Icon::Cleanup,
         Page::Activity => Icon::Activity,
         Page::Settings => Icon::Settings,
+        Page::About => Icon::Info,
     }
 }
 

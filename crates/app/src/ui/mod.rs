@@ -35,7 +35,7 @@ use crate::ui::widgets::{
 };
 
 /// Number of routes in the registry, equal to the `Page` variant count.
-pub const PAGE_COUNT: usize = 10;
+pub const PAGE_COUNT: usize = 11;
 
 /// Sidebar grouping from the dashboard plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,6 +138,13 @@ pub const PAGE_REGISTRY: [PageEntry; PAGE_COUNT] = [
         label: "Settings",
         short: "Set",
         focus: FocusId::new("nav-settings"),
+    },
+    PageEntry {
+        page: Page::About,
+        group: PageGroup::App,
+        label: "About",
+        short: "Abt",
+        focus: FocusId::new("nav-about"),
     },
 ];
 
@@ -1385,7 +1392,7 @@ mod tests {
             .iter()
             .filter(|entry| entry.group == PageGroup::App)
             .count();
-        assert_eq!((monitor, maintain, app), (7, 2, 1));
+        assert_eq!((monitor, maintain, app), (7, 2, 2));
     }
 
     #[test]
