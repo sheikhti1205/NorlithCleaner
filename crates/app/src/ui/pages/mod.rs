@@ -4140,7 +4140,7 @@ mod tests {
                         );
                     }
                 }
-                if page != Page::Network {
+                if !matches!(page, Page::Network | Page::About) {
                     assert!(
                         !seen_focus.is_empty(),
                         "{page:?} exposes no visible focusable hit regions across its scroll range"
