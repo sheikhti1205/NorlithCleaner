@@ -2020,9 +2020,19 @@ impl App {
 
     fn on_telemetry_timer(&mut self) {
         self.drain_a11y_actions();
-        if !self.process_interaction_active() {
-            self.refresh_telemetry_with_paint(self.window_motion_allowed());
+        let interacting = self.process_interaction_active();
+        if interacting && self.shell.process_order_snapshot().is_none() {
+            let order: Vec<u32> =
+                pages::sorted_processes(&self.telemetry.cpu.top_processes, self.shell.process_sort())
+                    .into_iter()
+                    .filter_map(|entry| entry.pid)
+                    .collect();
+            self.shell
+                .set_process_order_snapshot((!order.is_empty()).then_some(order));
+        } else if !interacting {
+            self.shell.set_process_order_snapshot(None);
         }
+        self.refresh_telemetry_with_paint(self.window_motion_allowed());
         self.telemetry_ticks = self.telemetry_ticks.wrapping_add(1);
         if self.telemetry_ticks % HISTORY_FLUSH_TICKS == 0 {
             self.flush_history_periodic();

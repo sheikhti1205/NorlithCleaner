@@ -203,6 +203,56 @@ pub enum AlertField {
 /// Process names offered as quick protected-process choices in Settings.
 pub const PROTECTED_PROCESS_CANDIDATES: [&str; 3] = ["explorer.exe", "csrss.exe", "dwm.exe"];
 
+/// Process-table sort columns backed by real per-process telemetry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProcessSortKey {
+    Cpu,
+    Memory,
+    Name,
+    Pid,
+    Gpu,
+}
+
+impl ProcessSortKey {
+    pub const ALL: [ProcessSortKey; 5] = [
+        ProcessSortKey::Cpu,
+        ProcessSortKey::Memory,
+        ProcessSortKey::Name,
+        ProcessSortKey::Pid,
+        ProcessSortKey::Gpu,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ProcessSortKey::Cpu => "CPU",
+            ProcessSortKey::Memory => "Memory",
+            ProcessSortKey::Name => "Name",
+            ProcessSortKey::Pid => "PID",
+            ProcessSortKey::Gpu => "GPU",
+        }
+    }
+
+    pub fn defaults_descending(self) -> bool {
+        !matches!(self, ProcessSortKey::Name | ProcessSortKey::Pid)
+    }
+}
+
+/// Current process-table ordering; default is CPU descending.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProcessSort {
+    pub key: ProcessSortKey,
+    pub descending: bool,
+}
+
+impl Default for ProcessSort {
+    fn default() -> Self {
+        Self {
+            key: ProcessSortKey::Cpu,
+            descending: true,
+        }
+    }
+}
+
 /// Selectable rail sizes, in DIP, used by the Settings slider steps.
 pub const RAIL_SIZE_STEPS: [u32; 7] = [34, 40, 46, 51, 57, 62, 68];
 
@@ -247,6 +297,8 @@ pub enum PageCommand {
     SetUpdateLatency(u32),
     ToggleUpdateLatencyMenu,
     SelectProcess(u32),
+    SortProcesses(ProcessSortKey),
+    ToggleProcessSortDirection,
     ToggleAlertsEnabled,
     AdjustAlertThreshold {
         field: AlertField,
@@ -310,6 +362,7 @@ pub struct UiSessionState {
     pub schedule_name_caret: usize,
     pub update_latency_open: bool,
     pub selected_process: Option<u32>,
+    pub process_sort: ProcessSort,
     pub sidebar_scroll: f32,
 }
 
@@ -332,6 +385,7 @@ impl Default for UiSessionState {
             schedule_name_caret: 0,
             update_latency_open: false,
             selected_process: None,
+            process_sort: ProcessSort::default(),
             sidebar_scroll: 0.0,
         }
     }
@@ -396,6 +450,7 @@ pub struct Shell {
     alert_bridge: Mutex<AlertBridge>,
     schedule_runtime: Mutex<ScheduleRuntime>,
     usage_archive: Mutex<norlith_core::usage::UsageStore>,
+    process_order_snapshot: Mutex<Option<Vec<u32>>>,
     self_ref: Mutex<Weak<Shell>>,
 }
 
@@ -579,6 +634,7 @@ impl Shell {
             alert_bridge: Mutex::new(AlertBridge::new()),
             schedule_runtime: Mutex::new(schedule_runtime),
             usage_archive: Mutex::new(norlith_core::usage::UsageStore::new(0)),
+            process_order_snapshot: Mutex::new(None),
             self_ref: Mutex::new(Weak::new()),
         });
         *shell.self_ref.lock().unwrap() = Arc::downgrade(&shell);
@@ -1880,6 +1936,8 @@ impl Shell {
             PageCommand::SetUpdateLatency(ms) => self.set_update_latency_ms(ms),
             PageCommand::ToggleUpdateLatencyMenu => self.toggle_update_latency_open(),
             PageCommand::SelectProcess(pid) => self.select_process(pid),
+            PageCommand::SortProcesses(key) => self.sort_processes_by(key),
+            PageCommand::ToggleProcessSortDirection => self.toggle_process_sort_direction(),
             PageCommand::ToggleAlertsEnabled => self.toggle_alerts_enabled(),
             PageCommand::AdjustAlertThreshold {
                 field,
@@ -2259,6 +2317,7 @@ impl Shell {
 
     pub fn clear_selected_process(&self) {
         self.ui.lock().unwrap().selected_process = None;
+        self.process_order_snapshot.lock().unwrap().take();
     }
 
     /// Selects a process row; tapping the selected row again clears it.
@@ -2269,6 +2328,43 @@ impl Shell {
         } else {
             Some(pid)
         };
+        if ui.selected_process.is_none() {
+            self.process_order_snapshot.lock().unwrap().take();
+        }
+    }
+
+    pub fn process_sort(&self) -> ProcessSort {
+        self.ui.lock().unwrap().process_sort
+    }
+
+    pub fn sort_processes_by(&self, key: ProcessSortKey) {
+        let mut ui = self.ui.lock().unwrap();
+        let current = ui.process_sort;
+        ui.process_sort = if current.key == key {
+            ProcessSort {
+                key,
+                descending: !current.descending,
+            }
+        } else {
+            ProcessSort {
+                key,
+                descending: key.defaults_descending(),
+            }
+        };
+    }
+
+    pub fn toggle_process_sort_direction(&self) {
+        let mut ui = self.ui.lock().unwrap();
+        ui.process_sort.descending = !ui.process_sort.descending;
+    }
+
+    /// Pins process row positions while a row is hovered or selected.
+    pub fn set_process_order_snapshot(&self, order: Option<Vec<u32>>) {
+        *self.process_order_snapshot.lock().unwrap() = order;
+    }
+
+    pub fn process_order_snapshot(&self) -> Option<Vec<u32>> {
+        self.process_order_snapshot.lock().unwrap().clone()
     }
 
     pub fn set_update_latency_open(&self, open: bool) {

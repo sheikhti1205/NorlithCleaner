@@ -33,7 +33,7 @@ use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
 use crate::alerts::{AlertSeverity, AlertStatus};
 use crate::history_store::HistoryStore;
 use crate::sampler::telemetry::{CoreReading, MetricEntry, ProcessReading, TelemetryBundle};
-use crate::state::{Page, PageCommand, Shell};
+use crate::state::{Page, PageCommand, ProcessSort, ProcessSortKey, Shell};
 use crate::ui::charts::{self, ChartInput, ChartMotion, ChartPresentation};
 use crate::ui::focus::FocusId;
 use crate::ui::icons::{self, Icon};
@@ -387,7 +387,7 @@ pub struct FocusEntry {
     pub label: &'static str,
 }
 
-pub const OVERVIEW_FOCUS: [FocusEntry; 2] = [
+pub const OVERVIEW_FOCUS: [FocusEntry; 6] = [
     FocusEntry {
         focus: FocusId::new("page-overview-range"),
         page: Page::Overview,
@@ -399,6 +399,30 @@ pub const OVERVIEW_FOCUS: [FocusEntry; 2] = [
         page: Page::Overview,
         control: PageControl::Presentation,
         label: "Overview chart presentation",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-overview-sort-name"),
+        page: Page::Overview,
+        control: PageControl::Command(PageCommand::SortProcesses(ProcessSortKey::Name)),
+        label: "Sort processes by name",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-overview-sort-pid"),
+        page: Page::Overview,
+        control: PageControl::Command(PageCommand::SortProcesses(ProcessSortKey::Pid)),
+        label: "Sort processes by PID",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-overview-sort-primary"),
+        page: Page::Overview,
+        control: PageControl::Command(PageCommand::SortProcesses(ProcessSortKey::Cpu)),
+        label: "Sort processes by CPU",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-overview-sort-secondary"),
+        page: Page::Overview,
+        control: PageControl::Command(PageCommand::SortProcesses(ProcessSortKey::Memory)),
+        label: "Sort processes by memory",
     },
 ];
 
@@ -2356,6 +2380,90 @@ pub fn process_action_buttons(
     buttons
 }
 
+/// Sorts process readings by a real column with a stable name/PID tie-break.
+pub fn sorted_processes<'a>(
+    entries: &'a [ProcessReading],
+    sort: ProcessSort,
+) -> Vec<&'a ProcessReading> {
+    let mut list: Vec<&ProcessReading> = entries.iter().collect();
+    list.sort_by(|left, right| {
+        let ordering = match sort.key {
+            ProcessSortKey::Cpu => numeric_order(left.cpu.value.value, right.cpu.value.value),
+            ProcessSortKey::Memory => {
+                numeric_order(left.working_set.value.value, right.working_set.value.value)
+            }
+            ProcessSortKey::Gpu => numeric_order(left.gpu.value.value, right.gpu.value.value),
+            ProcessSortKey::Pid => match (left.pid, right.pid) {
+                (Some(a), Some(b)) => a.cmp(&b),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            },
+            ProcessSortKey::Name => left
+                .name
+                .to_ascii_lowercase()
+                .cmp(&right.name.to_ascii_lowercase()),
+        };
+        let ordering = if sort.descending {
+            ordering.reverse()
+        } else {
+            ordering
+        };
+        ordering
+            .then_with(|| left.name.to_ascii_lowercase().cmp(&right.name.to_ascii_lowercase()))
+            .then_with(|| left.pid.cmp(&right.pid))
+    });
+    list
+}
+
+fn numeric_order(left: f64, right: f64) -> std::cmp::Ordering {
+    let left_ok = left.is_finite();
+    let right_ok = right.is_finite();
+    match (left_ok, right_ok) {
+        (true, true) => left.partial_cmp(&right).unwrap_or(std::cmp::Ordering::Equal),
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        (false, false) => std::cmp::Ordering::Equal,
+    }
+}
+
+/// Applies the chosen sort while keeping hovered/selected row positions pinned
+/// by the shell's snapshot order until the interaction ends.
+pub fn ordered_processes<'a>(
+    context: &PageContext<'_>,
+    entries: &'a [ProcessReading],
+) -> Vec<&'a ProcessReading> {
+    let sorted = sorted_processes(entries, context.shell.process_sort());
+    let Some(order) = context.shell.process_order_snapshot() else {
+        return sorted;
+    };
+    let mut placed: Vec<Option<&ProcessReading>> = vec![None; sorted.len()];
+    let mut used = vec![false; sorted.len()];
+    for (index, pid) in order.iter().enumerate().take(sorted.len()) {
+        if placed[index].is_some() {
+            continue;
+        }
+        if let Some((position, entry)) = sorted
+            .iter()
+            .enumerate()
+            .find(|(position, entry)| !used[*position] && entry.pid == Some(*pid))
+        {
+            placed[index] = Some(entry);
+            used[position] = true;
+        }
+    }
+    let mut remaining = sorted
+        .into_iter()
+        .enumerate()
+        .filter(|(position, _)| !used[*position])
+        .map(|(_, entry)| entry);
+    placed
+        .into_iter()
+        .map(|slot| slot.or_else(|| remaining.next()))
+        .flatten()
+        .collect()
+}
+
 /// Which metric each process row emphasises in the primary value column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProcessEmphasis {
@@ -2364,23 +2472,34 @@ pub enum ProcessEmphasis {
     Gpu,
 }
 
-/// Splits a process row into name, primary value and secondary value bounds.
-pub fn process_columns(bounds: D2D_RECT_F) -> (D2D_RECT_F, D2D_RECT_F, D2D_RECT_F) {
+/// Splits a process row into name, PID, primary value and secondary value
+/// bounds.
+pub fn process_columns(
+    bounds: D2D_RECT_F,
+) -> (D2D_RECT_F, D2D_RECT_F, D2D_RECT_F, D2D_RECT_F) {
     let available = width(bounds);
     let gap = SPACE_3;
-    let primary_width = (available * 0.20).clamp(56.0, 120.0);
-    let secondary_width = (available * 0.24).clamp(68.0, 140.0);
-    let name_width = (available - primary_width - secondary_width - gap * 2.0).max(0.0);
+    let pid_width = (available * 0.10).clamp(32.0, 56.0);
+    let primary_width = (available * 0.18).clamp(56.0, 110.0);
+    let secondary_width = (available * 0.22).clamp(64.0, 130.0);
+    let name_width =
+        (available - pid_width - primary_width - secondary_width - gap * 3.0).max(0.0);
     let name = rect(
         bounds.left,
         bounds.top,
         bounds.left + name_width,
         bounds.bottom,
     );
-    let primary = rect(
+    let pid = rect(
         name.right + gap,
         bounds.top,
-        name.right + gap + primary_width,
+        name.right + gap + pid_width,
+        bounds.bottom,
+    );
+    let primary = rect(
+        pid.right + gap,
+        bounds.top,
+        pid.right + gap + primary_width,
         bounds.bottom,
     );
     let secondary = rect(
@@ -2389,7 +2508,7 @@ pub fn process_columns(bounds: D2D_RECT_F) -> (D2D_RECT_F, D2D_RECT_F, D2D_RECT_
         bounds.right.max(primary.right + gap),
         bounds.bottom,
     );
-    (name, primary, secondary)
+    (name, pid, primary, secondary)
 }
 
 fn draw_staggered_card(
@@ -2439,6 +2558,10 @@ pub fn draw_process_table(
     emphasis: ProcessEmphasis,
     unavailable_reason: Option<&str>,
 ) {
+    let ordered: Vec<ProcessReading> = ordered_processes(context, entries)
+        .into_iter()
+        .cloned()
+        .collect();
     let _ = draw_staggered_card(
         canvas,
         context,
@@ -2450,7 +2573,7 @@ pub fn draw_process_table(
                 context,
                 layout,
                 title,
-                entries,
+                &ordered,
                 emphasis,
                 unavailable_reason,
             );
@@ -2486,7 +2609,8 @@ fn draw_process_table_body(
         context.scroll_offset,
     );
     let header_text = process_row_text_bounds(layout.action_mode, header_bounds);
-    let (header_name, header_primary, header_secondary) = process_columns(header_text);
+    let (header_name, header_pid, header_primary, header_secondary) =
+        process_columns(header_text);
     let primary_label = match emphasis {
         ProcessEmphasis::Cpu => "CPU",
         ProcessEmphasis::Memory => "Memory",
@@ -2497,14 +2621,42 @@ fn draw_process_table_body(
         ProcessEmphasis::Memory => "CPU",
         ProcessEmphasis::Gpu => "CPU",
     };
+    let sort = context.shell.process_sort();
+    let primary_key = match emphasis {
+        ProcessEmphasis::Cpu => ProcessSortKey::Cpu,
+        ProcessEmphasis::Memory => ProcessSortKey::Memory,
+        ProcessEmphasis::Gpu => ProcessSortKey::Gpu,
+    };
+    let secondary_key = match emphasis {
+        ProcessEmphasis::Cpu => ProcessSortKey::Memory,
+        ProcessEmphasis::Memory => ProcessSortKey::Cpu,
+        ProcessEmphasis::Gpu => ProcessSortKey::Cpu,
+    };
+    let header = |label: &str, key: ProcessSortKey| {
+        let arrow = if sort.key == key {
+            if sort.descending {
+                " v"
+            } else {
+                " ^"
+            }
+        } else {
+            ""
+        };
+        format!("{label}{arrow}")
+    };
     canvas.text_caption("Process", header_name, brush_ref(&canvas.brushes.muted));
     canvas.text_caption(
-        primary_label,
+        &header("PID", ProcessSortKey::Pid),
+        header_pid,
+        brush_ref(&canvas.brushes.muted),
+    );
+    canvas.text_caption(
+        &header(primary_label, primary_key),
         header_primary,
         brush_ref(&canvas.brushes.muted),
     );
     canvas.text_caption(
-        secondary_label,
+        &header(secondary_label, secondary_key),
         header_secondary,
         brush_ref(&canvas.brushes.muted),
     );
@@ -2551,7 +2703,8 @@ fn draw_process_table_body(
         }
         let text_row = process_row_text_bounds(layout.action_mode, *row);
         let text_bounds = screen_rect(context.viewport, text_row, context.scroll_offset);
-        let (name_bounds, primary_bounds, secondary_bounds) = process_columns(text_bounds);
+        let (name_bounds, pid_bounds, primary_bounds, secondary_bounds) =
+            process_columns(text_bounds);
         let (line_top, line_bottom) = match layout.action_mode {
             ProcessActionMode::Stacked => (
                 row_bounds.top + 7.0,
@@ -2570,10 +2723,11 @@ fn draw_process_table_body(
                 line_bottom.max(line_top),
             )
         };
-        let display_name = match entry.pid {
-            Some(pid) => format!("{} ({pid})", entry.name),
-            None => entry.name.clone(),
-        };
+        let display_name = entry.name.clone();
+        let pid_text = entry
+            .pid
+            .map(|pid| pid.to_string())
+            .unwrap_or_else(|| "-".to_string());
         let (primary_value, secondary_value) = match emphasis {
             ProcessEmphasis::Cpu => (
                 entry.cpu.value.display_value(),
@@ -2592,6 +2746,11 @@ fn draw_process_table_body(
             &charts::fit_text(&display_name, width(name_bounds), TYPE_SMALL),
             line(name_bounds),
             brush_ref(&canvas.brushes.ink),
+        );
+        canvas.text_small(
+            &charts::fit_text(&pid_text, width(pid_bounds), TYPE_SMALL),
+            line(pid_bounds),
+            brush_ref(&canvas.brushes.muted),
         );
         canvas.text_small(
             &charts::fit_text(&primary_value, width(primary_bounds), TYPE_SMALL),
@@ -3576,7 +3735,6 @@ mod tests {
     #[test]
     fn focus_metadata_lists_controls_for_every_rich_page() {
         for page in [
-            Page::Overview,
             Page::Cpu,
             Page::Memory,
             Page::Gpu,
@@ -3589,6 +3747,10 @@ mod tests {
             assert!(presentation_focus_id(page).is_some());
             assert_eq!(surface(page), PageSurface::Rich);
         }
+        assert_eq!(focus_order(Page::Overview).len(), 6);
+        assert!(range_focus_id(Page::Overview).is_some());
+        assert!(presentation_focus_id(Page::Overview).is_some());
+        assert_eq!(surface(Page::Overview), PageSurface::Rich);
         for (page, len) in [
             (Page::Network, 0),
             (Page::Usage, 0),
