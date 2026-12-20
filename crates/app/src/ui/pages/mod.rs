@@ -2606,19 +2606,13 @@ fn action_button_width(label: &str) -> f32 {
 
 /// Whether a process row is on the user's protected list. The host enforces
 /// this again before every action; the UI hides its controls for that row.
-pub fn process_entry_is_user_protected(
-    context: &PageContext<'_>,
-    entry: &ProcessReading,
-) -> bool {
+pub fn process_entry_is_user_protected(context: &PageContext<'_>, entry: &ProcessReading) -> bool {
     let settings = context.shell.current_settings();
-    let file_name = entry
-        .identity
-        .as_ref()
-        .and_then(|identity| {
-            std::path::Path::new(&identity.executable_path)
-                .file_name()
-                .and_then(|name| name.to_str())
-        });
+    let file_name = entry.identity.as_ref().and_then(|identity| {
+        std::path::Path::new(&identity.executable_path)
+            .file_name()
+            .and_then(|name| name.to_str())
+    });
     settings.protected_process_names.iter().any(|protected| {
         let trimmed = protected.trim();
         !trimmed.is_empty()
