@@ -350,10 +350,17 @@ pub const RAIL_SIZE_STEPS: [u32; 7] = [34, 40, 46, 51, 57, 62, 68];
 
 /// Number of quiet-hour presets offered by Settings.
 pub const QUIET_WINDOW_PRESET_COUNT: u8 = 4;
+/// Index of the custom quiet-window choice after the four presets.
+pub const QUIET_WINDOW_CUSTOM_INDEX: u8 = 4;
 
-/// Labels for the quiet-hour presets, in preset order.
-pub const QUIET_WINDOW_PRESET_LABELS: [&str; 4] =
-    ["Off", "22:00-07:00", "23:00-06:00", "00:00-08:00"];
+/// Labels for the quiet-hour presets and the custom choice.
+pub const QUIET_WINDOW_PRESET_LABELS: [&str; 5] = [
+    "Off",
+    "22:00-07:00",
+    "23:00-06:00",
+    "00:00-08:00",
+    "Custom",
+];
 
 /// Commands emitted by the Cleanup, Activity, Overview and Settings pages.
 ///
@@ -1414,8 +1421,21 @@ impl Shell {
     }
 
     pub fn set_quiet_window_preset(&self, preset: u8) {
-        let window = quiet_window_preset(preset);
-        if self.settings.current().health_alerts.quiet_window == window {
+        let current = self.settings.current().health_alerts.quiet_window;
+        let window = if preset == QUIET_WINDOW_CUSTOM_INDEX {
+            match current {
+                Some(window) if quiet_window_preset_index(Some(window)) == QUIET_WINDOW_CUSTOM_INDEX => {
+                    Some(window)
+                }
+                _ => Some(QuietWindow {
+                    start_minute: 21 * 60 + 30,
+                    end_minute: 6 * 60 + 30,
+                }),
+            }
+        } else {
+            quiet_window_preset(preset)
+        };
+        if current == window {
             return;
         }
         self.change_health_alerts(
@@ -2262,7 +2282,7 @@ impl Shell {
             PageCommand::CycleQuietWindowPreset => {
                 let current =
                     quiet_window_preset_index(self.settings.current().health_alerts.quiet_window);
-                self.set_quiet_window_preset((current + 1) % QUIET_WINDOW_PRESET_COUNT);
+                self.set_quiet_window_preset((current + 1) % (QUIET_WINDOW_CUSTOM_INDEX + 1));
             }
             PageCommand::AdjustQuietWindow {
                 start,
@@ -2989,6 +3009,10 @@ impl Shell {
                     as u16,
             }
         };
+        if next.start_minute == next.end_minute {
+            self.set_status("Quiet window needs different start and end times.");
+            return;
+        }
         if current == Some(next) {
             return;
         }
@@ -3338,14 +3362,15 @@ pub fn quiet_window_preset(preset: u8) -> Option<QuietWindow> {
     }
 }
 
-/// Index of a quiet window among the presets, or zero for off or a custom window.
+/// Index of a quiet window among the presets; off is zero and any other
+/// window that does not match a preset is the custom choice.
 pub fn quiet_window_preset_index(window: Option<QuietWindow>) -> u8 {
-    for preset in 0..QUIET_WINDOW_PRESET_COUNT {
-        if quiet_window_preset(preset) == window {
-            return preset;
-        }
+    match window {
+        None => 0,
+        Some(window) => (1..QUIET_WINDOW_PRESET_COUNT)
+            .find(|preset| quiet_window_preset(*preset) == Some(window))
+            .unwrap_or(QUIET_WINDOW_CUSTOM_INDEX),
     }
-    0
 }
 
 /// Formats a minute of day as `HH:MM`.

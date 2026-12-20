@@ -737,24 +737,34 @@ impl SettingsStore for JsonSettingsStore {
             .unwrap_or(RailAccent::Theme);
         let rail_dwell_ms = get_ci(&document, "railDwellMs")
             .and_then(Value::as_u64)
-            .map(|value| clamp_rail_dwell_ms(value as u32))
+            .map(|value| {
+                clamp_rail_dwell_ms(value.min(u64::from(RAIL_DWELL_MAX_MS)) as u32)
+            })
             .unwrap_or(RAIL_DWELL_DEFAULT_MS);
         let rail_close_grace_ms = get_ci(&document, "railCloseGraceMs")
             .and_then(Value::as_u64)
-            .map(|value| clamp_rail_close_grace_ms(value as u32))
+            .map(|value| {
+                clamp_rail_close_grace_ms(value.min(u64::from(RAIL_CLOSE_GRACE_MAX_MS)) as u32)
+            })
             .unwrap_or(RAIL_CLOSE_GRACE_DEFAULT_MS);
         let rail_retract_ms = get_ci(&document, "railRetractMs")
             .and_then(Value::as_u64)
-            .map(|value| clamp_rail_retract_ms(value as u32))
+            .map(|value| {
+                clamp_rail_retract_ms(value.min(u64::from(RAIL_RETRACT_MAX_MS)) as u32)
+            })
             .unwrap_or(RAIL_RETRACT_DEFAULT_MS);
         let toast_duration_ms = get_ci(&document, "toastDurationMs")
             .and_then(Value::as_u64)
-            .map(|value| clamp_toast_duration_ms(value as u32))
+            .map(|value| {
+                clamp_toast_duration_ms(value.min(u64::from(TOAST_DURATION_MAX_MS)) as u32)
+            })
             .unwrap_or(TOAST_DURATION_DEFAULT_MS);
 
         let update_latency_ms = get_ci(&document, "updateLatencyMs")
             .and_then(Value::as_u64)
-            .map(|value| clamp_update_latency_ms(value as u32))
+            .map(|value| {
+                clamp_update_latency_ms(value.min(u64::from(UPDATE_LATENCY_MAX_MS)) as u32)
+            })
             .unwrap_or(UPDATE_LATENCY_DEFAULT_MS);
 
         let health_alerts = parse_health_alerts(&document, &mut warnings);
@@ -1941,10 +1951,11 @@ mod tests {
                 "railMetricAccents": ["Mint", "Bogus", "Cyan"],
                 "railMusicAccent": "Amber",
                 "railSettingsAccent": "Mono",
-                "railDwellMs": 99999,
-                "railCloseGraceMs": 99999,
-                "railRetractMs": 99999,
-                "toastDurationMs": 99999
+                "railDwellMs": 4294967296,
+                "railCloseGraceMs": 18446744073709551615,
+                "railRetractMs": 4294967295,
+                "toastDurationMs": 99999,
+                "updateLatencyMs": 18446744073709551615
             }"#,
         )
         .unwrap();
@@ -1959,6 +1970,7 @@ mod tests {
         assert_eq!(result.settings.rail_close_grace_ms, RAIL_CLOSE_GRACE_MAX_MS);
         assert_eq!(result.settings.rail_retract_ms, RAIL_RETRACT_MAX_MS);
         assert_eq!(result.settings.toast_duration_ms, TOAST_DURATION_MAX_MS);
+        assert_eq!(result.settings.update_latency_ms, UPDATE_LATENCY_MAX_MS);
     }
 
     #[test]

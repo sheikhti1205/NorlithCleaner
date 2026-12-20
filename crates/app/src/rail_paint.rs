@@ -387,6 +387,18 @@ pub(crate) fn preview_ring_accent(
     palette.ring_accent(metric, Some(share))
 }
 
+/// The disc ring colour the Settings preview shows: the same accent override
+/// and light-surface Mono darkening the live rail uses, with the live border
+/// fallback when the disc follows the theme.
+pub(crate) fn preview_disc_ring_color(
+    theme: AppTheme,
+    look: &RailLook,
+    accent: RailAccent,
+) -> D2D1_COLOR_F {
+    let palette = RailPalette::for_look(theme, *look);
+    accent_solid(accent, palette.light_surface).unwrap_or(palette.island_line)
+}
+
 /// A fixed accent override as a paint colour, darkened for Mono on a light
 /// surface so it stays visible. `None` means follow the rail theme.
 fn accent_solid(accent: RailAccent, light_surface: bool) -> Option<D2D1_COLOR_F> {
@@ -677,8 +689,8 @@ fn arc(
     Ok(())
 }
 
-/// Draws a ring arc in the theme's three stops as short solid arcs, anchored
-/// at the top, so a full ring shows all three stops without a gradient brush.
+/// Draws a ring arc in the theme's three stops as short solid arcs whose
+/// colour reaches the first stop at the start and the last stop at the end.
 #[allow(clippy::too_many_arguments)]
 fn gradient_arc(
     target: &ID2D1RenderTarget,
@@ -699,14 +711,20 @@ fn gradient_arc(
     let segments = ((sweep / 6.0).ceil() as usize).clamp(12, 60);
     let step = sweep / segments as f32;
     let overlap = (step * 0.15).min(1.5);
+    let last_index = segments.saturating_sub(1).max(1);
     for index in 0..segments {
         let offset = index as f32 * step;
-        let progress = if sweep > 0.5 {
-            (offset / sweep).clamp(0.0, 1.0)
+        let progress = if segments > 1 {
+            (index as f32 / last_index as f32).clamp(0.0, 1.0)
         } else {
             0.0
         };
         let segment = brush(target, faded(stops_at(stops, progress), opacity))?;
+        let draw_sweep = if index + 1 < segments {
+            step + overlap
+        } else {
+            step
+        };
         arc(
             target,
             factory,
@@ -714,7 +732,7 @@ fn gradient_arc(
             cy,
             radius,
             -90.0 + offset,
-            step + overlap,
+            draw_sweep,
             width,
             &segment,
             style,

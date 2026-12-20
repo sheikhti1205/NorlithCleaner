@@ -2127,7 +2127,7 @@ fn draw_rail_preview(
                 let ring_color = if suppressed {
                     canvas.tokens.border_strong
                 } else {
-                    accent_color(accent, canvas.tokens.border_strong)
+                    rail_paint::preview_disc_ring_color(preview_theme, look, accent)
                 };
                 let ring_brush = solid(canvas.target, ring_color).ok();
                 canvas.stroke_circle(
@@ -3193,6 +3193,13 @@ mod tests {
                 end_minute: 7 * 60,
             })),
             1
+        );
+        assert_eq!(
+            quiet_window_index(Some(norlith_core::alerts::QuietWindow {
+                start_minute: 21 * 60 + 30,
+                end_minute: 6 * 60 + 30,
+            })),
+            4
         );
     }
 }
