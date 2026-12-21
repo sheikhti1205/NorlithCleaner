@@ -4416,7 +4416,7 @@ fn build_a11y_tree(frame: &A11yFrame<'_>, dpi: u32, origin: (i32, i32)) -> A11yT
             let id = search::result_node_id(index);
             let mut result = a11y::search_result_node(
                 id.as_str(),
-                search::display_title(item, frame.sidebar_pages),
+                search::display_title(&item, frame.sidebar_pages),
                 bounds(result_bounds),
             );
             result.help_text = Some(item.subtitle.to_string());
