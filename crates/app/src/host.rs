@@ -3031,12 +3031,37 @@ impl App {
         };
         if next.is_some() {
             if let Some(active) = self.focus.active() {
+                let page = self.shell.current_page();
+                let needs_process_search_scroll = pages::process_search_focus_id(page)
+                    == Some(active)
+                    || pages::process_search_clear_focus_id(page) == Some(active);
+                if needs_process_search_scroll {
+                    self.reveal_process_search(page);
+                } else if pages::range_focus_id(page) == Some(active)
+                    || pages::presentation_focus_id(page) == Some(active)
+                {
+                    self.shell.set_scroll_offset(page, 0.0);
+                }
                 if let Some(entry) = ui::PAGE_REGISTRY.iter().find(|entry| entry.focus == active) {
                     self.reveal_sidebar_page(entry.page);
                 }
             }
             self.sync_focus();
             invalidate(self.window);
+        }
+    }
+
+    /// Scroll the current page so its process search row is on screen when
+    /// keyboard focus lands on that row.
+    fn reveal_process_search(&mut self, page: Page) {
+        let system_light = theme::system_is_light();
+        let tokens = ui::tokens::for_settings(&self.shell.current_settings(), system_light);
+        let content_height = self.measured_content_height(page, &tokens);
+        let viewport = ui::content_viewport(&self.layout);
+        let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+        let max_scroll = (content_height - viewport_height).max(0.0);
+        if max_scroll > 0.0 {
+            self.shell.set_scroll_offset(page, max_scroll);
         }
     }
 
