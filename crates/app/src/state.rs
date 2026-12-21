@@ -55,9 +55,9 @@ use crate::alerts::{AlertBridge, AlertOutput, AlertStatus, NotificationRequest, 
 use crate::history_store::HistoryStore;
 use crate::sampler::telemetry::TelemetryBundle;
 use crate::schedules::{DueSchedule, ScheduleRuntime};
-use crate::ui::charts::ChartPresentation;
+use crate::ui::pages::data_chart::{DataChartMode, DataChartSection};
 use crate::ui::pages::schedule::{initial_calendar_state, CalendarState, ScheduleDate};
-use crate::ui::pages::usage_history::{UsageCalendarState, USAGE_CHART_PRESENTATIONS};
+use crate::ui::pages::usage_history::UsageCalendarState;
 
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::{
@@ -397,8 +397,11 @@ pub enum PageCommand {
     ClearProcessSearch,
     SetUsageSort(UsageSortKey),
     ToggleUsageSortDirection,
-    SetUsagePresentation(ChartPresentation),
-    CycleUsagePresentation,
+    SetDataChartMode {
+        section: DataChartSection,
+        mode: DataChartMode,
+    },
+    CycleDataChartMode(DataChartSection),
     SetTheme(AppTheme),
     SetSystemDarkAmoled(bool),
     CycleSystemDarkAmoled,
@@ -524,7 +527,7 @@ pub struct UiSessionState {
     pub process_search_editing: bool,
     pub process_search_queries: [String; Page::COUNT],
     pub usage_sort: UsageSort,
-    pub usage_presentation: ChartPresentation,
+    pub data_chart_modes: [DataChartMode; DataChartSection::COUNT],
     pub schedule_name_editing: bool,
     pub schedule_name_draft: String,
     pub schedule_name_caret: usize,
@@ -555,7 +558,9 @@ impl Default for UiSessionState {
             process_search_editing: false,
             process_search_queries: std::array::from_fn(|_| String::new()),
             usage_sort: UsageSort::default(),
-            usage_presentation: ChartPresentation::Bars,
+            data_chart_modes: std::array::from_fn(|index| {
+                DataChartSection::ALL[index].default_mode()
+            }),
             schedule_name_editing: false,
             schedule_name_draft: String::new(),
             schedule_name_caret: 0,
@@ -1195,15 +1200,21 @@ impl Shell {
         ui.usage_sort.descending = !ui.usage_sort.descending;
     }
 
-    /// Presentation for the Usage history top-apps chart; Bars by default and
-    /// Petals for the same top 5 + Other composition.
-    pub fn usage_presentation(&self) -> ChartPresentation {
-        self.ui.lock().unwrap().usage_presentation
+    /// Presentation chosen for one Usage history or Activity data section.
+    /// Every section keeps its own choice independently for the session.
+    pub fn data_chart_mode(&self, section: DataChartSection) -> DataChartMode {
+        self.ui
+            .lock()
+            .unwrap()
+            .data_chart_modes
+            .get(section.index())
+            .copied()
+            .unwrap_or_else(|| section.default_mode())
     }
 
-    pub fn set_usage_presentation(&self, presentation: ChartPresentation) {
-        if USAGE_CHART_PRESENTATIONS.contains(&presentation) {
-            self.ui.lock().unwrap().usage_presentation = presentation;
+    pub fn set_data_chart_mode(&self, section: DataChartSection, mode: DataChartMode) {
+        if let Some(slot) = self.ui.lock().unwrap().data_chart_modes.get_mut(section.index()) {
+            *slot = mode;
         }
     }
 
@@ -2578,15 +2589,12 @@ impl Shell {
             PageCommand::ClearProcessSearch => self.clear_process_search(),
             PageCommand::SetUsageSort(key) => self.set_usage_sort(key),
             PageCommand::ToggleUsageSortDirection => self.toggle_usage_sort_direction(),
-            PageCommand::SetUsagePresentation(presentation) => {
-                self.set_usage_presentation(presentation)
+            PageCommand::SetDataChartMode { section, mode } => {
+                self.set_data_chart_mode(section, mode)
             }
-            PageCommand::CycleUsagePresentation => {
-                let next = match self.usage_presentation() {
-                    ChartPresentation::Bars => ChartPresentation::Donut,
-                    _ => ChartPresentation::Bars,
-                };
-                self.set_usage_presentation(next);
+            PageCommand::CycleDataChartMode(section) => {
+                let next = self.data_chart_mode(section).next();
+                self.set_data_chart_mode(section, next);
             }
             PageCommand::Export { range, json } => {
                 let _ = (range, json);
@@ -3877,19 +3885,53 @@ mod tests {
         assert!(!ui.process_search_editing);
         assert_eq!(ui.process_search_queries.len(), Page::COUNT);
         assert!(ui.process_search_queries.iter().all(String::is_empty));
-        assert_eq!(ui.usage_presentation, ChartPresentation::Bars);
+        assert_eq!(
+            ui.data_chart_modes[DataChartSection::UsageTopApps.index()],
+            DataChartMode::Bars
+        );
+        assert_eq!(
+            ui.data_chart_modes[DataChartSection::ActivityCleanupRuns.index()],
+            DataChartMode::List
+        );
+        assert_eq!(
+            ui.data_chart_modes[DataChartSection::ActivitySchedules.index()],
+            DataChartMode::List
+        );
     }
 
     #[test]
-    fn usage_presentation_switches_between_bars_and_petals() {
+    fn data_chart_presentation_switches_independently_per_section() {
         let (shell, _) = draft_shell(Vec::new());
-        assert_eq!(shell.usage_presentation(), ChartPresentation::Bars);
-        shell.apply_page_command(PageCommand::SetUsagePresentation(ChartPresentation::Donut));
-        assert_eq!(shell.usage_presentation(), ChartPresentation::Donut);
-        shell.apply_page_command(PageCommand::SetUsagePresentation(ChartPresentation::Line));
-        assert_eq!(shell.usage_presentation(), ChartPresentation::Donut);
-        shell.apply_page_command(PageCommand::SetUsagePresentation(ChartPresentation::Bars));
-        assert_eq!(shell.usage_presentation(), ChartPresentation::Bars);
+        let top_apps = DataChartSection::UsageTopApps;
+        let sessions = DataChartSection::UsageSessions;
+        let activity = DataChartSection::ActivityCleanupRuns;
+        assert_eq!(shell.data_chart_mode(top_apps), DataChartMode::Bars);
+        assert_eq!(shell.data_chart_mode(activity), DataChartMode::List);
+        shell.apply_page_command(PageCommand::SetDataChartMode {
+            section: top_apps,
+            mode: DataChartMode::Petals,
+        });
+        assert_eq!(shell.data_chart_mode(top_apps), DataChartMode::Petals);
+        assert_eq!(shell.data_chart_mode(sessions), DataChartMode::Bars);
+        shell.apply_page_command(PageCommand::SetDataChartMode {
+            section: sessions,
+            mode: DataChartMode::Line,
+        });
+        assert_eq!(shell.data_chart_mode(sessions), DataChartMode::Line);
+        assert_eq!(shell.data_chart_mode(top_apps), DataChartMode::Petals);
+        shell.apply_page_command(PageCommand::SetDataChartMode {
+            section: activity,
+            mode: DataChartMode::Area,
+        });
+        assert_eq!(shell.data_chart_mode(activity), DataChartMode::Area);
+        shell.apply_page_command(PageCommand::CycleDataChartMode(activity));
+        assert_eq!(shell.data_chart_mode(activity), DataChartMode::Dotted);
+        shell.apply_page_command(PageCommand::SetDataChartMode {
+            section: top_apps,
+            mode: DataChartMode::List,
+        });
+        assert_eq!(shell.data_chart_mode(top_apps), DataChartMode::List);
+        assert_eq!(shell.data_chart_mode(sessions), DataChartMode::Line);
     }
 
     #[test]

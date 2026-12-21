@@ -1,6 +1,6 @@
 //! Activity page: recorded cleanup runs, schedule builder and local export.
 
-use norlith_core::metrics::Range;
+use norlith_core::metrics::{MetricUnit, Range};
 use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
@@ -10,12 +10,13 @@ use crate::ui::charts;
 use crate::ui::focus::FocusId;
 use crate::ui::icons::{self, Icon};
 use crate::ui::tokens::{
-    RADIUS_CONTROL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL,
+    RADIUS_CONTROL, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL,
 };
 use crate::ui::widgets::{
     brush_ref, height, rect, segment_rect, width, ButtonKind, Canvas, ChipTone,
 };
 
+use super::data_chart::{self, DataChartMode, DataChartSection, VisualRow};
 use super::{
     add_hit, clip_rect, command_hit, draw_card_title, draw_command_button_icon, draw_message,
     draw_page_heading, page_header_layout, paint_button_feedback_icon, screen_rect,
@@ -28,12 +29,12 @@ const EXPORT_CSV_FOCUS: FocusId = FocusId::new("activity-export-csv");
 const EXPORT_JSON_FOCUS: FocusId = FocusId::new("activity-export-json");
 const CLEAR_FOCUS: FocusId = FocusId::new("activity-clear");
 
-const RECORD_ROW_HEIGHT: f32 = 56.0;
-const RECORD_MESSAGE_HEIGHT: f32 = 48.0;
 const NOTE_HEIGHT: f32 = 36.0;
 const EXPORT_BUTTON_HEIGHT: f32 = 36.0;
 const SCHEDULE_ROW_HEIGHT: f32 = 112.0;
 const SCHEDULE_MESSAGE_HEIGHT: f32 = 48.0;
+const TOP_ITEMS: usize = data_chart::TOP_ITEMS;
+const MORE_LINE_HEIGHT: f32 = data_chart::MORE_LINE_HEIGHT;
 
 /// Measured content-space geometry of the Activity page.
 #[derive(Clone, Debug, PartialEq)]
@@ -43,8 +44,12 @@ pub struct ActivityLayout {
     pub history_title: D2D_RECT_F,
     pub history_subtitle: D2D_RECT_F,
     pub history_note: Option<D2D_RECT_F>,
+    pub history_selector: D2D_RECT_F,
+    pub history_body: D2D_RECT_F,
     pub record_rows: Vec<D2D_RECT_F>,
+    pub history_more: Option<D2D_RECT_F>,
     pub history_message: Option<D2D_RECT_F>,
+    pub history_mode: DataChartMode,
     pub export_card: D2D_RECT_F,
     pub export_title: D2D_RECT_F,
     pub export_subtitle: D2D_RECT_F,
@@ -56,24 +61,107 @@ pub struct ActivityLayout {
     pub schedules_title: D2D_RECT_F,
     pub schedules_subtitle: D2D_RECT_F,
     pub add_schedule: D2D_RECT_F,
+    pub schedules_selector: D2D_RECT_F,
+    pub schedules_body: D2D_RECT_F,
     pub schedule_rows: Vec<D2D_RECT_F>,
+    pub schedules_more: Option<D2D_RECT_F>,
     pub schedule_message: Option<D2D_RECT_F>,
+    pub schedule_mode: DataChartMode,
     pub content_height: f32,
 }
 
-/// Lays out the Activity page for a content width and the current row counts.
-pub fn layout_for(
+fn capped_rows(mut rows: Vec<VisualRow>, limit: usize) -> (Vec<VisualRow>, usize) {
+    let hidden = rows.len().saturating_sub(limit);
+    if hidden > 0 {
+        rows.truncate(limit);
+    }
+    (rows, hidden)
+}
+
+fn more_summary(hidden: usize, noun: &str) -> String {
+    if hidden > 0 {
+        format!("{hidden} more {noun} not shown")
+    } else {
+        String::new()
+    }
+}
+
+fn bar_fraction_u64(value: u64, max: u64) -> f32 {
+    if max == 0 {
+        0.0
+    } else {
+        (value.min(max) as f32 / max as f32).clamp(0.0, 1.0)
+    }
+}
+
+fn activity_record_rows(records: &[ActivityRecord]) -> (Vec<VisualRow>, usize) {
+    let ordered: Vec<&ActivityRecord> = records.iter().rev().collect();
+    let max_delta = ordered
+        .iter()
+        .map(|record| (record.available_change_bytes() as i128).unsigned_abs() as f64)
+        .fold(0.0_f64, f64::max);
+    let rows: Vec<VisualRow> = ordered
+        .into_iter()
+        .map(|record| {
+            let (status, _) = record_status(record);
+            let change = record.available_change_bytes();
+            let magnitude = (change as i128).unsigned_abs() as f64;
+            VisualRow::new(
+                format!(
+                    "{} · {status} · {}",
+                    record.source.label(),
+                    format_time_ms(record.finished_at_ms)
+                ),
+                signed_bytes(change),
+                record_summary(record),
+                (max_delta > 0.0).then(|| (magnitude / max_delta).clamp(0.0, 1.0) as f32),
+                Some(magnitude),
+            )
+        })
+        .collect();
+    capped_rows(rows, TOP_ITEMS)
+}
+
+fn schedule_visual_rows(schedules: &[CleanupSchedule]) -> (Vec<VisualRow>, usize) {
+    let max_ops = schedules
+        .iter()
+        .map(|schedule| schedule.operations.len() as u64)
+        .max()
+        .unwrap_or(0);
+    let rows: Vec<VisualRow> = schedules
+        .iter()
+        .map(|schedule| {
+            let ops = schedule.operations.len() as u64;
+            VisualRow::new(
+                schedule.name.clone(),
+                trigger_label(schedule.trigger),
+                schedule_summary(schedule),
+                (max_ops > 0).then(|| bar_fraction_u64(ops, max_ops)),
+                Some(ops as f64),
+            )
+        })
+        .collect();
+    capped_rows(rows, TOP_ITEMS)
+}
+
+/// Lays out the Activity page for a content width, row counts and chart modes.
+#[allow(clippy::too_many_arguments)]
+pub fn layout_for_modes(
     width: f32,
     record_count: usize,
     schedule_count: usize,
     notice: bool,
     export_blocked: bool,
+    record_mode: DataChartMode,
+    schedule_mode: DataChartMode,
 ) -> ActivityLayout {
     let width = width.max(0.0);
     let header = page_header_layout(width);
     let mut y = header.bottom + SECTION_GAP;
     let inner_left = SPACE_4.min(width);
     let inner_right = (width - SPACE_4).max(inner_left);
+    let inner_width = (inner_right - inner_left).max(0.0);
+    let selector_h = data_chart::selector_height(inner_width);
 
     let history_title = rect(inner_left, y + 16.0, inner_right, y + 38.0);
     let history_subtitle = rect(inner_left, y + 38.0, inner_right, y + 54.0);
@@ -85,26 +173,41 @@ pub fn layout_for(
     } else {
         None
     };
-    let record_rows: Vec<D2D_RECT_F> = (0..record_count)
-        .map(|index| {
-            let top = body_top + index as f32 * RECORD_ROW_HEIGHT;
-            rect(inner_left, top, inner_right, top + RECORD_ROW_HEIGHT)
-        })
-        .collect();
-    let history_message = if record_count == 0 {
+    let history_selector = rect(inner_left, body_top, inner_right, body_top + selector_h);
+    let history_body_top = history_selector.bottom + 6.0;
+    let shown_records = record_count.min(TOP_ITEMS);
+    let hidden_records = record_count.saturating_sub(shown_records);
+    let history_body = rect(
+        inner_left,
+        history_body_top,
+        inner_right,
+        history_body_top
+            + data_chart::body_height(record_mode, shown_records),
+    );
+    let record_rows: Vec<D2D_RECT_F> = if shown_records == 0 {
+        Vec::new()
+    } else {
+        data_chart::body_rows(history_body, shown_records)
+    };
+    let history_more = if hidden_records > 0 {
+        let top = history_body.bottom + 2.0;
         Some(rect(
             inner_left,
-            body_top,
+            top,
             inner_right,
-            body_top + RECORD_MESSAGE_HEIGHT,
+            top + MORE_LINE_HEIGHT,
         ))
     } else {
         None
     };
-    let history_body_bottom = history_message
+    let history_message = if shown_records == 0 {
+        Some(history_body)
+    } else {
+        None
+    };
+    let history_body_bottom = history_more
         .map(|bounds| bounds.bottom)
-        .or_else(|| record_rows.last().map(|bounds| bounds.bottom))
-        .unwrap_or(body_top);
+        .unwrap_or(history_body.bottom);
     let history_card = rect(0.0, y, width, history_body_bottom + SPACE_4);
     y = history_card.bottom + SECTION_GAP;
 
@@ -128,7 +231,6 @@ pub fn layout_for(
     };
     let button_count = 3usize;
     let columns = if width >= 420.0 { button_count } else { 1 };
-    let inner_width = (inner_right - inner_left).max(0.0);
     let mut export_buttons = Vec::with_capacity(button_count);
     if columns == 1 {
         for index in 0..button_count {
@@ -165,7 +267,6 @@ pub fn layout_for(
     let export_card = rect(0.0, y, width, export_buttons_bottom + SPACE_4);
     y = export_card.bottom + SECTION_GAP;
 
-    let inner_width = (inner_right - inner_left).max(0.0);
     let wide_add = inner_width >= 420.0;
     let add_width = 148.0_f32.min(inner_width);
     let text_right = if wide_add {
@@ -175,7 +276,7 @@ pub fn layout_for(
     };
     let schedules_title = rect(inner_left, y + 16.0, text_right, y + 38.0);
     let schedules_subtitle = rect(inner_left, y + 38.0, text_right, y + 54.0);
-    let (add_schedule, rows_top) = if wide_add {
+    let (add_schedule, controls_top) = if wide_add {
         let add = rect(
             inner_right - add_width,
             y + 16.0,
@@ -192,26 +293,68 @@ pub fn layout_for(
         );
         (add, add.bottom + SPACE_3)
     };
-    let schedule_rows: Vec<D2D_RECT_F> = (0..schedule_count)
-        .map(|index| {
-            let top = rows_top + index as f32 * SCHEDULE_ROW_HEIGHT;
-            rect(inner_left, top, inner_right, top + SCHEDULE_ROW_HEIGHT)
-        })
-        .collect();
-    let schedule_message = if schedule_count == 0 {
+    let schedules_selector = rect(
+        inner_left,
+        controls_top,
+        inner_right,
+        controls_top + selector_h,
+    );
+    let schedules_body_top = schedules_selector.bottom + 6.0;
+    let shown_schedules = schedule_count.min(TOP_ITEMS);
+    let hidden_schedules = schedule_count.saturating_sub(shown_schedules);
+    let schedule_rows_height = if schedule_mode == DataChartMode::List {
+        shown_schedules as f32 * SCHEDULE_ROW_HEIGHT
+    } else {
+        data_chart::body_height(schedule_mode, shown_schedules)
+    };
+    let schedules_body = rect(
+        inner_left,
+        schedules_body_top,
+        inner_right,
+        schedules_body_top + schedule_rows_height,
+    );
+    let schedule_rows: Vec<D2D_RECT_F> = if shown_schedules == 0 {
+        Vec::new()
+    } else if schedule_mode == DataChartMode::List {
+        (0..shown_schedules)
+            .map(|index| {
+                let top = schedules_body_top + index as f32 * SCHEDULE_ROW_HEIGHT;
+                rect(
+                    inner_left,
+                    top,
+                    inner_right,
+                    top + SCHEDULE_ROW_HEIGHT,
+                )
+            })
+            .collect()
+    } else {
+        data_chart::body_rows(schedules_body, shown_schedules)
+    };
+    let schedule_message = if shown_schedules == 0 {
         Some(rect(
             inner_left,
-            rows_top,
+            schedules_body_top,
             inner_right,
-            rows_top + SCHEDULE_MESSAGE_HEIGHT,
+            schedules_body_top + SCHEDULE_MESSAGE_HEIGHT,
         ))
     } else {
         None
     };
-    let schedules_body_bottom = schedule_message
+    let schedules_more = if hidden_schedules > 0 {
+        let top = schedules_body.bottom + 2.0;
+        Some(rect(
+            inner_left,
+            top,
+            inner_right,
+            top + MORE_LINE_HEIGHT,
+        ))
+    } else {
+        None
+    };
+    let schedules_body_bottom = schedules_more
         .map(|bounds| bounds.bottom)
-        .or_else(|| schedule_rows.last().map(|bounds| bounds.bottom))
-        .unwrap_or(rows_top);
+        .or_else(|| schedule_message.map(|bounds| bounds.bottom))
+        .unwrap_or(schedules_body.bottom);
     let schedules_card = rect(0.0, y, width, schedules_body_bottom + SPACE_4);
     let content_height = schedules_card.bottom + BOTTOM_PADDING;
 
@@ -221,8 +364,12 @@ pub fn layout_for(
         history_title,
         history_subtitle,
         history_note,
+        history_selector,
+        history_body,
         record_rows,
+        history_more,
         history_message,
+        history_mode: record_mode,
         export_card,
         export_title,
         export_subtitle,
@@ -234,10 +381,33 @@ pub fn layout_for(
         schedules_title,
         schedules_subtitle,
         add_schedule,
+        schedules_selector,
+        schedules_body,
         schedule_rows,
+        schedules_more,
         schedule_message,
+        schedule_mode,
         content_height,
     }
+}
+
+/// Lays out the Activity page with the default List/Bars modes.
+pub fn layout_for(
+    width: f32,
+    record_count: usize,
+    schedule_count: usize,
+    notice: bool,
+    export_blocked: bool,
+) -> ActivityLayout {
+    layout_for_modes(
+        width,
+        record_count,
+        schedule_count,
+        notice,
+        export_blocked,
+        DataChartSection::ActivityCleanupRuns.default_mode(),
+        DataChartSection::ActivitySchedules.default_mode(),
+    )
 }
 
 fn history_note_text(context: &PageContext<'_>) -> Option<String> {
@@ -259,12 +429,18 @@ fn history_note_text(context: &PageContext<'_>) -> Option<String> {
 pub fn layout(context: &PageContext<'_>) -> ActivityLayout {
     let record_count = context.shell.activity_records().len();
     let schedule_count = context.shell.current_settings().schedules.len();
-    layout_for(
+    layout_for_modes(
         context.content_width,
         record_count,
         schedule_count,
         history_note_text(context).is_some(),
         false,
+        context
+            .shell
+            .data_chart_mode(DataChartSection::ActivityCleanupRuns),
+        context
+            .shell
+            .data_chart_mode(DataChartSection::ActivitySchedules),
     )
 }
 
@@ -371,31 +547,45 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Some(ADD_SCHEDULE_FOCUS),
         true,
     );
-    let schedule_count = measured.schedule_rows.len();
-    for index in 0..schedule_count {
-        let row = measured.schedule_rows[index];
-        let (toggle, trigger, remove) = schedule_control_bounds(row);
-        add_hit(
-            &mut hits,
-            context,
-            toggle,
-            Action::Command(PageCommand::ToggleSchedule(index)),
-            None,
-        );
-        add_hit(
-            &mut hits,
-            context,
-            trigger,
-            Action::Command(PageCommand::EditSchedule(index)),
-            None,
-        );
-        add_hit(
-            &mut hits,
-            context,
-            remove,
-            Action::Command(PageCommand::RemoveSchedule(index)),
-            None,
-        );
+    data_chart::selector_hits(
+        &mut hits,
+        context,
+        DataChartSection::ActivityCleanupRuns,
+        measured.history_selector,
+    );
+    data_chart::selector_hits(
+        &mut hits,
+        context,
+        DataChartSection::ActivitySchedules,
+        measured.schedules_selector,
+    );
+    if measured.schedule_mode == DataChartMode::List {
+        let schedule_count = measured.schedule_rows.len();
+        for index in 0..schedule_count {
+            let row = measured.schedule_rows[index];
+            let (toggle, trigger, remove) = schedule_control_bounds(row);
+            add_hit(
+                &mut hits,
+                context,
+                toggle,
+                Action::Command(PageCommand::ToggleSchedule(index)),
+                None,
+            );
+            add_hit(
+                &mut hits,
+                context,
+                trigger,
+                Action::Command(PageCommand::EditSchedule(index)),
+                None,
+            );
+            add_hit(
+                &mut hits,
+                context,
+                remove,
+                Action::Command(PageCommand::RemoveSchedule(index)),
+                None,
+            );
+        }
     }
     hits
 }
@@ -490,101 +680,46 @@ fn draw_history(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activit
         let text = history_note_text(context).unwrap_or_default();
         draw_message(canvas, note_bounds, &text, true);
     }
+    let selector = screen_rect(
+        context.viewport,
+        layout.history_selector,
+        context.scroll_offset,
+    );
+    data_chart::draw_mode_selector(
+        canvas,
+        context,
+        DataChartSection::ActivityCleanupRuns,
+        selector,
+    );
     let records = context.shell.activity_records();
-    if records.is_empty() {
-        if let Some(message) = layout.history_message {
-            draw_message(
-                canvas,
-                screen_rect(context.viewport, message, context.scroll_offset),
-                "No cleanup runs recorded yet. Run a cleanup or enable a schedule.",
-                false,
-            );
-        }
-        return;
-    }
-    for (index, (record, bounds)) in records
-        .iter()
-        .rev()
-        .zip(layout.record_rows.iter())
-        .enumerate()
-    {
-        let row_bounds = screen_rect(context.viewport, *bounds, context.scroll_offset);
-        if index == 0 {
-            let progress = crate::host::clamp_alpha(
-                context
-                    .motion
-                    .sample(crate::ui::motion::RESULT, context.now_ms)
-                    .unwrap_or(1.0),
-            );
-            if progress <= 0.001 {
-                continue;
+    let (rows, hidden) = activity_record_rows(&records);
+    let mode = context
+        .shell
+        .data_chart_mode(DataChartSection::ActivityCleanupRuns);
+    data_chart::draw_section_body(
+        canvas,
+        context,
+        DataChartSection::ActivityCleanupRuns,
+        layout.history_body,
+        &layout.record_rows,
+        &rows,
+        mode,
+        MetricUnit::Bytes,
+        "No cleanup runs recorded yet. Run a cleanup or enable a schedule.",
+    );
+    if let Some(world) = layout.history_more {
+        let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+        if bounds.top < card.bottom && bounds.bottom > card.top {
+            let text = more_summary(hidden, "cleanup runs");
+            if !text.is_empty() {
+                canvas.text_caption(
+                    &charts::fit_text(&text, width(bounds), TYPE_CAPTION),
+                    bounds,
+                    brush_ref(&canvas.brushes.muted),
+                );
             }
-            let rise = (1.0 - progress) * 4.0;
-            let shifted = rect(
-                row_bounds.left,
-                row_bounds.top + rise,
-                row_bounds.right,
-                row_bounds.bottom + rise,
-            );
-            let _ = crate::host::paint_with_alpha(canvas.target, shifted, progress, || {
-                draw_history_row(canvas, record, shifted);
-                Ok(())
-            });
-        } else {
-            draw_history_row(canvas, record, row_bounds);
         }
     }
-}
-
-fn draw_history_row(canvas: &Canvas<'_>, record: &ActivityRecord, row_bounds: D2D_RECT_F) {
-    let (status, tone) = record_status(record);
-    let chip_width = charts::badge_width(status).min(width(row_bounds));
-    let chip_bounds = rect(
-        row_bounds.right - chip_width,
-        row_bounds.top + 6.0,
-        row_bounds.right,
-        row_bounds.top + 24.0,
-    );
-    let line_one_right = (chip_bounds.left - SPACE_2).max(row_bounds.left);
-    let line_one = rect(
-        row_bounds.left,
-        row_bounds.top + 7.0,
-        line_one_right,
-        row_bounds.top + 25.0,
-    );
-    let heading = format!(
-        "{} - {}",
-        record.source.label(),
-        format_time_ms(record.finished_at_ms)
-    );
-    canvas.text_small(
-        &charts::fit_text(&heading, width(line_one), TYPE_SMALL),
-        line_one,
-        brush_ref(&canvas.brushes.ink),
-    );
-    if width(chip_bounds) > 0.0 {
-        canvas.chip(chip_bounds, status, tone);
-    }
-    let line_two = rect(
-        row_bounds.left,
-        row_bounds.top + 29.0,
-        row_bounds.right,
-        row_bounds.top + 47.0,
-    );
-    let summary = record_summary(record);
-    canvas.text_caption(
-        &charts::fit_text(&summary, width(line_two), TYPE_CAPTION),
-        line_two,
-        brush_ref(&canvas.brushes.muted),
-    );
-    canvas.line(
-        row_bounds.left,
-        row_bounds.bottom,
-        row_bounds.right,
-        row_bounds.bottom,
-        1.0,
-        brush_ref(&canvas.brushes.border),
-    );
 }
 
 fn draw_export(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &ActivityLayout) {
@@ -712,19 +847,75 @@ fn draw_schedules(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activ
         Some(ADD_SCHEDULE_FOCUS),
         true,
     );
+    let selector = screen_rect(
+        context.viewport,
+        layout.schedules_selector,
+        context.scroll_offset,
+    );
+    data_chart::draw_mode_selector(
+        canvas,
+        context,
+        DataChartSection::ActivitySchedules,
+        selector,
+    );
     let schedules = context.shell.current_settings().schedules;
+    let mode = context
+        .shell
+        .data_chart_mode(DataChartSection::ActivitySchedules);
     if schedules.is_empty() {
-        if let Some(message) = layout.schedule_message {
-            draw_message(
+        if mode == DataChartMode::List {
+            if let Some(message) = layout.schedule_message {
+                draw_message(
+                    canvas,
+                    screen_rect(context.viewport, message, context.scroll_offset),
+                    "No schedules yet. Add a schedule to configure a disabled cleanup schedule.",
+                    false,
+                );
+            }
+        } else {
+            data_chart::draw_section_body(
                 canvas,
-                screen_rect(context.viewport, message, context.scroll_offset),
+                context,
+                DataChartSection::ActivitySchedules,
+                layout.schedules_body,
+                &layout.schedule_rows,
+                &[],
+                mode,
+                MetricUnit::Count,
                 "No schedules yet. Add a schedule to configure a disabled cleanup schedule.",
-                false,
             );
         }
         return;
     }
-    for (index, schedule) in schedules.iter().enumerate() {
+    if mode != DataChartMode::List {
+        let (rows, hidden) = schedule_visual_rows(&schedules);
+        data_chart::draw_section_body(
+            canvas,
+            context,
+            DataChartSection::ActivitySchedules,
+            layout.schedules_body,
+            &layout.schedule_rows,
+            &rows,
+            mode,
+            MetricUnit::Count,
+            "No schedules yet. Add a schedule to configure a disabled cleanup schedule.",
+        );
+        if let Some(world) = layout.schedules_more {
+            let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+            if bounds.top < card.bottom && bounds.bottom > card.top {
+                let text = more_summary(hidden, "schedules");
+                if !text.is_empty() {
+                    canvas.text_caption(
+                        &charts::fit_text(&text, width(bounds), TYPE_CAPTION),
+                        bounds,
+                        brush_ref(&canvas.brushes.muted),
+                    );
+                }
+            }
+        }
+        return;
+    }
+    for (index, schedule) in schedules.iter().take(TOP_ITEMS).enumerate() {
         let Some(row) = layout.schedule_rows.get(index).copied() else {
             continue;
         };
@@ -873,6 +1064,20 @@ fn draw_schedules(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activ
             brush_ref(&canvas.brushes.border),
         );
     }
+    if let Some(world) = layout.schedules_more {
+        let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+        if bounds.top < card.bottom && bounds.bottom > card.top {
+            let hidden = schedules.len().saturating_sub(TOP_ITEMS);
+            let text = more_summary(hidden, "schedules");
+            if !text.is_empty() {
+                canvas.text_caption(
+                    &charts::fit_text(&text, width(bounds), TYPE_CAPTION),
+                    bounds,
+                    brush_ref(&canvas.brushes.muted),
+                );
+            }
+        }
+    }
 }
 
 /// Paints the Activity page and returns its content height and hit regions.
@@ -914,6 +1119,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
 
 #[cfg(test)]
 mod tests {
+    use super::data_chart;
     use super::*;
 
     #[test]
@@ -981,6 +1187,108 @@ mod tests {
                 json: true,
             })
         );
+    }
+
+    #[test]
+    fn activity_record_rows_cap_at_five_and_carry_chart_values() {
+        let records: Vec<ActivityRecord> = (1u64..=8)
+            .map(|index| activity_record(index * 1_000, index))
+            .collect();
+        let (rows, hidden) = activity_record_rows(&records);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(hidden, 3);
+        assert_eq!(rows[0].value, "+8.0 MiB");
+        assert_eq!(rows[4].value, "+4.0 MiB");
+        assert_eq!(rows[0].amount, Some(8.0 * 1024.0 * 1024.0));
+        assert_eq!(rows[0].fraction, Some(1.0));
+        assert_eq!(rows[4].fraction, Some(0.5));
+        let (empty, empty_hidden) = activity_record_rows(&[]);
+        assert!(empty.is_empty());
+        assert_eq!(empty_hidden, 0);
+        assert_eq!(more_summary(3, "cleanup runs"), "3 more cleanup runs not shown");
+    }
+
+    #[test]
+    fn schedule_rows_cap_at_five_and_carry_chart_values() {
+        let make = |index: usize| {
+            let mut schedule = CleanupSchedule::new(
+                format!("s{index}"),
+                format!("Schedule {index}"),
+                ScheduleTrigger::Interval { minutes: 60 },
+                vec![norlith_core::operations::MemoryOperation::WorkingSets; index],
+            );
+            schedule.cooldown_minutes = 5;
+            schedule.enabled = index % 2 == 0;
+            schedule
+        };
+        let schedules: Vec<CleanupSchedule> = (1..=7).map(make).collect();
+        let (rows, hidden) = schedule_visual_rows(&schedules);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(hidden, 2);
+        assert_eq!(rows[0].value, "Every 60 min");
+        assert_eq!(rows[0].amount, Some(1.0));
+        assert_eq!(rows[4].amount, Some(5.0));
+        assert!((rows[4].fraction.unwrap() - 5.0 / 7.0).abs() < 0.001);
+        let (empty, empty_hidden) = schedule_visual_rows(&[]);
+        assert!(empty.is_empty());
+        assert_eq!(empty_hidden, 0);
+    }
+
+    #[test]
+    fn activity_layout_chart_modes_fit_wide_and_narrow_cards() {
+        for mode in data_chart::DATA_CHART_MODES {
+            for width_value in [760.0_f32, 420.0, 240.0, 160.0] {
+                let layout = layout_for_modes(
+                    width_value,
+                    7,
+                    7,
+                    true,
+                    true,
+                    mode,
+                    mode,
+                );
+                assert!(layout.history_card.right <= width_value + 0.001);
+                assert!(layout.history_selector.left >= layout.history_card.left - 0.001);
+                assert!(layout.history_selector.right <= layout.history_card.right + 0.001);
+                assert!(layout.history_selector.bottom <= layout.history_body.top + 0.001);
+                assert!(layout.history_body.bottom <= layout.history_card.bottom + 0.001);
+                assert!(layout.record_rows.len() <= TOP_ITEMS);
+                assert!(layout.history_more.is_some());
+                for row in &layout.record_rows {
+                    assert!(row.left >= layout.history_body.left - 0.001);
+                    assert!(row.right <= layout.history_body.right + 0.001);
+                    assert!(row.bottom <= layout.history_body.bottom + 0.001);
+                }
+                assert!(layout.schedules_selector.left >= layout.schedules_card.left - 0.001);
+                assert!(layout.schedules_selector.right <= layout.schedules_card.right + 0.001);
+                assert!(layout.schedules_selector.bottom <= layout.schedules_body.top + 0.001);
+                assert!(layout.schedules_body.bottom <= layout.schedules_card.bottom + 0.001);
+                assert!(layout.schedule_rows.len() <= TOP_ITEMS);
+                assert!(layout.schedules_more.is_some());
+                assert!(layout.add_schedule.bottom <= layout.schedules_selector.top + 0.001);
+                for row in &layout.schedule_rows {
+                    assert!(row.left >= layout.schedules_body.left - 0.001);
+                    assert!(row.right <= layout.schedules_body.right + 0.001);
+                    assert!(row.bottom <= layout.schedules_body.bottom + 0.001);
+                }
+                for pair in layout.schedule_rows.windows(2) {
+                    assert!(pair[0].bottom <= pair[1].top + 0.001);
+                }
+                let history_segments: Vec<(DataChartMode, D2D_RECT_F)> =
+                    data_chart::selector_rows(layout.history_selector)
+                        .iter()
+                        .flat_map(|row| row.segments.iter().copied())
+                        .collect();
+                assert_eq!(history_segments.len(), data_chart::DATA_CHART_MODES.len());
+                for (_, segment) in &history_segments {
+                    assert!(segment.left >= layout.history_selector.left - 0.001);
+                    assert!(segment.right <= layout.history_selector.right + 0.001);
+                    assert!(segment.top >= layout.history_selector.top - 0.001);
+                    assert!(segment.bottom <= layout.history_selector.bottom + 0.001);
+                }
+                assert!(layout.content_height > layout.schedules_card.bottom);
+            }
+        }
     }
 
     #[test]

@@ -8,27 +8,30 @@
 
 use std::time::SystemTime;
 
+use norlith_core::motion::Easing;
 use norlith_core::operations::{MemoryOperation, MemoryOperationCatalog};
 use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
-use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_SEMI_BOLD;
 
 use crate::activity_store::ActivityRecord;
 use crate::state::{PageCommand, ScheduleDraft, PROTECTED_PROCESS_CANDIDATES};
 use crate::ui::charts;
 use crate::ui::focus::FocusId;
-use crate::ui::icons::Icon;
+use crate::ui::icons::{self, Icon};
+use crate::ui::motion;
 use crate::ui::tokens::{
-    RADIUS_CONTROL, RADIUS_DIALOG, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION,
-    TYPE_SMALL,
+    mix_color, RADIUS_CONTROL, RADIUS_DIALOG, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
+    SPACE_5, TYPE_BODY, TYPE_CAPTION, TYPE_SMALL,
 };
 use crate::ui::widgets::{
-    brush_ref, contains, height, inset, rect, segment_rect, width, ButtonKind, Canvas, ChipTone,
+    brush_ref, button_colors, contains, height, inset, rect, segment_rect, width, ButtonKind,
+    ButtonVisual, Canvas, ChipTone,
 };
 
 use super::{
-    add_hit, command_hit, draw_bar_row, draw_card_title, draw_command_button_icon, draw_message,
-    draw_page_heading, page_header_layout, paint_icon_button_feedback, screen_rect,
+    add_hit, button_visual, command_hit, draw_bar_row, draw_card_title, draw_command_button_icon,
+    draw_message, draw_page_heading, page_header_layout, paint_icon_button_feedback, screen_rect,
     with_card_entrance, Action, HitRegion, PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
 };
 
@@ -50,12 +53,22 @@ const SCHEDULE_LIST_ADD_HEIGHT: f32 = 30.0;
 const NOTE_HEIGHT: f32 = 36.0;
 const EDITOR_EMPTY_MESSAGE_HEIGHT: f32 = 32.0;
 
-const POPUP_MAX_WIDTH: f32 = 680.0;
-const POPUP_TOGGLE_ROW_HEIGHT: f32 = 28.0;
-const POPUP_SEGMENT_ROW_HEIGHT: f32 = 40.0;
-const POPUP_ADJUST_ROW_HEIGHT: f32 = 30.0;
-const POPUP_BUTTON_HEIGHT: f32 = 30.0;
-const POPUP_TOGGLE_WIDTH: f32 = 34.0;
+const POPUP_MAX_WIDTH: f32 = 700.0;
+const POPUP_TITLE_HEIGHT: f32 = 26.0;
+const POPUP_LABEL_HEIGHT: f32 = 18.0;
+const POPUP_HELPER_HEIGHT: f32 = 16.0;
+const POPUP_SAVE_WIDTH: f32 = 112.0;
+const POPUP_DISCARD_WIDTH: f32 = 112.0;
+const POPUP_FOOTER_NOTE_WIDTH: f32 = 64.0;
+const POPUP_FOOTER_NOTE_HEIGHT: f32 = 16.0;
+const POPUP_SEGMENT_WRAP_WIDTH: f32 = 224.0;
+const POPUP_ADJUST_INLINE_MIN_WIDTH: f32 = 244.0;
+const POPUP_LIST_SUBCOLUMN_MIN_WIDTH: f32 = 200.0;
+const POPUP_BUTTON_ICON: f32 = 16.0;
+const POPUP_BUTTON_ICON_GAP: f32 = 8.0;
+const POPUP_BUTTON_TEXT_FACTOR: f32 = 0.56;
+const POPUP_BUTTON_LABEL_SLACK: f32 = 4.0;
+const POPUP_BUTTON_SIDE_PADDING: f32 = 10.0;
 
 const WEEKDAY_LABELS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MONTH_NAMES: [&str; 12] = [
@@ -836,17 +849,29 @@ pub fn upcoming_entries(schedules: &[CleanupSchedule], now_unix_ms: u64) -> Vec<
     entries
 }
 
-fn popup_toggle_row(y: f32, left: f32, right: f32) -> ScheduleToggleRowLayout {
-    let row = rect(left, y, right, y + POPUP_TOGGLE_ROW_HEIGHT);
-    let toggle_width = POPUP_TOGGLE_WIDTH.min(width(row));
-    let toggle = rect((right - toggle_width).max(left), y + 4.0, right, y + 24.0);
-    let label = rect(left, y + 5.0, (toggle.left - SPACE_2).max(left), y + 23.0);
-    let detail = rect(
-        label.left,
-        y + POPUP_TOGGLE_ROW_HEIGHT,
-        label.right,
-        y + POPUP_TOGGLE_ROW_HEIGHT,
+fn popup_toggle_row(
+    y: f32,
+    left: f32,
+    right: f32,
+    metrics: &PopupMetrics,
+) -> ScheduleToggleRowLayout {
+    let row = rect(left, y, right, y + metrics.toggle_row_h);
+    let row_width = width(row).max(0.0);
+    let row_height = height(row).max(0.0);
+    let toggle_width = metrics.toggle_w.min(row_width).max(0.0);
+    let toggle_height = metrics.toggle_h.min(row_height).max(0.0);
+    let toggle_top = y + (row_height - toggle_height) / 2.0;
+    let toggle = rect(
+        (right - toggle_width).max(left),
+        toggle_top,
+        right,
+        toggle_top + toggle_height,
     );
+    let label_right = (toggle.left - SPACE_2).max(left);
+    let label_height = metrics.label_h.min(row_height).max(0.0);
+    let label_top = y + (row_height - label_height) / 2.0;
+    let label = rect(left, label_top, label_right, label_top + label_height);
+    let detail = rect(label.left, row.bottom, label.right, row.bottom);
     ScheduleToggleRowLayout {
         row,
         label,
@@ -855,31 +880,73 @@ fn popup_toggle_row(y: f32, left: f32, right: f32) -> ScheduleToggleRowLayout {
     }
 }
 
-fn popup_segment_row(y: f32, left: f32, right: f32) -> ScheduleSegmentRowLayout {
+fn popup_segment_row(
+    y: f32,
+    left: f32,
+    right: f32,
+    metrics: &PopupMetrics,
+    control_height: f32,
+) -> ScheduleSegmentRowLayout {
+    let label = rect(left, y, right, y + metrics.label_h);
+    let control_top = label.bottom + metrics.segment_label_gap;
     ScheduleSegmentRowLayout {
-        label: rect(left, y, right, y + 14.0),
-        control: rect(left, y + 16.0, right, y + 40.0),
+        label,
+        control: rect(left, control_top, right, control_top + control_height),
     }
 }
 
-fn popup_adjust_row(y: f32, left: f32, right: f32) -> ScheduleAdjustRowLayout {
-    let row = rect(left, y, right, y + POPUP_ADJUST_ROW_HEIGHT);
-    let button = 24.0_f32.min(width(row) / 3.0);
-    let plus = rect((right - button).max(left), y + 3.0, right, y + 27.0);
-    let value_width = if width(row) < 190.0 { 36.0 } else { 48.0 };
+fn popup_adjust_row(
+    y: f32,
+    left: f32,
+    right: f32,
+    metrics: &PopupMetrics,
+    stacked: bool,
+) -> ScheduleAdjustRowLayout {
+    let row_height = if stacked {
+        metrics.adjust_stacked_height()
+    } else {
+        metrics.adjust_row_h
+    };
+    let row = rect(left, y, right, y + row_height);
+    let row_width = width(row).max(0.0);
+    let button = metrics.adjust_button.min(row_width / 3.0).max(0.0);
+    let gap = metrics.adjust_gap.min(row_width / 8.0).max(0.0);
+    let control_top = if stacked {
+        y + metrics.label_h + metrics.adjust_stacked_gap
+    } else {
+        y + (row_height - button).max(0.0) / 2.0
+    };
+    let control_bottom = (control_top + button).min(row.bottom);
+    let plus_left = (right - button).max(left);
+    let plus = rect(plus_left, control_top, right.max(left), control_bottom);
+    let max_value_width = (row_width - button * 2.0 - gap * 3.0).max(0.0);
+    let value_width = metrics.adjust_value_w.min(max_value_width).max(0.0);
+    let value_right = (plus.left - gap).max(left);
+    let value_left = (value_right - value_width).max(left);
+    let value_height = POPUP_LABEL_HEIGHT.min(button).max(0.0);
+    let value_top = control_top + (button - value_height) / 2.0;
     let value = rect(
-        (plus.left - SPACE_1 - value_width).max(left),
-        y + 3.0,
-        (plus.left - SPACE_1).max(left),
-        y + 27.0,
+        value_left,
+        value_top,
+        value_right,
+        (value_top + value_height).min(row.bottom),
     );
-    let minus = rect(
-        (value.left - SPACE_1 - button).max(left),
-        y + 3.0,
-        (value.left - SPACE_1).max(left),
-        y + 27.0,
-    );
-    let label = rect(left, y + 4.0, (minus.left - SPACE_2).max(left), y + 26.0);
+    let minus_right = (value.left - gap).max(left);
+    let minus_left = (minus_right - button).max(left);
+    let minus = rect(minus_left, control_top, minus_right, control_bottom);
+    let label = if stacked {
+        rect(
+            left,
+            y,
+            right.max(left),
+            (y + metrics.label_h).min(row.bottom),
+        )
+    } else {
+        let label_right = (minus.left - gap).max(left);
+        let label_height = POPUP_LABEL_HEIGHT.min(row_height).max(0.0);
+        let label_top = y + (row_height - label_height) / 2.0;
+        rect(left, label_top, label_right, label_top + label_height)
+    };
     ScheduleAdjustRowLayout {
         row,
         label,
@@ -887,6 +954,181 @@ fn popup_adjust_row(y: f32, left: f32, right: f32) -> ScheduleAdjustRowLayout {
         minus,
         plus,
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PopupDensity {
+    Comfortable,
+    Compact,
+    Dense,
+}
+
+#[derive(Clone, Copy)]
+struct PopupMetrics {
+    pad_v: f32,
+    title_subtitle_gap: f32,
+    header_content_gap: f32,
+    toggle_row_h: f32,
+    toggle_w: f32,
+    toggle_h: f32,
+    after_enabled: f32,
+    label_h: f32,
+    label_gap: f32,
+    field_h: f32,
+    section_gap: f32,
+    segment_label_gap: f32,
+    segment_control_h: f32,
+    segment_control_wrap_h: f32,
+    segment_row_gap: f32,
+    adjust_row_h: f32,
+    adjust_stacked_gap: f32,
+    adjust_button: f32,
+    adjust_value_w: f32,
+    adjust_gap: f32,
+    help_gap: f32,
+    list_row_h: f32,
+    list_top_gap: f32,
+    list_label_gap: f32,
+    list_section_gap: f32,
+    list_sub_gap: f32,
+    footer_gap: f32,
+    footer_button_h: f32,
+    footer_stack_gap: f32,
+    close_size: f32,
+    chip_h: f32,
+}
+
+impl PopupMetrics {
+    fn comfortable() -> Self {
+        Self {
+            pad_v: SPACE_5,
+            title_subtitle_gap: SPACE_1,
+            header_content_gap: SPACE_4,
+            toggle_row_h: 28.0,
+            toggle_w: 36.0,
+            toggle_h: 20.0,
+            after_enabled: SPACE_4,
+            label_h: POPUP_LABEL_HEIGHT,
+            label_gap: 6.0,
+            field_h: 34.0,
+            section_gap: 14.0,
+            segment_label_gap: 6.0,
+            segment_control_h: 34.0,
+            segment_control_wrap_h: 46.0,
+            segment_row_gap: 12.0,
+            adjust_row_h: 34.0,
+            adjust_stacked_gap: 4.0,
+            adjust_button: 28.0,
+            adjust_value_w: 52.0,
+            adjust_gap: 8.0,
+            help_gap: 8.0,
+            list_row_h: 28.0,
+            list_top_gap: SPACE_4,
+            list_label_gap: 6.0,
+            list_section_gap: SPACE_4,
+            list_sub_gap: SPACE_2,
+            footer_gap: SPACE_4,
+            footer_button_h: 36.0,
+            footer_stack_gap: 6.0,
+            close_size: 28.0,
+            chip_h: 20.0,
+        }
+    }
+
+    fn compact() -> Self {
+        Self {
+            pad_v: 6.0,
+            title_subtitle_gap: 2.0,
+            header_content_gap: SPACE_2,
+            toggle_row_h: 24.0,
+            toggle_w: 34.0,
+            toggle_h: 18.0,
+            after_enabled: 10.0,
+            label_h: POPUP_LABEL_HEIGHT,
+            label_gap: 4.0,
+            field_h: 30.0,
+            section_gap: 10.0,
+            segment_label_gap: 4.0,
+            segment_control_h: 30.0,
+            segment_control_wrap_h: 42.0,
+            segment_row_gap: SPACE_2,
+            adjust_row_h: 28.0,
+            adjust_stacked_gap: 2.0,
+            adjust_button: 24.0,
+            adjust_value_w: 48.0,
+            adjust_gap: SPACE_2,
+            help_gap: 6.0,
+            list_row_h: 24.0,
+            list_top_gap: SPACE_2,
+            list_label_gap: 4.0,
+            list_section_gap: SPACE_2,
+            list_sub_gap: SPACE_2,
+            footer_gap: 6.0,
+            footer_button_h: 30.0,
+            footer_stack_gap: 4.0,
+            close_size: 26.0,
+            chip_h: 18.0,
+        }
+    }
+
+    fn dense() -> Self {
+        Self {
+            pad_v: 6.0,
+            title_subtitle_gap: 2.0,
+            header_content_gap: 6.0,
+            toggle_row_h: 22.0,
+            toggle_w: 34.0,
+            toggle_h: 18.0,
+            after_enabled: 6.0,
+            label_h: POPUP_LABEL_HEIGHT,
+            label_gap: 2.0,
+            field_h: 28.0,
+            section_gap: 6.0,
+            segment_label_gap: 2.0,
+            segment_control_h: 28.0,
+            segment_control_wrap_h: 40.0,
+            segment_row_gap: 6.0,
+            adjust_row_h: 26.0,
+            adjust_stacked_gap: 2.0,
+            adjust_button: 22.0,
+            adjust_value_w: 44.0,
+            adjust_gap: 6.0,
+            help_gap: 4.0,
+            list_row_h: 22.0,
+            list_top_gap: 6.0,
+            list_label_gap: 2.0,
+            list_section_gap: 6.0,
+            list_sub_gap: SPACE_2,
+            footer_gap: 4.0,
+            footer_button_h: 26.0,
+            footer_stack_gap: 4.0,
+            close_size: 24.0,
+            chip_h: 18.0,
+        }
+    }
+
+    fn for_density(density: PopupDensity) -> Self {
+        match density {
+            PopupDensity::Comfortable => Self::comfortable(),
+            PopupDensity::Compact => Self::compact(),
+            PopupDensity::Dense => Self::dense(),
+        }
+    }
+
+    fn adjust_stacked_height(&self) -> f32 {
+        self.label_h + self.adjust_stacked_gap + self.adjust_button
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PopupGrid {
+    margin: f32,
+    card_width: f32,
+    pad_h: f32,
+    inner_width: f32,
+    columns: usize,
+    col_gap: f32,
+    col_width: f32,
 }
 
 fn schedule_has_time_row(trigger: ScheduleTrigger) -> bool {
@@ -903,245 +1145,484 @@ fn schedule_has_value_row(trigger: ScheduleTrigger) -> bool {
     )
 }
 
-fn popup_window_metrics(window_width: f32) -> (f32, f32, f32, f32, f32) {
-    let margin = if window_width < 420.0 {
+fn popup_margin(window_width: f32) -> f32 {
+    if window_width < 420.0 {
         SPACE_2
     } else {
         SPACE_3
-    };
+    }
+}
+
+fn popup_horizontal_padding(card_width: f32) -> f32 {
+    if card_width >= 600.0 {
+        SPACE_5
+    } else if card_width >= 320.0 {
+        SPACE_4
+    } else {
+        SPACE_3
+    }
+}
+
+fn popup_grid(window_width: f32) -> PopupGrid {
+    let margin = popup_margin(window_width);
     let card_width = (window_width - margin * 2.0).max(0.0).min(POPUP_MAX_WIDTH);
-    let padding = if card_width < 360.0 { SPACE_3 } else { SPACE_4 };
-    let inner_width = (card_width - padding * 2.0).max(0.0);
-    let columns = if inner_width >= 200.0 { 2.0 } else { 1.0 };
-    let col_gap = SPACE_2;
-    let col_width = if columns > 1.0 {
+    let pad_h = popup_horizontal_padding(card_width);
+    let inner_width = (card_width - pad_h * 2.0).max(0.0);
+    let columns = if inner_width >= 200.0 { 2 } else { 1 };
+    let col_gap = if columns > 1 {
+        if inner_width >= 520.0 {
+            16.0
+        } else if inner_width >= 340.0 {
+            12.0
+        } else {
+            10.0
+        }
+    } else {
+        0.0
+    };
+    let col_width = if columns > 1 {
         ((inner_width - col_gap) / 2.0).max(0.0)
     } else {
         inner_width
     };
-    (
+    PopupGrid {
         margin,
         card_width,
-        padding,
+        pad_h,
+        inner_width,
+        columns,
         col_gap,
-        if columns > 1.0 {
-            col_width
-        } else {
-            inner_width
-        },
-    )
+        col_width,
+    }
 }
 
-fn popup_right_height(sub_cols: usize) -> f32 {
-    let ops_lines = 8usize.div_ceil(sub_cols.max(1));
-    let protected_lines = 3usize.div_ceil(sub_cols.max(1));
-    POPUP_ADJUST_ROW_HEIGHT
-        + SPACE_2
-        + 16.0
-        + ops_lines as f32 * POPUP_TOGGLE_ROW_HEIGHT
-        + SPACE_2
-        + 16.0
-        + protected_lines as f32 * POPUP_TOGGLE_ROW_HEIGHT
+fn popup_header_height(metrics: &PopupMetrics) -> f32 {
+    POPUP_TITLE_HEIGHT + metrics.title_subtitle_gap + POPUP_HELPER_HEIGHT
 }
 
-fn popup_left_height(trigger: ScheduleTrigger) -> f32 {
-    let mut height = POPUP_TOGGLE_ROW_HEIGHT + SPACE_1;
-    height += 16.0 + 30.0 + 20.0;
-    height += POPUP_SEGMENT_ROW_HEIGHT;
+fn popup_segment_control_height(metrics: &PopupMetrics, column_width: f32) -> f32 {
+    if column_width < POPUP_SEGMENT_WRAP_WIDTH {
+        metrics.segment_control_wrap_h
+    } else {
+        metrics.segment_control_h
+    }
+}
+
+fn popup_adjust_stacked(column_width: f32) -> bool {
+    column_width < POPUP_ADJUST_INLINE_MIN_WIDTH
+}
+
+fn popup_list_sub_cols(right_width: f32, allow_subcols: bool) -> usize {
+    if allow_subcols && right_width >= POPUP_LIST_SUBCOLUMN_MIN_WIDTH {
+        2
+    } else {
+        1
+    }
+}
+
+fn popup_toggle_list_height(metrics: &PopupMetrics, count: usize, sub_cols: usize) -> f32 {
+    count.div_ceil(sub_cols.max(1)) as f32 * metrics.list_row_h
+}
+
+fn popup_left_height(
+    metrics: &PopupMetrics,
+    trigger: ScheduleTrigger,
+    segment_control_h: f32,
+    adjust_stacked: bool,
+) -> f32 {
+    let mut height = metrics.toggle_row_h + metrics.after_enabled;
+    height += metrics.label_h
+        + metrics.label_gap
+        + metrics.field_h
+        + metrics.label_gap
+        + POPUP_HELPER_HEIGHT;
+    height += metrics.section_gap;
+    height += metrics.label_h + metrics.segment_label_gap + segment_control_h;
     if schedule_has_time_row(trigger) {
-        height += POPUP_SEGMENT_ROW_HEIGHT;
+        height += metrics.segment_row_gap
+            + metrics.label_h
+            + metrics.segment_label_gap
+            + segment_control_h;
     }
     if schedule_has_value_row(trigger) {
-        height += POPUP_ADJUST_ROW_HEIGHT;
+        let adjust_h = if adjust_stacked {
+            metrics.adjust_stacked_height()
+        } else {
+            metrics.adjust_row_h
+        };
+        height += metrics.segment_row_gap + adjust_h;
     }
-    height += 14.0;
+    height += metrics.help_gap + POPUP_HELPER_HEIGHT;
     height
+}
+
+fn popup_right_height(
+    metrics: &PopupMetrics,
+    cooldown_stacked: bool,
+    sub_cols: usize,
+) -> f32 {
+    let cooldown_h = if cooldown_stacked {
+        metrics.adjust_stacked_height()
+    } else {
+        metrics.adjust_row_h
+    };
+    let mut height = cooldown_h + metrics.list_top_gap;
+    height += metrics.label_h
+        + metrics.list_label_gap
+        + popup_toggle_list_height(metrics, 8, sub_cols);
+    height += metrics.list_section_gap;
+    height += metrics.label_h
+        + metrics.list_label_gap
+        + popup_toggle_list_height(metrics, 3, sub_cols);
+    height
+}
+
+fn popup_button_text_width(label: &str) -> f32 {
+    label.chars().count() as f32 * TYPE_BODY * POPUP_BUTTON_TEXT_FACTOR
+}
+
+fn popup_button_required_width(label: &str) -> f32 {
+    POPUP_BUTTON_ICON
+        + POPUP_BUTTON_ICON_GAP
+        + popup_button_text_width(label)
+        + POPUP_BUTTON_SIDE_PADDING * 2.0
+}
+
+fn popup_button_label_width(label: &str) -> f32 {
+    popup_button_text_width(label) + POPUP_BUTTON_LABEL_SLACK * 2.0
+}
+
+fn popup_footer_widths(inner_width: f32) -> (f32, f32) {
+    let mut discard_width = POPUP_DISCARD_WIDTH.max(popup_button_required_width("Discard"));
+    let mut save_width = POPUP_SAVE_WIDTH
+        .max(popup_button_required_width("Save"))
+        .max(popup_button_required_width("Add"));
+    if discard_width + SPACE_2 + save_width > inner_width {
+        let available = (inner_width - SPACE_2).max(0.0);
+        discard_width = (available * 0.5).min(POPUP_DISCARD_WIDTH).max(0.0);
+        save_width = (available - discard_width)
+            .min(POPUP_SAVE_WIDTH)
+            .max(0.0);
+    }
+    (discard_width, save_width)
+}
+
+fn popup_footer_inline(inner_width: f32, discard_width: f32, save_width: f32) -> bool {
+    inner_width + 0.001
+        >= POPUP_FOOTER_NOTE_WIDTH + SPACE_2 + discard_width + SPACE_2 + save_width
+}
+
+fn popup_footer_height(metrics: &PopupMetrics, inline: bool) -> f32 {
+    if inline {
+        metrics.footer_button_h
+    } else {
+        POPUP_FOOTER_NOTE_HEIGHT + metrics.footer_stack_gap + metrics.footer_button_h
+    }
+}
+
+fn popup_desired_height(
+    window_width: f32,
+    trigger: ScheduleTrigger,
+    density: PopupDensity,
+    allow_subcols: bool,
+) -> f32 {
+    let metrics = PopupMetrics::for_density(density);
+    let grid = popup_grid(window_width);
+    let left_width = if grid.columns > 1 {
+        grid.col_width
+    } else {
+        grid.inner_width
+    };
+    let right_width = left_width;
+    let left_segment_h = popup_segment_control_height(&metrics, left_width);
+    let left_stacked = popup_adjust_stacked(left_width);
+    let right_stacked = popup_adjust_stacked(right_width);
+    let sub_cols = popup_list_sub_cols(right_width, allow_subcols);
+    let left_height = popup_left_height(&metrics, trigger, left_segment_h, left_stacked);
+    let right_height = popup_right_height(&metrics, right_stacked, sub_cols);
+    let content_height = if grid.columns > 1 {
+        left_height.max(right_height)
+    } else {
+        left_height + SPACE_3 + right_height
+    };
+    let (discard_width, save_width) = popup_footer_widths(grid.inner_width);
+    let inline = popup_footer_inline(grid.inner_width, discard_width, save_width);
+    let footer_height = popup_footer_height(&metrics, inline);
+    metrics.pad_v * 2.0
+        + popup_header_height(&metrics)
+        + metrics.header_content_gap
+        + content_height
+        + metrics.footer_gap
+        + footer_height
 }
 
 fn popup_layout_with(
     window: D2D_RECT_F,
     trigger: ScheduleTrigger,
-    force_compact_columns: bool,
+    density: PopupDensity,
+    allow_subcols: bool,
 ) -> SchedulePopupLayout {
+    let metrics = PopupMetrics::for_density(density);
     let window_width = width(window).max(0.0);
     let window_height = height(window).max(0.0);
-    let (margin, card_width, padding, col_gap, col_width) = popup_window_metrics(window_width);
-    let inner_width = (card_width - padding * 2.0).max(0.0);
-    let columns = if inner_width >= 200.0 { 2.0 } else { 1.0 };
-    let right_width = col_width;
-    let sub_cols = if force_compact_columns || right_width >= 230.0 {
-        2
+    let grid = popup_grid(window_width);
+    let card_left = window.left + (window_width - grid.card_width) / 2.0;
+    let available_height = (window_height - grid.margin * 2.0).max(0.0);
+    let left_width = if grid.columns > 1 {
+        grid.col_width
     } else {
-        1
+        grid.inner_width
     };
-    let left_height = popup_left_height(trigger);
-    let right_height = popup_right_height(sub_cols);
-    let content_height = if columns > 1.0 {
+    let right_width = left_width;
+    let left_segment_h = popup_segment_control_height(&metrics, left_width);
+    let left_adjust_stacked = popup_adjust_stacked(left_width);
+    let right_adjust_stacked = popup_adjust_stacked(right_width);
+    let sub_cols = popup_list_sub_cols(right_width, allow_subcols);
+    let left_height = popup_left_height(&metrics, trigger, left_segment_h, left_adjust_stacked);
+    let right_height = popup_right_height(&metrics, right_adjust_stacked, sub_cols);
+    let content_height = if grid.columns > 1 {
         left_height.max(right_height)
     } else {
         left_height + SPACE_3 + right_height
     };
-    let desired_height = padding * 2.0 + 52.0 + content_height + 10.0 + POPUP_BUTTON_HEIGHT;
-    let available_height = (window_height - margin * 2.0).max(0.0);
+    let (discard_width, save_width) = popup_footer_widths(grid.inner_width);
+    let footer_inline = popup_footer_inline(grid.inner_width, discard_width, save_width);
+    let footer_height = popup_footer_height(&metrics, footer_inline);
+    let header_height = popup_header_height(&metrics);
+    let desired_height = metrics.pad_v * 2.0
+        + header_height
+        + metrics.header_content_gap
+        + content_height
+        + metrics.footer_gap
+        + footer_height;
     let card_height = desired_height.min(available_height);
-    let card_top = window.top + margin + (available_height - card_height) / 2.0;
-    let card_left = window.left + (window_width - card_width) / 2.0;
+    let card_top = window.top + grid.margin + (available_height - card_height) / 2.0;
     let bounds = rect(
         card_left,
         card_top,
-        card_left + card_width,
+        card_left + grid.card_width,
         card_top + card_height,
     );
-    let inner_left = bounds.left + padding;
-    let inner_right = (bounds.right - padding).max(inner_left);
-    let header_top = bounds.top + padding;
-    let close_size = 26.0_f32.min(inner_width).min(height(bounds));
+    let inner_left = card_left + grid.pad_h;
+    let inner_right = (card_left + grid.card_width - grid.pad_h).max(inner_left);
+    let header_top = bounds.top + metrics.pad_v;
+    let close_size = metrics
+        .close_size
+        .min(grid.inner_width)
+        .min(height(bounds))
+        .max(0.0);
+    let close_top = header_top + ((POPUP_TITLE_HEIGHT - close_size).max(0.0) / 2.0);
     let close = rect(
         (inner_right - close_size).max(inner_left),
-        header_top,
+        close_top,
         inner_right,
-        header_top + close_size,
+        close_top + close_size,
     );
-    let title_top = header_top + 2.0;
     let title_right = (close.left - SPACE_2).max(inner_left);
-    let chip_width = if inner_width >= 320.0 {
+    let chip_width = if grid.inner_width >= 240.0 {
         charts::badge_width("Draft").min(width(rect(
             inner_left,
-            title_top,
+            header_top,
             title_right,
-            title_top + 18.0,
+            header_top + POPUP_TITLE_HEIGHT,
         )))
     } else {
         0.0
     };
     let draft_chip = if chip_width > 0.0 {
+        let chip_top = header_top
+            + ((POPUP_TITLE_HEIGHT - metrics.chip_h).max(0.0) / 2.0);
         Some(rect(
             title_right - chip_width,
-            title_top + 2.0,
+            chip_top,
             title_right,
-            title_top + 20.0,
+            chip_top + metrics.chip_h,
         ))
     } else {
         None
     };
     let title = rect(
         inner_left,
-        title_top,
+        header_top,
         draft_chip.map_or(title_right, |chip| (chip.left - SPACE_2).max(inner_left)),
-        title_top + 24.0,
+        header_top + POPUP_TITLE_HEIGHT,
     );
-    let subtitle = rect(inner_left, title_top + 26.0, inner_right, title_top + 40.0);
-    let content_top = subtitle.bottom + 10.0;
+    let subtitle_top = header_top + POPUP_TITLE_HEIGHT + metrics.title_subtitle_gap;
+    let subtitle = rect(
+        inner_left,
+        subtitle_top,
+        inner_right,
+        subtitle_top + POPUP_HELPER_HEIGHT,
+    );
+    let content_top = subtitle.bottom + metrics.header_content_gap;
 
     let left = inner_left;
-    let left_right = if columns > 1.0 {
-        (inner_left + col_width).min(inner_right)
+    let left_right = if grid.columns > 1 {
+        (inner_left + left_width).min(inner_right)
     } else {
         inner_right
     };
     let mut left_y = content_top;
-    let enabled_row = popup_toggle_row(left_y, left, left_right);
-    left_y += POPUP_TOGGLE_ROW_HEIGHT + SPACE_1;
-    let name_label = rect(left, left_y, left_right, left_y + 14.0);
-    left_y += 16.0;
-    let name_field = rect(left, left_y, left_right, left_y + 28.0);
-    left_y += 30.0;
-    let validation = rect(left, left_y, left_right, left_y + 16.0);
-    left_y += 20.0;
-    let trigger_row = popup_segment_row(left_y, left, left_right);
-    left_y += POPUP_SEGMENT_ROW_HEIGHT;
+    let enabled_row = popup_toggle_row(left_y, left, left_right, &metrics);
+    left_y += metrics.toggle_row_h + metrics.after_enabled;
+    let name_label = rect(left, left_y, left_right, left_y + metrics.label_h);
+    left_y += metrics.label_h + metrics.label_gap;
+    let name_field = rect(left, left_y, left_right, left_y + metrics.field_h);
+    left_y += metrics.field_h + metrics.label_gap;
+    let validation = rect(left, left_y, left_right, left_y + POPUP_HELPER_HEIGHT);
+    left_y += POPUP_HELPER_HEIGHT + metrics.section_gap;
+    let trigger_row = popup_segment_row(left_y, left, left_right, &metrics, left_segment_h);
+    left_y += metrics.label_h + metrics.segment_label_gap + left_segment_h;
     let time_row = if schedule_has_time_row(trigger) {
-        let row = popup_segment_row(left_y, left, left_right);
-        left_y += POPUP_SEGMENT_ROW_HEIGHT;
+        left_y += metrics.segment_row_gap;
+        let row = popup_segment_row(left_y, left, left_right, &metrics, left_segment_h);
+        left_y += metrics.label_h + metrics.segment_label_gap + left_segment_h;
         Some(row)
     } else {
         None
     };
     let value_row = if schedule_has_value_row(trigger) {
-        let row = popup_adjust_row(left_y, left, left_right);
-        left_y += POPUP_ADJUST_ROW_HEIGHT;
+        left_y += metrics.segment_row_gap;
+        let row = popup_adjust_row(left_y, left, left_right, &metrics, left_adjust_stacked);
+        left_y += if left_adjust_stacked {
+            metrics.adjust_stacked_height()
+        } else {
+            metrics.adjust_row_h
+        };
         Some(row)
     } else {
         None
     };
-    let help = rect(left, left_y, left_right, left_y + 14.0);
-    let left_bottom = left_y + 14.0;
+    left_y += metrics.help_gap;
+    let help = rect(left, left_y, left_right, left_y + POPUP_HELPER_HEIGHT);
+    let left_bottom = help.bottom;
 
-    let right = if columns > 1.0 {
-        inner_left + col_width + col_gap
+    let right_left = if grid.columns > 1 {
+        inner_left + left_width + grid.col_gap
     } else {
         inner_left
     };
-    let right_right = (right + col_width).min(inner_right);
-    let mut right_y = if columns > 1.0 {
+    let right_col_width = if grid.columns > 1 {
+        left_width
+    } else {
+        grid.inner_width
+    };
+    let right_right = (right_left + right_col_width)
+        .min(inner_right)
+        .max(right_left);
+    let mut right_y = if grid.columns > 1 {
         content_top
     } else {
         left_bottom + SPACE_3
     };
-    let cooldown_row = popup_adjust_row(right_y, right, right_right);
-    right_y += POPUP_ADJUST_ROW_HEIGHT + SPACE_2;
-    let operations_label = rect(right, right_y, right_right, right_y + 14.0);
-    right_y += 16.0;
-    let sub_gap = SPACE_1;
-    let sub_width = if sub_cols == 2 {
-        ((width(rect(right, right_y, right_right, right_y + 1.0)) - sub_gap) / 2.0).max(0.0)
+    let cooldown_row = popup_adjust_row(
+        right_y,
+        right_left,
+        right_right,
+        &metrics,
+        right_adjust_stacked,
+    );
+    right_y += if right_adjust_stacked {
+        metrics.adjust_stacked_height()
     } else {
-        width(rect(right, right_y, right_right, right_y + 1.0))
+        metrics.adjust_row_h
     };
+    right_y += metrics.list_top_gap;
+    let operations_label = rect(
+        right_left,
+        right_y,
+        right_right,
+        right_y + metrics.label_h,
+    );
+    right_y += metrics.label_h + metrics.list_label_gap;
     let operations_top = right_y;
+    let sub_gap = metrics.list_sub_gap;
+    let column_width = width(rect(right_left, right_y, right_right, right_y + 1.0));
+    let sub_width = if sub_cols == 2 {
+        ((column_width - sub_gap) / 2.0).max(0.0)
+    } else {
+        column_width
+    };
     let operation_rows = std::array::from_fn(|index| {
         let column = index % sub_cols;
         let line = index / sub_cols;
-        let row_left = right + column as f32 * (sub_width + sub_gap);
+        let row_left = right_left + column as f32 * (sub_width + sub_gap);
         popup_toggle_row(
-            operations_top + line as f32 * POPUP_TOGGLE_ROW_HEIGHT,
+            operations_top + line as f32 * metrics.list_row_h,
             row_left,
             (row_left + sub_width).min(right_right),
+            &metrics,
         )
     });
-    let ops_lines = 8usize.div_ceil(sub_cols);
-    right_y = operations_top + ops_lines as f32 * POPUP_TOGGLE_ROW_HEIGHT + SPACE_2;
-    let protected_label = rect(right, right_y, right_right, right_y + 14.0);
-    right_y += 16.0;
+    let ops_lines = 8usize.div_ceil(sub_cols.max(1));
+    right_y = operations_top
+        + ops_lines as f32 * metrics.list_row_h
+        + metrics.list_section_gap;
+    let protected_label = rect(
+        right_left,
+        right_y,
+        right_right,
+        right_y + metrics.label_h,
+    );
+    right_y += metrics.label_h + metrics.list_label_gap;
     let protected_top = right_y;
     let protected_rows = std::array::from_fn(|index| {
         let column = index % sub_cols;
         let line = index / sub_cols;
-        let row_left = right + column as f32 * (sub_width + sub_gap);
+        let row_left = right_left + column as f32 * (sub_width + sub_gap);
         popup_toggle_row(
-            protected_top + line as f32 * POPUP_TOGGLE_ROW_HEIGHT,
+            protected_top + line as f32 * metrics.list_row_h,
             row_left,
             (row_left + sub_width).min(right_right),
+            &metrics,
         )
     });
-    let protected_lines = 3usize.div_ceil(sub_cols);
-    right_y = protected_top + protected_lines as f32 * POPUP_TOGGLE_ROW_HEIGHT;
-    let content_bottom = left_bottom.max(right_y);
+    let protected_lines = 3usize.div_ceil(sub_cols.max(1));
+    right_y = protected_top + protected_lines as f32 * metrics.list_row_h;
+    let content_bottom = if grid.columns > 1 {
+        left_bottom.max(right_y)
+    } else {
+        right_y
+    };
 
-    let footer_top = (content_bottom + 10.0)
-        .min((bounds.bottom - padding - POPUP_BUTTON_HEIGHT).max(bounds.top));
-    let save_width = (inner_width * 0.45).clamp(84.0, 132.0).min(inner_width);
+    let footer_top = content_bottom + metrics.footer_gap;
+    let button_top = if footer_inline {
+        footer_top
+    } else {
+        footer_top + POPUP_FOOTER_NOTE_HEIGHT + metrics.footer_stack_gap
+    };
     let save = rect(
         (inner_right - save_width).max(inner_left),
-        footer_top,
+        button_top,
         inner_right,
-        footer_top + POPUP_BUTTON_HEIGHT,
+        button_top + metrics.footer_button_h,
     );
-    let discard_width = (inner_width * 0.36).clamp(72.0, 104.0);
     let discard_right = (save.left - SPACE_2).max(inner_left);
     let discard_left = (discard_right - discard_width).max(inner_left);
     let discard = rect(
         discard_left,
-        footer_top,
+        button_top,
         discard_right,
-        footer_top + POPUP_BUTTON_HEIGHT,
+        button_top + metrics.footer_button_h,
     );
-    let footer_note = rect(
-        inner_left,
-        footer_top + 7.0,
-        (discard.left - SPACE_2).max(inner_left),
-        footer_top + 23.0,
-    );
+    let footer_note = if footer_inline {
+        let note_top = footer_top
+            + ((metrics.footer_button_h - POPUP_FOOTER_NOTE_HEIGHT).max(0.0) / 2.0);
+        rect(
+            inner_left,
+            note_top,
+            (inner_left + POPUP_FOOTER_NOTE_WIDTH)
+                .min((discard.left - SPACE_2).max(inner_left)),
+            note_top + POPUP_FOOTER_NOTE_HEIGHT,
+        )
+    } else {
+        rect(
+            inner_left,
+            footer_top,
+            (inner_left + POPUP_FOOTER_NOTE_WIDTH).min(inner_right),
+            footer_top + POPUP_FOOTER_NOTE_HEIGHT,
+        )
+    };
 
     SchedulePopupLayout {
         bounds,
@@ -1169,42 +1650,27 @@ fn popup_layout_with(
     }
 }
 
-fn popup_desired_height(
-    window_width: f32,
-    trigger: ScheduleTrigger,
-    force_compact_columns: bool,
-) -> f32 {
-    let (_, card_width, padding, _, col_width) = popup_window_metrics(window_width);
-    let inner_width = (card_width - padding * 2.0).max(0.0);
-    let columns = if inner_width >= 200.0 { 2.0 } else { 1.0 };
-    let sub_cols = if force_compact_columns || col_width >= 230.0 {
-        2
-    } else {
-        1
-    };
-    let left_height = popup_left_height(trigger);
-    let right_height = popup_right_height(sub_cols);
-    let content_height = if columns > 1.0 {
-        left_height.max(right_height)
-    } else {
-        left_height + SPACE_3 + right_height
-    };
-    padding * 2.0 + 52.0 + content_height + 10.0 + POPUP_BUTTON_HEIGHT
-}
-
-/// Measures the Add/Edit schedule popup inside `window`, switching to compact
-/// columns when the window is short enough that the regular layout would paint
-/// outside the modal.
+/// Measures the Add/Edit schedule popup inside `window`. The comfortable
+/// layout is used when it fits; shorter windows fall back to compact and then
+/// dense spacing (with list sub-columns as the last resort) so the single-page
+/// popup stays inside the window without overlapping controls.
 pub fn popup_layout(window: D2D_RECT_F, trigger: ScheduleTrigger) -> SchedulePopupLayout {
     let window_width = width(window).max(0.0);
-    let (margin, _, _, _, _) = popup_window_metrics(window_width);
-    let available = (height(window) - margin * 2.0).max(0.0);
-    let regular_height = popup_desired_height(window_width, trigger, false);
-    if regular_height > available + 0.001 {
-        popup_layout_with(window, trigger, true)
-    } else {
-        popup_layout_with(window, trigger, false)
+    let window_height = height(window).max(0.0);
+    let margin = popup_margin(window_width);
+    let available_height = (window_height - margin * 2.0).max(0.0);
+    for (density, allow_subcols) in [
+        (PopupDensity::Comfortable, false),
+        (PopupDensity::Compact, false),
+        (PopupDensity::Dense, false),
+        (PopupDensity::Dense, true),
+    ] {
+        let desired = popup_desired_height(window_width, trigger, density, allow_subcols);
+        if desired <= available_height + 0.001 {
+            return popup_layout_with(window, trigger, density, allow_subcols);
+        }
     }
+    popup_layout_with(window, trigger, PopupDensity::Dense, true)
 }
 
 /// Pointer hit testing for the schedule popup. Controls win over the card,
@@ -2605,11 +3071,13 @@ pub fn paint_popup(
         border,
         if editing { 2.0 } else { 1.0 },
     );
+    let text_height = POPUP_LABEL_HEIGHT.min(height(layout.name_field).max(0.0));
+    let text_top = layout.name_field.top + (height(layout.name_field) - text_height) / 2.0;
     let text_bounds = rect(
         layout.name_field.left + SPACE_3,
-        layout.name_field.top + 4.0,
+        text_top,
         (layout.name_field.right - SPACE_3).max(layout.name_field.left),
-        (layout.name_field.bottom - 4.0).max(layout.name_field.top),
+        text_top + text_height,
     );
     canvas.text_small(
         &charts::fit_text(&shown, width(text_bounds), TYPE_SMALL),
@@ -2789,7 +3257,7 @@ pub fn paint_popup(
             brush_ref(&canvas.brushes.amber),
         );
     }
-    draw_command_button_icon(
+    paint_popup_button(
         canvas,
         &popup_context,
         layout.discard,
@@ -2798,9 +3266,8 @@ pub fn paint_popup(
         ButtonKind::Secondary,
         Action::Command(PageCommand::DiscardScheduleDraft),
         Some(SCHEDULE_DISCARD_FOCUS),
-        true,
     );
-    draw_command_button_icon(
+    paint_popup_button(
         canvas,
         &popup_context,
         layout.save,
@@ -2813,8 +3280,150 @@ pub fn paint_popup(
         ButtonKind::Primary,
         Action::Command(PageCommand::SaveScheduleDraft),
         Some(SCHEDULE_SAVE_FOCUS),
-        true,
     );
+}
+
+type PopupButtonColors = (Option<D2D1_COLOR_F>, D2D1_COLOR_F, Option<D2D1_COLOR_F>);
+
+fn blend_popup_optional_color(
+    from: Option<D2D1_COLOR_F>,
+    to: Option<D2D1_COLOR_F>,
+    progress: f32,
+) -> Option<D2D1_COLOR_F> {
+    match (from, to) {
+        (Some(from), Some(to)) => Some(mix_color(from, to, progress)),
+        (None, Some(_)) if progress <= 0.0 => None,
+        (None, Some(to)) if progress >= 1.0 => Some(to),
+        (None, Some(to)) => Some(D2D1_COLOR_F {
+            a: progress.clamp(0.0, 1.0),
+            ..to
+        }),
+        (Some(from), None) if progress <= 0.0 => Some(from),
+        (Some(_), None) if progress >= 1.0 => None,
+        (Some(from), None) => Some(D2D1_COLOR_F {
+            a: (1.0 - progress).clamp(0.0, 1.0),
+            ..from
+        }),
+        (None, None) => None,
+    }
+}
+
+fn blend_popup_button_colors(
+    from: PopupButtonColors,
+    to: PopupButtonColors,
+    progress: f32,
+) -> PopupButtonColors {
+    (
+        blend_popup_optional_color(from.0, to.0, progress),
+        mix_color(from.1, to.1, progress),
+        blend_popup_optional_color(from.2, to.2, progress),
+    )
+}
+
+fn popup_action_fade_key(prefix: &str, action: Action) -> motion::FadeKey {
+    use std::fmt::Write as _;
+    let mut key = motion::FadeKey::new();
+    let _ = key.write_str(prefix);
+    let _ = write!(key, "{action:?}");
+    key
+}
+
+/// Paints a popup footer action with the shared button feedback, but sizes the
+/// label box from a conservative text estimate plus slack so short labels such
+/// as "Add" never wrap inside the narrow widget label box.
+fn paint_popup_button(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    bounds: D2D_RECT_F,
+    icon: Icon,
+    label: &str,
+    kind: ButtonKind,
+    action: Action,
+    focus: Option<FocusId>,
+) {
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let visual = button_visual(context, action, focus, true);
+    let hover_target = if matches!(
+        visual,
+        ButtonVisual::Hover | ButtonVisual::Focused | ButtonVisual::Pressed
+    ) {
+        1.0
+    } else {
+        0.0
+    };
+    let press_target = if visual == ButtonVisual::Pressed {
+        1.0
+    } else {
+        0.0
+    };
+    let hover_weight = context.motion.control_fade_key(
+        popup_action_fade_key("hover:", action),
+        hover_target,
+        context.now_ms,
+        motion::DURATION_FAST,
+        Easing::Decelerate,
+    );
+    let press_weight = context.motion.control_fade_key(
+        popup_action_fade_key("press:", action),
+        press_target,
+        context.now_ms,
+        motion::DURATION_FAST,
+        Easing::Decelerate,
+    );
+    let hover_visual = if visual == ButtonVisual::Focused {
+        ButtonVisual::Focused
+    } else {
+        ButtonVisual::Hover
+    };
+    let rest = button_colors(canvas.tokens, kind, ButtonVisual::Rest);
+    let hovered = button_colors(canvas.tokens, kind, hover_visual);
+    let pressed = button_colors(canvas.tokens, kind, ButtonVisual::Pressed);
+    let base = blend_popup_button_colors(rest, hovered, hover_weight);
+    let colors = blend_popup_button_colors(base, pressed, press_weight);
+    if let Some(fill) = colors.0 {
+        if let Ok(brush) = canvas.brush(fill) {
+            canvas.fill_round(bounds, RADIUS_CONTROL, brush_ref(&brush));
+        }
+    }
+    if let Some(stroke) = colors.2 {
+        if let Ok(brush) = canvas.brush(stroke) {
+            canvas.stroke_round(bounds, RADIUS_CONTROL, brush_ref(&brush), 1.0);
+        }
+    }
+    if let Ok(brush) = canvas.brush(colors.1) {
+        let content_brush = brush_ref(&brush);
+        let icon_size = POPUP_BUTTON_ICON.min(height(bounds) * 0.5).max(0.0);
+        let text_width = popup_button_text_width(label);
+        let total = icon_size + POPUP_BUTTON_ICON_GAP + text_width;
+        let start = bounds.left + ((width(bounds) - total) * 0.5).max(0.0);
+        let icon_bounds = rect(
+            start,
+            bounds.top + (height(bounds) - icon_size) / 2.0,
+            start + icon_size,
+            bounds.top + (height(bounds) + icon_size) / 2.0,
+        );
+        icons::draw(canvas, icon, icon_bounds, content_brush, 1.9);
+        let label_center = start + icon_size + POPUP_BUTTON_ICON_GAP + text_width / 2.0;
+        let label_half = popup_button_label_width(label) / 2.0;
+        let label_bounds = rect(
+            (label_center - label_half).max(bounds.left),
+            bounds.top,
+            (label_center + label_half).min(bounds.right),
+            bounds.bottom,
+        );
+        canvas.text_centered(
+            label,
+            label_bounds,
+            TYPE_BODY,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            content_brush,
+        );
+    }
+    if focus.map_or(false, |id| Some(id) == context.focused) {
+        canvas.focus_ring(bounds, RADIUS_CONTROL);
+    }
 }
 
 fn schedule_hit_regions(context: &PageContext<'_>, measured: &ScheduleLayout) -> Vec<HitRegion> {
@@ -3260,10 +3869,14 @@ mod tests {
     fn popup_layout_stays_inside_760x620_and_narrow_windows_without_overlaps() {
         for (window_width, window_height) in [
             (760.0_f32, 620.0_f32),
+            (680.0, 600.0),
+            (608.0, 496.0),
+            (506.0, 413.0),
             (420.0, 620.0),
             (320.0, 620.0),
             (760.0, 480.0),
             (360.0, 480.0),
+            (320.0, 480.0),
         ] {
             let window = rect(0.0, 0.0, window_width, window_height);
             for trigger in [
@@ -3384,6 +3997,495 @@ mod tests {
                 Some(PageCommand::ToggleSelectedSchedule)
             );
             assert_eq!(popup_focus_command(SCHEDULE_SAVE_FOCUS), None);
+        }
+    }
+
+    fn popup_in(bounds: D2D_RECT_F, outer: D2D_RECT_F) -> bool {
+        bounds.left >= outer.left - 0.001
+            && bounds.top >= outer.top - 0.001
+            && bounds.right <= outer.right + 0.001
+            && bounds.bottom <= outer.bottom + 0.001
+    }
+
+    fn popup_overlap(a: D2D_RECT_F, b: D2D_RECT_F) -> bool {
+        a.left < b.right - 0.001
+            && b.left < a.right - 0.001
+            && a.top < b.bottom - 0.001
+            && b.top < a.bottom - 0.001
+    }
+
+    fn popup_leaf_rects(layout: &SchedulePopupLayout) -> Vec<(String, D2D_RECT_F)> {
+        let mut rects = vec![
+            ("title".to_string(), layout.title),
+            ("subtitle".to_string(), layout.subtitle),
+            ("close".to_string(), layout.close),
+            ("enabled label".to_string(), layout.enabled_row.label),
+            ("enabled toggle".to_string(), layout.enabled_row.toggle),
+            ("name label".to_string(), layout.name_label),
+            ("name field".to_string(), layout.name_field),
+            ("validation".to_string(), layout.validation),
+            ("trigger label".to_string(), layout.trigger_row.label),
+            ("trigger control".to_string(), layout.trigger_row.control),
+            ("help".to_string(), layout.help),
+            ("cooldown label".to_string(), layout.cooldown_row.label),
+            ("cooldown value".to_string(), layout.cooldown_row.value),
+            ("cooldown minus".to_string(), layout.cooldown_row.minus),
+            ("cooldown plus".to_string(), layout.cooldown_row.plus),
+            ("operations label".to_string(), layout.operations_label),
+            ("protected label".to_string(), layout.protected_label),
+            ("footer note".to_string(), layout.footer_note),
+            ("discard".to_string(), layout.discard),
+            ("save".to_string(), layout.save),
+        ];
+        if let Some(chip) = layout.draft_chip {
+            rects.push(("draft chip".to_string(), chip));
+        }
+        if let Some(row) = layout.time_row {
+            rects.push(("time label".to_string(), row.label));
+            rects.push(("time control".to_string(), row.control));
+        }
+        if let Some(row) = layout.value_row {
+            rects.push(("value label".to_string(), row.label));
+            rects.push(("value".to_string(), row.value));
+            rects.push(("value minus".to_string(), row.minus));
+            rects.push(("value plus".to_string(), row.plus));
+        }
+        for (index, row) in layout.operation_rows.iter().enumerate() {
+            rects.push((format!("operation {index} label"), row.label));
+            rects.push((format!("operation {index} toggle"), row.toggle));
+        }
+        for (index, row) in layout.protected_rows.iter().enumerate() {
+            rects.push((format!("protected {index} label"), row.label));
+            rects.push((format!("protected {index} toggle"), row.toggle));
+        }
+        rects
+    }
+
+    fn assert_popup_toggle_rows_sane(
+        rows: &[ScheduleToggleRowLayout],
+        bounds: D2D_RECT_F,
+        group: &str,
+    ) {
+        for (index, row) in rows.iter().enumerate() {
+            assert!(
+                row.row.right - row.row.left > 0.5 && row.row.bottom - row.row.top > 0.5,
+                "{group} {index} row has empty bounds"
+            );
+            assert!(popup_in(row.row, bounds), "{group} {index} row outside card");
+            assert!(
+                popup_in(row.label, row.row),
+                "{group} {index} label outside row"
+            );
+            assert!(
+                popup_in(row.toggle, row.row),
+                "{group} {index} toggle outside row"
+            );
+            assert!(
+                row.label.right - row.label.left > 0.5
+                    && row.label.bottom - row.label.top > 0.5,
+                "{group} {index} label has empty bounds"
+            );
+            assert!(
+                row.toggle.right - row.toggle.left > 0.5
+                    && row.toggle.bottom - row.toggle.top > 0.5,
+                "{group} {index} toggle has empty bounds"
+            );
+            assert!(
+                row.label.right <= row.toggle.left + 0.001,
+                "{group} {index} label overlaps toggle"
+            );
+        }
+    }
+
+    fn assert_popup_adjust_row_sane(
+        row: &ScheduleAdjustRowLayout,
+        bounds: D2D_RECT_F,
+        name: &str,
+    ) {
+        assert!(row.row.right - row.row.left > 0.5, "{name} row empty");
+        assert!(row.row.bottom - row.row.top > 0.5, "{name} row empty");
+        assert!(popup_in(row.row, bounds), "{name} row outside card");
+        let parts = [
+            ("label", row.label),
+            ("value", row.value),
+            ("minus", row.minus),
+            ("plus", row.plus),
+        ];
+        for &(part, rect) in &parts {
+            assert!(
+                rect.right - rect.left > 0.5 && rect.bottom - rect.top > 0.5,
+                "{name} {part} has empty bounds"
+            );
+            assert!(
+                popup_in(rect, row.row),
+                "{name} {part} outside adjust row"
+            );
+            assert!(popup_in(rect, bounds), "{name} {part} outside card");
+        }
+        for (index, (first_name, first)) in parts.iter().enumerate() {
+            for (second_name, second) in parts.iter().skip(index + 1) {
+                assert!(
+                    !popup_overlap(*first, *second),
+                    "{name} {first_name} overlaps {second_name}"
+                );
+            }
+        }
+    }
+
+    fn assert_popup_geometry_sane(window: D2D_RECT_F, trigger: ScheduleTrigger) {
+        let layout = popup_layout(window, trigger);
+        let label = format!("{}x{} {:?}", width(window), height(window), trigger);
+        assert!(width(layout.bounds) > 0.5, "{label}: empty card width");
+        assert!(height(layout.bounds) > 0.5, "{label}: empty card height");
+        assert!(popup_in(layout.bounds, window), "{label}: card outside window");
+        let leaves = popup_leaf_rects(&layout);
+        for (name, rect) in &leaves {
+            assert!(
+                rect.right - rect.left > 0.5 && rect.bottom - rect.top > 0.5,
+                "{label}: {name} has empty bounds"
+            );
+            assert!(popup_in(*rect, layout.bounds), "{label}: {name} outside card");
+        }
+        for (index, (first_name, first)) in leaves.iter().enumerate() {
+            for (second_name, second) in leaves.iter().skip(index + 1) {
+                assert!(
+                    !popup_overlap(*first, *second),
+                    "{label}: {first_name} overlaps {second_name}"
+                );
+            }
+        }
+        assert_popup_toggle_rows_sane(
+            std::slice::from_ref(&layout.enabled_row),
+            layout.bounds,
+            "enabled",
+        );
+        assert_popup_toggle_rows_sane(&layout.operation_rows, layout.bounds, "operation");
+        assert_popup_toggle_rows_sane(&layout.protected_rows, layout.bounds, "protected");
+        assert_popup_adjust_row_sane(&layout.cooldown_row, layout.bounds, "cooldown");
+        if let Some(row) = &layout.value_row {
+            assert_popup_adjust_row_sane(row, layout.bounds, "value");
+        }
+        for (name, row) in [("trigger", &layout.trigger_row)]
+            .into_iter()
+            .chain(layout.time_row.as_ref().map(|row| ("time", row)))
+        {
+            assert!(popup_in(row.label, layout.bounds), "{label}: {name} label");
+            assert!(
+                popup_in(row.control, layout.bounds),
+                "{label}: {name} control"
+            );
+            assert!(
+                row.label.bottom <= row.control.top + 0.001,
+                "{label}: {name} label overlaps control"
+            );
+        }
+        assert!(
+            layout.title.bottom <= layout.subtitle.top + 0.001,
+            "{label}: title overlaps subtitle"
+        );
+        match layout.draft_chip {
+            Some(chip) => {
+                assert!(popup_in(chip, layout.bounds), "{label}: chip outside card");
+                assert!(
+                    layout.title.right <= chip.left + 0.001,
+                    "{label}: title overlaps chip"
+                );
+                assert!(
+                    chip.right <= layout.close.left + 0.001,
+                    "{label}: chip overlaps close"
+                );
+            }
+            None => assert!(
+                layout.title.right <= layout.close.left + 0.001,
+                "{label}: title overlaps close"
+            ),
+        }
+        assert!(
+            layout.subtitle.bottom
+                <= layout.enabled_row.row.top.min(layout.cooldown_row.row.top) + 0.001,
+            "{label}: subtitle overlaps columns"
+        );
+        assert!(
+            layout.content_bottom <= layout.discard.top.min(layout.save.top) + 0.001,
+            "{label}: content overlaps footer"
+        );
+        assert!(
+            layout.discard.right <= layout.save.left + 0.001,
+            "{label}: discard overlaps save"
+        );
+        assert!(!popup_overlap(layout.discard, layout.save));
+        assert!(!popup_overlap(layout.footer_note, layout.discard));
+        assert!(!popup_overlap(layout.footer_note, layout.save));
+        assert!(
+            layout.footer_note.bottom <= layout.bounds.bottom + 0.001
+                && layout.discard.bottom <= layout.bounds.bottom + 0.001
+                && layout.save.bottom <= layout.bounds.bottom + 0.001,
+            "{label}: footer outside card"
+        );
+    }
+
+    #[test]
+    fn popup_layout_keeps_all_visible_parts_separate_and_inside_card() {
+        for (window_width, window_height) in [
+            (760.0_f32, 620.0_f32),
+            (680.0, 600.0),
+            (608.0, 496.0),
+            (506.0, 413.0),
+            (420.0, 620.0),
+            (320.0, 620.0),
+            (760.0, 480.0),
+            (360.0, 480.0),
+            (320.0, 480.0),
+        ] {
+            let window = rect(0.0, 0.0, window_width, window_height);
+            for trigger in [
+                interval(60),
+                ScheduleTrigger::SignIn,
+                ScheduleTrigger::LowMemory {
+                    threshold_percent: 85.0,
+                },
+            ] {
+                assert_popup_geometry_sane(window, trigger);
+            }
+        }
+    }
+
+    #[test]
+    fn popup_comfortable_layout_spaces_labels_controls_and_full_width_lists() {
+        let window = rect(0.0, 0.0, 760.0, 620.0);
+        let layout = popup_layout(window, interval(60));
+        assert!(layout.draft_chip.is_some());
+        assert!(width(layout.bounds) <= POPUP_MAX_WIDTH + 0.001);
+        assert!(width(layout.bounds) >= 680.0);
+
+        assert!(layout.enabled_row.row.bottom + 8.0 <= layout.name_label.top);
+        assert!(layout.name_label.bottom + 4.0 <= layout.name_field.top);
+        assert!(layout.name_field.bottom + 4.0 <= layout.validation.top);
+        assert!(layout.validation.bottom + 8.0 <= layout.trigger_row.label.top);
+        assert!(layout.trigger_row.label.bottom + 4.0 <= layout.trigger_row.control.top);
+        let time_row = layout.time_row.expect("interval time row");
+        assert!(layout.trigger_row.control.bottom + 8.0 <= time_row.label.top);
+        assert!(time_row.label.bottom + 4.0 <= time_row.control.top);
+        let value_row = layout.value_row.expect("interval value row");
+        assert!(time_row.control.bottom + 8.0 <= value_row.row.top);
+        assert!(value_row.row.bottom + 4.0 <= layout.help.top);
+        assert!(layout.cooldown_row.row.bottom + 8.0 <= layout.operations_label.top);
+        assert!(layout.operations_label.bottom + 4.0 <= layout.operation_rows[0].row.top);
+        assert!(layout.operation_rows[7].row.bottom + 8.0 <= layout.protected_label.top);
+        assert!(layout.protected_label.bottom + 4.0 <= layout.protected_rows[0].row.top);
+        assert!(layout.title.bottom + 2.0 <= layout.subtitle.top);
+        assert!(layout.subtitle.bottom + 8.0 <= layout.enabled_row.row.top);
+        assert!(layout.content_bottom + 8.0 <= layout.discard.top);
+
+        let left_right = [
+            layout.enabled_row.row.right,
+            layout.name_field.right,
+            layout.trigger_row.control.right,
+            time_row.control.right,
+            value_row.row.right,
+            layout.help.right,
+        ]
+        .into_iter()
+        .fold(f32::NEG_INFINITY, f32::max);
+        let right_left = [
+            layout.cooldown_row.row.left,
+            layout.operations_label.left,
+            layout.protected_label.left,
+            layout.operation_rows[0].row.left,
+            layout.protected_rows[0].row.left,
+        ]
+        .into_iter()
+        .fold(f32::INFINITY, f32::min);
+        assert!(left_right + 8.0 <= right_left);
+
+        for (index, row) in layout.operation_rows.iter().enumerate() {
+            let name = MemoryOperationCatalog::get_info(MemoryOperation::ALL[index]).display_name;
+            assert_eq!(
+                charts::fit_text(name, width(row.label), TYPE_SMALL),
+                name,
+                "operation {index} label should not truncate"
+            );
+            assert!(
+                row.row.left >= layout.cooldown_row.row.left - 0.001
+                    && row.row.right <= layout.bounds.right + 0.001
+            );
+        }
+        for (index, row) in layout.protected_rows.iter().enumerate() {
+            let name = format!("Protect {}", PROTECTED_PROCESS_CANDIDATES[index]);
+            assert_eq!(
+                charts::fit_text(&name, width(row.label), TYPE_SMALL),
+                name,
+                "protected process {index} label should not truncate"
+            );
+            assert!(
+                row.row.left >= layout.cooldown_row.row.left - 0.001
+                    && row.row.right <= layout.bounds.right + 0.001
+            );
+        }
+        let segment_fits = |control: D2D_RECT_F, labels: &[&str]| {
+            for (index, label) in labels.iter().enumerate() {
+                let slot = segment_rect(control, index, labels.len()).expect("segment slot");
+                let text_area = inset(slot, SPACE_2, 0.0);
+                assert_eq!(
+                    charts::fit_text(label, width(text_area), TYPE_SMALL),
+                    *label,
+                    "segment label {label} should not wrap"
+                );
+            }
+        };
+        segment_fits(layout.trigger_row.control, &SCHEDULE_TRIGGER_LABELS);
+        segment_fits(time_row.control, &SCHEDULE_TIME_LABELS);
+        assert_eq!(
+            charts::fit_text("Run every", width(value_row.label), TYPE_SMALL),
+            "Run every"
+        );
+        assert_eq!(
+            charts::fit_text("Cooldown", width(layout.cooldown_row.label), TYPE_SMALL),
+            "Cooldown"
+        );
+
+        let low_memory = popup_layout(
+            window,
+            ScheduleTrigger::LowMemory {
+                threshold_percent: 85.0,
+            },
+        );
+        let memory_value = low_memory.value_row.expect("memory value row");
+        assert_eq!(
+            charts::fit_text(
+                "Memory threshold",
+                width(memory_value.label),
+                TYPE_SMALL
+            ),
+            "Memory threshold"
+        );
+        let sign_in = popup_layout(window, ScheduleTrigger::SignIn);
+        assert!(sign_in.time_row.is_some());
+        assert!(sign_in.value_row.is_none());
+    }
+
+    #[test]
+    fn popup_buttons_fit_full_add_save_and_discard_labels() {
+        for (window_width, window_height) in [
+            (760.0_f32, 620.0_f32),
+            (680.0, 600.0),
+            (608.0, 496.0),
+            (506.0, 413.0),
+            (760.0, 480.0),
+            (360.0, 480.0),
+            (320.0, 620.0),
+        ] {
+            let window = rect(0.0, 0.0, window_width, window_height);
+            for trigger in [
+                interval(60),
+                ScheduleTrigger::SignIn,
+                ScheduleTrigger::LowMemory {
+                    threshold_percent: 85.0,
+                },
+            ] {
+                let layout = popup_layout(window, trigger);
+                assert!(width(layout.save) >= POPUP_SAVE_WIDTH - 0.001);
+                assert!(width(layout.discard) >= POPUP_DISCARD_WIDTH - 0.001);
+                for (bounds, label) in [
+                    (layout.save, "Add"),
+                    (layout.save, "Save"),
+                    (layout.discard, "Discard"),
+                ] {
+                    assert!(
+                        width(bounds) >= popup_button_required_width(label),
+                        "{label} button too narrow at {window_width}x{window_height}"
+                    );
+                    assert!(
+                        height(bounds) >= 26.0,
+                        "{label} button too short at {window_width}x{window_height}"
+                    );
+                    assert_eq!(
+                        charts::fit_text(label, popup_button_label_width(label), TYPE_BODY),
+                        label,
+                        "{label} label must fit its paint box without wrapping"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn popup_hits_land_on_every_control_card_and_backdrop() {
+        for (window_width, window_height) in [
+            (760.0_f32, 620.0_f32),
+            (506.0, 413.0),
+            (360.0, 480.0),
+            (320.0, 620.0),
+        ] {
+            let window = rect(0.0, 0.0, window_width, window_height);
+            for trigger in [
+                interval(60),
+                ScheduleTrigger::SignIn,
+                ScheduleTrigger::LowMemory {
+                    threshold_percent: 85.0,
+                },
+            ] {
+                let layout = popup_layout(window, trigger);
+                for control in popup_controls(&layout) {
+                    let center_x = (control.bounds.left + control.bounds.right) / 2.0;
+                    let center_y = (control.bounds.top + control.bounds.bottom) / 2.0;
+                    assert_eq!(
+                        popup_hit(&layout, center_x, center_y),
+                        SchedulePopupHit::Control {
+                            action: control.action,
+                            focus: control.focus,
+                        },
+                        "hit for {:?} at {window_width}x{window_height}",
+                        control.focus
+                    );
+                }
+                assert_eq!(
+                    popup_hit(
+                        &layout,
+                        layout.bounds.left + 2.0,
+                        layout.bounds.top + 2.0
+                    ),
+                    SchedulePopupHit::Card
+                );
+                assert_eq!(popup_hit(&layout, 0.5, 0.5), SchedulePopupHit::Backdrop);
+            }
+        }
+    }
+
+    #[test]
+    fn popup_focus_order_is_complete_and_unique_for_every_trigger() {
+        let window = rect(0.0, 0.0, 760.0, 620.0);
+        for trigger in [
+            interval(60),
+            ScheduleTrigger::SignIn,
+            ScheduleTrigger::LowMemory {
+                threshold_percent: 85.0,
+            },
+        ] {
+            let layout = popup_layout(window, trigger);
+            let controls = popup_controls(&layout);
+            let order = popup_focus_order(trigger);
+            assert_eq!(order.len(), controls.len());
+            let mut seen = Vec::new();
+            for focus in &order {
+                assert!(
+                    !seen.contains(focus),
+                    "duplicate focus target {:?} in popup order",
+                    focus
+                );
+                seen.push(*focus);
+            }
+            for control in &controls {
+                assert!(
+                    order.contains(&control.focus),
+                    "control {:?} missing from popup focus order",
+                    control.focus
+                );
+                assert_eq!(
+                    popup_focus_by_id(control.focus.as_str()),
+                    Some(control.focus)
+                );
+            }
         }
     }
 

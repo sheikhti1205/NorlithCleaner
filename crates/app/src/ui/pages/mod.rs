@@ -12,6 +12,7 @@ pub mod activity;
 pub mod battery;
 pub mod cleanup;
 pub mod cpu;
+pub mod data_chart;
 pub mod discrete_gpu;
 pub mod gpu;
 pub mod memory;
@@ -771,12 +772,28 @@ pub const CLEANUP_FOCUS: [FocusEntry; 10] = [
     },
 ];
 
-pub const ACTIVITY_FOCUS: [FocusEntry; 5] = [
+pub const ACTIVITY_FOCUS: [FocusEntry; 7] = [
     FocusEntry {
         focus: FocusId::new("page-activity-range"),
         page: Page::Activity,
         control: PageControl::Range,
         label: "Activity export range",
+    },
+    FocusEntry {
+        focus: data_chart::DataChartSection::ActivityCleanupRuns.focus_id(),
+        page: Page::Activity,
+        control: PageControl::Command(PageCommand::CycleDataChartMode(
+            data_chart::DataChartSection::ActivityCleanupRuns,
+        )),
+        label: "Cleanup runs chart presentation",
+    },
+    FocusEntry {
+        focus: data_chart::DataChartSection::ActivitySchedules.focus_id(),
+        page: Page::Activity,
+        control: PageControl::Command(PageCommand::CycleDataChartMode(
+            data_chart::DataChartSection::ActivitySchedules,
+        )),
+        label: "Scheduled cleanup chart presentation",
     },
     FocusEntry {
         focus: FocusId::new("activity-add-schedule"),
@@ -1483,12 +1500,78 @@ pub const SCHEDULE_FOCUS: [FocusEntry; 4] = [
         label: "Add schedule",
     },
 ];
-pub const USAGE_FOCUS: [FocusEntry; 14] = [
+pub const USAGE_FOCUS: [FocusEntry; 22] = [
     FocusEntry {
-        focus: FocusId::new("page-usage-presentation"),
+        focus: data_chart::DataChartSection::UsageTimelineApps.focus_id(),
         page: Page::Usage,
-        control: PageControl::Command(PageCommand::CycleUsagePresentation),
-        label: "Usage chart presentation",
+        control: PageControl::Command(PageCommand::CycleDataChartMode(
+            data_chart::DataChartSection::UsageTimelineApps,
+        )),
+        label: "Selected day apps chart presentation",
+    },
+    FocusEntry {
+        focus: data_chart::DataChartSection::UsageTimelineSessions.focus_id(),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::CycleDataChartMode(
+            data_chart::DataChartSection::UsageTimelineSessions,
+        )),
+        label: "Selected day sessions chart presentation",
+    },
+    FocusEntry {
+        focus: data_chart::DataChartSection::UsageTopApps.focus_id(),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::CycleDataChartMode(
+            data_chart::DataChartSection::UsageTopApps,
+        )),
+        label: "Top apps chart presentation",
+    },
+    FocusEntry {
+        focus: data_chart::DataChartSection::UsageSessions.focus_id(),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::CycleDataChartMode(
+            data_chart::DataChartSection::UsageSessions,
+        )),
+        label: "Foreground sessions chart presentation",
+    },
+    FocusEntry {
+        focus: data_chart::DataChartSection::UsageBattery.focus_id(),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::CycleDataChartMode(
+            data_chart::DataChartSection::UsageBattery,
+        )),
+        label: "Battery sessions chart presentation",
+    },
+    FocusEntry {
+        focus: data_chart::DataChartSection::UsageComparison.focus_id(),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::CycleDataChartMode(
+            data_chart::DataChartSection::UsageComparison,
+        )),
+        label: "Recent comparison chart presentation",
+    },
+    FocusEntry {
+        focus: data_chart::DataChartSection::UsageDays.focus_id(),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::CycleDataChartMode(
+            data_chart::DataChartSection::UsageDays,
+        )),
+        label: "Recorded days chart presentation",
+    },
+    FocusEntry {
+        focus: data_chart::DataChartSection::UsageMetrics.focus_id(),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::CycleDataChartMode(
+            data_chart::DataChartSection::UsageMetrics,
+        )),
+        label: "Metric archive chart presentation",
+    },
+    FocusEntry {
+        focus: data_chart::DataChartSection::UsageActivity.focus_id(),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::CycleDataChartMode(
+            data_chart::DataChartSection::UsageActivity,
+        )),
+        label: "Cleanup run log chart presentation",
     },
     FocusEntry {
         focus: FocusId::new("page-usage-prev-month"),
@@ -4982,10 +5065,10 @@ mod tests {
         }
         for (page, len) in [
             (Page::Network, 2),
-            (Page::Usage, 14),
+            (Page::Usage, 22),
             (Page::Cleanup, 10),
             (Page::Schedule, 4),
-            (Page::Activity, 5),
+            (Page::Activity, 7),
             (Page::Settings, 82),
             (Page::About, 0),
             (Page::DiscreteGpu, 0),

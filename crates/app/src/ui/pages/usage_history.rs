@@ -19,48 +19,33 @@ use windows::Win32::Graphics::DirectWrite::{
 use crate::activity_store::ActivityRecord;
 use crate::clock::local_timestamp_ms;
 use crate::state::{PageCommand, UsageSort, UsageSortKey};
-use crate::ui::charts::{self, ChartPresentation, DonutHover, DonutSlice, SeriesColor};
+use crate::ui::charts;
 use crate::ui::focus::FocusId;
 use crate::ui::icons::Icon;
 use crate::ui::tokens::{
-    RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_HEADING,
-    TYPE_SMALL,
+    RADIUS_CONTROL, RADIUS_SMALL, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_HEADING, TYPE_SMALL,
 };
 use crate::ui::widgets::{
-    brush_ref, height, rect, segment_rect, width, ButtonKind, Canvas, TextAlign,
+    brush_ref, height, rect, width, ButtonKind, Canvas, TextAlign,
 };
 
+use super::data_chart::{self, DataChartMode, DataChartSection, VisualRow};
 use super::{
-    add_hit, draw_bar_row, draw_card_title, draw_page_heading, page_header_layout,
-    paint_button_feedback, screen_rect, Action, HitRegion, PageContext, PageOutput, BOTTOM_PADDING,
-    SECTION_GAP,
+    add_hit, draw_card_title, draw_page_heading, page_header_layout, paint_button_feedback,
+    screen_rect, Action, HitRegion, PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
 };
 
 const SUMMARY_CARDS: usize = 4;
 const SUMMARY_HEIGHT: f32 = 88.0;
-const ROW_HEIGHT: f32 = 44.0;
-const DAY_APP_ROW_HEIGHT: f32 = 30.0;
 const CALENDAR_ROWS: usize = 6;
 const CALENDAR_COLUMNS: usize = 7;
 const CALENDAR_CELLS: usize = CALENDAR_ROWS * CALENDAR_COLUMNS;
 const CALENDAR_CELL_HEIGHT: f32 = 32.0;
-const CALENDAR_CARD_HEIGHT: f32 = 334.0;
 const TOOLBAR_CARD_HEIGHT: f32 = 164.0;
 const WEEKDAY_LABELS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const TOP_ITEMS: usize = 5;
-const MORE_LINE_HEIGHT: f32 = 20.0;
-const CHART_SELECTOR_TOP: f32 = 62.0;
-const CHART_SELECTOR_HEIGHT: f32 = 28.0;
-const CHART_SELECTOR_WIDTH: f32 = 240.0;
-const CHART_BODY_TOP: f32 = 96.0;
-const CHART_BODY_HEIGHT: f32 = 196.0;
-const CHART_BAR_ROW_HEIGHT: f32 = 30.0;
-const USAGE_CHART_CARD_HEIGHT: f32 = CHART_BODY_TOP + CHART_BODY_HEIGHT + SPACE_3;
+const TOP_ITEMS: usize = data_chart::TOP_ITEMS;
+const MORE_LINE_HEIGHT: f32 = data_chart::MORE_LINE_HEIGHT;
 const APPS_CHART_EMPTY: &str = "No foreground app usage matches the current search.";
-/// The usage breakdown offers only presentations that honestly fit top 5 +
-/// Other parts-of-a-whole data.
-pub const USAGE_CHART_PRESENTATIONS: [ChartPresentation; 2] =
-    [ChartPresentation::Bars, ChartPresentation::Donut];
 
 const PREVIOUS_MONTH_FOCUS: FocusId = FocusId::new("page-usage-prev-month");
 const NEXT_MONTH_FOCUS: FocusId = FocusId::new("page-usage-next-month");
@@ -75,7 +60,6 @@ const SORT_FOCUS: [FocusId; 5] = [
     FocusId::new("page-usage-sort-4"),
 ];
 const SORT_DIRECTION_FOCUS: FocusId = FocusId::new("page-usage-sort-direction");
-const PRESENTATION_FOCUS: FocusId = FocusId::new("page-usage-presentation");
 const EXPORT_CSV_FOCUS: FocusId = FocusId::new("page-usage-export-csv");
 const EXPORT_JSON_FOCUS: FocusId = FocusId::new("page-usage-export-json");
 
@@ -134,14 +118,6 @@ impl UsageCalendarState {
 pub struct UsageCalendarCell {
     pub bounds: D2D_RECT_F,
     pub day: Option<i64>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct VisualRow {
-    label: String,
-    value: String,
-    detail: String,
-    fraction: Option<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -208,6 +184,10 @@ pub struct UsageHistoryLayout {
     pub timeline_summary: D2D_RECT_F,
     pub timeline_apps_label: Option<D2D_RECT_F>,
     pub timeline_sessions_label: Option<D2D_RECT_F>,
+    pub timeline_apps_selector: Option<D2D_RECT_F>,
+    pub timeline_apps_body: Option<D2D_RECT_F>,
+    pub timeline_sessions_selector: Option<D2D_RECT_F>,
+    pub timeline_sessions_body: Option<D2D_RECT_F>,
     pub timeline_day_app_rows: Vec<D2D_RECT_F>,
     pub timeline_rows: Vec<D2D_RECT_F>,
     pub timeline_more: Option<D2D_RECT_F>,
@@ -217,102 +197,112 @@ pub struct UsageHistoryLayout {
     pub apps_chart_body: D2D_RECT_F,
     pub app_chart_rows: Vec<D2D_RECT_F>,
     pub sessions_card: D2D_RECT_F,
+    pub sessions_selector: D2D_RECT_F,
+    pub sessions_body: D2D_RECT_F,
     pub session_rows: Vec<D2D_RECT_F>,
     pub sessions_more: Option<D2D_RECT_F>,
     pub battery_card: D2D_RECT_F,
+    pub battery_selector: D2D_RECT_F,
+    pub battery_body: D2D_RECT_F,
     pub battery_rows: Vec<D2D_RECT_F>,
     pub battery_more: Option<D2D_RECT_F>,
     pub comparison_card: D2D_RECT_F,
+    pub comparison_selector: D2D_RECT_F,
+    pub comparison_body: D2D_RECT_F,
     pub comparison_rows: Vec<D2D_RECT_F>,
     pub days_card: D2D_RECT_F,
+    pub days_selector: D2D_RECT_F,
+    pub days_body: D2D_RECT_F,
     pub day_rows: Vec<D2D_RECT_F>,
     pub days_more: Option<D2D_RECT_F>,
     pub metrics_card: D2D_RECT_F,
+    pub metrics_selector: D2D_RECT_F,
+    pub metrics_body: D2D_RECT_F,
     pub metrics_rows: Vec<D2D_RECT_F>,
     pub metrics_more: Option<D2D_RECT_F>,
     pub activity_card: D2D_RECT_F,
+    pub activity_selector: D2D_RECT_F,
+    pub activity_body: D2D_RECT_F,
     pub activity_rows: Vec<D2D_RECT_F>,
     pub activity_more: Option<D2D_RECT_F>,
     pub content_height: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct AppChartLayout {
+struct SectionCardLayout {
     card: D2D_RECT_F,
     selector: D2D_RECT_F,
     body: D2D_RECT_F,
     rows: Vec<D2D_RECT_F>,
+    more: Option<D2D_RECT_F>,
 }
 
-fn apps_chart_layout(width: f32, y: f32, entry_count: usize) -> AppChartLayout {
+fn section_card_layout(
+    width: f32,
+    y: f32,
+    inner_left: f32,
+    inner_right: f32,
+    row_count: usize,
+    mode: DataChartMode,
+    hidden: usize,
+    selector_h: f32,
+) -> SectionCardLayout {
     let width = width.max(0.0);
-    let card = rect(0.0, y, width, y + USAGE_CHART_CARD_HEIGHT);
-    let inner_left = SPACE_4.min(width);
-    let inner_right = (width - SPACE_4).max(inner_left);
     let selector = rect(
         inner_left,
-        y + CHART_SELECTOR_TOP,
-        (inner_left + CHART_SELECTOR_WIDTH).min(inner_right),
-        y + CHART_SELECTOR_TOP + CHART_SELECTOR_HEIGHT,
+        y + 62.0,
+        inner_right,
+        y + 62.0 + selector_h.max(0.0),
     );
+    let body_top = selector.bottom + 6.0;
     let body = rect(
         inner_left,
-        y + CHART_BODY_TOP,
+        body_top,
         inner_right,
-        y + CHART_BODY_TOP + CHART_BODY_HEIGHT,
+        body_top + data_chart::body_height(mode, row_count),
     );
-    let rows = (0..entry_count)
-        .map(|index| {
-            let top = body.top + index as f32 * CHART_BAR_ROW_HEIGHT;
-            rect(
-                body.left,
-                top,
-                body.right,
-                (top + CHART_BAR_ROW_HEIGHT).min(body.bottom),
-            )
-        })
-        .collect();
-    AppChartLayout {
-        card,
+    let rows = data_chart::body_rows(body, row_count);
+    let more = if hidden > 0 {
+        let top = body.bottom + 2.0;
+        Some(rect(
+            inner_left,
+            top,
+            inner_right,
+            top + MORE_LINE_HEIGHT,
+        ))
+    } else {
+        None
+    };
+    let bottom = more.map(|bounds| bounds.bottom).unwrap_or(body.bottom) + SPACE_3;
+    SectionCardLayout {
+        card: rect(0.0, y, width, bottom),
         selector,
         body,
         rows,
+        more,
     }
 }
 
-fn presentation_segments(
-    bounds: D2D_RECT_F,
-    presentations: &[ChartPresentation],
-) -> Vec<(ChartPresentation, D2D_RECT_F)> {
-    presentations
-        .iter()
-        .enumerate()
-        .filter_map(|(index, presentation)| {
-            segment_rect(bounds, index, presentations.len()).map(|segment| (*presentation, segment))
-        })
-        .collect()
-}
-
-fn section_height(rows: usize) -> f32 {
-    62.0 + rows.max(1) as f32 * ROW_HEIGHT + SPACE_3
-}
-
-fn section_height_with_more(rows: usize, has_more: bool) -> f32 {
-    section_height(rows) + if has_more { MORE_LINE_HEIGHT } else { 0.0 }
-}
-
-fn more_bounds(
-    left: f32,
-    right: f32,
-    rows_top: f32,
-    row_count: usize,
-    hidden: usize,
-) -> Option<D2D_RECT_F> {
-    if hidden == 0 || row_count == 0 {
-        return None;
-    }
-    let top = rows_top + row_count as f32 * ROW_HEIGHT;
-    Some(rect(left, top, right, top + MORE_LINE_HEIGHT))
+fn apps_chart_layout(
+    width: f32,
+    y: f32,
+    entry_count: usize,
+    mode: DataChartMode,
+) -> SectionCardLayout {
+    let width = width.max(0.0);
+    let inner_left = SPACE_4.min(width);
+    let inner_right = (width - SPACE_4).max(inner_left);
+    let inner_width = (inner_right - inner_left).max(0.0);
+    section_card_layout(
+        width,
+        y,
+        inner_left,
+        inner_right,
+        entry_count,
+        mode,
+        0,
+        data_chart::selector_height(inner_width),
+    )
 }
 
 fn capped_rows(mut rows: Vec<VisualRow>, limit: usize) -> (Vec<VisualRow>, usize) {
@@ -325,23 +315,6 @@ fn capped_rows(mut rows: Vec<VisualRow>, limit: usize) -> (Vec<VisualRow>, usize
 
 fn more_summary(hidden: usize, noun: &str) -> Option<String> {
     (hidden > 0).then(|| format!("{hidden} more {noun} not shown"))
-}
-
-fn timeline_height_for(day_apps: usize, sessions: usize, has_more: bool) -> f32 {
-    if day_apps == 0 && sessions == 0 {
-        return 68.0 + 28.0 + SPACE_3;
-    }
-    let mut height = 68.0;
-    if day_apps > 0 {
-        height += 18.0 + day_apps as f32 * DAY_APP_ROW_HEIGHT + SPACE_1;
-    }
-    if sessions > 0 {
-        height += 18.0 + sessions as f32 * ROW_HEIGHT;
-        if has_more {
-            height += MORE_LINE_HEIGHT;
-        }
-    }
-    height + SPACE_3
 }
 
 fn recorded_day_summaries(context: &PageContext<'_>) -> Vec<(i64, usize, u64)> {
@@ -532,14 +505,6 @@ fn format_delta(delta: &MetricDelta) -> String {
     }
 }
 
-fn normalized_fraction(fraction: f32) -> f32 {
-    if fraction.is_finite() {
-        fraction.clamp(0.0, 1.0)
-    } else {
-        0.0
-    }
-}
-
 fn bar_fraction_u64(value: u64, max: u64) -> f32 {
     if max == 0 {
         0.0
@@ -599,6 +564,7 @@ fn top_app_chart(apps: &[AppUsageSummary], limit: usize) -> AppChartData {
                     format_duration_ms(app.cpu_time_ms)
                 ),
                 fraction: Some(bar_fraction_u64(app.foreground_ms, total_ms)),
+                amount: Some(app.foreground_ms as f64 / 1000.0),
             },
         });
     }
@@ -635,6 +601,7 @@ fn top_app_chart(apps: &[AppUsageSummary], limit: usize) -> AppChartData {
                     format_duration_ms(cpu)
                 ),
                 fraction: Some(bar_fraction_u64(duration, total_ms)),
+                amount: Some(duration as f64 / 1000.0),
             },
         });
     }
@@ -679,6 +646,7 @@ fn selected_day_app_rows(sessions: &[AppForegroundSession]) -> Vec<VisualRow> {
                 MemoryDisplay::format_bytes(*peak)
             ),
             fraction: Some(bar_fraction_u64(*duration, max)),
+            amount: Some(*duration as f64 / 1000.0),
         })
         .collect();
     if total_count > shown {
@@ -704,6 +672,7 @@ fn selected_day_app_rows(sessions: &[AppForegroundSession]) -> Vec<VisualRow> {
                 MemoryDisplay::format_bytes(peak)
             ),
             fraction: Some(bar_fraction_u64(duration, max)),
+            amount: Some(duration as f64 / 1000.0),
         });
     }
     rows
@@ -735,6 +704,7 @@ fn session_visual_rows(sessions: &[AppForegroundSession], limit: usize) -> (Vec<
                     MemoryDisplay::format_bytes(session.peak_working_set_bytes)
                 ),
                 fraction: Some(bar_fraction_u64(duration, max)),
+                amount: Some(duration as f64 / 1000.0),
             }
         })
         .collect();
@@ -746,11 +716,20 @@ fn battery_visual_rows_from(
     query: &str,
     limit: usize,
 ) -> (Vec<VisualRow>, usize) {
-    let rows: Vec<VisualRow> = sessions
+    let matching: Vec<&BatterySession> = sessions
         .iter()
         .rev()
         .filter(|session| query.trim().is_empty() || matches_query(query, &[session.kind.name()]))
+        .collect();
+    let max_duration = matching
+        .iter()
+        .map(|session| session.duration_ms())
+        .max()
+        .unwrap_or(0);
+    let rows: Vec<VisualRow> = matching
+        .into_iter()
         .map(|session| {
+            let duration = session.duration_ms();
             let percent = match (session.start_percent, session.end_percent) {
                 (Some(start), Some(end)) => format!("{start:.0}% to {end:.0}%"),
                 (Some(start), None) => format!("{start:.0}%"),
@@ -766,9 +745,10 @@ fn battery_visual_rows_from(
                     local_timestamp_ms(session.start_ms as u64),
                     session.kind.name()
                 ),
-                value: format_duration_ms(session.duration_ms()),
+                value: format_duration_ms(duration),
                 detail: format!("{percent} · {watts}"),
-                fraction: None,
+                fraction: Some(bar_fraction_u64(duration, max_duration)),
+                amount: Some(duration as f64 / 1000.0),
             }
         })
         .collect();
@@ -802,6 +782,10 @@ fn comparison_visual_rows(archive: &UsageStore) -> Vec<VisualRow> {
             value: format_delta(delta),
             detail: format!("now {} · before {}", delta.current, delta.baseline),
             fraction: comparison_fraction(delta),
+            amount: delta
+                .percent_change
+                .filter(|percent| percent.is_finite())
+                .map(f64::abs),
         })
         .collect()
 }
@@ -831,12 +815,14 @@ fn day_visual_rows_from(
                         summary.metric_samples
                     ),
                     fraction: Some(bar_fraction_u64(summary.foreground_ms, max_foreground)),
+                    amount: Some(summary.foreground_ms as f64 / 1000.0),
                 },
                 None => VisualRow {
                     label,
                     value: format!("{buckets} rollup samples"),
                     detail: format!("{metrics} metrics · no foreground data"),
                     fraction: None,
+                    amount: None,
                 },
             }
         })
@@ -868,16 +854,23 @@ fn metric_visual_rows_from(mut metrics: Vec<MetricSnapshot>) -> (Vec<VisualRow>,
     });
     let hidden = metrics.len().saturating_sub(TOP_ITEMS);
     metrics.truncate(TOP_ITEMS);
-    let rows = metrics
-        .into_iter()
+    let averages: Vec<f64> = metrics
+        .iter()
         .map(|metric| {
-            let unit = metric.unit.trim();
-            let lifetime = metric.lifetime;
-            let average = if lifetime.count > 0 {
-                lifetime.sum / lifetime.count as f64
+            if metric.lifetime.count > 0 {
+                metric.lifetime.sum / metric.lifetime.count as f64
             } else {
                 0.0
-            };
+            }
+        })
+        .collect();
+    let max_average = averages.iter().cloned().fold(0.0_f64, f64::max);
+    let rows = metrics
+        .into_iter()
+        .zip(averages.into_iter())
+        .map(|(metric, average)| {
+            let unit = metric.unit.trim();
+            let lifetime = metric.lifetime;
             let value = if unit.is_empty() {
                 format!("avg {average:.1}")
             } else {
@@ -893,7 +886,10 @@ fn metric_visual_rows_from(mut metrics: Vec<MetricSnapshot>) -> (Vec<VisualRow>,
                     lifetime.min,
                     lifetime.max
                 ),
-                fraction: None,
+                fraction: (max_average > 0.0).then(|| {
+                    (average.abs() / max_average).clamp(0.0, 1.0) as f32
+                }),
+                amount: Some(average.abs()),
             }
         })
         .collect();
@@ -906,18 +902,22 @@ fn metric_visual_rows(context: &PageContext<'_>) -> (Vec<VisualRow>, usize) {
 }
 
 fn activity_visual_rows(records: &[ActivityRecord]) -> (Vec<VisualRow>, usize) {
-    let rows: Vec<VisualRow> = records
+    let ordered: Vec<&ActivityRecord> = records.iter().rev().collect();
+    let max_delta = ordered
         .iter()
-        .rev()
+        .map(|record| (record.available_change_bytes() as i128).unsigned_abs() as f64)
+        .fold(0.0_f64, f64::max);
+    let rows: Vec<VisualRow> = ordered
+        .into_iter()
         .map(|record| {
             let status = if record.failed_count == 0 {
                 "ok"
             } else {
                 "partial"
             };
-            let delta_mb = (record.available_after_bytes as i128
-                - record.available_before_bytes as i128) as f64
-                / (1024.0 * 1024.0);
+            let delta_bytes = record.available_change_bytes() as i128;
+            let delta_mb = delta_bytes as f64 / (1024.0 * 1024.0);
+            let magnitude = delta_bytes.unsigned_abs() as f64;
             VisualRow {
                 label: format!("{} · {status}", local_timestamp_ms(record.started_at_ms)),
                 value: format!("{delta_mb:+.1} MiB"),
@@ -926,7 +926,10 @@ fn activity_visual_rows(records: &[ActivityRecord]) -> (Vec<VisualRow>, usize) {
                     record.succeeded_count + record.failed_count,
                     record.failed_count
                 ),
-                fraction: None,
+                fraction: (max_delta > 0.0).then(|| {
+                    (magnitude / max_delta).clamp(0.0, 1.0) as f32
+                }),
+                amount: Some(magnitude),
             }
         })
         .collect();
@@ -1008,20 +1011,39 @@ fn calendar_dot_bounds(cell: D2D_RECT_F) -> D2D_RECT_F {
     )
 }
 
-fn summary_column_rects(bounds: D2D_RECT_F, count: usize) -> Vec<D2D_RECT_F> {
+fn summary_columns_per_row(available_width: f32) -> usize {
+    let available_width = available_width.max(0.0);
+    ((available_width / 96.0).floor() as usize).clamp(1, 6)
+}
+
+fn summary_layout_height(available_width: f32, item_count: usize) -> f32 {
+    if item_count == 0 {
+        return 20.0;
+    }
+    let per_row = summary_columns_per_row(available_width);
+    let rows = (item_count + per_row - 1) / per_row;
+    rows as f32 * 20.0
+}
+
+/// Wrapped summary items with explicit non-overlapping bounds at any width.
+fn summary_item_rects(bounds: D2D_RECT_F, count: usize) -> Vec<D2D_RECT_F> {
     if count == 0 || width(bounds) <= 0.0 {
         return Vec::new();
     }
-    let each = width(bounds) / count as f32;
+    let per_row = summary_columns_per_row(width(bounds));
+    let each = width(bounds) / per_row as f32;
     (0..count)
         .map(|index| {
-            let left = bounds.left + each * index as f32;
-            let right = if index + 1 == count {
+            let row = index / per_row;
+            let column = index % per_row;
+            let left = bounds.left + each * column as f32;
+            let right = if column + 1 == per_row {
                 bounds.right
             } else {
-                (bounds.left + each * (index + 1) as f32 - SPACE_2).max(left)
+                (left + each - SPACE_2).max(left)
             };
-            rect(left, bounds.top, right.min(bounds.right), bounds.bottom)
+            let top = bounds.top + row as f32 * 20.0;
+            rect(left, top, right.min(bounds.right), (top + 18.0).min(bounds.bottom))
         })
         .collect()
 }
@@ -1102,14 +1124,15 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
     let inner_left = SPACE_4.min(width);
     let inner_right = (width - SPACE_4).max(inner_left);
     let inner_width = (inner_right - inner_left).max(0.0);
+    let selector_h = data_chart::selector_height(inner_width);
     let calendar_state = context.shell.usage_calendar();
+    let archive = context.shell.usage_archive();
+    let selected_day = archive.calendar_day(calendar_state.selected_day);
+    let summary_items =
+        selected_day_summary_items(&calendar_state.selected_date_label(), &selected_day);
+    let summary_h = summary_layout_height(inner_width, summary_items.len());
     let calendar_top = y;
-    let calendar_card = rect(
-        0.0,
-        calendar_top,
-        width,
-        calendar_top + CALENDAR_CARD_HEIGHT,
-    );
+    let calendar_card_top = calendar_top;
     let nav_top = calendar_top + 42.0;
     let next_month = rect(
         (inner_right - 64.0).max(inner_left),
@@ -1149,7 +1172,13 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
         inner_left,
         day_summary_top,
         inner_right,
-        day_summary_top + 26.0,
+        day_summary_top + summary_h,
+    );
+    let calendar_card = rect(
+        0.0,
+        calendar_card_top,
+        width,
+        day_summary.bottom + SPACE_3,
     );
     y = calendar_card.bottom + SECTION_GAP;
 
@@ -1189,31 +1218,33 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
     y = toolbar_card.bottom + SECTION_GAP;
 
     let visuals = usage_visuals(context);
-    let row_left = SPACE_4.min(width);
-    let row_right = (width - SPACE_4).max(row_left);
-    let make_rows = |count: usize, start_y: f32| -> Vec<D2D_RECT_F> {
-        (0..count)
-            .map(|index| {
-                let top = start_y + index as f32 * ROW_HEIGHT;
-                rect(row_left, top, row_right, top + ROW_HEIGHT)
-            })
-            .collect()
-    };
+    let row_left = inner_left;
+    let row_right = inner_right;
 
     let timeline_top = y;
     let timeline_summary = rect(
         row_left,
         timeline_top + 40.0,
         row_right,
-        timeline_top + 62.0,
+        timeline_top + 40.0 + summary_h,
     );
-    let mut body_y = timeline_top + 68.0;
+    let mut body_y = timeline_summary.bottom + 6.0;
     let mut timeline_apps_label = None;
     let mut timeline_sessions_label = None;
+    let mut timeline_apps_selector = None;
+    let mut timeline_apps_body = None;
+    let mut timeline_sessions_selector = None;
+    let mut timeline_sessions_body = None;
     let mut timeline_day_app_rows = Vec::new();
     let mut timeline_rows = Vec::new();
     let mut timeline_more = None;
     let timeline_message;
+    let timeline_apps_mode = context
+        .shell
+        .data_chart_mode(DataChartSection::UsageTimelineApps);
+    let timeline_sessions_mode = context
+        .shell
+        .data_chart_mode(DataChartSection::UsageTimelineSessions);
     if visuals.day_apps.is_empty() && visuals.timeline_sessions.is_empty() {
         timeline_message = Some(rect(row_left, body_y, row_right, body_y + 28.0));
         body_y += 28.0;
@@ -1222,128 +1253,163 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
         if !visuals.day_apps.is_empty() {
             timeline_apps_label = Some(rect(row_left, body_y, row_right, body_y + 16.0));
             body_y += 18.0;
-            timeline_day_app_rows = (0..visuals.day_apps.len())
-                .map(|index| {
-                    let top = body_y + index as f32 * DAY_APP_ROW_HEIGHT;
-                    rect(row_left, top, row_right, top + DAY_APP_ROW_HEIGHT)
-                })
-                .collect();
-            body_y += visuals.day_apps.len() as f32 * DAY_APP_ROW_HEIGHT + SPACE_1;
+            timeline_apps_selector = Some(rect(
+                row_left,
+                body_y,
+                row_right,
+                body_y + selector_h,
+            ));
+            body_y += selector_h + 4.0;
+            let body_h =
+                data_chart::body_height(timeline_apps_mode, visuals.day_apps.len());
+            let body = rect(row_left, body_y, row_right, body_y + body_h);
+            timeline_apps_body = Some(body);
+            timeline_day_app_rows = data_chart::body_rows(body, visuals.day_apps.len());
+            body_y += body_h + SPACE_2;
         }
         if !visuals.timeline_sessions.is_empty() {
             timeline_sessions_label = Some(rect(row_left, body_y, row_right, body_y + 16.0));
             body_y += 18.0;
-            timeline_rows = make_rows(visuals.timeline_sessions.len(), body_y);
-            body_y += visuals.timeline_sessions.len() as f32 * ROW_HEIGHT;
+            timeline_sessions_selector = Some(rect(
+                row_left,
+                body_y,
+                row_right,
+                body_y + selector_h,
+            ));
+            body_y += selector_h + 4.0;
+            let body_h = data_chart::body_height(
+                timeline_sessions_mode,
+                visuals.timeline_sessions.len(),
+            );
+            let body = rect(row_left, body_y, row_right, body_y + body_h);
+            timeline_sessions_body = Some(body);
+            timeline_rows = data_chart::body_rows(body, visuals.timeline_sessions.len());
+            body_y += body_h;
             if visuals.timeline_sessions_more > 0 {
-                timeline_more = Some(rect(row_left, body_y, row_right, body_y + MORE_LINE_HEIGHT));
-                body_y += MORE_LINE_HEIGHT;
+                timeline_more = Some(rect(
+                    row_left,
+                    body_y + 2.0,
+                    row_right,
+                    body_y + 2.0 + MORE_LINE_HEIGHT,
+                ));
+                body_y += 2.0 + MORE_LINE_HEIGHT;
             }
+            body_y += SPACE_2;
         }
     }
     let timeline_card = rect(0.0, timeline_top, width, body_y + SPACE_3);
-    debug_assert!(
-        (timeline_card.bottom
-            - timeline_top
-            - timeline_height_for(
-                visuals.day_apps.len(),
-                visuals.timeline_sessions.len(),
-                timeline_more.is_some(),
-            ))
-        .abs()
-            < 0.01
-    );
     y = timeline_card.bottom + SECTION_GAP;
 
-    let chart = apps_chart_layout(width, y, visuals.app_chart.entries.len());
+    let apps_mode = context.shell.data_chart_mode(DataChartSection::UsageTopApps);
+    let chart = apps_chart_layout(width, y, visuals.app_chart.entries.len(), apps_mode);
     let apps_card = chart.card;
     let apps_chart_selector = chart.selector;
     let apps_chart_body = chart.body;
     let app_chart_rows = chart.rows;
     y = apps_card.bottom + SECTION_GAP;
 
-    let sessions_card = rect(
-        0.0,
+    let section_layout = |y: f32,
+                          row_count: usize,
+                          mode: DataChartMode,
+                          hidden: usize|
+     -> SectionCardLayout {
+        section_card_layout(
+            width,
+            y,
+            row_left,
+            row_right,
+            row_count,
+            mode,
+            hidden,
+            selector_h,
+        )
+    };
+
+    let sessions_layout = section_layout(
         y,
-        width,
-        y + section_height_with_more(visuals.sessions.len(), visuals.sessions_more > 0),
-    );
-    let session_rows = make_rows(visuals.sessions.len().max(1), y + 62.0);
-    let sessions_more = more_bounds(
-        row_left,
-        row_right,
-        y + 62.0,
         visuals.sessions.len(),
+        context
+            .shell
+            .data_chart_mode(DataChartSection::UsageSessions),
         visuals.sessions_more,
     );
+    let sessions_card = sessions_layout.card;
+    let sessions_selector = sessions_layout.selector;
+    let sessions_body = sessions_layout.body;
+    let session_rows = sessions_layout.rows;
+    let sessions_more = sessions_layout.more;
     y = sessions_card.bottom + SECTION_GAP;
 
-    let battery_card = rect(
-        0.0,
+    let battery_layout = section_layout(
         y,
-        width,
-        y + section_height_with_more(visuals.battery.len(), visuals.battery_more > 0),
-    );
-    let battery_rows = make_rows(visuals.battery.len().max(1), y + 62.0);
-    let battery_more = more_bounds(
-        row_left,
-        row_right,
-        y + 62.0,
         visuals.battery.len(),
+        context
+            .shell
+            .data_chart_mode(DataChartSection::UsageBattery),
         visuals.battery_more,
     );
+    let battery_card = battery_layout.card;
+    let battery_selector = battery_layout.selector;
+    let battery_body = battery_layout.body;
+    let battery_rows = battery_layout.rows;
+    let battery_more = battery_layout.more;
     y = battery_card.bottom + SECTION_GAP;
 
-    let comparison_card = rect(0.0, y, width, y + section_height(visuals.comparison.len()));
-    let comparison_rows = make_rows(visuals.comparison.len().max(1), y + 62.0);
+    let comparison_layout = section_layout(
+        y,
+        visuals.comparison.len(),
+        context
+            .shell
+            .data_chart_mode(DataChartSection::UsageComparison),
+        0,
+    );
+    let comparison_card = comparison_layout.card;
+    let comparison_selector = comparison_layout.selector;
+    let comparison_body = comparison_layout.body;
+    let comparison_rows = comparison_layout.rows;
     y = comparison_card.bottom + SECTION_GAP;
 
-    let days_card = rect(
-        0.0,
+    let days_layout = section_layout(
         y,
-        width,
-        y + section_height_with_more(visuals.days.len(), visuals.days_more > 0),
-    );
-    let day_rows = make_rows(visuals.days.len().max(1), y + 62.0);
-    let days_more = more_bounds(
-        row_left,
-        row_right,
-        y + 62.0,
         visuals.days.len(),
+        context.shell.data_chart_mode(DataChartSection::UsageDays),
         visuals.days_more,
     );
+    let days_card = days_layout.card;
+    let days_selector = days_layout.selector;
+    let days_body = days_layout.body;
+    let day_rows = days_layout.rows;
+    let days_more = days_layout.more;
     y = days_card.bottom + SECTION_GAP;
 
-    let metrics_card = rect(
-        0.0,
+    let metrics_layout = section_layout(
         y,
-        width,
-        y + section_height_with_more(visuals.metrics.len(), visuals.metrics_more > 0),
-    );
-    let metrics_rows = make_rows(visuals.metrics.len().max(1), y + 62.0);
-    let metrics_more = more_bounds(
-        row_left,
-        row_right,
-        y + 62.0,
         visuals.metrics.len(),
+        context
+            .shell
+            .data_chart_mode(DataChartSection::UsageMetrics),
         visuals.metrics_more,
     );
+    let metrics_card = metrics_layout.card;
+    let metrics_selector = metrics_layout.selector;
+    let metrics_body = metrics_layout.body;
+    let metrics_rows = metrics_layout.rows;
+    let metrics_more = metrics_layout.more;
     y = metrics_card.bottom + SECTION_GAP;
 
-    let activity_card = rect(
-        0.0,
+    let activity_layout = section_layout(
         y,
-        width,
-        y + section_height_with_more(visuals.activity.len(), visuals.activity_more > 0),
-    );
-    let activity_rows = make_rows(visuals.activity.len().max(1), y + 62.0);
-    let activity_more = more_bounds(
-        row_left,
-        row_right,
-        y + 62.0,
         visuals.activity.len(),
+        context
+            .shell
+            .data_chart_mode(DataChartSection::UsageActivity),
         visuals.activity_more,
     );
+    let activity_card = activity_layout.card;
+    let activity_selector = activity_layout.selector;
+    let activity_body = activity_layout.body;
+    let activity_rows = activity_layout.rows;
+    let activity_more = activity_layout.more;
     let content_height = activity_card.bottom + BOTTOM_PADDING;
 
     UsageHistoryLayout {
@@ -1369,6 +1435,10 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
         timeline_summary,
         timeline_apps_label,
         timeline_sessions_label,
+        timeline_apps_selector,
+        timeline_apps_body,
+        timeline_sessions_selector,
+        timeline_sessions_body,
         timeline_day_app_rows,
         timeline_rows,
         timeline_more,
@@ -1378,20 +1448,32 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
         apps_chart_body,
         app_chart_rows,
         sessions_card,
+        sessions_selector,
+        sessions_body,
         session_rows,
         sessions_more,
         battery_card,
+        battery_selector,
+        battery_body,
         battery_rows,
         battery_more,
         comparison_card,
+        comparison_selector,
+        comparison_body,
         comparison_rows,
         days_card,
+        days_selector,
+        days_body,
         day_rows,
         days_more,
         metrics_card,
+        metrics_selector,
+        metrics_body,
         metrics_rows,
         metrics_more,
         activity_card,
+        activity_selector,
+        activity_body,
         activity_rows,
         activity_more,
         content_height,
@@ -1483,16 +1565,45 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
             );
         }
     }
-    for (presentation, bounds) in
-        presentation_segments(measured.apps_chart_selector, &USAGE_CHART_PRESENTATIONS)
-    {
-        add_hit(
-            &mut hits,
-            context,
-            bounds,
-            Action::Command(PageCommand::SetUsagePresentation(presentation)),
-            Some(PRESENTATION_FOCUS),
-        );
+    let selector_rects = [
+        (
+            DataChartSection::UsageTimelineApps,
+            measured.timeline_apps_selector,
+        ),
+        (
+            DataChartSection::UsageTimelineSessions,
+            measured.timeline_sessions_selector,
+        ),
+        (
+            DataChartSection::UsageTopApps,
+            Some(measured.apps_chart_selector),
+        ),
+        (
+            DataChartSection::UsageSessions,
+            Some(measured.sessions_selector),
+        ),
+        (
+            DataChartSection::UsageBattery,
+            Some(measured.battery_selector),
+        ),
+        (
+            DataChartSection::UsageComparison,
+            Some(measured.comparison_selector),
+        ),
+        (DataChartSection::UsageDays, Some(measured.days_selector)),
+        (
+            DataChartSection::UsageMetrics,
+            Some(measured.metrics_selector),
+        ),
+        (
+            DataChartSection::UsageActivity,
+            Some(measured.activity_selector),
+        ),
+    ];
+    for (section, bounds) in selector_rects {
+        if let Some(bounds) = bounds {
+            data_chart::selector_hits(&mut hits, context, section, bounds);
+        }
     }
     hits
 }
@@ -1533,94 +1644,21 @@ fn draw_summary_card(
     );
 }
 
-fn draw_visual_row(canvas: &Canvas<'_>, bounds: D2D_RECT_F, row: &VisualRow) {
-    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
-        return;
-    }
-    let value_width = (width(bounds) * 0.30).clamp(64.0, 150.0).min(width(bounds));
-    let gap = SPACE_2;
-    let value_left = (bounds.right - value_width).max(bounds.left);
-    let label_right = (value_left - gap).max(bounds.left);
-    let top_line = rect(
-        bounds.left,
-        bounds.top + 2.0,
-        bounds.right,
-        (bounds.top + 18.0).min(bounds.bottom),
-    );
-    let label_bounds = rect(bounds.left, top_line.top, label_right, top_line.bottom);
-    let value_bounds = rect(value_left, top_line.top, bounds.right, top_line.bottom);
-    let _ = canvas.text(
-        &charts::fit_text(&row.label, width(label_bounds), TYPE_SMALL),
-        label_bounds,
-        TYPE_SMALL,
-        DWRITE_FONT_WEIGHT_NORMAL,
-        TextAlign::Leading,
-        true,
-        brush_ref(&canvas.brushes.ink),
-    );
-    let _ = canvas.text(
-        &charts::fit_text(&row.value, width(value_bounds), TYPE_SMALL),
-        value_bounds,
-        TYPE_SMALL,
-        DWRITE_FONT_WEIGHT_NORMAL,
-        TextAlign::Trailing,
-        true,
-        brush_ref(&canvas.brushes.muted),
-    );
-    let detail_top;
-    if let Some(fraction) = row.fraction {
-        let track_top = bounds.top + 21.0;
-        let track_bottom = (track_top + 7.0).min(bounds.bottom);
-        let track = rect(bounds.left, track_top, bounds.right, track_bottom);
-        canvas.fill_round(track, RADIUS_SMALL, brush_ref(&canvas.brushes.track));
-        let fraction = normalized_fraction(fraction);
-        if fraction > 0.0 && width(track) > 0.0 {
-            let fill = rect(
-                track.left,
-                track.top,
-                track.left + width(track) * fraction,
-                track.bottom,
-            );
-            canvas.fill_round(fill, RADIUS_SMALL, brush_ref(&canvas.brushes.accent));
-        }
-        detail_top = track_bottom + 2.0;
-    } else {
-        detail_top = bounds.top + 21.0;
-    }
-    let detail_bounds = rect(
-        bounds.left,
-        detail_top,
-        bounds.right,
-        (bounds.bottom - 2.0).max(detail_top),
-    );
-    if height(detail_bounds) > 0.0 && !row.detail.is_empty() {
-        canvas.text_caption(
-            &charts::fit_text(&row.detail, width(detail_bounds), TYPE_CAPTION),
-            detail_bounds,
-            brush_ref(&canvas.brushes.muted),
-        );
-    }
-    canvas.line(
-        bounds.left,
-        bounds.bottom - 1.0,
-        bounds.right,
-        bounds.bottom - 1.0,
-        1.0,
-        brush_ref(&canvas.brushes.border),
-    );
-}
-
 fn draw_summary_columns(canvas: &Canvas<'_>, bounds: D2D_RECT_F, items: &[String]) {
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return;
     }
-    for (index, (column, item)) in summary_column_rects(bounds, items.len())
+    for (index, (column, item)) in summary_item_rects(bounds, items.len())
         .iter()
         .zip(items.iter())
         .enumerate()
     {
+        if width(*column) <= 0.0 || height(*column) <= 0.0 {
+            continue;
+        }
+        let text = charts::fit_text(item, width(*column), TYPE_CAPTION);
         canvas.text_caption(
-            &charts::fit_text(item, width(*column), TYPE_CAPTION),
+            &text,
             *column,
             brush_ref(if index == 0 {
                 &canvas.brushes.ink
@@ -1631,154 +1669,13 @@ fn draw_summary_columns(canvas: &Canvas<'_>, bounds: D2D_RECT_F, items: &[String
     }
 }
 
-fn hovered_usage_presentation(context: &PageContext<'_>) -> Option<ChartPresentation> {
-    match context.hover {
-        Some(Action::Command(PageCommand::SetUsagePresentation(presentation))) => {
-            Some(presentation)
-        }
-        _ => None,
-    }
-}
-
-fn usage_series_color(index: usize) -> SeriesColor {
-    match index % 7 {
-        0 => SeriesColor::Blue,
-        1 => SeriesColor::Teal,
-        2 => SeriesColor::Mauve,
-        3 => SeriesColor::Slate,
-        4 => SeriesColor::Amber,
-        5 => SeriesColor::Rose,
-        _ => SeriesColor::Mint,
-    }
-}
-
-fn draw_apps_chart_card(
-    canvas: &Canvas<'_>,
-    context: &PageContext<'_>,
-    measured: &UsageHistoryLayout,
-    visuals: &UsageVisuals,
-) {
-    let card = screen_rect(context.viewport, measured.apps_card, context.scroll_offset);
-    if width(card) <= 0.0 || height(card) <= 0.0 {
-        return;
-    }
-    canvas.card(card);
-    let title_bounds = rect(
-        card.left + SPACE_4,
-        card.top + 14.0,
-        card.right - SPACE_4,
-        card.top + 38.0,
-    );
-    draw_card_title(
-        canvas,
-        Icon::Activity,
-        title_bounds,
-        "Top apps by foreground time",
-    );
-    let subtitle_bounds = rect(
-        card.left + SPACE_4,
-        card.top + 40.0,
-        card.right - SPACE_4,
-        card.top + 56.0,
-    );
-    canvas.text_caption(
-        &charts::fit_text(
-            "Top 5 matching apps by foreground time; remaining apps are summed as Other apps.",
-            width(subtitle_bounds),
-            TYPE_CAPTION,
-        ),
-        subtitle_bounds,
-        brush_ref(&canvas.brushes.muted),
-    );
-    let presentation = context.shell.usage_presentation();
-    let selected = if USAGE_CHART_PRESENTATIONS.contains(&presentation) {
-        presentation
-    } else {
-        ChartPresentation::Bars
-    };
-    let selector = screen_rect(
-        context.viewport,
-        measured.apps_chart_selector,
-        context.scroll_offset,
-    );
-    charts::draw_presentation_selector_at(
-        canvas,
-        selector,
-        &USAGE_CHART_PRESENTATIONS,
-        selected,
-        hovered_usage_presentation(context),
-        None,
-    );
-    if context.focused == Some(PRESENTATION_FOCUS) {
-        canvas.focus_ring(selector, RADIUS_CONTROL);
-    }
-    let body = screen_rect(
-        context.viewport,
-        measured.apps_chart_body,
-        context.scroll_offset,
-    );
-    if visuals.app_chart.is_empty() {
-        charts::draw_empty_state(canvas, body, APPS_CHART_EMPTY);
-        return;
-    }
-    match selected {
-        ChartPresentation::Donut => {
-            let slices: Vec<DonutSlice<'_>> = visuals
-                .app_chart
-                .entries
-                .iter()
-                .enumerate()
-                .map(|(index, entry)| DonutSlice {
-                    label: &entry.slice_label,
-                    value: entry.duration_ms as f64 / 1000.0,
-                    color: usage_series_color(index),
-                })
-                .collect();
-            let motion = charts::ChartMotion::from_state(
-                context.motion,
-                context.now_ms,
-                ChartPresentation::Donut,
-            );
-            charts::draw_donut_chart(
-                canvas,
-                body,
-                &slices,
-                MetricUnit::Seconds,
-                motion.reveal,
-                context.mouse,
-                Some(DonutHover {
-                    motion: context.motion,
-                    now_ms: context.now_ms,
-                    key: "usage-apps-petals",
-                }),
-            );
-        }
-        _ => {
-            for (world, entry) in measured
-                .app_chart_rows
-                .iter()
-                .zip(visuals.app_chart.entries.iter())
-            {
-                let bounds = screen_rect(context.viewport, *world, context.scroll_offset);
-                if bounds.bottom <= card.top || bounds.top >= card.bottom {
-                    continue;
-                }
-                draw_bar_row(
-                    canvas,
-                    bounds,
-                    &entry.row.label,
-                    &entry.row.value,
-                    entry.row.fraction.unwrap_or(0.0),
-                );
-            }
-        }
-    }
-}
-
+#[allow(clippy::too_many_arguments)]
 fn draw_section_card(
     canvas: &Canvas<'_>,
     context: &PageContext<'_>,
     card_world: D2D_RECT_F,
+    selector_world: D2D_RECT_F,
+    body_world: D2D_RECT_F,
     rows: &[D2D_RECT_F],
     title: &str,
     subtitle: &str,
@@ -1786,6 +1683,9 @@ fn draw_section_card(
     lines: &[VisualRow],
     more_bounds: Option<D2D_RECT_F>,
     more_text: &str,
+    section: DataChartSection,
+    mode: DataChartMode,
+    unit: MetricUnit,
 ) {
     let card = screen_rect(context.viewport, card_world, context.scroll_offset);
     if width(card) <= 0.0 || height(card) <= 0.0 {
@@ -1810,26 +1710,19 @@ fn draw_section_card(
         subtitle_bounds,
         brush_ref(&canvas.brushes.muted),
     );
-    if lines.is_empty() {
-        let empty_bounds = rows
-            .first()
-            .copied()
-            .map(|row| screen_rect(context.viewport, row, context.scroll_offset))
-            .unwrap_or(card);
-        canvas.text_small(
-            &charts::fit_text(empty, width(empty_bounds), TYPE_SMALL),
-            empty_bounds,
-            brush_ref(&canvas.brushes.muted),
-        );
-        return;
-    }
-    for (row_world, line) in rows.iter().zip(lines.iter()) {
-        let row = screen_rect(context.viewport, *row_world, context.scroll_offset);
-        if row.bottom <= card.top + 58.0 || row.top >= card.bottom {
-            continue;
-        }
-        draw_visual_row(canvas, row, line);
-    }
+    let selector = screen_rect(context.viewport, selector_world, context.scroll_offset);
+    data_chart::draw_mode_selector(canvas, context, section, selector);
+    data_chart::draw_section_body(
+        canvas,
+        context,
+        section,
+        body_world,
+        rows,
+        lines,
+        mode,
+        unit,
+        empty,
+    );
     if let Some(world) = more_bounds {
         if !more_text.is_empty() {
             let bounds = screen_rect(context.viewport, world, context.scroll_offset);
@@ -1842,6 +1735,38 @@ fn draw_section_card(
             }
         }
     }
+}
+
+fn draw_apps_chart_card(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    measured: &UsageHistoryLayout,
+    visuals: &UsageVisuals,
+) {
+    let rows: Vec<VisualRow> = visuals
+        .app_chart
+        .entries
+        .iter()
+        .map(|entry| entry.row.clone())
+        .collect();
+    let mode = context.shell.data_chart_mode(DataChartSection::UsageTopApps);
+    draw_section_card(
+        canvas,
+        context,
+        measured.apps_card,
+        measured.apps_chart_selector,
+        measured.apps_chart_body,
+        &measured.app_chart_rows,
+        "Top apps by foreground time",
+        "Top 5 matching apps by foreground time; remaining apps are summed as Other apps.",
+        APPS_CHART_EMPTY,
+        &rows,
+        None,
+        "",
+        DataChartSection::UsageTopApps,
+        mode,
+        MetricUnit::Seconds,
+    );
 }
 
 fn draw_calendar_card(
@@ -2217,46 +2142,76 @@ fn draw_timeline_card(
     if let Some(label) = measured.timeline_apps_label {
         let bounds = screen_rect(context.viewport, label, context.scroll_offset);
         canvas.text_caption(
-            "Top 5 apps on this day + other",
+            &charts::fit_text(
+                "Top 5 apps on this day + other",
+                width(bounds),
+                TYPE_CAPTION,
+            ),
             bounds,
             brush_ref(&canvas.brushes.muted),
         );
     }
-    for (world, row) in measured
-        .timeline_day_app_rows
-        .iter()
-        .zip(visuals.day_apps.iter())
-    {
-        let bounds = screen_rect(context.viewport, *world, context.scroll_offset);
-        if bounds.bottom <= card.top || bounds.top >= card.bottom {
-            continue;
-        }
-        draw_bar_row(
+    if let Some(selector) = measured.timeline_apps_selector {
+        let bounds = screen_rect(context.viewport, selector, context.scroll_offset);
+        data_chart::draw_mode_selector(
             canvas,
+            context,
+            DataChartSection::UsageTimelineApps,
             bounds,
-            &row.label,
-            &row.value,
-            row.fraction.unwrap_or(0.0),
+        );
+    }
+    if let Some(body) = measured.timeline_apps_body {
+        let mode = context
+            .shell
+            .data_chart_mode(DataChartSection::UsageTimelineApps);
+        data_chart::draw_section_body(
+            canvas,
+            context,
+            DataChartSection::UsageTimelineApps,
+            body,
+            &measured.timeline_day_app_rows,
+            &visuals.day_apps,
+            mode,
+            MetricUnit::Seconds,
+            "",
         );
     }
     if let Some(label) = measured.timeline_sessions_label {
         let bounds = screen_rect(context.viewport, label, context.scroll_offset);
         canvas.text_caption(
-            "Top 5 sessions on this day (selected sort)",
+            &charts::fit_text(
+                "Top 5 sessions on this day (selected sort)",
+                width(bounds),
+                TYPE_CAPTION,
+            ),
             bounds,
             brush_ref(&canvas.brushes.muted),
         );
     }
-    for (world, row) in measured
-        .timeline_rows
-        .iter()
-        .zip(visuals.timeline_sessions.iter())
-    {
-        let bounds = screen_rect(context.viewport, *world, context.scroll_offset);
-        if bounds.bottom <= card.top + 60.0 || bounds.top >= card.bottom {
-            continue;
-        }
-        draw_visual_row(canvas, bounds, row);
+    if let Some(selector) = measured.timeline_sessions_selector {
+        let bounds = screen_rect(context.viewport, selector, context.scroll_offset);
+        data_chart::draw_mode_selector(
+            canvas,
+            context,
+            DataChartSection::UsageTimelineSessions,
+            bounds,
+        );
+    }
+    if let Some(body) = measured.timeline_sessions_body {
+        let mode = context
+            .shell
+            .data_chart_mode(DataChartSection::UsageTimelineSessions);
+        data_chart::draw_section_body(
+            canvas,
+            context,
+            DataChartSection::UsageTimelineSessions,
+            body,
+            &measured.timeline_rows,
+            &visuals.timeline_sessions,
+            mode,
+            MetricUnit::Seconds,
+            "",
+        );
     }
     if let Some(world) = measured.timeline_more {
         let bounds = screen_rect(context.viewport, world, context.scroll_offset);
@@ -2338,6 +2293,8 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         canvas,
         context,
         measured.sessions_card,
+        measured.sessions_selector,
+        measured.sessions_body,
         &measured.session_rows,
         "Foreground sessions",
         "Top 5 matching sessions in the selected sort order; remaining matches are counted below.",
@@ -2345,6 +2302,11 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         &visuals.sessions,
         measured.sessions_more,
         &sessions_more_text,
+        DataChartSection::UsageSessions,
+        context
+            .shell
+            .data_chart_mode(DataChartSection::UsageSessions),
+        MetricUnit::Seconds,
     );
     let battery_more_text =
         more_summary(visuals.battery_more, "battery sessions").unwrap_or_default();
@@ -2352,6 +2314,8 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         canvas,
         context,
         measured.battery_card,
+        measured.battery_selector,
+        measured.battery_body,
         &measured.battery_rows,
         "Battery sessions",
         "Five newest sessions; real charge, duration and rate readings; unavailable fields stay absent.",
@@ -2359,11 +2323,18 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         &visuals.battery,
         measured.battery_more,
         &battery_more_text,
+        DataChartSection::UsageBattery,
+        context
+            .shell
+            .data_chart_mode(DataChartSection::UsageBattery),
+        MetricUnit::Seconds,
     );
     draw_section_card(
         canvas,
         context,
         measured.comparison_card,
+        measured.comparison_selector,
+        measured.comparison_body,
         &measured.comparison_rows,
         "Recent comparison",
         "Latest recorded day against the previous day, using only recorded data.",
@@ -2371,12 +2342,19 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         &visuals.comparison,
         None,
         "",
+        DataChartSection::UsageComparison,
+        context
+            .shell
+            .data_chart_mode(DataChartSection::UsageComparison),
+        MetricUnit::Percent,
     );
     let days_more_text = more_summary(visuals.days_more, "days").unwrap_or_default();
     draw_section_card(
         canvas,
         context,
         measured.days_card,
+        measured.days_selector,
+        measured.days_body,
         &measured.day_rows,
         "Recorded days",
         "Five most recent recorded days, newest first; older days are counted below.",
@@ -2384,12 +2362,17 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         &visuals.days,
         measured.days_more,
         &days_more_text,
+        DataChartSection::UsageDays,
+        context.shell.data_chart_mode(DataChartSection::UsageDays),
+        MetricUnit::Seconds,
     );
     let metrics_more_text = more_summary(visuals.metrics_more, "metrics").unwrap_or_default();
     draw_section_card(
         canvas,
         context,
         measured.metrics_card,
+        measured.metrics_selector,
+        measured.metrics_body,
         &measured.metrics_rows,
         "Metric archive",
         "Five most recently updated metric families; older families are counted below.",
@@ -2397,6 +2380,11 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         &visuals.metrics,
         measured.metrics_more,
         &metrics_more_text,
+        DataChartSection::UsageMetrics,
+        context
+            .shell
+            .data_chart_mode(DataChartSection::UsageMetrics),
+        MetricUnit::Count,
     );
     let activity_more_text =
         more_summary(visuals.activity_more, "cleanup runs").unwrap_or_default();
@@ -2404,6 +2392,8 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         canvas,
         context,
         measured.activity_card,
+        measured.activity_selector,
+        measured.activity_body,
         &measured.activity_rows,
         "Cleanup run log",
         "Five newest actual cleanup runs; older runs are counted below.",
@@ -2411,6 +2401,11 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         &visuals.activity,
         measured.activity_more,
         &activity_more_text,
+        DataChartSection::UsageActivity,
+        context
+            .shell
+            .data_chart_mode(DataChartSection::UsageActivity),
+        MetricUnit::Bytes,
     );
 
     PageOutput {
@@ -2425,6 +2420,7 @@ mod tests {
     use crate::activity_store::ActivitySource;
     use norlith_core::history::RollupAggregate;
     use norlith_core::usage::{month_index, BatterySessionKind, UsageStore};
+    use super::data_chart;
 
     fn session(
         id: u64,
@@ -2540,18 +2536,26 @@ mod tests {
     }
 
     #[test]
-    fn section_height_stays_positive_and_grows_with_rows() {
-        assert!(section_height(0) > 76.0);
-        assert!(section_height(3) > section_height(1));
-        assert!(section_height_with_more(5, true) > section_height(5));
-        assert_eq!(section_height_with_more(5, false), section_height(5));
-        assert!(timeline_height_for(2, 0, false) > timeline_height_for(0, 0, false));
-        assert!(timeline_height_for(0, 2, false) > timeline_height_for(0, 0, false));
-        assert!(timeline_height_for(0, 2, true) > timeline_height_for(0, 2, false));
-        assert!(
-            ROW_HEIGHT > TYPE_CAPTION && ROW_HEIGHT > TYPE_SMALL && SUMMARY_HEIGHT > TYPE_HEADING
+    fn section_heights_stay_positive_and_grow_with_rows() {
+        assert!(data_chart::body_height(DataChartMode::Bars, 0) > 50.0);
+        assert!(data_chart::body_height(DataChartMode::Bars, 3) > data_chart::body_height(DataChartMode::Bars, 1));
+        assert!(data_chart::body_height(DataChartMode::Line, 5) >= data_chart::CHART_BODY_HEIGHT);
+        assert_eq!(
+            data_chart::body_height(DataChartMode::List, 2),
+            data_chart::CHART_BODY_HEIGHT
         );
-        assert!(SPACE_1 > 0.0 && SPACE_2 > SPACE_1 && SPACE_3 > SPACE_2 && SPACE_4 > SPACE_3);
+        assert_eq!(
+            data_chart::body_height(DataChartMode::List, 5),
+            5.0 * data_chart::VISUAL_ROW_HEIGHT
+        );
+        assert!(data_chart::selector_height(720.0) > 0.0);
+        assert!(data_chart::selector_height(160.0) > data_chart::selector_height(720.0));
+        assert!(
+            data_chart::VISUAL_ROW_HEIGHT > TYPE_CAPTION
+                && data_chart::VISUAL_ROW_HEIGHT > TYPE_SMALL
+                && SUMMARY_HEIGHT > TYPE_HEADING
+        );
+        assert!(SPACE_2 > 0.0 && SPACE_3 > SPACE_2 && SPACE_4 > SPACE_3);
     }
 
     #[test]
@@ -2567,24 +2571,30 @@ mod tests {
         assert_eq!(bar_fraction_u64(0, 0), 0.0);
         assert_eq!(bar_fraction_u64(5, 10), 0.5);
         assert_eq!(bar_fraction_u64(20, 10), 1.0);
-        assert_eq!(normalized_fraction(f32::NAN), 0.0);
-        assert_eq!(normalized_fraction(2.0), 1.0);
     }
 
     #[test]
     fn summary_columns_stay_inside_bounds_without_overlap() {
         for width_value in [120.0_f32, 394.0, 720.0] {
-            let bounds = rect(16.0, 10.0, 16.0 + width_value, 36.0);
-            let columns = summary_column_rects(bounds, 6);
+            let bounds = rect(16.0, 10.0, 16.0 + width_value, 10.0 + summary_layout_height(width_value, 6));
+            let columns = summary_item_rects(bounds, 6);
             assert_eq!(columns.len(), 6);
             for column in &columns {
                 assert!(column.left >= bounds.left - 0.001);
                 assert!(column.right <= bounds.right + 0.001);
+                assert!(column.top >= bounds.top - 0.001);
+                assert!(column.bottom <= bounds.bottom + 0.001);
                 assert!(column.right >= column.left);
+                assert!(column.bottom >= column.top);
             }
-            for pair in columns.windows(2) {
-                assert!(pair[0].right <= pair[1].left + 0.001);
+            for (index, first) in columns.iter().enumerate() {
+                for second in columns.iter().skip(index + 1) {
+                    let overlap_x = first.right.min(second.right) - first.left.max(second.left);
+                    let overlap_y = first.bottom.min(second.bottom) - first.top.max(second.top);
+                    assert!(!(overlap_x > 0.01 && overlap_y > 0.01));
+                }
             }
+            assert!(summary_layout_height(width_value, 6) >= 20.0);
         }
     }
 
@@ -2980,61 +2990,141 @@ mod tests {
 
     #[test]
     fn apps_chart_layout_and_presentation_selector_fit_wide_and_narrow_widths() {
-        assert_eq!(
-            USAGE_CHART_PRESENTATIONS,
-            [ChartPresentation::Bars, ChartPresentation::Donut]
-        );
-        for width_value in [760.0_f32, 420.0, 240.0, 160.0] {
-            let layout = apps_chart_layout(width_value, 100.0, 6);
-            assert_eq!(layout.card.left, 0.0);
-            assert!(layout.card.right <= width_value + 0.001);
-            assert!(layout.card.bottom > layout.card.top);
-            assert!(layout.selector.left >= layout.card.left - 0.001);
-            assert!(layout.selector.right <= layout.card.right + 0.001);
-            assert!(layout.selector.bottom <= layout.body.top + 0.001);
-            assert!(layout.body.bottom <= layout.card.bottom + 0.001);
-            assert_eq!(layout.rows.len(), 6);
-            for row in &layout.rows {
-                assert!(row.left >= layout.body.left - 0.001);
-                assert!(row.right <= layout.body.right + 0.001);
-                assert!(row.top >= layout.body.top - 0.001);
-                assert!(row.bottom <= layout.body.bottom + 0.001);
-                assert!(row.bottom >= row.top);
+        for mode in data_chart::DATA_CHART_MODES {
+            for width_value in [760.0_f32, 420.0, 240.0, 160.0] {
+                let layout = apps_chart_layout(width_value, 100.0, 6, mode);
+                assert_eq!(layout.card.left, 0.0);
+                assert!(layout.card.right <= width_value + 0.001);
+                assert!(layout.card.bottom > layout.card.top);
+                assert!(layout.selector.left >= layout.card.left - 0.001);
+                assert!(layout.selector.right <= layout.card.right + 0.001);
+                assert!(layout.selector.bottom <= layout.body.top + 0.001);
+                assert!(layout.body.bottom <= layout.card.bottom + 0.001);
+                assert_eq!(layout.rows.len(), 6);
+                for row in &layout.rows {
+                    assert!(row.left >= layout.body.left - 0.001);
+                    assert!(row.right <= layout.body.right + 0.001);
+                    assert!(row.top >= layout.body.top - 0.001);
+                    assert!(row.bottom <= layout.body.bottom + 0.001);
+                    assert!(row.bottom >= row.top);
+                }
+                for pair in layout.rows.windows(2) {
+                    assert!(pair[0].bottom <= pair[1].top + 0.001);
+                }
+                let rows = data_chart::selector_rows(layout.selector);
+                let segments: Vec<(DataChartMode, D2D_RECT_F)> = rows
+                    .iter()
+                    .flat_map(|row| row.segments.iter().copied())
+                    .collect();
+                assert_eq!(segments.len(), data_chart::DATA_CHART_MODES.len());
+                for (mode, segment) in &segments {
+                    assert!(segment.left >= layout.selector.left - 0.001);
+                    assert!(segment.right <= layout.selector.right + 0.001);
+                    assert!(segment.top >= layout.selector.top - 0.001);
+                    assert!(segment.bottom <= layout.selector.bottom + 0.001);
+                    assert!(segment.right > segment.left);
+                    assert!(*mode == DataChartMode::List || mode.label().len() <= 6);
+                }
+                for (index, first) in segments.iter().enumerate() {
+                    for second in segments.iter().skip(index + 1) {
+                        let overlap_x =
+                            first.1.right.min(second.1.right) - first.1.left.max(second.1.left);
+                        let overlap_y =
+                            first.1.bottom.min(second.1.bottom) - first.1.top.max(second.1.top);
+                        assert!(!(overlap_x > 0.01 && overlap_y > 0.01));
+                    }
+                }
+                for (mode, segment) in &segments {
+                    let center_x = (segment.left + segment.right) * 0.5;
+                    let center_y = (segment.top + segment.bottom) * 0.5;
+                    let hit = segments.iter().find(|item| {
+                        let bounds = item.1;
+                        center_x >= bounds.left
+                            && center_x <= bounds.right
+                            && center_y >= bounds.top
+                            && center_y <= bounds.bottom
+                    });
+                    assert_eq!(hit.map(|item| item.0), Some(*mode));
+                }
             }
-            for pair in layout.rows.windows(2) {
-                assert!(pair[0].bottom <= pair[1].top + 0.001);
-            }
-            let segments = presentation_segments(layout.selector, &USAGE_CHART_PRESENTATIONS);
-            assert_eq!(segments.len(), 2);
-            assert_eq!(segments[0].0, ChartPresentation::Bars);
-            assert_eq!(segments[1].0, ChartPresentation::Donut);
-            for (_, segment) in &segments {
-                assert!(segment.left >= layout.selector.left - 0.001);
-                assert!(segment.right <= layout.selector.right + 0.001);
-                assert!(segment.top >= layout.selector.top - 0.001);
-                assert!(segment.bottom <= layout.selector.bottom + 0.001);
-            }
-            assert!(segments[0].1.right <= segments[1].1.left + 0.001);
-            assert_eq!(
-                charts::presentation_selector_hit(
-                    layout.selector,
-                    &USAGE_CHART_PRESENTATIONS,
-                    (segments[0].1.left + segments[0].1.right) * 0.5,
-                    (segments[0].1.top + segments[0].1.bottom) * 0.5,
-                ),
-                Some(ChartPresentation::Bars)
-            );
-            assert_eq!(
-                charts::presentation_selector_hit(
-                    layout.selector,
-                    &USAGE_CHART_PRESENTATIONS,
-                    (segments[1].1.left + segments[1].1.right) * 0.5,
-                    (segments[1].1.top + segments[1].1.bottom) * 0.5,
-                ),
-                Some(ChartPresentation::Donut)
-            );
         }
-        let empty = apps_chart_layout(760.0, 0.0, 0);
-        assert!(empty.rows.is_empty());
+        let empty = apps_chart_layout(760.0, 0.0, 0, DataChartMode::Bars);
+        assert_eq!(empty.rows.len(), 1);
+        assert!(empty.rows[0].bottom > empty.rows[0].top);
+    }
+
+    #[test]
+    fn every_usage_section_layout_keeps_selector_body_and_rows_inside_the_card() {
+        for width_value in [760.0_f32, 420.0, 240.0, 160.0] {
+            for mode in data_chart::DATA_CHART_MODES {
+                let layout = section_card_layout(
+                    width_value,
+                    40.0,
+                    SPACE_4.min(width_value),
+                    (width_value - SPACE_4).max(SPACE_4.min(width_value)),
+                    5,
+                    mode,
+                    3,
+                    data_chart::selector_height((width_value - 2.0 * SPACE_4).max(0.0)),
+                );
+                assert!(layout.card.left >= 0.0);
+                assert!(layout.card.right <= width_value + 0.001);
+                assert!(layout.selector.top > layout.card.top + 40.0);
+                assert!(layout.selector.bottom <= layout.body.top + 0.001);
+                assert!(layout.body.bottom <= layout.card.bottom + 0.001);
+                assert!(layout.rows.iter().all(|row| row.left >= layout.body.left - 0.001
+                    && row.right <= layout.body.right + 0.001
+                    && row.bottom <= layout.body.bottom + 0.001));
+                for pair in layout.rows.windows(2) {
+                    assert!(pair[0].bottom <= pair[1].top + 0.001);
+                }
+                if let Some(more) = layout.more {
+                    assert!(more.top >= layout.body.bottom - 0.001);
+                    assert!(more.bottom <= layout.card.bottom + 0.001);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn numeric_rows_carry_truthful_amounts_for_all_render_modes() {
+        let rows = vec![
+            VisualRow::new("A", "10.0 s", "1 open", Some(1.0), Some(10.0)),
+            VisualRow::new("B", "0.0 s", "0 opens", Some(0.0), Some(0.0)),
+            VisualRow::new("C", "unavailable", "no reading", None, None),
+            VisualRow::new("Other apps (2)", "5.0 s", "2 apps", Some(0.5), Some(5.0)),
+        ];
+        assert_eq!(
+            data_chart::numeric_amounts(&rows),
+            vec![Some(10.0), Some(0.0), None, Some(5.0)]
+        );
+        assert_eq!(data_chart::petal_values(&rows), vec![(0, 10.0), (3, 5.0)]);
+        let negative = VisualRow::new("Delta", "-5%", "signed detail", Some(0.5), Some(-5.0));
+        assert_eq!(negative.amount, Some(5.0));
+        assert_eq!(negative.value, "-5%");
+        let series = data_chart::series_for_rows(&rows, MetricUnit::Seconds);
+        assert_eq!(series.points.len(), 3);
+        assert_eq!(series.points[0].at, 0);
+        assert_eq!(series.points[1].at, 1);
+        assert_eq!(series.points[2].at, 3);
+        let mut detail = String::new();
+        detail.push_str(&format!("{:.1}", 10.0));
+        assert!(!detail.is_empty());
+        assert_eq!(
+            selected_day_app_rows(&[
+                session(1, "A", 0, 10_000, 1, 100, 10),
+                session(2, "B", 20_000, 5_000, 1, 100, 10),
+            ])[0]
+                .amount,
+            Some(10.0)
+        );
+        assert!(comparison_visual_rows(&UsageStore::new(1)).is_empty());
+        assert_eq!(comparison_fraction(&MetricDelta {
+            current: 1,
+            baseline: 1,
+            absolute_delta: 0,
+            percent_change: Some(0.0),
+            percent_unavailable_reason: None,
+        }), Some(0.0));
     }
 }
