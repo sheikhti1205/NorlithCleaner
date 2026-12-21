@@ -3249,30 +3249,20 @@ pub fn process_table_hits(
     entries: &[ProcessReading],
     emphasis: ProcessEmphasis,
 ) {
-    for (world, action, focus) in [
-        (
-            layout.search_field,
-            Action::Command(PageCommand::BeginProcessSearchEdit),
-            process_search_focus_id(context.page),
-        ),
-        (
-            layout.clear_search,
-            Action::Command(PageCommand::ClearProcessSearch),
-            process_search_clear_focus_id(context.page),
-        ),
-    ] {
-        let bounds = screen_rect(context.viewport, world, context.scroll_offset);
-        if width(bounds) > 0.0 && height(bounds) > 0.0 {
-            // Keep the control in the accessibility tree even when the process
-            // card is below the current scroll fold, so keyboard focus order
-            // can still land on it without a missing node.
-            hits.push(HitRegion {
-                bounds,
-                action,
-                focus,
-            });
-        }
-    }
+    add_hit(
+        hits,
+        context,
+        layout.search_field,
+        Action::Command(PageCommand::BeginProcessSearchEdit),
+        process_search_focus_id(context.page),
+    );
+    add_hit(
+        hits,
+        context,
+        layout.clear_search,
+        Action::Command(PageCommand::ClearProcessSearch),
+        process_search_clear_focus_id(context.page),
+    );
     let ordered = ordered_processes(context, entries);
     for (entry, row) in ordered.iter().zip(layout.rows.iter()) {
         let protected = process_entry_is_user_protected(context, entry);
@@ -3309,6 +3299,44 @@ pub fn process_table_hits(
             None,
         );
     }
+}
+
+/// Unclipped process-search control bounds for the accessibility tree.
+///
+/// Mouse hit regions stay clipped to the viewport; the keyboard focus order can
+/// still reach a process search field below the scroll fold, so the tree needs
+/// its real offscreen bounds instead of a missing node.
+pub fn hidden_focus_hits(context: &PageContext<'_>) -> Vec<HitRegion> {
+    let processes = match context.page {
+        Page::Overview => overview::layout(context).processes,
+        Page::Cpu => cpu::layout(context).processes,
+        Page::Memory => memory::layout(context).processes,
+        Page::Gpu => gpu::layout(context).processes,
+        _ => return Vec::new(),
+    };
+    let mut hits = Vec::new();
+    for (world, action, focus) in [
+        (
+            processes.search_field,
+            Action::Command(PageCommand::BeginProcessSearchEdit),
+            process_search_focus_id(context.page),
+        ),
+        (
+            processes.clear_search,
+            Action::Command(PageCommand::ClearProcessSearch),
+            process_search_clear_focus_id(context.page),
+        ),
+    ] {
+        let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+        if width(bounds) > 0.0 && height(bounds) > 0.0 {
+            hits.push(HitRegion {
+                bounds,
+                action,
+                focus,
+            });
+        }
+    }
+    hits
 }
 
 fn compare_processes(
