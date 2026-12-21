@@ -4,6 +4,8 @@
 // official Iconify SVG data; the Lucide ISC and Feather MIT notices for the
 // Lucide geometry and the Tabler MIT notice live in NOTICE at the repo root.
 
+#![allow(clippy::approx_constant)]
+
 pub struct IconPath {
     pub points: &'static [f32],
     pub closed: bool,

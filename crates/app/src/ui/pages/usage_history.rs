@@ -2502,8 +2502,12 @@ mod tests {
     #[test]
     fn section_heights_stay_positive_and_grow_with_rows() {
         assert!(data_chart::body_height(DataChartMode::Bars, 0) > 50.0);
+        assert_eq!(
+            data_chart::body_height(DataChartMode::Bars, 3),
+            data_chart::body_height(DataChartMode::Bars, 1)
+        );
         assert!(
-            data_chart::body_height(DataChartMode::Bars, 3)
+            data_chart::body_height(DataChartMode::Bars, 5)
                 > data_chart::body_height(DataChartMode::Bars, 1)
         );
         assert!(data_chart::body_height(DataChartMode::Line, 5) >= data_chart::CHART_BODY_HEIGHT);

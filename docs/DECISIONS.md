@@ -366,6 +366,15 @@ can finish while another page is on screen, or while the window is hidden in the
 area, and the Overview page shows that result when it is next opened. Without it, the page
 would look as though nothing had been run since the last time it was shown.
 
+The interface icons are drawn from bundled vector geometry rather than a glyph font or
+network download. Lucide is the default style, Tabler is the second bundled open-source set,
+and Classic keeps the original hand-built icons; the style is chosen in Settings and stored
+as `iconPack`. The Lucide and Tabler tables are generated from official Iconify SVG data,
+their licenses are recorded in `NOTICE`, and a test checks every generated point is finite
+and normalized. Chart range, presentation and zoom state are stored per page (and per Usage
+and Activity section) in the same settings file so returning to a page or restarting the app
+keeps the view until it is changed or reset; invalid stored values fall back silently.
+
 ## Known upstream failure modes
 
 The upstream project has reports of the window freezing, of Optimize getting stuck, and of

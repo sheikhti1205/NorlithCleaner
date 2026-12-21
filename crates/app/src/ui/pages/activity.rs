@@ -1193,8 +1193,8 @@ mod tests {
         let (rows, hidden) = activity_record_rows(&records);
         assert_eq!(rows.len(), 5);
         assert_eq!(hidden, 3);
-        assert_eq!(rows[0].value, "+8.0 MiB");
-        assert_eq!(rows[4].value, "+4.0 MiB");
+        assert_eq!(rows[0].value, "+8 MB");
+        assert_eq!(rows[4].value, "+4 MB");
         assert_eq!(rows[0].amount, Some(8.0 * 1024.0 * 1024.0));
         assert_eq!(rows[0].fraction, Some(1.0));
         assert_eq!(rows[4].fraction, Some(0.5));
