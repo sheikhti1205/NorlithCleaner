@@ -3249,20 +3249,30 @@ pub fn process_table_hits(
     entries: &[ProcessReading],
     emphasis: ProcessEmphasis,
 ) {
-    add_hit(
-        hits,
-        context,
-        layout.search_field,
-        Action::Command(PageCommand::BeginProcessSearchEdit),
-        process_search_focus_id(context.page),
-    );
-    add_hit(
-        hits,
-        context,
-        layout.clear_search,
-        Action::Command(PageCommand::ClearProcessSearch),
-        process_search_clear_focus_id(context.page),
-    );
+    for (world, action, focus) in [
+        (
+            layout.search_field,
+            Action::Command(PageCommand::BeginProcessSearchEdit),
+            process_search_focus_id(context.page),
+        ),
+        (
+            layout.clear_search,
+            Action::Command(PageCommand::ClearProcessSearch),
+            process_search_clear_focus_id(context.page),
+        ),
+    ] {
+        let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+        if width(bounds) > 0.0 && height(bounds) > 0.0 {
+            // Keep the control in the accessibility tree even when the process
+            // card is below the current scroll fold, so keyboard focus order
+            // can still land on it without a missing node.
+            hits.push(HitRegion {
+                bounds,
+                action,
+                focus,
+            });
+        }
+    }
     let ordered = ordered_processes(context, entries);
     for (entry, row) in ordered.iter().zip(layout.rows.iter()) {
         let protected = process_entry_is_user_protected(context, entry);
