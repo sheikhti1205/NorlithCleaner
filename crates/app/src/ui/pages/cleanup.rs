@@ -469,7 +469,11 @@ fn draw_operations(
         context.scroll_offset,
     );
     canvas.text_small(
-        "Choose what Clean runs. Hover an operation to read what it does and what it costs.",
+        &charts::fit_text(
+            "Choose what Clean runs. Hover an operation for details.",
+            width(subtitle),
+            TYPE_SMALL,
+        ),
         subtitle,
         brush_ref(&canvas.brushes.muted),
     );
