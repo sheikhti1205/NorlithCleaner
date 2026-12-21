@@ -448,7 +448,37 @@ fn theme_stops(theme: RailTheme, light_surface: bool) -> [D2D1_COLOR_F; 3] {
                 ]
             }
         }
+        // Red, yellow, green: the status spectrum, low to high.
+        RailTheme::Signal => [
+            color(0xff, 0x4d, 0x4f, 1.0),
+            color(0xff, 0xd1, 0x3d, 1.0),
+            color(0x34, 0xd3, 0x7a, 1.0),
+        ],
+        // Red, green, blue: the primary spectrum.
+        RailTheme::Rainbow => [
+            color(0xff, 0x3d, 0x6e, 1.0),
+            color(0x3d, 0xdc, 0x6a, 1.0),
+            color(0x4d, 0x8d, 0xff, 1.0),
+        ],
+        // Lime, pine and deep teal.
+        RailTheme::Forest => [
+            color(0xb7, 0xe8, 0x5a, 1.0),
+            color(0x1f, 0xae, 0x74, 1.0),
+            color(0x0b, 0x72, 0x85, 1.0),
+        ],
+        // Gold, orange and crimson.
+        RailTheme::Ember => [
+            color(0xff, 0xe0, 0x66, 1.0),
+            color(0xff, 0x7a, 0x29, 1.0),
+            color(0xc9, 0x18, 0x4a, 1.0),
+        ],
     }
+}
+
+/// The three stops a rail theme paints with under the given app theme, using
+/// the same light/dark rule as the rail so Settings swatches match it.
+pub(crate) fn preview_theme_stops(theme: RailTheme, app_theme: AppTheme) -> [D2D1_COLOR_F; 3] {
+    theme_stops(theme, matches!(app_theme, AppTheme::Light))
 }
 
 /// Blends two colours; amounts outside 0..=1 clamp.
@@ -2675,13 +2705,7 @@ mod tests {
         assert!(same_color(system_gradient.solid, ramp(0.25)));
 
         let mut seen: Vec<D2D1_COLOR_F> = Vec::new();
-        for theme in [
-            RailTheme::Aurora,
-            RailTheme::Sunset,
-            RailTheme::Ocean,
-            RailTheme::Neon,
-            RailTheme::Mono,
-        ] {
+        for theme in RailTheme::ALL.iter().copied().filter(|theme| *theme != RailTheme::System) {
             let flat = dark_accent(theme, false, 0.9);
             assert!(!flat.gradient);
             assert!(same_color(flat.solid, flat.stops[1]));
@@ -2689,6 +2713,8 @@ mod tests {
             let gradient = dark_accent(theme, true, 0.9);
             assert!(gradient.gradient);
             assert!(same_color(gradient.solid, gradient.stops[1]));
+            assert!(!same_color(gradient.stops[0], gradient.stops[1]));
+            assert!(!same_color(gradient.stops[1], gradient.stops[2]));
             assert!(!same_color(gradient.stops[0], gradient.stops[2]));
 
             // A preset keeps its colour whatever the reading.
@@ -2697,6 +2723,38 @@ mod tests {
 
             assert!(!seen.iter().any(|middle| same_color(*middle, flat.solid)));
             seen.push(flat.solid);
+        }
+    }
+
+    #[test]
+    fn every_theme_has_three_distinct_stops_and_signal_is_red_yellow_green() {
+        for theme in RailTheme::ALL {
+            let stops = preview_theme_stops(theme, AppTheme::Dark);
+            assert!(!same_color(stops[0], stops[1]), "{theme:?}");
+            assert!(!same_color(stops[1], stops[2]), "{theme:?}");
+            assert!(!same_color(stops[0], stops[2]), "{theme:?}");
+        }
+
+        let signal = preview_theme_stops(RailTheme::Signal, AppTheme::Dark);
+        assert!(same_color(signal[0], color(0xff, 0x4d, 0x4f, 1.0)));
+        assert!(same_color(signal[1], color(0xff, 0xd1, 0x3d, 1.0)));
+        assert!(same_color(signal[2], color(0x34, 0xd3, 0x7a, 1.0)));
+        // Red leads, yellow sits between, green closes.
+        assert!(signal[0].r > signal[0].g && signal[0].r > signal[0].b);
+        assert!(signal[1].r > signal[1].g && signal[1].g > signal[1].b);
+        assert!(signal[2].g > signal[2].r && signal[2].g > signal[2].b);
+
+        // The gradient paint uses the same stops the picker previews.
+        let gradient = dark_accent(RailTheme::Signal, true, 0.6);
+        for (painted, previewed) in gradient.stops.iter().zip(signal.iter()) {
+            assert!(same_color(*painted, *previewed));
+        }
+        // Light surfaces adapt Mono but keep colour themes unchanged.
+        let mono_light = preview_theme_stops(RailTheme::Mono, AppTheme::Light);
+        assert!(mono_light.iter().all(|stop| luminance(*stop) < 0.45));
+        let signal_light = preview_theme_stops(RailTheme::Signal, AppTheme::Light);
+        for (dark_stop, light_stop) in signal.iter().zip(signal_light.iter()) {
+            assert!(same_color(*dark_stop, *light_stop));
         }
     }
 

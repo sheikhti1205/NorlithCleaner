@@ -1,9 +1,11 @@
 //! Cleanup page: operation selection, preview estimates and the last real receipt.
 
+use norlith_core::chart::Point;
 use norlith_core::cleanup_plan::{risk_label, CleanupPreviewRow, CleanupReceipt};
 use norlith_core::memory::MemoryDisplay;
 use norlith_core::operations::{
-    CleanupPreset, CleanupPresetCatalog, MemoryOperation, MemoryOperationCatalog, OperationRisk,
+    CleanupPreset, CleanupPresetCatalog, MemoryOperation, MemoryOperationCatalog,
+    MemoryOperationInfo, OperationRisk,
 };
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
@@ -39,7 +41,8 @@ const OPERATION_FOCUS: [FocusId; 8] = [
 const PRESET_FOCUS: FocusId = FocusId::new("cleanup-preset");
 const START_FOCUS: FocusId = FocusId::new("cleanup-start");
 
-const OPERATION_ROW_HEIGHT: f32 = 143.0;
+const OPERATION_ROW_HEIGHT: f32 = 44.0;
+const OPERATION_LABEL_HEIGHT: f32 = 18.0;
 const PREVIEW_ROW_HEIGHT: f32 = 90.0;
 const RECEIPT_ROW_HEIGHT: f32 = 34.0;
 
@@ -100,7 +103,7 @@ pub fn layout_for(width: f32, preview_count: usize, receipt_count: Option<usize>
         0.0,
         y,
         width,
-        y + 56.0 + 8.0 * OPERATION_ROW_HEIGHT + SPACE_4,
+        y + 56.0 + MemoryOperation::ALL.len() as f32 * OPERATION_ROW_HEIGHT + SPACE_4,
     );
     let operations_title = rect(controls_left, y + 16.0, controls_right, y + 38.0);
     let operations_subtitle = rect(controls_left, y + 38.0, controls_right, y + 54.0);
@@ -267,6 +270,48 @@ fn operation_toggle_bounds(row: D2D_RECT_F) -> D2D_RECT_F {
     )
 }
 
+/// Measured bounds of one operation's name and risk chip, centred in its row
+/// and clear of the toggle.
+fn operation_label_bounds(row: D2D_RECT_F) -> D2D_RECT_F {
+    let toggle = operation_toggle_bounds(row);
+    let left = row.left + SPACE_3;
+    let right = (toggle.left - SPACE_3).max(left);
+    let top = row.top + ((height(row) - OPERATION_LABEL_HEIGHT) * 0.5).max(0.0);
+    rect(left, top, right, top + OPERATION_LABEL_HEIGHT)
+}
+
+/// Screen-space bounds of every operation row for the current scroll.
+fn operation_row_bounds(context: &PageContext<'_>, layout: &CleanupLayout) -> Vec<D2D_RECT_F> {
+    layout
+        .operation_rows
+        .iter()
+        .map(|row| screen_rect(context.viewport, *row, context.scroll_offset))
+        .collect()
+}
+
+/// Index of the operation row under a screen-space pointer.
+fn hovered_operation_row(rows: &[D2D_RECT_F], mouse: Option<(f32, f32)>) -> Option<usize> {
+    let (x, y) = mouse?;
+    rows.iter()
+        .position(|row| x >= row.left && x <= row.right && y >= row.top && y <= row.bottom)
+}
+
+/// Tooltip area and anchor for one hovered operation row. The box opens to the
+/// left of the row's toggle so the control stays readable, and the area is the
+/// visible page, so the box never leaves the viewport.
+fn operation_tooltip_placement(row: D2D_RECT_F, viewport: D2D_RECT_F) -> (D2D_RECT_F, Point) {
+    let toggle = operation_toggle_bounds(row);
+    let right = (toggle.left - SPACE_2).min(viewport.right);
+    let area = rect(viewport.left, viewport.top, right.max(viewport.left), viewport.bottom);
+    let anchor = Point::new(right as f64, (row.top + height(row) * 0.5) as f64);
+    (area, anchor)
+}
+
+/// Tooltip copy for one operation: what it does, then what it costs.
+fn operation_detail(info: &MemoryOperationInfo) -> String {
+    format!("{} Cost: {}", info.description, info.trade_off)
+}
+
 fn risk_tone(risk: OperationRisk) -> ChipTone {
     match risk {
         OperationRisk::Low => ChipTone::Success,
@@ -419,7 +464,7 @@ fn draw_operations(
         context.scroll_offset,
     );
     canvas.text_small(
-        "Choose what Clean runs. Every operation lists its cost.",
+        "Choose what Clean runs. Hover an operation to read what it does and what it costs.",
         subtitle,
         brush_ref(&canvas.brushes.muted),
     );
@@ -459,13 +504,10 @@ fn draw_operations(
         };
         canvas.toggle(toggle, selected, thumb, focused);
 
-        let inner_left = row_bounds.left + SPACE_3;
-        let inner_right = (toggle.left - SPACE_3).max(inner_left);
-        let line_one = rect(
-            inner_left,
-            row_bounds.top + 8.0,
-            inner_right,
-            row_bounds.top + 26.0,
+        let line_one = screen_rect(
+            context.viewport,
+            operation_label_bounds(row),
+            context.scroll_offset,
         );
         let tone = risk_tone(info.risk);
         let risk_text = format!("{} risk", risk_label(info.risk));
@@ -474,7 +516,7 @@ fn draw_operations(
             line_one.right - chip_width,
             line_one.top,
             line_one.right,
-            line_one.top + 18.0,
+            line_one.bottom,
         );
         let name_width = (chip_bounds.left - SPACE_2 - line_one.left).max(0.0);
         if name_width > 0.0 {
@@ -493,43 +535,6 @@ fn draw_operations(
         if width(chip_bounds) > 0.0 {
             canvas.chip(chip_bounds, &risk_text, tone);
         }
-
-        let description = rect(
-            inner_left,
-            row_bounds.top + 27.0,
-            inner_right,
-            row_bounds.top + 75.0,
-        );
-        let desc_chars = ((width(description) / (TYPE_SMALL * 0.60)).floor() as usize).max(8);
-        for (line_index, line) in charts::wrap_lines(info.description, desc_chars, 3)
-            .iter()
-            .enumerate()
-        {
-            let top = description.top + line_index as f32 * 16.0;
-            canvas.text_small(
-                &charts::fit_text(line, width(description), TYPE_SMALL),
-                rect(description.left, top, description.right, top + 16.0),
-                brush_ref(&canvas.brushes.muted),
-            );
-        }
-        let trade_off = rect(
-            inner_left,
-            row_bounds.top + 77.0,
-            inner_right,
-            row_bounds.top + 137.0,
-        );
-        let trade_chars = ((width(trade_off) / (TYPE_CAPTION * 0.60)).floor() as usize).max(8);
-        for (line_index, line) in charts::wrap_lines(info.trade_off, trade_chars, 4)
-            .iter()
-            .enumerate()
-        {
-            let top = trade_off.top + line_index as f32 * 15.0;
-            canvas.text_caption(
-                &charts::fit_text(line, width(trade_off), TYPE_CAPTION),
-                rect(trade_off.left, top, trade_off.right, top + 15.0),
-                brush_ref(&canvas.brushes.muted),
-            );
-        }
         let divider_y = row_bounds.bottom;
         canvas.line(
             row_bounds.left + SPACE_3,
@@ -540,6 +545,37 @@ fn draw_operations(
             brush_ref(&canvas.brushes.border),
         );
     }
+}
+
+/// Paints the tooltip for the operation row under the pointer, above the
+/// cards so the copy is not clipped by the row it describes.
+fn draw_operation_tooltip(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    layout: &CleanupLayout,
+) {
+    let rows = operation_row_bounds(context, layout);
+    let Some(index) = hovered_operation_row(&rows, context.mouse) else {
+        return;
+    };
+    let Some(row) = rows.get(index).copied() else {
+        return;
+    };
+    if clip_rect(row, context.viewport).is_none() {
+        return;
+    }
+    let Some(operation) = MemoryOperation::ALL.get(index).copied() else {
+        return;
+    };
+    let info = MemoryOperationCatalog::get_info(operation);
+    let (area, anchor) = operation_tooltip_placement(row, context.viewport);
+    charts::draw_tooltip(
+        canvas,
+        area,
+        anchor,
+        info.display_name,
+        &operation_detail(info),
+    );
 }
 
 fn preview_estimate_label(row: &CleanupPreviewRow) -> (String, ChipTone) {
@@ -859,6 +895,8 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         },
     );
 
+    draw_operation_tooltip(canvas, context, &measured);
+
     PageOutput {
         content_height: measured.content_height,
         hits: hit_regions(context),
@@ -912,5 +950,69 @@ mod tests {
         assert_eq!(risk_tone(OperationRisk::Low), ChipTone::Success);
         assert_eq!(risk_tone(OperationRisk::Moderate), ChipTone::Warning);
         assert_eq!(risk_tone(OperationRisk::High), ChipTone::Danger);
+    }
+
+    #[test]
+    fn operation_rows_are_compact_and_fit_inside_their_card() {
+        for page_width in [760.0_f32, 420.0, 300.0] {
+            let layout = layout_for(page_width, 0, None);
+            let card = layout.operations_card;
+            let first = layout.operation_rows.first().expect("first operation row");
+            let last = layout.operation_rows.last().expect("last operation row");
+            assert!(first.top >= card.top + 56.0 - 1e-3);
+            assert!(last.bottom <= card.bottom - SPACE_4 + 1e-3);
+            for pair in layout.operation_rows.windows(2) {
+                assert!(pair[0].bottom <= pair[1].top + 1e-3);
+            }
+            for row in &layout.operation_rows {
+                assert!(height(*row) <= 56.0, "operation rows stay compact");
+                assert!(row.left >= 0.0 && row.right <= page_width + 1e-3);
+                let label = operation_label_bounds(*row);
+                assert!(label.left >= row.left - 1e-3);
+                assert!(label.right <= row.right - SPACE_3 + 1e-3);
+                let toggle = operation_toggle_bounds(*row);
+                assert!(label.right <= toggle.left - SPACE_2 + 1e-3);
+            }
+        }
+    }
+
+    #[test]
+    fn hovered_operation_row_matches_the_row_under_the_pointer() {
+        let first = rect(8.0, 100.0, 700.0, 144.0);
+        let second = rect(8.0, 144.0, 700.0, 188.0);
+        let rows = vec![first, second];
+        assert_eq!(hovered_operation_row(&rows, Some((300.0, 120.0))), Some(0));
+        assert_eq!(hovered_operation_row(&rows, Some((300.0, 150.0))), Some(1));
+        assert_eq!(hovered_operation_row(&rows, Some((300.0, 99.0))), None);
+        assert_eq!(hovered_operation_row(&rows, Some((300.0, 189.0))), None);
+        assert_eq!(hovered_operation_row(&rows, Some((7.0, 120.0))), None);
+        assert_eq!(hovered_operation_row(&rows, None), None);
+    }
+
+    #[test]
+    fn operation_tooltip_clears_the_toggle_and_stays_in_the_viewport() {
+        let viewport = rect(216.0, 80.0, 976.0, 600.0);
+        let row = rect(224.0, 520.0, 960.0, 564.0);
+        let toggle = operation_toggle_bounds(row);
+        let (area, anchor) = operation_tooltip_placement(row, viewport);
+        let info = MemoryOperationCatalog::get_info(MemoryOperation::ALL[2]);
+        let detail = operation_detail(info);
+        assert!(detail.contains(info.description));
+        assert!(detail.contains(info.trade_off));
+        let size = charts::tooltip_size(info.display_name, &detail);
+        let placed = charts::place_tooltip(area, anchor, size);
+        assert!(placed.left >= viewport.left - 1e-3);
+        assert!(placed.right <= viewport.right + 1e-3);
+        assert!(placed.top >= viewport.top - 1e-3);
+        assert!(placed.bottom <= viewport.bottom + 1e-3);
+        assert!(placed.right <= toggle.left - SPACE_2 + 1e-3);
+        assert!(width(placed) > 0.0 && height(placed) > 0.0);
+        // Near the top edge the same row keeps the box inside and off the toggle.
+        let top_row = rect(224.0, 90.0, 960.0, 134.0);
+        let (top_area, top_anchor) = operation_tooltip_placement(top_row, viewport);
+        let placed_top = charts::place_tooltip(top_area, top_anchor, size);
+        assert!(placed_top.top >= viewport.top - 1e-3);
+        assert!(placed_top.bottom <= viewport.bottom + 1e-3);
+        assert!(placed_top.right <= operation_toggle_bounds(top_row).left - SPACE_2 + 1e-3);
     }
 }

@@ -901,7 +901,38 @@ pub fn dotted_points(points: &[chart::Point], spacing: f64) -> Vec<chart::Point>
     out
 }
 
+/// One series value at the shared hovered x, used by the multi-row tooltip.
+///
+/// A series with no finite sample at the hovered time still gets a row, with
+/// `value: None` and `value_text` set to the unavailable marker, so the tooltip
+/// shows an honest gap instead of a fabricated zero. Its `pixel` carries a NaN
+/// y and is never drawn as a marker.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChartHitEntry {
+    pub series_index: usize,
+    pub label: String,
+    pub value_text: String,
+    pub value: Option<f64>,
+    pub color: SeriesColor,
+    pub pixel: chart::Point,
+    /// Whether this series is drawn as bars in the active presentation.
+    pub is_bar: bool,
+}
+
+impl ChartHitEntry {
+    /// True when the series has no finite sample at the hovered x.
+    pub fn is_missing(&self) -> bool {
+        self.value.is_none()
+    }
+}
+
 /// One sample hit used for crosshair and tooltip rendering.
+///
+/// The primary fields (`series_index`, `point_index`, `sample`, `pixel`,
+/// `series_label`, `value_text`, `time_text`) keep the nearest-series meaning
+/// callers already rely on. `at` is the shared hovered timestamp and `entries`
+/// holds every series at that x, so a multi-series chart can show all values
+/// at once.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChartHit {
     pub series_index: usize,
@@ -911,6 +942,27 @@ pub struct ChartHit {
     pub series_label: String,
     pub value_text: String,
     pub time_text: String,
+    /// Shared hovered timestamp, in caller clock seconds.
+    pub at: i64,
+    /// Crosshair anchor: the shared x with the primary series' value height.
+    pub crosshair: chart::Point,
+    /// Every series value at `at`, in series order.
+    pub entries: Vec<ChartHitEntry>,
+}
+
+impl ChartHit {
+    /// Entry for a series index, when the chart reported it.
+    pub fn entry(&self, series_index: usize) -> Option<&ChartHitEntry> {
+        self.entries
+            .iter()
+            .find(|entry| entry.series_index == series_index)
+    }
+
+    /// Entry for the nearest series, falling back to the first row.
+    pub fn primary_entry(&self) -> Option<&ChartHitEntry> {
+        self.entry(self.series_index)
+            .or_else(|| self.entries.first())
+    }
 }
 
 /// Resolves the nearest sample or bar under a cursor in plot bounds.
@@ -982,6 +1034,8 @@ fn hit_line_with_domains(
         }
     }
     let (series_index, point_index, sample, pixel, _) = best?;
+    let at = sample.at;
+    let entries = line_entries(input, at, domains, plot);
     Some(ChartHit {
         series_index,
         point_index: Some(point_index),
@@ -989,7 +1043,10 @@ fn hit_line_with_domains(
         pixel,
         series_label: input.series_label(series_index).to_string(),
         value_text: input.unit.format_value(sample.value),
-        time_text: format_time_label(sample.at, input.range),
+        time_text: format_time_label(at, input.range),
+        at,
+        crosshair: pixel,
+        entries,
     })
 }
 
@@ -1000,23 +1057,36 @@ fn hit_combo(
     cursor: chart::Point,
 ) -> Option<ChartHit> {
     let geometry = combo_bar_geometry(input, plot_bounds);
+    let domains = combo_domains(input.series);
     if let Some(segment) = bar_hit(&geometry.segments, cursor) {
-        let at = geometry.categories.get(segment.category)?.at;
-        let sample = SeriesPoint {
-            at,
-            value: segment.value,
+        let category = geometry.categories.get(segment.category)?;
+        let at = category.at;
+        let entries = bar_entries(input, &geometry, segment.category, plot);
+        let slot = if geometry.categories.is_empty() {
+            0.0
+        } else {
+            plot.width / geometry.categories.len() as f64
         };
+        let category_x = plot.x + slot * (segment.category as f64 + 0.5);
         return Some(ChartHit {
             series_index: segment.series,
             point_index: None,
-            sample,
+            sample: SeriesPoint {
+                at,
+                value: segment.value,
+            },
             pixel: segment.rect.center(),
             series_label: input.series_label(segment.series).to_string(),
             value_text: input.unit.format_value(segment.value),
             time_text: format_time_label(at, input.range),
+            at,
+            crosshair: chart::Point::new(
+                category_x,
+                chart::scale_y(domains.y, plot, segment.value),
+            ),
+            entries,
         });
     }
-    let domains = combo_domains(input.series);
     hit_line_with_domains(input, plot, cursor, domains, input.series.len() > 1)
 }
 
@@ -1027,20 +1097,134 @@ fn hit_bar(
 ) -> Option<ChartHit> {
     let geometry = bar_geometry(input, plot_bounds);
     let segment = bar_hit(&geometry.segments, cursor)?;
-    let at = geometry.categories.get(segment.category)?.at;
-    let sample = SeriesPoint {
-        at,
-        value: segment.value,
+    let category = geometry.categories.get(segment.category)?;
+    let at = category.at;
+    let plot = pad_d2d(plot_bounds);
+    let entries = bar_entries(input, &geometry, segment.category, plot);
+    let slot = if geometry.categories.is_empty() {
+        0.0
+    } else {
+        plot.width / geometry.categories.len() as f64
     };
+    let category_x = plot.x + slot * (segment.category as f64 + 0.5);
     Some(ChartHit {
         series_index: segment.series,
         point_index: None,
-        sample,
+        sample: SeriesPoint {
+            at,
+            value: segment.value,
+        },
         pixel: segment.rect.center(),
         series_label: input.series_label(segment.series).to_string(),
         value_text: input.unit.format_value(segment.value),
         time_text: format_time_label(at, input.range),
+        at,
+        crosshair: chart::Point::new(
+            category_x,
+            chart::scale_y(geometry.domain, plot, segment.value),
+        ),
+        entries,
     })
+}
+
+/// Whether a series is drawn as bars in this presentation.
+fn entry_is_bar(presentation: ChartPresentation, series_index: usize) -> bool {
+    match presentation {
+        ChartPresentation::Bars
+        | ChartPresentation::GroupedBars
+        | ChartPresentation::StackedBars => true,
+        ChartPresentation::Combo => series_index == 0,
+        _ => false,
+    }
+}
+
+/// Last finite sample exactly at `at`, matching `align_series` duplicate rules.
+fn series_value_at(series: &Series, at: i64) -> Option<f64> {
+    let mut found = None;
+    for point in &series.points {
+        if point.at == at && point.value.is_finite() {
+            found = Some(point.value);
+        }
+    }
+    found
+}
+
+fn entry_value(input: &ChartInput<'_>, series_index: usize, at: i64) -> Option<f64> {
+    let series = input.series.get(series_index)?;
+    if !series_drawable(series) {
+        return None;
+    }
+    series_value_at(series, at)
+}
+
+fn chart_hit_entry(
+    input: &ChartInput<'_>,
+    series_index: usize,
+    value: Option<f64>,
+    pixel: chart::Point,
+) -> ChartHitEntry {
+    ChartHitEntry {
+        series_index,
+        label: input.series_label(series_index).to_string(),
+        value_text: value
+            .map(|value| input.unit.format_value(value))
+            .unwrap_or_else(|| UNAVAILABLE_TEXT.to_string()),
+        value,
+        color: input.series_color(series_index),
+        pixel,
+        is_bar: entry_is_bar(input.presentation, series_index),
+    }
+}
+
+/// One row per series at a shared time for line and combo charts.
+fn line_entries(
+    input: &ChartInput<'_>,
+    at: i64,
+    domains: LineDomains,
+    plot: chart::Rect,
+) -> Vec<ChartHitEntry> {
+    let x = chart::scale_x(domains.x, plot, at as f64);
+    (0..input.series.len())
+        .map(|series_index| {
+            let value = entry_value(input, series_index, at);
+            let pixel = match value {
+                Some(value) => chart::Point::new(x, chart::scale_y(domains.y, plot, value)),
+                // Built directly so the NaN y survives; `Point::new` would zero it.
+                None => chart::Point { x, y: f64::NAN },
+            };
+            chart_hit_entry(input, series_index, value, pixel)
+        })
+        .collect()
+}
+
+/// One row per series for the hovered bar category.
+fn bar_entries(
+    input: &ChartInput<'_>,
+    geometry: &BarGeometry,
+    category_index: usize,
+    plot: chart::Rect,
+) -> Vec<ChartHitEntry> {
+    let at = geometry
+        .categories
+        .get(category_index)
+        .map(|category| category.at)
+        .unwrap_or(0);
+    let slot = if geometry.categories.is_empty() {
+        0.0
+    } else {
+        plot.width / geometry.categories.len() as f64
+    };
+    let x = plot.x + slot * (category_index as f64 + 0.5);
+    (0..input.series.len())
+        .map(|series_index| {
+            let value = entry_value(input, series_index, at);
+            let pixel = match value {
+                Some(value) => chart::Point::new(x, chart::scale_y(geometry.domain, plot, value)),
+                None => chart::Point { x, y: f64::NAN },
+            };
+            chart_hit_entry(input, series_index, value, pixel)
+        })
+        .collect()
 }
 
 /// Formats an axis tick with the unit's own display rules.
@@ -1848,21 +2032,25 @@ fn estimated_text_width(value: &str, font_size: f32) -> f32 {
 }
 
 /// Wraps tooltip lines to the tooltip's inner width so long values and
-/// details stay complete instead of ending in an ellipsis. At most four lines
-/// per row keep a tooltip bounded inside the chart.
+/// details stay complete instead of ending in an ellipsis. Titles allow four
+/// lines and details allow up to sixteen, enough for the longest Cleanup and
+/// About hover copy at narrow widths while still bounding a tooltip inside a
+/// chart or page viewport.
 fn tooltip_wrapped(title: &str, detail: &str, tooltip_width: f32) -> (Vec<String>, Vec<String>) {
+    const TOOLTIP_TITLE_LINES: usize = 4;
+    const TOOLTIP_DETAIL_LINES: usize = 16;
     let inner = (tooltip_width - SPACE_4).max(40.0);
     let title_chars = ((inner / (TYPE_SMALL * 0.72)).floor() as usize).max(8);
     let detail_chars = ((inner / (TYPE_CAPTION * 0.72)).floor() as usize).max(8);
     let title_lines = if title.is_empty() {
         Vec::new()
     } else {
-        wrap_lines(title, title_chars, 4)
+        wrap_lines(title, title_chars, TOOLTIP_TITLE_LINES)
     };
     let detail_lines = if detail.is_empty() {
         Vec::new()
     } else {
-        wrap_lines(detail, detail_chars, 4)
+        wrap_lines(detail, detail_chars, TOOLTIP_DETAIL_LINES)
     };
     (title_lines, detail_lines)
 }
@@ -3039,6 +3227,229 @@ pub fn draw_crosshair(canvas: &Canvas<'_>, plot: D2D_RECT_F, x: f32, y: f32, alp
     }
 }
 
+/// Header height of the multi-series tooltip, in DIPs.
+const TOOLTIP_HEADER_HEIGHT: f32 = 17.0;
+/// Row height of one series entry in the multi-series tooltip, in DIPs.
+const TOOLTIP_ROW_HEIGHT: f32 = 16.0;
+/// Radius of the colour swatch before each tooltip row, in DIPs.
+const TOOLTIP_SWATCH_RADIUS: f32 = 3.0;
+/// Widest the multi-series tooltip grows before labels are truncated.
+const TOOLTIP_MAX_WIDTH: f32 = 340.0;
+/// Narrowest the multi-series tooltip grows.
+const TOOLTIP_MIN_WIDTH: f32 = 120.0;
+
+/// Size of the multi-series tooltip: one shared time header plus one row per
+/// series.
+///
+/// The width grows with the widest label and value pair up to
+/// [`TOOLTIP_MAX_WIDTH`] and clamps to the chart bounds; the height grows with
+/// the row count and clamps to the bounds so placement never leaves the card.
+/// Rows that do not fit are reported by [`tooltip_row_plan`] and drawn as a
+/// single "+N more" line instead of being clipped.
+pub fn hit_tooltip_size(hit: &ChartHit, bounds: D2D_RECT_F) -> (f32, f32) {
+    let header_width = estimated_text_width(&hit.time_text, TYPE_SMALL);
+    let mut row_width = 0.0_f32;
+    for entry in &hit.entries {
+        let label_width = estimated_text_width(&entry.label, TYPE_CAPTION);
+        let value_width = estimated_text_width(&entry.value_text, TYPE_CAPTION);
+        let row = TOOLTIP_SWATCH_RADIUS * 2.0 + SPACE_2 + label_width + SPACE_3 + value_width;
+        row_width = row_width.max(row);
+    }
+    let bounds_width = width(bounds);
+    let max_width = if bounds_width.is_finite() && bounds_width > 0.0 {
+        let minimum = bounds_width.min(TOOLTIP_MIN_WIDTH);
+        let roomy = (bounds_width - SPACE_2).max(minimum);
+        TOOLTIP_MAX_WIDTH.min(roomy).min(bounds_width)
+    } else {
+        TOOLTIP_MAX_WIDTH
+    };
+    let min_width = TOOLTIP_MIN_WIDTH.min(max_width);
+    let content_width = header_width.max(row_width);
+    let padded = content_width + SPACE_3 * 2.0;
+    let width_value = padded.clamp(min_width, max_width);
+    let rows = hit.entries.len().max(1) as f32;
+    let desired_height =
+        SPACE_2 + TOOLTIP_HEADER_HEIGHT + SPACE_1 + rows * TOOLTIP_ROW_HEIGHT + SPACE_2;
+    let bounds_height = height(bounds);
+    let max_height = if bounds_height.is_finite() && bounds_height > 0.0 {
+        (bounds_height - SPACE_2).max(0.0)
+    } else {
+        desired_height
+    };
+    let height_value = desired_height.min(max_height);
+    (width_value, height_value)
+}
+
+/// Rows shown and rows hidden for a tooltip inner height.
+///
+/// The header and padding come out first; when not every series row fits, one
+/// slot is reserved for a "+N more" line, so a tooltip never clips a row.
+pub fn tooltip_row_plan(entry_count: usize, inner_height: f32) -> (usize, usize) {
+    if entry_count == 0 {
+        return (0, 0);
+    }
+    let usable = if inner_height.is_finite() {
+        (inner_height - TOOLTIP_HEADER_HEIGHT - SPACE_1).max(0.0)
+    } else {
+        0.0
+    };
+    let available = (usable / TOOLTIP_ROW_HEIGHT).floor().max(0.0) as usize;
+    if entry_count <= available {
+        return (entry_count, 0);
+    }
+    if available == 0 {
+        return (0, entry_count);
+    }
+    let shown = available - 1;
+    (shown, entry_count - shown)
+}
+
+/// Draws the multi-series tooltip: the shared time once, then one colour-coded
+/// row per series. Missing samples show a hollow swatch and the unavailable
+/// marker instead of a fabricated zero.
+pub fn draw_hit_tooltip(canvas: &Canvas<'_>, bounds: D2D_RECT_F, hit: &ChartHit) {
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    if hit.entries.is_empty() {
+        let (title, detail) = tooltip_lines(hit);
+        draw_tooltip(canvas, bounds, hit.pixel, &title, &detail);
+        return;
+    }
+    let size = hit_tooltip_size(hit, bounds);
+    let placed = place_tooltip(bounds, hit.pixel, size);
+    if width(placed) <= 0.0 || height(placed) <= 0.0 {
+        return;
+    }
+    canvas.fill_round(placed, RADIUS_CHIP, brush_ref(&canvas.brushes.tooltip_bg));
+    canvas.stroke_round(
+        placed,
+        RADIUS_CHIP,
+        brush_ref(&canvas.brushes.border_strong),
+        1.0,
+    );
+    let inner = inset(placed, SPACE_3, SPACE_2);
+    if width(inner) <= 0.0 || height(inner) <= 0.0 {
+        return;
+    }
+    let header_bottom = (inner.top + TOOLTIP_HEADER_HEIGHT).min(inner.bottom);
+    draw_text_fit(
+        canvas,
+        &hit.time_text,
+        rect(inner.left, inner.top, inner.right, header_bottom),
+        TYPE_SMALL,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        TextAlign::Leading,
+        true,
+        brush_ref(&canvas.brushes.tooltip_ink),
+    );
+    let mut top = header_bottom + SPACE_1;
+    let (shown, hidden) = tooltip_row_plan(hit.entries.len(), height(inner));
+    for entry in hit.entries.iter().take(shown) {
+        if top + TOOLTIP_ROW_HEIGHT > inner.bottom + 0.5 {
+            break;
+        }
+        draw_tooltip_entry_row(canvas, inner, top, entry);
+        top += TOOLTIP_ROW_HEIGHT;
+    }
+    if hidden > 0 {
+        let more = format!("+{hidden} more");
+        draw_text_fit(
+            canvas,
+            &more,
+            rect(
+                inner.left,
+                top,
+                inner.right,
+                (top + TOOLTIP_ROW_HEIGHT).min(inner.bottom),
+            ),
+            TYPE_CAPTION,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Leading,
+            true,
+            brush_ref(&canvas.brushes.faint),
+        );
+    }
+}
+
+fn draw_tooltip_entry_row(canvas: &Canvas<'_>, inner: D2D_RECT_F, top: f32, entry: &ChartHitEntry) {
+    let row_bottom = (top + TOOLTIP_ROW_HEIGHT).min(inner.bottom);
+    if row_bottom <= top {
+        return;
+    }
+    let center_y = top + TOOLTIP_ROW_HEIGHT * 0.5;
+    let dot_x = inner.left + TOOLTIP_SWATCH_RADIUS;
+    if entry.is_missing() {
+        canvas.stroke_circle(
+            dot_x,
+            center_y,
+            TOOLTIP_SWATCH_RADIUS,
+            brush_ref(&canvas.brushes.faint),
+            1.2,
+        );
+    } else {
+        canvas.fill_circle(
+            dot_x,
+            center_y,
+            TOOLTIP_SWATCH_RADIUS,
+            series_brush(canvas, entry.color),
+        );
+    }
+    let text_left = (dot_x + TOOLTIP_SWATCH_RADIUS + SPACE_2).min(inner.right);
+    let value_width = estimated_text_width(&entry.value_text, TYPE_CAPTION)
+        .min((width(inner) * 0.5).max(0.0));
+    let value_left = (inner.right - value_width).max(text_left);
+    let label_right = (value_left - SPACE_1).max(text_left);
+    let row_brush = if entry.is_missing() {
+        brush_ref(&canvas.brushes.faint)
+    } else {
+        brush_ref(&canvas.brushes.tooltip_ink)
+    };
+    draw_text_fit(
+        canvas,
+        &entry.label,
+        rect(text_left, top, label_right, row_bottom),
+        TYPE_CAPTION,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        TextAlign::Leading,
+        true,
+        row_brush,
+    );
+    draw_text_fit(
+        canvas,
+        &entry.value_text,
+        rect(value_left, top, inner.right, row_bottom),
+        TYPE_CAPTION,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        TextAlign::Trailing,
+        true,
+        row_brush,
+    );
+}
+
+/// Marks the hovered point on each non-bar series so every tooltip row is
+/// locatable in the plot. Bars are already visible, so they are left alone.
+fn draw_hit_emphasis(canvas: &Canvas<'_>, plot: D2D_RECT_F, hit: &ChartHit) {
+    let plot_rect = pad_d2d(plot);
+    if plot_rect.is_empty() {
+        return;
+    }
+    for entry in &hit.entries {
+        if entry.is_bar || entry.value.is_none() {
+            continue;
+        }
+        if !entry.pixel.is_finite() || !plot_rect.contains(entry.pixel) {
+            continue;
+        }
+        canvas.fill_circle(
+            entry.pixel.x as f32,
+            entry.pixel.y as f32,
+            2.6,
+            series_brush(canvas, entry.color),
+        );
+    }
+}
+
 /// Draws a tooltip box near an anchor, clamped inside `bounds`.
 pub fn draw_tooltip(
     canvas: &Canvas<'_>,
@@ -3296,12 +3707,12 @@ pub fn draw_chart_with_hover_at(
                 draw_crosshair(
                     canvas,
                     layout.plot,
-                    hit.pixel.x as f32,
-                    hit.pixel.y as f32,
+                    hit.crosshair.x as f32,
+                    hit.crosshair.y as f32,
                     1.0,
                 );
-                let (title, detail) = tooltip_lines(hit);
-                draw_tooltip(canvas, bounds, hit.pixel, &title, &detail);
+                draw_hit_emphasis(canvas, layout.plot, hit);
+                draw_hit_tooltip(canvas, bounds, hit);
                 Ok(())
             });
         }
@@ -3728,6 +4139,21 @@ mod tests {
     }
 
     #[test]
+    fn page_tooltip_details_wrap_beyond_four_lines_with_matching_height() {
+        let detail = "Ask Windows to drop the cached pages it would give up first. Cost: Files that were just read may need to be read again. Windows already treats these pages as the cheapest to lose, so little else changes. Hover copy keeps the whole cost readable even when the pointer describes an operation from this page."; // ~300 chars
+        assert!(detail.chars().count() > 250);
+        let (width, height) = tooltip_size("Standby list, low priority", detail);
+        assert!(width <= 360.0);
+        let (title_lines, detail_lines) =
+            tooltip_wrapped("Standby list, low priority", detail, width);
+        assert!(!title_lines.is_empty());
+        assert!(detail_lines.len() > 4, "detail wrapped to {} lines", detail_lines.len());
+        assert_eq!(detail_lines.join(" "), detail);
+        let minimum = SPACE_2 + 18.0 + 2.0 + detail_lines.len() as f32 * 16.0;
+        assert!(height >= minimum, "height {height} below {minimum}");
+    }
+
+    #[test]
     fn donut_hit_and_slice_fractions_are_normalized() {
         let fractions = slice_fractions(&[1.0, 3.0]);
         close(fractions[0], 0.25);
@@ -4089,5 +4515,242 @@ mod tests {
         assert!(petal_chord_width(inner, outer, 0.7) > petal_chord_width(inner, outer, 0.1));
         let layout = donut_layout(rect(0.0, 0.0, 400.0, 220.0));
         assert!(layout.inner_radius < layout.outer_radius * 0.4);
+    }
+
+    fn labelled_input<'a>(
+        series: &'a [Series],
+        labels: &'a [&'a str],
+        colors: &'a [SeriesColor],
+        presentation: ChartPresentation,
+    ) -> ChartInput<'a> {
+        ChartInput {
+            title: "Test",
+            unit: MetricUnit::Percent,
+            range: Range::Day,
+            series,
+            labels,
+            colors,
+            presentation,
+            baseline: 0.0,
+            full_scale: None,
+            unavailable_reason: None,
+            composition: false,
+        }
+    }
+
+    #[test]
+    fn multi_series_line_hover_lists_every_series_value() {
+        let data = [
+            series(Provenance::Live, &[(3600, 30.0), (7200, 40.0), (10800, 35.0)]),
+            series(Provenance::Live, &[(3600, 60.0), (7200, 55.0), (10800, 58.0)]),
+        ];
+        let labels = ["Used", "Available"];
+        let colors = [SeriesColor::Blue, SeriesColor::Mint];
+        let spec = labelled_input(&data, &labels, &colors, ChartPresentation::Line);
+        let bounds = rect(0.0, 0.0, 240.0, 140.0);
+        let domains = line_domains(&data);
+        let plot = pad_d2d(bounds);
+        let shared_x = chart::scale_x(domains.x, plot, 7200.0);
+        let y = chart::scale_y(domains.y, plot, 40.0) as f32;
+        let hit = hit_test(&spec, bounds, shared_x as f32, y).expect("expected multi-series hit");
+        assert_eq!(hit.series_index, 0);
+        assert_eq!(hit.point_index, Some(1));
+        assert_eq!(hit.at, 7200);
+        assert_eq!(hit.time_text, "02:00");
+        assert_eq!(hit.entries.len(), 2);
+        assert_eq!(hit.entries[0].label, "Used");
+        assert_eq!(hit.entries[0].value, Some(40.0));
+        assert_eq!(hit.entries[0].value_text, "40%");
+        assert_eq!(hit.entries[0].color, SeriesColor::Blue);
+        assert!(!hit.entries[0].is_bar);
+        assert!(!hit.entries[0].is_missing());
+        assert_eq!(hit.entries[1].label, "Available");
+        assert_eq!(hit.entries[1].value, Some(55.0));
+        assert_eq!(hit.entries[1].value_text, "55%");
+        assert_eq!(hit.entries[1].color, SeriesColor::Mint);
+        assert_eq!(hit.primary_entry().map(|entry| entry.series_index), Some(0));
+        assert_eq!(
+            hit.entry(1).map(|entry| entry.label.as_str()),
+            Some("Available")
+        );
+        assert!(hit.entry(9).is_none());
+        for entry in &hit.entries {
+            assert!(entry.pixel.is_finite());
+            close(entry.pixel.x, shared_x);
+        }
+    }
+
+    #[test]
+    fn combo_hover_lists_bar_and_line_series_together() {
+        let data = [
+            series(Provenance::Live, &[(0, 30.0), (10, 50.0), (20, 40.0)]),
+            series(Provenance::Live, &[(0, 10.0), (10, 95.0), (20, 20.0)]),
+        ];
+        let labels = ["Calls", "Latency"];
+        let colors = [SeriesColor::Blue, SeriesColor::Teal];
+        let spec = labelled_input(&data, &labels, &colors, ChartPresentation::Combo);
+        let bounds = rect(0.0, 0.0, 240.0, 140.0);
+        let plot = pad_d2d(bounds);
+        let domains = combo_domains(&data);
+        let shared_x = chart::scale_x(domains.x, plot, 10.0);
+        let y = chart::scale_y(domains.y, plot, 95.0);
+        let line_hit =
+            hit_test(&spec, bounds, shared_x as f32, y as f32).expect("expected combo line hit");
+        assert_eq!(line_hit.series_index, 1);
+        assert_eq!(line_hit.at, 10);
+        assert_eq!(line_hit.entries.len(), 2);
+        assert!(line_hit.entries[0].is_bar);
+        assert!(!line_hit.entries[1].is_bar);
+        assert_eq!(line_hit.entries[0].value, Some(50.0));
+        assert_eq!(line_hit.entries[1].value, Some(95.0));
+
+        let geometry = combo_bar_geometry(&spec, bounds);
+        let segment = geometry
+            .segments
+            .iter()
+            .find(|segment| segment.category == 1)
+            .copied()
+            .expect("expected category 1 bar");
+        let center = segment.rect.center();
+        let bar_hit =
+            hit_test(&spec, bounds, center.x as f32, center.y as f32).expect("expected bar hit");
+        assert_eq!(bar_hit.series_index, 0);
+        assert_eq!(bar_hit.at, 10);
+        assert_eq!(bar_hit.entries.len(), 2);
+        assert!(bar_hit.entries[0].is_bar);
+        assert_eq!(bar_hit.entries[0].value, Some(50.0));
+        assert_eq!(bar_hit.entries[1].value, Some(95.0));
+        let slot = plot.width / geometry.categories.len() as f64;
+        close(bar_hit.crosshair.x, plot.x + slot * 1.5);
+        close(bar_hit.crosshair.y, chart::scale_y(domains.y, plot, 50.0));
+    }
+
+    #[test]
+    fn missing_series_values_are_marked_not_fabricated() {
+        let data = [
+            series(Provenance::Live, &[(0, 10.0), (10, 20.0), (20, 30.0)]),
+            series(Provenance::Live, &[(0, 5.0), (20, 15.0)]),
+        ];
+        let labels = ["Used", "Available"];
+        let colors = [SeriesColor::Blue, SeriesColor::Mint];
+        let spec = labelled_input(&data, &labels, &colors, ChartPresentation::Line);
+        let bounds = rect(0.0, 0.0, 240.0, 140.0);
+        let domains = line_domains(&data);
+        let plot = pad_d2d(bounds);
+        let shared_x = chart::scale_x(domains.x, plot, 10.0);
+        let y = chart::scale_y(domains.y, plot, 20.0);
+        let hit = hit_test(&spec, bounds, shared_x as f32, y as f32).expect("expected hit");
+        assert_eq!(hit.at, 10);
+        assert_eq!(hit.entries.len(), 2);
+        assert_eq!(hit.entries[0].value, Some(20.0));
+        assert_eq!(hit.entries[1].value, None);
+        assert!(hit.entries[1].is_missing());
+        assert_eq!(hit.entries[1].value_text, UNAVAILABLE_TEXT);
+        assert!(!hit.entries[1].pixel.is_finite());
+        close(hit.entries[1].pixel.x, shared_x);
+    }
+
+    #[test]
+    fn multi_tooltip_sizes_and_stays_inside_chart_bounds() {
+        let data = [
+            series(Provenance::Live, &[(0, 10.0), (10, 20.0)]),
+            series(Provenance::Live, &[(0, 30.0), (10, 40.0)]),
+            series(Provenance::Live, &[(0, 50.0), (10, 60.0)]),
+        ];
+        let labels = ["Total", "Kernel", "User"];
+        let colors = [SeriesColor::Blue, SeriesColor::Teal, SeriesColor::Mauve];
+        let spec = labelled_input(&data, &labels, &colors, ChartPresentation::Line);
+        let bounds = rect(0.0, 0.0, 260.0, 180.0);
+        let domains = line_domains(&data);
+        let plot = pad_d2d(bounds);
+        let x = chart::scale_x(domains.x, plot, 10.0) as f32;
+        let y = chart::scale_y(domains.y, plot, 20.0) as f32;
+        let hit = hit_test(&spec, bounds, x, y).expect("expected hit");
+        let size = hit_tooltip_size(&hit, bounds);
+        assert!(size.0 >= TOOLTIP_MIN_WIDTH && size.0 <= TOOLTIP_MAX_WIDTH);
+        assert!(size.1 > TOOLTIP_HEADER_HEIGHT + 2.0 * TOOLTIP_ROW_HEIGHT);
+        for anchor in [
+            chart::Point::new(5.0, 5.0),
+            chart::Point::new(255.0, 175.0),
+            chart::Point::new(130.0, 90.0),
+        ] {
+            let placed = place_tooltip(bounds, anchor, size);
+            assert!(placed.left >= bounds.left - 0.01 && placed.right <= bounds.right + 0.01);
+            assert!(placed.top >= bounds.top - 0.01 && placed.bottom <= bounds.bottom + 0.01);
+            assert!(width(placed) <= width(bounds) && height(placed) <= height(bounds));
+        }
+        assert_eq!(
+            tooltip_row_plan(hit.entries.len(), size.1 - SPACE_2 * 2.0),
+            (3, 0)
+        );
+        let cramped = tooltip_row_plan(
+            8,
+            TOOLTIP_HEADER_HEIGHT + SPACE_1 + 2.0 * TOOLTIP_ROW_HEIGHT,
+        );
+        assert_eq!(cramped, (1, 7));
+        let narrow = rect(0.0, 0.0, 150.0, 120.0);
+        let narrow_size = hit_tooltip_size(&hit, narrow);
+        assert!(narrow_size.0 <= width(narrow));
+        assert!(narrow_size.1 <= height(narrow));
+        let tiny = rect(0.0, 0.0, 90.0, 20.0);
+        let tiny_size = hit_tooltip_size(&hit, tiny);
+        assert!(tiny_size.0 <= width(tiny));
+        assert!(tiny_size.1 <= height(tiny));
+        let empty_bounds = hit_tooltip_size(&hit, rect(0.0, 0.0, 0.0, 0.0));
+        assert!(empty_bounds.0 >= TOOLTIP_MIN_WIDTH);
+        assert_eq!(tooltip_row_plan(0, 100.0), (0, 0));
+    }
+
+    #[test]
+    fn grouped_bar_hover_lists_all_series_for_the_category() {
+        let data = [
+            series(Provenance::History, &[(0, 2.0), (60, 4.0)]),
+            series(Provenance::History, &[(0, 3.0), (60, 6.0)]),
+        ];
+        let labels = ["Read", "Write"];
+        let colors = [SeriesColor::Blue, SeriesColor::Amber];
+        let spec = labelled_input(&data, &labels, &colors, ChartPresentation::GroupedBars);
+        let bounds = rect(0.0, 0.0, 240.0, 140.0);
+        let geometry = bar_geometry(&spec, bounds);
+        let segment = geometry
+            .segments
+            .iter()
+            .find(|segment| segment.category == 1 && segment.series == 0)
+            .copied()
+            .expect("expected category 1 series 0 bar");
+        let center = segment.rect.center();
+        let hit = hit_test(&spec, bounds, center.x as f32, center.y as f32).expect("expected hit");
+        assert_eq!(hit.series_index, 0);
+        assert_eq!(hit.entries.len(), 2);
+        assert_eq!(hit.entries[0].value, Some(4.0));
+        assert_eq!(hit.entries[1].value, Some(6.0));
+        assert!(hit.entries.iter().all(|entry| entry.is_bar));
+        assert_eq!(hit.time_text, "00:01");
+        let plot = pad_d2d(bounds);
+        let slot = plot.width / geometry.categories.len() as f64;
+        close(hit.crosshair.x, plot.x + slot * 1.5);
+    }
+
+    #[test]
+    fn single_series_hit_keeps_primary_fields_and_one_entry() {
+        let data = [series(Provenance::Live, &[(3600, 10.0), (7200, 20.0)])];
+        let spec = input(&data, ChartPresentation::Area);
+        let bounds = rect(0.0, 0.0, 200.0, 120.0);
+        let domains = line_domains(&data);
+        let plot = pad_d2d(bounds);
+        let x = chart::scale_x(domains.x, plot, 7200.0) as f32;
+        let y = chart::scale_y(domains.y, plot, 20.0) as f32;
+        let hit = hit_test(&spec, bounds, x, y).expect("expected hit");
+        assert_eq!(hit.entries.len(), 1);
+        assert_eq!(hit.primary_entry().map(|entry| entry.series_index), Some(0));
+        assert_eq!(hit.entries[0].value_text, hit.value_text);
+        assert_eq!(hit.entries[0].label, hit.series_label);
+        assert_eq!(hit.at, 7200);
+        close(hit.crosshair.x, hit.pixel.x);
+        close(hit.crosshair.y, hit.pixel.y);
+        assert_eq!(
+            tooltip_lines(&hit),
+            ("test.metric  20%".to_string(), "02:00".to_string())
+        );
     }
 }

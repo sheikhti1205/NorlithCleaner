@@ -134,7 +134,7 @@ impl SettingsRow {
             SettingsRow::RailStyle => "rail style ring bar graph trend usage look",
             SettingsRow::RailVariant => "rail motion balloon slide fade glow animation",
             SettingsRow::RailTheme => {
-                "rail theme preset aurora sunset ocean neon mono gradient colors"
+                "rail theme preset aurora sunset ocean neon mono signal traffic rainbow prism forest ember gradient colors spectrum"
             }
             SettingsRow::RailGradient => "gradient rings circular rainbow color",
             SettingsRow::RailColors => {

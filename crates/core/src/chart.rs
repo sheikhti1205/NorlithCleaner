@@ -950,6 +950,16 @@ fn sanitize_group_padding(padding: f64) -> f64 {
     }
 }
 
+/// Maximum drawn width of one bar column in DIPs.
+///
+/// Live charts start with one or two samples and gain categories as data arrives. Sizing a
+/// column from the full category slot made the first bars fill most of the plot and then
+/// visibly thin out with every new sample. Capping the column keeps a lone bar the same thin
+/// width it has in a full chart, while slots narrower than the cap still shrink the bar so it
+/// stays inside the plot. Ten DIPs leaves room for the corner radius and stays readable at
+/// the rail and dashboard sizes without reading as a slab.
+const MAX_BAR_WIDTH: f64 = 10.0;
+
 fn sanitize_bar_gap(gap: f64) -> f64 {
     if gap.is_finite() && gap > 0.0 {
         gap
@@ -964,8 +974,10 @@ fn sanitize_bar_gap(gap: f64) -> f64 {
 /// reserved as spacing around the bar group (clamped to `0.0..=0.9`), and `bar_gap` is the
 /// gap in DIPs between bars in a group (shrunk when needed so bars remain inside the group).
 /// `domain` is the vertical value domain; zero is mapped to the shared baseline and positive
-/// or negative values extend to the correct side. Non-finite values are skipped while their
-/// slot is preserved. Bars never overlap and stay inside `plot`.
+/// or negative values extend to the correct side. Each bar column is capped at a thin fixed
+/// maximum width and the resulting group is centered inside its slot, shrinking further
+/// only when the slot is too narrow. Non-finite values are skipped while their slot and group
+/// position are preserved. Bars never overlap and stay inside `plot`.
 pub fn grouped_bars(
     plot: Rect,
     domain: Domain,
@@ -996,14 +1008,18 @@ pub fn grouped_bars(
     } else {
         0.0
     };
-    let bar_width =
-        ((group_width - gap * (series_count as f64 - 1.0)) / series_count as f64).max(0.0);
+    let bar_width = (((group_width - gap * (series_count as f64 - 1.0)) / series_count as f64)
+        .max(0.0))
+        .min(MAX_BAR_WIDTH);
+    let drawn_group_width =
+        (bar_width * series_count as f64 + gap * (series_count as f64 - 1.0)).min(group_width);
     let zero_y = scale_y(domain, plot, 0.0);
     let mut bars = Vec::new();
 
     for category in 0..categories {
         let slot_x = plot.x + category as f64 * slot_width;
-        let group_x = slot_x + pad_width * 0.5;
+        // Center the (possibly capped) group inside its slot so every category lines up.
+        let group_x = slot_x + (slot_width - drawn_group_width) * 0.5;
         for (series, values) in series_values.iter().enumerate() {
             let value = match values.get(category) {
                 Some(&value) if value.is_finite() => value,
@@ -1026,11 +1042,12 @@ pub fn grouped_bars(
 
 /// Lays out stacked vertical bars for series-shaped input inside a plot.
 ///
-/// One bar per category uses the slot width minus `group_padding` (clamped to `0.0..=0.9`).
-/// Within each category, positive values stack upward from zero and negative values stack
-/// downward from zero, each in input series order. `domain` is the vertical value domain.
-/// Non-finite values are skipped without advancing the stack. Segments share the category's
-/// x and width and never overlap across categories.
+/// One bar per category uses the slot width minus `group_padding` (clamped to `0.0..=0.9`),
+/// capped at a thin fixed maximum width and centered inside the slot; it shrinks below the
+/// cap only when the slot is too narrow. Within each category, positive values stack upward
+/// from zero and negative values stack downward from zero, each in input series order.
+/// `domain` is the vertical value domain. Non-finite values are skipped without advancing the
+/// stack. Segments share the category's x and width and never overlap across categories.
 pub fn stacked_bars(
     plot: Rect,
     domain: Domain,
@@ -1054,12 +1071,13 @@ pub fn stacked_bars(
     let slot_width = plot.width / categories as f64;
     let padding = sanitize_group_padding(group_padding);
     let pad_width = slot_width * padding;
-    let bar_width = (slot_width - pad_width).max(0.0);
+    let bar_width = (slot_width - pad_width).max(0.0).min(MAX_BAR_WIDTH);
     let mut bars = Vec::new();
 
     for category in 0..categories {
         let slot_x = plot.x + category as f64 * slot_width;
-        let x = slot_x + pad_width * 0.5;
+        // Center the (possibly capped) bar inside its slot so every category lines up.
+        let x = slot_x + (slot_width - bar_width) * 0.5;
         let mut positive = 0.0_f64;
         let mut negative = 0.0_f64;
         for (series, values) in series_values.iter().enumerate() {
@@ -1937,7 +1955,7 @@ mod tests {
     }
 
     #[test]
-    fn grouped_bars_fill_equal_slots_without_overlap_and_respect_zero() {
+    fn grouped_bars_share_equal_slots_without_overlap_and_respect_zero() {
         let plot = Rect::new(0.0, 0.0, 300.0, 100.0);
         let domain = Domain::new(-5.0, 10.0);
         let s1 = [5.0, -5.0, 10.0, f64::NAN];
@@ -1961,10 +1979,12 @@ mod tests {
             .iter()
             .find(|bar| bar.series == 1 && bar.category == 0)
             .unwrap();
-        approx(first.rect.x, 7.5);
-        approx(first.rect.width, 28.0);
+        approx(first.rect.x, 25.5);
+        approx(first.rect.width, MAX_BAR_WIDTH);
         approx(second.rect.x, 39.5);
-        approx(second.rect.width, 28.0);
+        approx(second.rect.width, MAX_BAR_WIDTH);
+        // The capped pair stays centered in the category slot.
+        approx((first.rect.left() + second.rect.right()) * 0.5, 37.5);
         approx(first.rect.bottom(), zero_y);
         assert!(first.rect.top() < zero_y);
 
@@ -2032,10 +2052,10 @@ mod tests {
         for bar in &bars {
             assert!(bar.rect.left() >= -1e-9 && bar.rect.right() <= 300.0 + 1e-9);
             assert!(bar.rect.top() >= -1e-9 && bar.rect.bottom() <= 100.0 + 1e-9);
-            approx(bar.rect.width, 120.0);
+            approx(bar.rect.width, MAX_BAR_WIDTH);
         }
 
-        approx(bars[0].rect.x, 15.0);
+        approx(bars[0].rect.x, 70.0);
         approx(bars[0].rect.top(), y(3.0));
         approx(bars[0].rect.bottom(), zero_y);
         approx(bars[1].rect.top(), y(7.0));
@@ -2043,7 +2063,7 @@ mod tests {
         approx(bars[2].rect.top(), y(9.0));
         approx(bars[2].rect.bottom(), y(7.0));
 
-        approx(bars[3].rect.x, 165.0);
+        approx(bars[3].rect.x, 220.0);
         approx(bars[3].rect.top(), zero_y);
         approx(bars[3].rect.bottom(), y(-2.0));
         approx(bars[4].rect.top(), y(-2.0));
@@ -2054,6 +2074,63 @@ mod tests {
         assert!(stacked_bars(plot, Domain::empty(), &[&s0], 0.2).is_empty());
         assert!(stacked_bars(Rect::new(0.0, 0.0, 10.0, 0.0), domain, &[&s0], 0.2).is_empty());
         assert!(stacked_bars(plot, domain, &[], 0.2).is_empty());
+    }
+
+    #[test]
+    fn bar_columns_are_capped_and_centered_inside_slots() {
+        let plot = Rect::new(0.0, 0.0, 300.0, 100.0);
+        let domain = Domain::new(0.0, 10.0);
+        let single = [4.0];
+
+        // One live sample must not fill the plot: the column stays at the cap and centered.
+        let grouped = grouped_bars(plot, domain, &[&single], 0.2, 4.0);
+        assert_eq!(grouped.len(), 1);
+        approx(grouped[0].rect.width, MAX_BAR_WIDTH);
+        approx(grouped[0].rect.center().x, plot.center().x);
+        let stacked = stacked_bars(plot, domain, &[&single], 0.2);
+        assert_eq!(stacked.len(), 1);
+        approx(stacked[0].rect.width, MAX_BAR_WIDTH);
+        approx(stacked[0].rect.center().x, plot.center().x);
+
+        // Two series keep the gap between capped columns and stay centered as a group.
+        let first = [4.0];
+        let second = [6.0];
+        let pair = grouped_bars(plot, domain, &[&first, &second], 0.2, 4.0);
+        assert_eq!(pair.len(), 2);
+        approx(pair[0].rect.width, MAX_BAR_WIDTH);
+        approx(pair[1].rect.width, MAX_BAR_WIDTH);
+        approx(pair[1].rect.left() - pair[0].rect.right(), 4.0);
+        approx((pair[0].rect.left() + pair[1].rect.right()) * 0.5, plot.center().x);
+
+        // Narrow slots shrink the column below the cap and still center it in the slot.
+        let many = [5.0_f64; 60];
+        let slot_width = plot.width / 60.0;
+        let dense = grouped_bars(plot, domain, &[&many], 0.2, 4.0);
+        assert_eq!(dense.len(), 60);
+        for (index, bar) in dense.iter().enumerate() {
+            approx(bar.rect.width, slot_width * 0.8);
+            assert!(bar.rect.width < MAX_BAR_WIDTH);
+            approx(bar.rect.center().x, (index as f64 + 0.5) * slot_width);
+            assert!(bar.rect.left() >= -1e-9 && bar.rect.right() <= plot.right() + 1e-9);
+        }
+        let dense_stack = stacked_bars(plot, domain, &[&many], 0.2);
+        assert_eq!(dense_stack.len(), 60);
+        for (index, bar) in dense_stack.iter().enumerate() {
+            approx(bar.rect.width, slot_width * 0.8);
+            approx(bar.rect.center().x, (index as f64 + 0.5) * slot_width);
+            assert!(bar.rect.left() >= -1e-9 && bar.rect.right() <= plot.right() + 1e-9);
+        }
+
+        // A group that cannot fit the cap keeps every series inside its own slot.
+        let narrow = Rect::new(0.0, 0.0, 30.0, 100.0);
+        let values = [1.0, 2.0, 3.0];
+        let narrow_group = grouped_bars(narrow, domain, &[&values, &values, &values], 0.2, 4.0);
+        assert_eq!(narrow_group.len(), 9);
+        for bar in &narrow_group {
+            assert!(bar.rect.width > 0.0);
+            assert!(bar.rect.width < MAX_BAR_WIDTH);
+            assert!(bar.rect.left() >= -1e-9 && bar.rect.right() <= narrow.right() + 1e-9);
+        }
     }
 
     #[test]

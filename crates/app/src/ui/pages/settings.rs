@@ -12,6 +12,7 @@ use norlith_core::settings::{
     RailTheme, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP, UPDATE_LATENCY_OPTIONS_MS,
 };
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_SEMI_BOLD;
 
 use crate::rail_paint::{self, RailLook};
 use crate::state::{
@@ -26,7 +27,7 @@ use crate::ui::tokens::{
     RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL,
 };
 use crate::ui::widgets::{
-    brush_ref, height, rect, segment_rect, solid, width, ButtonKind, Canvas, ChipTone,
+    brush_ref, height, rect, segment_rect, solid, width, ButtonKind, Canvas, ChipTone, TextAlign,
 };
 
 use super::{
@@ -163,6 +164,11 @@ const UPDATE_LATENCY_ROW_HEIGHT: f32 = 78.0;
 const UPDATE_LATENCY_OPTION_HEIGHT: f32 = 30.0;
 const BUTTON_HEIGHT: f32 = 36.0;
 const RAIL_PREVIEW_HEIGHT: f32 = 260.0;
+/// Number of rail theme chips in the picker; one per preset.
+const RAIL_THEME_CHIP_COUNT: usize = RailTheme::ALL.len();
+const RAIL_THEME_CHIP_HEIGHT: f32 = 40.0;
+const RAIL_THEME_CHIP_GAP: f32 = 8.0;
+const RAIL_THEME_CHIP_TOP: f32 = 28.0;
 
 /// Content-space shape preview of the edge rail at one size and side.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -387,6 +393,7 @@ pub struct SettingsLayout {
     pub rail_style_row: SegmentRowLayout,
     pub rail_variant_row: SegmentRowLayout,
     pub rail_theme_row: SegmentRowLayout,
+    pub rail_theme_chips: [D2D_RECT_F; RAIL_THEME_CHIP_COUNT],
     pub rail_gradient_row: ToggleRowLayout,
     pub rail_items_title: D2D_RECT_F,
     pub rail_item_rows: [RailItemRowLayout; 6],
@@ -541,6 +548,62 @@ fn segment_row(y: f32, left: f32, right: f32) -> SegmentRowLayout {
     }
 }
 
+/// Columns the rail theme chip grid uses at a given inner width, so every
+/// preset label fits without clipping at 760 px and narrower widths.
+fn rail_theme_columns(inner_width: f32) -> usize {
+    if inner_width >= 640.0 {
+        4
+    } else if inner_width >= 460.0 {
+        3
+    } else if inner_width >= 240.0 {
+        2
+    } else {
+        1
+    }
+}
+
+/// Lays out the rail theme picker as a wrapping chip grid. The row's control
+/// bounds span the whole grid; chips follow `RailTheme::ALL` order.
+fn rail_theme_picker(y: f32, left: f32, right: f32) -> RailThemePickerLayout {
+    let count = RailTheme::ALL.len().min(RAIL_THEME_CHIP_COUNT);
+    let inner_width = (right - left).max(0.0);
+    let columns = rail_theme_columns(inner_width).clamp(1, count.max(1));
+    let gap = RAIL_THEME_CHIP_GAP;
+    let chip_width = ((inner_width - gap * (columns as f32 - 1.0)) / columns as f32).max(0.0);
+    let rows = count.div_ceil(columns);
+    let top = y + RAIL_THEME_CHIP_TOP;
+    let mut chips = [rect(0.0, 0.0, 0.0, 0.0); RAIL_THEME_CHIP_COUNT];
+    for (index, chip) in chips.iter_mut().enumerate() {
+        let row = index / columns;
+        let column = index % columns;
+        let chip_left = left + column as f32 * (chip_width + gap);
+        let chip_top = top + row as f32 * (RAIL_THEME_CHIP_HEIGHT + gap);
+        *chip = rect(
+            chip_left,
+            chip_top,
+            chip_left + chip_width,
+            chip_top + RAIL_THEME_CHIP_HEIGHT,
+        );
+    }
+    let gap_total = rows.saturating_sub(1) as f32 * gap;
+    let grid_height = rows as f32 * RAIL_THEME_CHIP_HEIGHT + gap_total;
+    RailThemePickerLayout {
+        row: SegmentRowLayout {
+            label: rect(left, y + 4.0, right, y + 22.0),
+            control: rect(left, top, right, top + grid_height),
+        },
+        chips,
+        height: RAIL_THEME_CHIP_TOP + grid_height,
+    }
+}
+
+/// Measured rail theme picker: label row, chip bounds and total height.
+struct RailThemePickerLayout {
+    row: SegmentRowLayout,
+    chips: [D2D_RECT_F; RAIL_THEME_CHIP_COUNT],
+    height: f32,
+}
+
 fn adjust_row(y: f32, left: f32, right: f32) -> AdjustRowLayout {
     let row = rect(left, y, right, y + ADJUST_ROW_HEIGHT);
     let plus = rect((right - 32.0).max(left), y + 8.0, right, y + 40.0);
@@ -688,8 +751,10 @@ fn layout_with(width: f32) -> SettingsLayout {
     row_y += SEGMENT_ROW_HEIGHT;
     let rail_variant_row = segment_row(row_y, inner_left, inner_right);
     row_y += SEGMENT_ROW_HEIGHT;
-    let rail_theme_row = segment_row(row_y, inner_left, inner_right);
-    row_y += SEGMENT_ROW_HEIGHT;
+    let theme_picker = rail_theme_picker(row_y, inner_left, inner_right);
+    let rail_theme_row = theme_picker.row;
+    let rail_theme_chips = theme_picker.chips;
+    row_y += theme_picker.height;
     let rail_gradient_row = toggle_row(row_y, inner_left, inner_right);
     row_y += TOGGLE_ROW_HEIGHT;
     let rail_items_title = rect(
@@ -899,6 +964,7 @@ fn layout_with(width: f32) -> SettingsLayout {
         rail_style_row,
         rail_variant_row,
         rail_theme_row,
+        rail_theme_chips,
         rail_gradient_row,
         rail_items_title,
         rail_item_rows,
@@ -969,13 +1035,6 @@ fn rail_variant_index(variant: RailVariant) -> usize {
     RailVariant::ALL
         .iter()
         .position(|item| *item == variant)
-        .unwrap_or(0)
-}
-
-fn rail_theme_index(theme: RailTheme) -> usize {
-    RailTheme::ALL
-        .iter()
-        .position(|item| *item == theme)
         .unwrap_or(0)
 }
 
@@ -1159,15 +1218,18 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         RAIL_VARIANT_FOCUS,
         true,
     );
-    add_segment_hits(
-        &mut hits,
-        context,
-        measured.rail_theme_row.control,
-        RailTheme::ALL.len(),
-        |index| Action::Command(PageCommand::SetRailTheme(RailTheme::ALL[index])),
-        RAIL_THEME_FOCUS,
-        true,
-    );
+    for (index, theme) in RailTheme::ALL.iter().copied().enumerate() {
+        if let Some(chip) = measured.rail_theme_chips.get(index).copied() {
+            command_hit(
+                &mut hits,
+                context,
+                chip,
+                Action::Command(PageCommand::SetRailTheme(theme)),
+                Some(RAIL_THEME_FOCUS),
+                true,
+            );
+        }
+    }
     command_hit(
         &mut hits,
         context,
@@ -1530,6 +1592,87 @@ fn draw_segmented_row(
     canvas.segmented(control_bounds, labels, selected, Some(pill), hovered);
     if context.focused == Some(focus) {
         canvas.focus_ring(control_bounds, RADIUS_CONTROL);
+    }
+}
+
+fn draw_rail_theme_picker(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    row: &SegmentRowLayout,
+    chips: &[D2D_RECT_F; RAIL_THEME_CHIP_COUNT],
+    selected: RailTheme,
+) {
+    let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
+    canvas.text_small("Rail theme", label_bounds, brush_ref(&canvas.brushes.muted));
+    let settings = context.shell.current_settings();
+    let preview_theme = crate::theme::resolved_theme(&settings, crate::theme::system_is_light());
+    for (index, theme) in RailTheme::ALL.iter().copied().enumerate() {
+        let Some(chip) = chips.get(index).copied() else {
+            continue;
+        };
+        let bounds = screen_rect(context.viewport, chip, context.scroll_offset);
+        if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+            continue;
+        }
+        let action = Action::Command(PageCommand::SetRailTheme(theme));
+        let hovered = context.hover == Some(action);
+        let active = theme == selected;
+        let fill = if active {
+            &canvas.brushes.accent_soft
+        } else if hovered {
+            &canvas.brushes.card_hover
+        } else {
+            &canvas.brushes.card_alt
+        };
+        canvas.fill_round(bounds, RADIUS_CONTROL, brush_ref(fill));
+        canvas.stroke_round(
+            bounds,
+            RADIUS_CONTROL,
+            brush_ref(if active {
+                &canvas.brushes.accent
+            } else {
+                &canvas.brushes.border
+            }),
+            if active { 1.5 } else { 1.0 },
+        );
+        // Three stop dots preview the theme's gradient colours.
+        let dot_radius = 3.5_f32;
+        let dot_step = dot_radius * 2.0 + 2.0;
+        let dots_left = bounds.left + SPACE_3;
+        let mid_y = bounds.top + height(bounds) * 0.5;
+        let stops = rail_paint::preview_theme_stops(theme, preview_theme);
+        for (dot, stop) in stops.iter().enumerate() {
+            if let Ok(swatch) = solid(canvas.target, *stop) {
+                canvas.fill_circle(
+                    dots_left + dot as f32 * dot_step + dot_radius,
+                    mid_y,
+                    dot_radius,
+                    brush_ref(&swatch),
+                );
+            }
+        }
+        let text_bounds = rect(
+            dots_left + 3.0 * dot_step + SPACE_1,
+            bounds.top,
+            bounds.right - SPACE_2,
+            bounds.bottom,
+        );
+        let _ = canvas.text(
+            &charts::fit_text(theme.name(), width(text_bounds), TYPE_SMALL),
+            text_bounds,
+            TYPE_SMALL,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            TextAlign::Leading,
+            true,
+            brush_ref(if active {
+                &canvas.brushes.ink
+            } else {
+                &canvas.brushes.muted
+            }),
+        );
+        if context.focused == Some(RAIL_THEME_FOCUS) && active {
+            canvas.focus_ring(bounds, RADIUS_CONTROL);
+        }
     }
 }
 
@@ -2491,18 +2634,12 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             hovered_variant,
             RAIL_VARIANT_FOCUS,
         );
-        let hovered_theme = RailTheme::ALL.iter().position(|theme| {
-            context.hover == Some(Action::Command(PageCommand::SetRailTheme(*theme)))
-        });
-        draw_segmented_row(
+        draw_rail_theme_picker(
             canvas,
             context,
             &measured.rail_theme_row,
-            "Rail theme",
-            &["System", "Aurora", "Sunset", "Ocean", "Neon", "Mono"],
-            rail_theme_index(settings.rail_theme),
-            hovered_theme,
-            RAIL_THEME_FOCUS,
+            &measured.rail_theme_chips,
+            settings.rail_theme,
         );
         draw_toggle_row(
             canvas,
@@ -3162,6 +3299,39 @@ mod tests {
             assert!((start - gap).abs() < 1e-4);
             let clamped = rail_preview_reveal_shift(frame, edge, &geometry, 2.0);
             assert!(clamped.abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn rail_theme_picker_wraps_cleanly_at_wide_and_narrow_widths() {
+        for page_width in [760.0_f32, 720.0, 480.0, 300.0, 200.0] {
+            let layout = layout_for(page_width);
+            let inner_left = SPACE_4.min(page_width);
+            let inner_right = (page_width - SPACE_4).max(inner_left);
+            let chips = &layout.rail_theme_chips;
+            assert_eq!(chips.len(), RailTheme::ALL.len());
+            assert!(layout.rail_theme_row.control.top <= chips[0].top + 1e-3);
+            assert!(
+                layout.rail_theme_row.control.bottom >= chips[chips.len() - 1].bottom - 1e-3
+            );
+            assert!(
+                layout.rail_theme_row.control.bottom <= layout.rail_gradient_row.row.top + 1e-3
+            );
+            for (index, chip) in chips.iter().enumerate() {
+                assert!(chip.left >= inner_left - 1e-3);
+                assert!(chip.right <= inner_right + 1e-3);
+                // Every preset chip leaves room for the label after its swatch dots.
+                assert!(width(*chip) >= 120.0, "width {page_width} chip {index}");
+                assert!(height(*chip) >= 38.0);
+                for other in chips.iter().skip(index + 1) {
+                    let overlap_x =
+                        chip.left < other.right - 1e-3 && other.left < chip.right - 1e-3;
+                    let overlap_y =
+                        chip.top < other.bottom - 1e-3 && other.top < chip.bottom - 1e-3;
+                    assert!(!(overlap_x && overlap_y), "width {page_width} chip {index}");
+                }
+            }
+            assert!(layout.rail_theme_row.label.bottom <= chips[0].top);
         }
     }
 

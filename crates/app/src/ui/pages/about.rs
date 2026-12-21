@@ -5,6 +5,7 @@
 //! both painting and the layout tests; nothing is truncated or clipped at the
 //! minimum window width.
 
+use norlith_core::chart::Point;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use crate::ui::charts;
@@ -13,8 +14,8 @@ use crate::ui::tokens::{SPACE_2, SPACE_4, TYPE_BODY, TYPE_CAPTION};
 use crate::ui::widgets::{brush_ref, height, rect, width, Canvas};
 
 use super::{
-    draw_card_title, draw_page_heading, page_header_layout, screen_rect, with_card_entrance,
-    HitRegion, PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
+    clip_rect, draw_card_title, draw_page_heading, page_header_layout, screen_rect,
+    with_card_entrance, HitRegion, PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
 };
 
 const TWO_COLUMN_MIN_WIDTH: f32 = 640.0;
@@ -37,6 +38,8 @@ const VERSION_NOTE: &str = concat!("Norlith Cleaner version ", env!("CARGO_PKG_V
 enum EntrySpec {
     Paragraph(&'static str),
     Bullet(&'static str),
+    /// A one-line entry label whose explanation appears on hover.
+    Described { label: &'static str, detail: &'static str },
     Note(&'static str),
 }
 
@@ -64,28 +67,38 @@ static SECTIONS: [SectionSpec; 10] = [
             EntrySpec::Paragraph(
                 "Monitor pages share live readings, time-range and chart presentation controls, and honest unavailable states.",
             ),
-            EntrySpec::Bullet(
-                "Overview: the live summary for the whole PC, with headline readings, charts and the top processes. Summary cards open their own pages.",
-            ),
-            EntrySpec::Bullet("CPU: total processor activity and per-core readings."),
-            EntrySpec::Bullet(
-                "Memory: physical and committed memory, how memory is used, and top memory processes.",
-            ),
-            EntrySpec::Bullet(
-                "GPU and devices: graphics adapters, engines, video memory and processes where Windows reports them.",
-            ),
-            EntrySpec::Bullet(
-                "NPU: a separate page for neural processing unit activity and dedicated/shared memory when Windows exposes a neural engine; the NPU never counts as GPU activity.",
-            ),
-            EntrySpec::Bullet(
-                "Storage: physical disks and their volumes, capacity, live read and write activity, and drive health when Windows exposes it.",
-            ),
-            EntrySpec::Bullet(
-                "Battery: power state, charge, charging rate, estimated time remaining, and design versus full-charge capacity when firmware reports it.",
-            ),
-            EntrySpec::Bullet(
-                "Network: adapters, link speed, live receive and send rates, and totals since the app started.",
-            ),
+            EntrySpec::Described {
+                label: "Overview",
+                detail: "The live summary for the whole PC: headline readings, charts and the top processes. Summary cards open their own pages.",
+            },
+            EntrySpec::Described {
+                label: "CPU",
+                detail: "Total processor activity and per-core readings.",
+            },
+            EntrySpec::Described {
+                label: "Memory",
+                detail: "Physical and committed memory, how memory is used, and the top memory processes.",
+            },
+            EntrySpec::Described {
+                label: "GPU and devices",
+                detail: "Graphics adapters, engines, video memory and processes, where Windows reports them.",
+            },
+            EntrySpec::Described {
+                label: "NPU",
+                detail: "A separate page for neural unit activity and dedicated or shared memory when Windows exposes a neural engine; it never counts as GPU activity.",
+            },
+            EntrySpec::Described {
+                label: "Storage",
+                detail: "Physical disks and volumes, capacity, live read and write activity, and drive health when Windows exposes it.",
+            },
+            EntrySpec::Described {
+                label: "Battery",
+                detail: "Power state, charge, charging rate, estimated time remaining, and design versus full-charge capacity when firmware reports it.",
+            },
+            EntrySpec::Described {
+                label: "Network",
+                detail: "Adapters, link speed, live receive and send rates, and totals since the app started.",
+            },
             EntrySpec::Note(
                 "Charts never draw a trend from a single sample: ranges without history say why they are empty.",
             ),
@@ -98,27 +111,38 @@ static SECTIONS: [SectionSpec; 10] = [
             EntrySpec::Paragraph(
                 "The edge rail is a slim floating strip on the left or right screen edge. It starts hidden; move the pointer to its activator area and a subtle hint shows that the rail is about to appear, so it stays out of the way until wanted.",
             ),
-            EntrySpec::Bullet(
-                "Readings: CPU, GPU, memory, disk, battery and network items follow real machine usage with readable unavailable states. Four items show at once; use the wheel or the dots at the foot of the rail to scroll through longer lists.",
-            ),
-            EntrySpec::Bullet(
-                "Usage styles: choose Ring, Bar or Graph per rail from Settings. Graph draws the recent real samples; unavailable items never show invented lines.",
-            ),
-            EntrySpec::Bullet(
-                "Drag position: use the grip at the top of the rail to move it up or down. The activator moves with it, the position stays inside the monitor work area above the taskbar, and the position is saved.",
-            ),
-            EntrySpec::Bullet(
-                "Popup details: quick views and popups stay inside the monitor work area and never draw outside their own surface.",
-            ),
-            EntrySpec::Bullet(
-                "Music: the compact music card uses the real media session on this PC for service, status, title, artist, progress and play controls. When nothing is playing it says so instead of showing sample track data.",
-            ),
-            EntrySpec::Bullet(
-                "Settings: rail visibility, side, size, position, motion, usage style, theme presets, gradient rings, per-ring and disc colors, item visibility and order, music auto-hide, rail/toast timing, alert thresholds and clearance margins, quiet hours and update latency are stored for this PC. Auto-hide keeps the music disc hidden until a real media session is playing; the preview reflects the saved layout, colors and theme.",
-            ),
-            EntrySpec::Bullet(
-                "Readable popups: quick cards and the music and settings panels keep a minimum readable scale when the rail itself is shrunk, and stay inside the work area.",
-            ),
+            EntrySpec::Described {
+                label: "Readings",
+                detail: "CPU, GPU, memory, disk, battery and network follow real usage. Four show at once; the wheel or the dots at the foot scroll longer lists.",
+            },
+            EntrySpec::Described {
+                label: "Usage styles",
+                detail: "Ring, Bar or Graph per rail, chosen in Settings. Graph draws recent real samples; unavailable items never show invented lines.",
+            },
+            EntrySpec::Described {
+                label: "Drag position",
+                detail: "The grip at the top moves the rail. The activator follows, stays inside the work area above the taskbar, and the position is saved.",
+            },
+            EntrySpec::Described {
+                label: "Popup details",
+                detail: "Quick views and popups stay inside the monitor work area and never draw outside their own surface.",
+            },
+            EntrySpec::Described {
+                label: "Music",
+                detail: "The compact music card uses the real media session for service, status, title, artist, progress and controls, and says so when nothing plays.",
+            },
+            EntrySpec::Described {
+                label: "Settings",
+                detail: "Rail visibility, side, size, position, motion, style, theme, colors, items, timing, thresholds, quiet hours and update latency are saved on this PC.",
+            },
+            EntrySpec::Described {
+                label: "Music auto-hide",
+                detail: "The music disc stays hidden until a real media session is playing, and the preview reflects the saved layout, colors and theme.",
+            },
+            EntrySpec::Described {
+                label: "Readable popups",
+                detail: "Quick cards and the music and settings panels keep a minimum readable scale when the rail is shrunk, and stay inside the work area.",
+            },
             EntrySpec::Note(
                 "Rail pop-ups and cards follow the app theme and keep opaque surfaces where the design requires them.",
             ),
@@ -131,24 +155,38 @@ static SECTIONS: [SectionSpec; 10] = [
             EntrySpec::Paragraph(
                 "Cleanup works only on the Windows memory lists and caches you select. Nothing runs until you press Start cleanup and confirm.",
             ),
-            EntrySpec::Bullet(
-                "Operations: standby list (low priority or all), working sets, modified page list, combined page list, registry cache, modified file cache and system file cache. Each row shows its risk and what it costs programs that are already running.",
-            ),
-            EntrySpec::Bullet(
-                "Presets: Conservative, Advanced and Custom pick a safe starting set; you can still toggle each operation.",
-            ),
-            EntrySpec::Bullet(
-                "Preview: estimates come from the latest memory snapshot. When an estimate is impossible, the row says Unavailable and gives the reason.",
-            ),
-            EntrySpec::Bullet(
-                "Receipt: after a run, the last receipt lists every operation that succeeded or failed, with its duration, native error and the measured change in available memory.",
-            ),
-            EntrySpec::Bullet(
-                "Process safety: Stop and Restart are offered only for normal processes. Critical, protected, system, session-mismatched and this app's own processes are never offered; Explorer is restart-only. The identity of the process is checked again before confirmation and immediately before execution, and any mismatch cancels the action.",
-            ),
-            EntrySpec::Bullet(
-                "Audit: every allowed or refused process action is written to a local audit log.",
-            ),
+            EntrySpec::Described {
+                label: "Operations",
+                detail: "Standby list (low or all), working sets, modified and combined page lists, registry cache, modified file cache and system file cache.",
+            },
+            EntrySpec::Described {
+                label: "Risk and cost",
+                detail: "Each row on the Cleanup page shows its risk and what it costs programs that are already running.",
+            },
+            EntrySpec::Described {
+                label: "Presets",
+                detail: "Conservative, Advanced and Custom pick a safe starting set; each operation can still be toggled.",
+            },
+            EntrySpec::Described {
+                label: "Preview",
+                detail: "Estimates come from the latest memory snapshot. When one is impossible, the row says Unavailable and gives the reason.",
+            },
+            EntrySpec::Described {
+                label: "Receipt",
+                detail: "After a run, the last receipt lists every operation that succeeded or failed, with its duration, native error and memory change.",
+            },
+            EntrySpec::Described {
+                label: "Process safety",
+                detail: "Stop and Restart are for normal processes only; critical, protected, system, session-mismatched and this app's own never are. Explorer restarts only.",
+            },
+            EntrySpec::Described {
+                label: "Identity re-check",
+                detail: "The process identity is checked again before confirmation and immediately before execution; any mismatch cancels the action.",
+            },
+            EntrySpec::Described {
+                label: "Audit",
+                detail: "Every allowed or refused process action is written to a local audit log.",
+            },
             EntrySpec::Note(
                 "Cleanup is demand-driven: removing cached pages is not the same as repairing a slow PC, and Windows rebuilds caches as they are needed.",
             ),
@@ -161,18 +199,22 @@ static SECTIONS: [SectionSpec; 10] = [
             EntrySpec::Paragraph(
                 "Schedules run cleanup without you opening the window. Each schedule is separate, can be enabled or disabled, and shows its trigger, next run and chosen operations.",
             ),
-            EntrySpec::Bullet(
-                "Triggers: memory consumption at or above a chosen percentage, or time-based runs at sign-in or on a repeating interval.",
-            ),
-            EntrySpec::Bullet(
-                "Control: choose operations and protected processes per schedule, edit the name and values, and remove a schedule when it is no longer needed.",
-            ),
-            EntrySpec::Bullet(
-                "Calendar view: see scheduled slots beside actual run markers, navigate dates, and open a day's details. A day with no runs says so honestly; the calendar never invents runs.",
-            ),
-            EntrySpec::Bullet(
-                "Missed and failed runs: they are shown as what really happened, with the reason available in Activity.",
-            ),
+            EntrySpec::Described {
+                label: "Triggers",
+                detail: "Memory consumption at or above a chosen percentage, or time-based runs at sign-in or on a repeating interval.",
+            },
+            EntrySpec::Described {
+                label: "Control",
+                detail: "Choose operations and protected processes per schedule, edit its name and values, and remove it when it is no longer needed.",
+            },
+            EntrySpec::Described {
+                label: "Calendar view",
+                detail: "Scheduled slots sit beside actual run markers; browse dates and open a day's details. A day with no runs says so.",
+            },
+            EntrySpec::Described {
+                label: "Missed and failed runs",
+                detail: "They are shown as what really happened, with the reason available in Activity.",
+            },
             EntrySpec::Note(
                 "Sign-in and interval schedules use Windows Task Scheduler; the app mirrors each change and reports a failure instead of pretending it succeeded.",
             ),
@@ -183,15 +225,22 @@ static SECTIONS: [SectionSpec; 10] = [
         title: "Activity",
         entries: &[
             EntrySpec::Paragraph("Activity is the cleanup run log kept on this PC."),
-            EntrySpec::Bullet(
-                "Every manual and scheduled run that reaches a result is recorded with time, source, duration, success or failure, and error details.",
-            ),
-            EntrySpec::Bullet(
-                "Filter by time range, export CSV or JSON to a location you choose, and clear run records explicitly. Clearing is separate from usage history and metric history.",
-            ),
-            EntrySpec::Bullet(
-                "When no runs have been recorded, the page says so instead of showing examples.",
-            ),
+            EntrySpec::Described {
+                label: "Recorded runs",
+                detail: "Every manual and scheduled run that reaches a result is recorded with time, source, duration, outcome and error details.",
+            },
+            EntrySpec::Described {
+                label: "Filter and export",
+                detail: "Filter by time range, export CSV or JSON to a location you choose, and clear run records explicitly.",
+            },
+            EntrySpec::Described {
+                label: "Clearing",
+                detail: "Clearing run records is separate from usage history and metric history.",
+            },
+            EntrySpec::Described {
+                label: "Empty state",
+                detail: "When no runs have been recorded, the page says so instead of showing examples.",
+            },
         ],
     },
     SectionSpec {
@@ -201,27 +250,38 @@ static SECTIONS: [SectionSpec; 10] = [
             EntrySpec::Paragraph(
                 "Usage history is the local record of what this PC was doing over time: a focused page over the app's usage archive, recorded metric history and cleanup runs.",
             ),
-            EntrySpec::Bullet(
-                "Local archive: foreground app time, observed activations, battery sessions and recorded metric samples are kept in a local JSON file without a silent 90-day trim; only an explicit Clear removes them.",
-            ),
-            EntrySpec::Bullet(
-                "Calendar and timeline: a month calendar marks recorded days and allows date browsing with Prev, Next, Today and day selection. The selected day shows a timeline of foreground sessions plus totals for apps, battery sessions and metric samples.",
-            ),
-            EntrySpec::Bullet(
-                "Search, sort and export: search foreground apps and sessions, sort them by time, opens, peak memory, CPU or name, and export the complete local archive as JSON or sectioned CSV through the Windows Save dialog.",
-            ),
-            EntrySpec::Bullet(
-                "Foreground sections: every tracked app, every foreground session and battery sessions with charge, duration and rate readings when Windows exposes them. The latest recorded day is compared with the previous day using only recorded coverage.",
-            ),
-            EntrySpec::Bullet(
-                "Honest limits: only local read-only foreground, battery and process data is recorded. Window titles, URLs and command lines are not captured. Polling follows the update latency setting, so timings are sampled snapshots, not continuous tracing.",
-            ),
-            EntrySpec::Bullet(
-                "Empty reasons: before enough data exists, empty charts and panels say why; no sample sessions or invented lifespan years are shown.",
-            ),
-            EntrySpec::Bullet(
-                "Clearing usage data is its own action and does not clear cleanup Activity or metric history.",
-            ),
+            EntrySpec::Described {
+                label: "Local archive",
+                detail: "Foreground app time, activations, battery sessions and metric samples are kept in a local JSON file with no silent 90-day trim.",
+            },
+            EntrySpec::Described {
+                label: "Calendar and timeline",
+                detail: "A month calendar marks recorded days; the selected day shows a timeline of foreground sessions plus app, battery and sample totals.",
+            },
+            EntrySpec::Described {
+                label: "Search, sort and export",
+                detail: "Search foreground apps and sessions, sort by time, opens, peak memory, CPU or name, and export as JSON or sectioned CSV via Save.",
+            },
+            EntrySpec::Described {
+                label: "Foreground sections",
+                detail: "Every tracked app, foreground session and battery session with charge, duration and rate. The latest day is compared with the previous one.",
+            },
+            EntrySpec::Described {
+                label: "Honest limits",
+                detail: "Only local read-only foreground, battery and process data is recorded. Window titles, URLs and command lines are not captured.",
+            },
+            EntrySpec::Described {
+                label: "Sampling",
+                detail: "Polling follows the update latency setting, so timings are sampled snapshots, not continuous tracing.",
+            },
+            EntrySpec::Described {
+                label: "Empty reasons",
+                detail: "Before enough data exists, empty charts and panels say why; no sample sessions or invented lifespan years are shown.",
+            },
+            EntrySpec::Described {
+                label: "Clearing",
+                detail: "Clearing usage data is its own action and does not clear cleanup Activity or metric history.",
+            },
             EntrySpec::Note(
                 "This archive records only from the time it starts keeping data; earlier periods have no samples.",
             ),
@@ -234,24 +294,34 @@ static SECTIONS: [SectionSpec; 10] = [
             EntrySpec::Paragraph(
                 "Settings contains only controls that change the app, stored for this PC and this account.",
             ),
-            EntrySpec::Bullet(
-                "Appearance: Light, Dark, AMOLED and System themes. AMOLED is an explicit true-black choice, including as the dark style for System. Controls, cards and charts share one visual family and follow the theme.",
-            ),
-            EntrySpec::Bullet(
-                "Update latency: one global selector sets how often telemetry, charts, history sampling and rail readings refresh. There is no separate value hidden on another page.",
-            ),
-            EntrySpec::Bullet(
-                "Window and startup: start with Windows, close to the tray, and keep the rail running while the main window is closed.",
-            ),
-            EntrySpec::Bullet(
-                "Health alerts: memory, disk and battery thresholds, cooldown, tray notifications, quiet mode, quiet hours and acknowledge all.",
-            ),
-            EntrySpec::Bullet(
-                "Protected processes: protect extra processes from cleanup and process actions; critical system processes are always refused.",
-            ),
-            EntrySpec::Bullet(
-                "Maintenance: copy diagnostics to the clipboard, import legacy settings, and clear metric history.",
-            ),
+            EntrySpec::Described {
+                label: "Appearance",
+                detail: "Light, Dark, AMOLED and System themes. AMOLED is a true-black choice, including as the dark style for System.",
+            },
+            EntrySpec::Described {
+                label: "Visual family",
+                detail: "Controls, cards and charts share one visual family and follow the theme.",
+            },
+            EntrySpec::Described {
+                label: "Update latency",
+                detail: "One global selector sets how often telemetry, charts, history sampling and rail readings refresh. There is no separate value hidden on another page.",
+            },
+            EntrySpec::Described {
+                label: "Window and startup",
+                detail: "Start with Windows, close to the tray, and keep the rail running while the main window is closed.",
+            },
+            EntrySpec::Described {
+                label: "Health alerts",
+                detail: "Memory, disk and battery thresholds, cooldown, tray notifications, quiet mode, quiet hours and acknowledge all.",
+            },
+            EntrySpec::Described {
+                label: "Protected processes",
+                detail: "Protect extra processes from cleanup and process actions; critical system processes are always refused.",
+            },
+            EntrySpec::Described {
+                label: "Maintenance",
+                detail: "Copy diagnostics to the clipboard, import legacy settings, and clear metric history.",
+            },
             EntrySpec::Note("Search finds these controls directly by name."),
         ],
     },
@@ -262,15 +332,18 @@ static SECTIONS: [SectionSpec; 10] = [
             EntrySpec::Paragraph(
                 "Search is the fast way to reach a page, setting or action without hunting through the sidebar.",
             ),
-            EntrySpec::Bullet(
-                "Open it from the magnifier in the top bar or press Ctrl+K. Type part of a name or topic; results group pages and actions and can be selected with the keyboard.",
-            ),
-            EntrySpec::Bullet(
-                "Actions such as Refresh telemetry, Start cleanup and Toggle quiet mode can be run straight from the results.",
-            ),
-            EntrySpec::Bullet(
-                "Search covers every page, including this About page, as well as the settings and actions it can run.",
-            ),
+            EntrySpec::Described {
+                label: "Open search",
+                detail: "Open it from the magnifier in the top bar or with Ctrl+K, type part of a name or topic, and pick a result with the keyboard.",
+            },
+            EntrySpec::Described {
+                label: "Actions",
+                detail: "Actions such as Refresh telemetry, Start cleanup and Toggle quiet mode can be run straight from the results.",
+            },
+            EntrySpec::Described {
+                label: "Coverage",
+                detail: "Search covers every page, including this About page, as well as the settings and actions it can run.",
+            },
         ],
     },
     SectionSpec {
@@ -343,12 +416,22 @@ pub struct AboutLine {
     pub style: AboutLineStyle,
 }
 
+/// One hoverable entry: the measured bounds of its label plus the copy shown
+/// in the tooltip when the pointer is over those bounds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AboutHover {
+    pub bounds: D2D_RECT_F,
+    pub title: &'static str,
+    pub detail: &'static str,
+}
+
 /// Measured card geometry and wrapped lines for one About section.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AboutCardLayout {
     pub card: D2D_RECT_F,
     pub title: D2D_RECT_F,
     pub lines: Vec<AboutLine>,
+    pub hovers: Vec<AboutHover>,
 }
 
 /// Measured content-space geometry of the About page.
@@ -367,9 +450,15 @@ fn chars_per_line(width: f32, font_size: f32) -> usize {
     ((width / (font_size * CHAR_WIDTH_FACTOR)).floor() as usize).max(1)
 }
 
-fn layout_entries(entries: &[EntrySpec], left: f32, right: f32, top: f32) -> (Vec<AboutLine>, f32) {
+fn layout_entries(
+    entries: &[EntrySpec],
+    left: f32,
+    right: f32,
+    top: f32,
+) -> (Vec<AboutLine>, Vec<AboutHover>, f32) {
     let width = (right - left).max(0.0);
     let mut lines = Vec::new();
+    let mut hovers = Vec::new();
     let mut y = top;
     for (entry_index, entry) in entries.iter().enumerate() {
         match *entry {
@@ -402,6 +491,30 @@ fn layout_entries(entries: &[EntrySpec], left: f32, right: f32, top: f32) -> (Ve
                     y += BODY_LINE_HEIGHT;
                 }
             }
+            EntrySpec::Described { label, detail } => {
+                let indent = BULLET_INDENT.min(width * 0.4);
+                let text_left = left + indent;
+                let entry_top = y;
+                let max_chars = chars_per_line((right - text_left).max(0.0), TYPE_BODY);
+                let wrapped = charts::wrap_lines(label, max_chars, usize::MAX);
+                for (line_index, text_line) in wrapped.into_iter().enumerate() {
+                    lines.push(AboutLine {
+                        bounds: rect(text_left, y, right, y + BODY_LINE_HEIGHT),
+                        text: text_line,
+                        style: if line_index == 0 {
+                            AboutLineStyle::Bullet
+                        } else {
+                            AboutLineStyle::BulletContinuation
+                        },
+                    });
+                    y += BODY_LINE_HEIGHT;
+                }
+                hovers.push(AboutHover {
+                    bounds: rect(text_left, entry_top, right, y),
+                    title: label,
+                    detail,
+                });
+            }
             EntrySpec::Note(text) => {
                 let max_chars = chars_per_line(width, TYPE_CAPTION);
                 for text_line in charts::wrap_lines(text, max_chars, usize::MAX) {
@@ -418,7 +531,7 @@ fn layout_entries(entries: &[EntrySpec], left: f32, right: f32, top: f32) -> (Ve
             y += ENTRY_GAP;
         }
     }
-    (lines, y - top)
+    (lines, hovers, y - top)
 }
 
 fn layout_card(entries: &[EntrySpec], left: f32, top: f32, right: f32) -> AboutCardLayout {
@@ -429,9 +542,14 @@ fn layout_card(entries: &[EntrySpec], left: f32, top: f32, right: f32) -> AboutC
     let inner_right = (right - pad).max(inner_left);
     let title = rect(inner_left, top + pad, inner_right, top + pad + TITLE_HEIGHT);
     let body_top = title.bottom + TITLE_BODY_GAP;
-    let (lines, body_height) = layout_entries(entries, inner_left, inner_right, body_top);
+    let (lines, hovers, body_height) = layout_entries(entries, inner_left, inner_right, body_top);
     let card = rect(left, top, right, body_top + body_height + pad);
-    AboutCardLayout { card, title, lines }
+    AboutCardLayout {
+        card,
+        title,
+        lines,
+        hovers,
+    }
 }
 
 /// Lays out the About page for a content width and card arrangement.
@@ -545,6 +663,47 @@ fn draw_text_card(
     }
 }
 
+/// The hover entry under a screen-space pointer, with the visible part of its
+/// bounds so an entry scrolled off the page is never reported.
+fn hovered_entry<'a>(
+    hovers: &'a [AboutHover],
+    mouse: Option<(f32, f32)>,
+    viewport: D2D_RECT_F,
+    scroll_offset: f32,
+) -> Option<(&'a AboutHover, D2D_RECT_F)> {
+    let (x, y) = mouse?;
+    hovers.iter().find_map(|hover| {
+        let visible = clip_rect(screen_rect(viewport, hover.bounds, scroll_offset), viewport)?;
+        (x >= visible.left && x <= visible.right && y >= visible.top && y <= visible.bottom)
+            .then_some((hover, visible))
+    })
+}
+
+/// Tooltip area and anchor for one hovered entry: the box opens beside the
+/// entry label and stays inside the visible page.
+fn tooltip_placement(entry: D2D_RECT_F, viewport: D2D_RECT_F) -> (D2D_RECT_F, Point) {
+    let anchor = Point::new(entry.left as f64, (entry.top + height(entry) * 0.5) as f64);
+    (viewport, anchor)
+}
+
+/// Paints the tooltip for the hover entry under the pointer, above the cards.
+fn draw_hover_tooltip(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &AboutLayout) {
+    let cards = std::iter::once(&layout.lead).chain(layout.sections.iter());
+    for card in cards {
+        let Some((hover, bounds)) = hovered_entry(
+            &card.hovers,
+            context.mouse,
+            context.viewport,
+            context.scroll_offset,
+        ) else {
+            continue;
+        };
+        let (area, anchor) = tooltip_placement(bounds, context.viewport);
+        charts::draw_tooltip(canvas, area, anchor, hover.title, hover.detail);
+        return;
+    }
+}
+
 /// Paints the About page and returns its content height and hit regions.
 pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let measured = layout(context);
@@ -557,6 +716,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             draw_text_card(canvas, context, card, spec.icon, spec.title);
         });
     }
+    draw_hover_tooltip(canvas, context, &measured);
     PageOutput {
         content_height: measured.content_height,
         hits: Vec::new(),
@@ -682,5 +842,113 @@ mod tests {
 
     fn width_of(bounds: D2D_RECT_F) -> f32 {
         bounds.right - bounds.left
+    }
+
+    fn described_details() -> Vec<(&'static str, &'static str)> {
+        SECTIONS
+            .iter()
+            .flat_map(|section| section.entries.iter())
+            .filter_map(|entry| match *entry {
+                EntrySpec::Described { label, detail } => Some((label, detail)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn hover_entries_sit_inside_their_cards_without_overlapping() {
+        for page_width in [720.0_f32, 400.0, 300.0] {
+            let layout = layout_for(page_width);
+            let mut hovered_cards = 0;
+            for card in std::iter::once(&layout.lead).chain(layout.sections.iter()) {
+                if !card.hovers.is_empty() {
+                    hovered_cards += 1;
+                }
+                for hover in &card.hovers {
+                    assert!(!hover.title.is_empty());
+                    assert!(!hover.detail.is_empty());
+                    assert!(hover.bounds.left >= card.card.left - 1e-3);
+                    assert!(hover.bounds.right <= card.card.right + 1e-3);
+                    assert!(hover.bounds.top >= card.title.bottom - 1e-3);
+                    assert!(hover.bounds.bottom <= card.card.bottom - CARD_PADDING + 1e-3);
+                    assert!(hover.bounds.top < hover.bounds.bottom);
+                }
+                for pair in card.hovers.windows(2) {
+                    assert!(pair[0].bounds.bottom <= pair[1].bounds.top + 1e-3);
+                }
+            }
+            assert!(hovered_cards > 1, "described sections expose hover copy");
+        }
+    }
+
+    #[test]
+    fn hover_details_fit_the_tooltip_copy_width() {
+        // The shared tooltip wraps detail to four caption lines at up to 360
+        // DIP wide, about 150 characters, so every detail stays inside that.
+        for (label, detail) in described_details() {
+            assert!(
+                detail.chars().count() <= 150,
+                "hover detail for {label} is too long for the tooltip: {} chars",
+                detail.chars().count()
+            );
+        }
+    }
+
+    #[test]
+    fn hovered_entry_matches_the_label_under_the_pointer() {
+        let width = 720.0;
+        let layout = layout_for(width);
+        let viewport = rect(216.0, 64.0, 216.0 + width + SPACE_4, 900.0);
+        let card = layout
+            .sections
+            .iter()
+            .find(|card| !card.hovers.is_empty())
+            .expect("a described section");
+        let hover = &card.hovers[0];
+        let bounds = screen_rect(viewport, hover.bounds, 0.0);
+        let hit = hovered_entry(
+            &card.hovers,
+            Some((bounds.left + 2.0, bounds.top + 2.0)),
+            viewport,
+            0.0,
+        )
+        .expect("hover hit");
+        assert_eq!(hit.0.title, hover.title);
+        assert_eq!(hit.0.detail, hover.detail);
+        assert!(hovered_entry(&card.hovers, None, viewport, 0.0).is_none());
+        assert!(hovered_entry(
+            &card.hovers,
+            Some((bounds.left - SPACE_4, bounds.top + 2.0)),
+            viewport,
+            0.0
+        )
+        .is_none());
+        // Scrolled far above the viewport the entry is no longer visible.
+        assert!(hovered_entry(
+            &card.hovers,
+            Some((bounds.left + 2.0, bounds.top + 2.0)),
+            viewport,
+            10_000.0
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn hover_tooltips_stay_inside_the_visible_page() {
+        let viewport = rect(216.0, 64.0, 976.0, 700.0);
+        let details = described_details();
+        let (label, detail) = details[0];
+        for entry in [
+            rect(240.0, 80.0, 900.0, 101.0),
+            rect(240.0, 660.0, 900.0, 681.0),
+        ] {
+            let (area, anchor) = tooltip_placement(entry, viewport);
+            let placed = charts::place_tooltip(area, anchor, charts::tooltip_size(label, detail));
+            assert!(placed.left >= viewport.left - 1e-3);
+            assert!(placed.right <= viewport.right + 1e-3);
+            assert!(placed.top >= viewport.top - 1e-3);
+            assert!(placed.bottom <= viewport.bottom + 1e-3);
+            assert!(width_of(placed) > 0.0 && height(placed) > 0.0);
+        }
     }
 }

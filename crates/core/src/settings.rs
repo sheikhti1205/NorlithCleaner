@@ -115,16 +115,28 @@ pub enum RailTheme {
     Ocean,
     Neon,
     Mono,
+    /// Red, yellow and green status spectrum.
+    Signal,
+    /// Red, green and blue primary spectrum.
+    Rainbow,
+    /// Lime, pine and deep teal.
+    Forest,
+    /// Gold, orange and crimson.
+    Ember,
 }
 
 impl RailTheme {
-    pub const ALL: [RailTheme; 6] = [
+    pub const ALL: [RailTheme; 10] = [
         RailTheme::System,
         RailTheme::Aurora,
         RailTheme::Sunset,
         RailTheme::Ocean,
         RailTheme::Neon,
         RailTheme::Mono,
+        RailTheme::Signal,
+        RailTheme::Rainbow,
+        RailTheme::Forest,
+        RailTheme::Ember,
     ];
 
     pub fn name(self) -> &'static str {
@@ -135,6 +147,10 @@ impl RailTheme {
             RailTheme::Ocean => "Ocean",
             RailTheme::Neon => "Neon",
             RailTheme::Mono => "Mono",
+            RailTheme::Signal => "Signal",
+            RailTheme::Rainbow => "Rainbow",
+            RailTheme::Forest => "Forest",
+            RailTheme::Ember => "Ember",
         }
     }
 
@@ -145,6 +161,10 @@ impl RailTheme {
             "ocean" => RailTheme::Ocean,
             "neon" => RailTheme::Neon,
             "mono" | "monochrome" => RailTheme::Mono,
+            "signal" | "traffic" | "status" | "spectrum" => RailTheme::Signal,
+            "rainbow" | "prism" | "rgb" => RailTheme::Rainbow,
+            "forest" => RailTheme::Forest,
+            "ember" => RailTheme::Ember,
             _ => RailTheme::System,
         }
     }
@@ -1967,6 +1987,65 @@ mod tests {
         assert_eq!(result.settings.rail_retract_ms, RAIL_RETRACT_MAX_MS);
         assert_eq!(result.settings.toast_duration_ms, TOAST_DURATION_MAX_MS);
         assert_eq!(result.settings.update_latency_ms, UPDATE_LATENCY_MAX_MS);
+    }
+
+    #[test]
+    fn rail_theme_names_round_trip_and_aliases_stay_parseable() {
+        assert_eq!(RailTheme::ALL.len(), 10);
+        for theme in RailTheme::ALL {
+            assert_eq!(RailTheme::parse(theme.name()), theme);
+            assert_eq!(RailTheme::parse(&theme.name().to_ascii_lowercase()), theme);
+        }
+        assert_eq!(RailTheme::parse("monochrome"), RailTheme::Mono);
+        assert_eq!(RailTheme::parse("traffic"), RailTheme::Signal);
+        assert_eq!(RailTheme::parse("status"), RailTheme::Signal);
+        assert_eq!(RailTheme::parse("spectrum"), RailTheme::Signal);
+        assert_eq!(RailTheme::parse("prism"), RailTheme::Rainbow);
+        assert_eq!(RailTheme::parse("rgb"), RailTheme::Rainbow);
+        assert_eq!(RailTheme::parse("Ultraviolet"), RailTheme::System);
+        assert_eq!(RailTheme::Signal.name(), "Signal");
+        assert_eq!(RailTheme::Signal.to_string(), "Signal");
+        assert_eq!(RailTheme::Rainbow.name(), "Rainbow");
+        assert_eq!(RailTheme::Forest.name(), "Forest");
+        assert_eq!(RailTheme::Ember.name(), "Ember");
+    }
+
+    #[test]
+    fn new_rail_themes_survive_a_save_and_load() {
+        for theme in [
+            RailTheme::Signal,
+            RailTheme::Rainbow,
+            RailTheme::Forest,
+            RailTheme::Ember,
+        ] {
+            let dir = TempDir::new();
+            let store = JsonSettingsStore::new(dir.file());
+            store
+                .save(&CleanerSettings {
+                    rail_theme: theme,
+                    ..CleanerSettings::default_settings()
+                })
+                .unwrap();
+            let json = fs::read_to_string(dir.file()).unwrap();
+            assert!(json.contains(&format!("\"railTheme\": \"{}\"", theme.name())));
+            let result = store.load();
+            assert!(result.warning.is_none());
+            assert_eq!(result.settings.rail_theme, theme);
+        }
+    }
+
+    #[test]
+    fn an_unknown_rail_theme_falls_back_to_system() {
+        let dir = TempDir::new();
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["StandbyList"], "railTheme": "Ultraviolet" }"#,
+        )
+        .unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        let result = store.load();
+        assert_eq!(result.settings.rail_theme, RailTheme::System);
+        assert!(result.warning.is_none());
     }
 
     #[test]
