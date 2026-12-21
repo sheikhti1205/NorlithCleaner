@@ -540,7 +540,7 @@ pub struct FocusEntry {
     pub label: &'static str,
 }
 
-pub const OVERVIEW_FOCUS: [FocusEntry; 4] = [
+pub const OVERVIEW_FOCUS: [FocusEntry; 2] = [
     FocusEntry {
         focus: FocusId::new("page-overview-range"),
         page: Page::Overview,
@@ -553,21 +553,9 @@ pub const OVERVIEW_FOCUS: [FocusEntry; 4] = [
         control: PageControl::Presentation,
         label: "Overview chart presentation",
     },
-    FocusEntry {
-        focus: FocusId::new("page-overview-process-search"),
-        page: Page::Overview,
-        control: PageControl::Command(PageCommand::BeginProcessSearchEdit),
-        label: "Search top processes",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-overview-process-search-clear"),
-        page: Page::Overview,
-        control: PageControl::Command(PageCommand::ClearProcessSearch),
-        label: "Clear process search",
-    },
 ];
 
-pub const CPU_FOCUS: [FocusEntry; 4] = [
+pub const CPU_FOCUS: [FocusEntry; 2] = [
     FocusEntry {
         focus: FocusId::new("page-cpu-range"),
         page: Page::Cpu,
@@ -580,21 +568,9 @@ pub const CPU_FOCUS: [FocusEntry; 4] = [
         control: PageControl::Presentation,
         label: "CPU chart presentation",
     },
-    FocusEntry {
-        focus: FocusId::new("page-cpu-process-search"),
-        page: Page::Cpu,
-        control: PageControl::Command(PageCommand::BeginProcessSearchEdit),
-        label: "Search top processes",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-cpu-process-search-clear"),
-        page: Page::Cpu,
-        control: PageControl::Command(PageCommand::ClearProcessSearch),
-        label: "Clear process search",
-    },
 ];
 
-pub const MEMORY_FOCUS: [FocusEntry; 4] = [
+pub const MEMORY_FOCUS: [FocusEntry; 2] = [
     FocusEntry {
         focus: FocusId::new("page-memory-range"),
         page: Page::Memory,
@@ -607,21 +583,9 @@ pub const MEMORY_FOCUS: [FocusEntry; 4] = [
         control: PageControl::Presentation,
         label: "Memory chart presentation",
     },
-    FocusEntry {
-        focus: FocusId::new("page-memory-process-search"),
-        page: Page::Memory,
-        control: PageControl::Command(PageCommand::BeginProcessSearchEdit),
-        label: "Search top processes",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-memory-process-search-clear"),
-        page: Page::Memory,
-        control: PageControl::Command(PageCommand::ClearProcessSearch),
-        label: "Clear process search",
-    },
 ];
 
-pub const GPU_FOCUS: [FocusEntry; 4] = [
+pub const GPU_FOCUS: [FocusEntry; 2] = [
     FocusEntry {
         focus: FocusId::new("page-gpu-range"),
         page: Page::Gpu,
@@ -633,18 +597,6 @@ pub const GPU_FOCUS: [FocusEntry; 4] = [
         page: Page::Gpu,
         control: PageControl::Presentation,
         label: "GPU chart presentation",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-gpu-process-search"),
-        page: Page::Gpu,
-        control: PageControl::Command(PageCommand::BeginProcessSearchEdit),
-        label: "Search top processes",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-gpu-process-search-clear"),
-        page: Page::Gpu,
-        control: PageControl::Command(PageCommand::ClearProcessSearch),
-        label: "Clear process search",
     },
 ];
 
@@ -3301,44 +3253,9 @@ pub fn process_table_hits(
     }
 }
 
-/// Unclipped process-search control bounds for the accessibility tree.
-///
-/// Mouse hit regions stay clipped to the viewport; the keyboard focus order can
-/// still reach a process search field below the scroll fold, so the tree needs
-/// its real offscreen bounds instead of a missing node.
-pub fn hidden_focus_hits(context: &PageContext<'_>) -> Vec<HitRegion> {
-    let processes = match context.page {
-        Page::Overview => overview::layout(context).processes,
-        Page::Cpu => cpu::layout(context).processes,
-        Page::Memory => memory::layout(context).processes,
-        Page::Gpu => gpu::layout(context).processes,
-        _ => return Vec::new(),
-    };
-    let mut hits = Vec::new();
-    for (world, action, focus) in [
-        (
-            processes.search_field,
-            Action::Command(PageCommand::BeginProcessSearchEdit),
-            process_search_focus_id(context.page),
-        ),
-        (
-            processes.clear_search,
-            Action::Command(PageCommand::ClearProcessSearch),
-            process_search_clear_focus_id(context.page),
-        ),
-    ] {
-        let bounds = screen_rect(context.viewport, world, context.scroll_offset);
-        if width(bounds) > 0.0 && height(bounds) > 0.0 {
-            hits.push(HitRegion {
-                bounds,
-                action,
-                focus,
-            });
-        }
-    }
-    hits
-}
-
+/// Unclipped process-search control bounds for the accessibility tree are not
+/// needed: process search stays reachable by pointer, and keyboard tabbing
+/// visits only controls that the current page can show.
 fn compare_processes(
     left: &ProcessReading,
     right: &ProcessReading,
@@ -3601,7 +3518,9 @@ fn draw_process_table_body(
             }),
             1.0,
         );
-        if process_search_focus_id(context.page).map_or(false, |id| Some(id) == context.focused) {
+        if editing
+            || process_search_focus_id(context.page).map_or(false, |id| Some(id) == context.focused)
+        {
             canvas.focus_ring(search_bounds, RADIUS_CONTROL);
         }
         let text_bounds = rect(
@@ -4984,21 +4903,12 @@ mod tests {
 
     #[test]
     fn focus_metadata_lists_controls_for_every_rich_page() {
-        let state = PageViewState::default();
         for page in [Page::Overview, Page::Cpu, Page::Memory, Page::Gpu] {
-            assert_eq!(focus_order(page).len(), 4);
+            assert_eq!(focus_order(page).len(), 2);
             assert!(range_focus_id(page).is_some());
             assert!(presentation_focus_id(page).is_some());
-            let search = process_search_focus_id(page).expect("process search focus");
-            assert_eq!(
-                focus_action(page, search, &state),
-                Some(Action::Command(PageCommand::BeginProcessSearchEdit))
-            );
-            let clear = process_search_clear_focus_id(page).expect("process clear focus");
-            assert_eq!(
-                focus_action(page, clear, &state),
-                Some(Action::Command(PageCommand::ClearProcessSearch))
-            );
+            assert!(process_search_focus_id(page).is_some());
+            assert!(process_search_clear_focus_id(page).is_some());
             assert_eq!(surface(page), PageSurface::Rich);
         }
         for page in [Page::Npu, Page::Storage, Page::Battery] {

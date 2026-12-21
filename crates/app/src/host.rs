@@ -593,9 +593,7 @@ impl App {
             viewport_height,
         );
         let context = self.page_context(page, &tokens, &self.layout, viewport, offset);
-        let mut hits = pages::hit_regions(&context);
-        hits.extend(pages::hidden_focus_hits(&context));
-        hits
+        pages::hit_regions(&context)
     }
 
     fn sync_a11y(&self) {
