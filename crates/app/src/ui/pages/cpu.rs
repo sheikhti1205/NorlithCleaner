@@ -478,10 +478,15 @@ mod tests {
             ]
         );
         // Other cores sums the remaining utilization values: 5 + 10 + 25.
-        assert_eq!(slice_values(&slices), vec![90.0, 80.0, 70.0, 55.0, 40.0, 40.0]);
+        assert_eq!(
+            slice_values(&slices),
+            vec![90.0, 80.0, 70.0, 55.0, 40.0, 40.0]
+        );
         assert_eq!(slices[5].color, SeriesColor::Rose);
         assert_eq!(slices[5].metric, PETAL_OTHER_METRIC);
-        assert!(slices[..5].iter().all(|slice| slice.metric == ids::CPU_CORE));
+        assert!(slices[..5]
+            .iter()
+            .all(|slice| slice.metric == ids::CPU_CORE));
         for (first, a) in slices.iter().enumerate() {
             for b in slices.iter().skip(first + 1) {
                 assert_ne!(a.color, b.color, "colors should stay distinct");
@@ -489,10 +494,7 @@ mod tests {
         }
 
         // No double counting: displayed slice values sum to every core's value.
-        let core_sum: f64 = cores
-            .iter()
-            .map(|core| core.utilization.value.value)
-            .sum();
+        let core_sum: f64 = cores.iter().map(|core| core.utilization.value.value).sum();
         let slice_sum: f64 = slice_values(&slices).iter().sum();
         assert!((slice_sum - core_sum).abs() < 1e-9);
         let fractions = crate::ui::charts::slice_fractions(&slice_values(&slices));

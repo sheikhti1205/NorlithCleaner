@@ -288,8 +288,7 @@ fn presentation_segments(
         .iter()
         .enumerate()
         .filter_map(|(index, presentation)| {
-            segment_rect(bounds, index, presentations.len())
-                .map(|segment| (*presentation, segment))
+            segment_rect(bounds, index, presentations.len()).map(|segment| (*presentation, segment))
         })
         .collect()
 }
@@ -565,10 +564,8 @@ fn comparison_fraction(delta: &MetricDelta) -> Option<f32> {
 }
 
 fn top_app_chart(apps: &[AppUsageSummary], limit: usize) -> AppChartData {
-    let mut sorted: Vec<&AppUsageSummary> = apps
-        .iter()
-        .filter(|app| app.foreground_ms > 0)
-        .collect();
+    let mut sorted: Vec<&AppUsageSummary> =
+        apps.iter().filter(|app| app.foreground_ms > 0).collect();
     sorted.sort_by(|left, right| {
         right
             .foreground_ms
@@ -610,9 +607,9 @@ fn top_app_chart(apps: &[AppUsageSummary], limit: usize) -> AppChartData {
         let duration = others
             .iter()
             .fold(0u64, |acc, app| acc.saturating_add(app.foreground_ms));
-        let opens = others
-            .iter()
-            .fold(0u64, |acc, app| acc.saturating_add(app.observed_activations));
+        let opens = others.iter().fold(0u64, |acc, app| {
+            acc.saturating_add(app.observed_activations)
+        });
         let cpu = others
             .iter()
             .fold(0u64, |acc, app| acc.saturating_add(app.cpu_time_ms));
@@ -712,10 +709,7 @@ fn selected_day_app_rows(sessions: &[AppForegroundSession]) -> Vec<VisualRow> {
     rows
 }
 
-fn session_visual_rows(
-    sessions: &[AppForegroundSession],
-    limit: usize,
-) -> (Vec<VisualRow>, usize) {
+fn session_visual_rows(sessions: &[AppForegroundSession], limit: usize) -> (Vec<VisualRow>, usize) {
     let max = sessions
         .iter()
         .map(AppForegroundSession::duration_ms)
@@ -2910,7 +2904,8 @@ mod tests {
         assert_eq!(hidden, 2);
         assert_eq!(rows[0].value, "7.0 s");
         assert_eq!(rows[4].value, "3.0 s");
-        let (filtered, filtered_hidden) = battery_visual_rows_from(&sessions, "Charging", TOP_ITEMS);
+        let (filtered, filtered_hidden) =
+            battery_visual_rows_from(&sessions, "Charging", TOP_ITEMS);
         assert!(filtered.is_empty());
         assert_eq!(filtered_hidden, 0);
         let (empty, empty_hidden) = battery_visual_rows_from(&[], "", TOP_ITEMS);
