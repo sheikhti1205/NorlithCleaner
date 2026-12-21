@@ -2285,15 +2285,19 @@ impl App {
         self.activate_page_action(pages::Action::Command(PageCommand::SetRailSize(size)));
     }
 
-    fn release_drag(&mut self) {
+    /// Clears any active drag and reports whether the window still holds the
+    /// mouse capture it took for that drag. The caller releases capture after
+    /// its state borrow ends, because `ReleaseCapture` delivers
+    /// `WM_CAPTURECHANGED` synchronously.
+    fn release_drag(&mut self) -> bool {
         if self.dragging_scrollbar || self.dragging_rail_size || self.dragging_rail_position {
             self.dragging_scrollbar = false;
             self.dragging_rail_size = false;
             self.dragging_rail_position = false;
-            unsafe {
-                let _ = ReleaseCapture();
-            }
             invalidate(self.window);
+            true
+        } else {
+            false
         }
     }
 
@@ -4251,14 +4255,24 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            APP.with(|state| {
+            let release_capture = APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
                     if app.pressed_action.take().is_some() {
                         invalidate(app.window);
                     }
-                    app.release_drag();
+                    app.release_drag()
+                } else {
+                    false
                 }
             });
+            if release_capture {
+                // SAFETY: the window took capture for the drag that just ended
+                // and the state borrow is dropped, so the synchronous
+                // WM_CAPTURECHANGED handler can borrow the state again.
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+            }
             LRESULT(0)
         }
         WM_CAPTURECHANGED => {
