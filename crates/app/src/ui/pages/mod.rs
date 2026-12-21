@@ -233,13 +233,17 @@ impl PageViewState {
         state
     }
 
-    /// Per-page chart selections ready to store, in page order.
+    /// Per-page chart selections ready to store, in page order. A page's
+    /// presentation is `None` while it still uses that page's default.
     pub fn chart_selections(&self) -> [ChartSelectionSetting; CHART_PAGE_COUNT] {
         std::array::from_fn(|index| {
-            let selection = self.selection(Page::from_u8(index as u8));
+            let page = Page::from_u8(index as u8);
+            let selection = self.selection(page);
+            let default = PageViewState::default_selection(page);
             ChartSelectionSetting {
                 range: selection.range,
-                presentation: Some(selection.presentation.label().to_string()),
+                presentation: (selection.presentation != default.presentation)
+                    .then(|| selection.presentation.label().to_string()),
             }
         })
     }
@@ -5068,6 +5072,14 @@ mod tests {
     #[test]
     fn page_view_state_saves_and_clears_persisted_zoom_windows() {
         let mut state = PageViewState::default();
+        let defaults = state.chart_selections();
+        for (index, page) in Page::ALL.into_iter().enumerate() {
+            assert_eq!(defaults[index].range, Range::Live);
+            assert_eq!(
+                defaults[index].presentation, None,
+                "default presentation for {page:?} should be omitted"
+            );
+        }
         state.set_presentation(Page::Cpu, ChartPresentation::Donut);
         state.set_range(Page::Cpu, Range::Day);
         assert!(state.zoom_chart(Page::Cpu, 0.5, true));

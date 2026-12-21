@@ -21,7 +21,7 @@ use super::{add_hit, screen_rect, Action, HitRegion, PageContext};
 
 /// Height reserved for one List/Bars row with explicit, non-overlapping lines.
 pub const VISUAL_ROW_HEIGHT: f32 = 48.0;
-/// Height of a plotted chart body (Line, Area, Dotted, Petals, Spark, Combo).
+/// Minimum height reserved for a plotted chart body (Line, Area, Dotted, Petals, Spark, Combo).
 pub const CHART_BODY_HEIGHT: f32 = 190.0;
 /// Height of the selector's single row and gap between wrapped selector rows.
 pub const SELECTOR_ROW_HEIGHT: f32 = 28.0;

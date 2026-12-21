@@ -147,6 +147,7 @@ fn draw_bundled(
     let left = bounds.left + (w - size) * 0.5;
     let top = bounds.top + (h - size) * 0.5;
     let Some(paths) = pack.get(icon as usize).copied() else {
+        draw_classic(canvas, icon, bounds, brush, stroke);
         return;
     };
     for path in paths {
@@ -514,6 +515,9 @@ mod tests {
     #[test]
     fn bundled_icon_tables_cover_every_icon_with_normalized_points() {
         assert_eq!(Icon::ALL.len(), 39);
+        for (index, icon) in Icon::ALL.iter().enumerate() {
+            assert_eq!(*icon as usize, index, "icon order must match the tables");
+        }
         for (name, table) in [
             ("lucide", &icon_data::LUCIDE[..]),
             ("tabler", &icon_data::TABLER[..]),

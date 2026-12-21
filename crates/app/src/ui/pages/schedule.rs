@@ -695,13 +695,11 @@ fn schedule_time_index(trigger: ScheduleTrigger) -> usize {
 
 fn schedule_trigger_help(trigger: ScheduleTrigger) -> String {
     match trigger {
-        ScheduleTrigger::LowMemory { threshold_percent } => format!(
-            "Runs when memory use is at or above {threshold_percent:.0}% while the app is running."
-        ),
-        ScheduleTrigger::Interval { minutes } => {
-            format!("Runs every {minutes} minutes while the app is running.")
+        ScheduleTrigger::LowMemory { threshold_percent } => {
+            format!("Runs at {threshold_percent:.0}%+ memory.")
         }
-        ScheduleTrigger::SignIn => "Runs at sign-in while the app is running.".to_string(),
+        ScheduleTrigger::Interval { minutes } => format!("Runs every {minutes} min."),
+        ScheduleTrigger::SignIn => "Runs at sign-in.".to_string(),
     }
 }
 
@@ -4336,6 +4334,39 @@ mod tests {
         let sign_in = popup_layout(window, ScheduleTrigger::SignIn);
         assert!(sign_in.time_row.is_some());
         assert!(sign_in.value_row.is_none());
+    }
+
+    #[test]
+    fn popup_trigger_help_fits_every_popup_size() {
+        let triggers = [
+            ScheduleTrigger::SignIn,
+            ScheduleTrigger::Interval { minutes: 60 },
+            ScheduleTrigger::Interval { minutes: 1440 },
+            ScheduleTrigger::LowMemory {
+                threshold_percent: 85.0,
+            },
+            ScheduleTrigger::LowMemory {
+                threshold_percent: 100.0,
+            },
+        ];
+        for (window_width, window_height) in [
+            (760.0_f32, 620.0_f32),
+            (680.0, 600.0),
+            (608.0, 496.0),
+            (506.0, 413.0),
+            (360.0, 480.0),
+            (320.0, 480.0),
+        ] {
+            for trigger in triggers {
+                let layout = popup_layout(rect(0.0, 0.0, window_width, window_height), trigger);
+                let help = schedule_trigger_help(trigger);
+                assert_eq!(
+                    charts::fit_text(&help, width(layout.help), TYPE_CAPTION),
+                    help,
+                    "{help:?} did not fit at {window_width}x{window_height}"
+                );
+            }
+        }
     }
 
     #[test]
