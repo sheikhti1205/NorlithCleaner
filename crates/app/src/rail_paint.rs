@@ -7,8 +7,8 @@
 
 use norlith_core::rail::{
     clamp01, ease_out, lerp, RailLayout, RailMetric, RailPanel, RailVariant, RailVisualStyle,
-    RectF, GLYPH_SIZE_DIP, REVEAL_MS, RING_COUNT, RING_RADIUS_DIP, RING_STROKE_DIP,
-    RING_PITCH_DIP, SLAB_WIDTH_DIP,
+    RectF, GLYPH_SIZE_DIP, REVEAL_MS, RING_COUNT, RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP,
+    SLAB_WIDTH_DIP,
 };
 use norlith_core::settings::{AppTheme, RailAccent, RailEdge, RailTheme};
 
@@ -182,7 +182,6 @@ fn faded(color: D2D1_COLOR_F, opacity: f32) -> D2D1_COLOR_F {
         ..color
     }
 }
-
 
 impl RailPalette {
     fn for_theme(theme: AppTheme) -> RailPalette {
@@ -1367,10 +1366,22 @@ fn draw_discs(
     let circle_brush = brush(target, palette.island)?;
     let grip = layout.grip_rect();
     let dots = brush(target, palette.ink)?;
-    circle(target, grip.centre_x(), grip.centre_y(), grip.width / 2.0, &circle_brush);
+    circle(
+        target,
+        grip.centre_x(),
+        grip.centre_y(),
+        grip.width / 2.0,
+        &circle_brush,
+    );
     for dx in [-4.0, 4.0] {
         for dy in [-7.0, 0.0, 7.0] {
-            circle(target, grip.centre_x() + dx, grip.centre_y() + dy, 1.8, &dots);
+            circle(
+                target,
+                grip.centre_x() + dx,
+                grip.centre_y() + dy,
+                1.8,
+                &dots,
+            );
         }
     }
     let border = brush(target, palette.island_line)?;
@@ -1574,19 +1585,52 @@ fn curve_points(from: Vector2, control1: Vector2, control2: Vector2, to: Vector2
 
 /// Outside boundary of the media body and clock tab, excluding their shared seam.
 pub(crate) fn music_outline(area: RectF) -> Vec<Vector2> {
-    let p = |x: f32, y: f32| Vector2 { x: area.left + x, y: area.top + y };
+    let p = |x: f32, y: f32| Vector2 {
+        x: area.left + x,
+        y: area.top + y,
+    };
     let mut path = Vec::with_capacity(90);
     path.extend([p(28.0, 0.0), p(138.0, 0.0)]);
-    path.extend(curve_points(p(138.0, 0.0), p(150.0, 0.0), p(156.0, 7.0), p(161.0, 17.0)));
+    path.extend(curve_points(
+        p(138.0, 0.0),
+        p(150.0, 0.0),
+        p(156.0, 7.0),
+        p(161.0, 17.0),
+    ));
     path.push(p(219.0, 17.0));
-    path.extend(curve_points(p(219.0, 17.0), p(234.0, 17.0), p(246.0, 29.0), p(246.0, 46.0)));
-    path.extend(curve_points(p(243.0, 45.0), p(255.0, 45.0), p(264.0, 54.0), p(264.0, 66.0)));
+    path.extend(curve_points(
+        p(219.0, 17.0),
+        p(234.0, 17.0),
+        p(246.0, 29.0),
+        p(246.0, 46.0),
+    ));
+    path.extend(curve_points(
+        p(243.0, 45.0),
+        p(255.0, 45.0),
+        p(264.0, 54.0),
+        p(264.0, 66.0),
+    ));
     path.push(p(264.0, 177.0));
-    path.extend(curve_points(p(264.0, 177.0), p(264.0, 194.0), p(250.0, 205.0), p(232.0, 205.0)));
+    path.extend(curve_points(
+        p(264.0, 177.0),
+        p(264.0, 194.0),
+        p(250.0, 205.0),
+        p(232.0, 205.0),
+    ));
     path.push(p(32.0, 205.0));
-    path.extend(curve_points(p(32.0, 205.0), p(14.0, 205.0), p(0.0, 194.0), p(0.0, 177.0)));
+    path.extend(curve_points(
+        p(32.0, 205.0),
+        p(14.0, 205.0),
+        p(0.0, 194.0),
+        p(0.0, 177.0),
+    ));
     path.push(p(0.0, 28.0));
-    path.extend(curve_points(p(0.0, 28.0), p(0.0, 12.0), p(14.0, 0.0), p(28.0, 0.0)));
+    path.extend(curve_points(
+        p(0.0, 28.0),
+        p(0.0, 12.0),
+        p(14.0, 0.0),
+        p(28.0, 0.0),
+    ));
     path
 }
 
@@ -2255,18 +2299,57 @@ pub(crate) fn draw_preview(
     let style = stroke_style(&factory)?;
     let items = &settings.rail_items;
     let offset = readings.offset.min(items.len().saturating_sub(RING_COUNT));
-    let anchor = if layout.edge == RailEdge::Left { layout.slab.left } else { layout.slab.right() };
-    let entrance = scaled_about(anchor, layout.slab.centre_y(), 0.0, 0.0, 0.1 + 0.9 * clamp01(reveal));
-    set_transform(target, multiply(multiply(entrance, work_transform(layout)), saved));
+    let anchor = if layout.edge == RailEdge::Left {
+        layout.slab.left
+    } else {
+        layout.slab.right()
+    };
+    let entrance = scaled_about(
+        anchor,
+        layout.slab.centre_y(),
+        0.0,
+        0.0,
+        0.1 + 0.9 * clamp01(reveal),
+    );
+    set_transform(
+        target,
+        multiply(multiply(entrance, work_transform(layout)), saved),
+    );
     let result = (|| {
         draw_slab(target, &factory, &palette, layout, 1.0)?;
-        for (slot, metric) in items.iter().skip(offset).take(RING_COUNT).copied().enumerate() {
-            draw_ring(target, &factory, write, &palette, layout, slot, metric,
-                readings.values[metric.index()], false, &style, 1.0, settings.rail_visual_style,
-                &readings.trends[metric.index()])?;
+        for (slot, metric) in items
+            .iter()
+            .skip(offset)
+            .take(RING_COUNT)
+            .copied()
+            .enumerate()
+        {
+            draw_ring(
+                target,
+                &factory,
+                write,
+                &palette,
+                layout,
+                slot,
+                metric,
+                readings.values[metric.index()],
+                false,
+                &style,
+                1.0,
+                settings.rail_visual_style,
+                &readings.trends[metric.index()],
+            )?;
         }
         draw_scroll_hint(target, &palette, layout, items.len(), offset);
-        draw_discs(target, &factory, &palette, layout, &readings.media, &style, 1.0)
+        draw_discs(
+            target,
+            &factory,
+            &palette,
+            layout,
+            &readings.media,
+            &style,
+            1.0,
+        )
     })();
     set_transform(target, saved);
     result
@@ -2296,7 +2379,11 @@ pub fn draw_scene(
         return Ok(());
     }
     let grow = ease_out(clamp01(u / 260.0));
-    let edge = if dir > 0.0 { layout.slab.right() } else { layout.slab.left };
+    let edge = if dir > 0.0 {
+        layout.slab.right()
+    } else {
+        layout.slab.left
+    };
     let mut local = identity();
     let mut opacity = 1.0;
     match scene.variant {
@@ -2323,7 +2410,11 @@ pub fn draw_scene(
             if enter <= 0.001 {
                 continue;
             }
-            let dx = if scene.variant == RailVariant::Fade { 0.0 } else { dir * 5.0 * (1.0 - enter) };
+            let dx = if scene.variant == RailVariant::Fade {
+                0.0
+            } else {
+                dir * 5.0 * (1.0 - enter)
+            };
             let local = scaled_about(cx, cy, dx, 6.0 * (1.0 - scroll), 0.96 + 0.04 * enter);
             set_transform(target, multiply(local, slab_matrix));
             draw_ring(
@@ -2344,14 +2435,23 @@ pub fn draw_scene(
             set_transform(target, slab_matrix);
         }
         if discs_opacity > 0.0 {
-            draw_scroll_hint(target, &palette.faded(discs_opacity), layout, scene.item_count, scene.scroll_offset);
+            draw_scroll_hint(
+                target,
+                &palette.faded(discs_opacity),
+                layout,
+                scene.item_count,
+                scene.scroll_offset,
+            );
         }
         set_transform(target, base);
     }
 
     if discs_opacity > 0.001 {
         if scene.variant != RailVariant::Fade {
-            set_transform(target, multiply(translated(dir * 5.0 * (1.0 - discs_opacity), 0.0), base));
+            set_transform(
+                target,
+                multiply(translated(dir * 5.0 * (1.0 - discs_opacity), 0.0), base),
+            );
         }
         draw_discs(
             target,
@@ -2407,8 +2507,7 @@ pub fn panel_hit(layout: &RailLayout, panel: RailPanel, x: f32, y: f32) -> bool 
     if panel == RailPanel::Music {
         return music_outline(area).windows(2).fold(false, |inside, edge| {
             let (a, b) = (edge[0], edge[1]);
-            inside ^ ((a.y > y) != (b.y > y)
-                && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x)
+            inside ^ ((a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x)
         });
     }
     let dx = x - x.clamp(area.left + 14.0, area.right() - 14.0);
@@ -2431,15 +2530,30 @@ mod tests {
 
     #[test]
     fn popup_corners_and_clock_cutout_are_not_clickable() {
-        let layout = RailLayout::compute(RectF::new(0.0, 0.0, 1280.0, 720.0), 120.0, 51, RailEdge::Right);
+        let layout = RailLayout::compute(
+            RectF::new(0.0, 0.0, 1280.0, 720.0),
+            120.0,
+            51,
+            RailEdge::Right,
+        );
         for panel in [RailPanel::Card(0), RailPanel::Music, RailPanel::Sheet] {
             let area = panel_bounds(&layout, panel).unwrap();
             assert!(!panel_hit(&layout, panel, area.left, area.top));
             assert!(panel_hit(&layout, panel, area.centre_x(), area.centre_y()));
         }
         let music = layout.music_rect();
-        assert!(!panel_hit(&layout, RailPanel::Music, music.left + 200.0, music.top + 8.0));
-        assert!(panel_hit(&layout, RailPanel::Music, music.left + 200.0, music.top + 25.0));
+        assert!(!panel_hit(
+            &layout,
+            RailPanel::Music,
+            music.left + 200.0,
+            music.top + 8.0
+        ));
+        assert!(panel_hit(
+            &layout,
+            RailPanel::Music,
+            music.left + 200.0,
+            music.top + 25.0
+        ));
     }
 
     #[test]
@@ -2578,8 +2692,14 @@ mod tests {
         let system_flat = dark_accent(RailTheme::System, false, 0.25);
         assert!(!system_flat.gradient);
         assert!(system_flat.solid.g > system_flat.solid.r);
-        assert!(same_color(system_flat.stops[0], color(0x17, 0xe5, 0x9a, 1.0)));
-        assert!(same_color(system_flat.stops[2], color(0xff, 0x63, 0x2d, 1.0)));
+        assert!(same_color(
+            system_flat.stops[0],
+            color(0x17, 0xe5, 0x9a, 1.0)
+        ));
+        assert!(same_color(
+            system_flat.stops[2],
+            color(0xff, 0x63, 0x2d, 1.0)
+        ));
 
         let system_gradient = dark_accent(RailTheme::System, true, 0.25);
         assert!(system_gradient.gradient);

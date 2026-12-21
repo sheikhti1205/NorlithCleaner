@@ -346,7 +346,14 @@ impl RailLayout {
         rail_position_percent: u8,
         music_visible: bool,
     ) -> RailLayout {
-        Self::compute_scaled(work, dpi, rail_size_dip as f32, edge, rail_position_percent, music_visible)
+        Self::compute_scaled(
+            work,
+            dpi,
+            rail_size_dip as f32,
+            edge,
+            rail_position_percent,
+            music_visible,
+        )
     }
 
     pub fn compute_scaled(
@@ -382,7 +389,8 @@ impl RailLayout {
         let panel_work_height = work.height / panel_scale;
 
         let travel = (work_height_rail - stack_height - 2.0).max(0.0);
-        let rail_top = GRIP_SPACE_DIP + 1.0 + travel * rail_position_percent.min(100) as f32 / 100.0;
+        let rail_top =
+            GRIP_SPACE_DIP + 1.0 + travel * rail_position_percent.min(100) as f32 / 100.0;
 
         let slab_left = match edge {
             RailEdge::Right => work_width_rail - EDGE_GAP_DIP - SLAB_WIDTH_DIP,
@@ -493,7 +501,6 @@ impl RailLayout {
         self.settings_disc.top += dy;
         self.activator.top = self.work.top + top * self.scale;
     }
-
 
     /// Converts a work-area rail-DIP point to physical screen pixels.
     pub fn to_screen(&self, x: f32, y: f32) -> (f32, f32) {
@@ -709,7 +716,14 @@ impl RailLayout {
                 RailEdge::Right => self.slab.right() - depth,
                 RailEdge::Left => self.slab.left + depth,
             };
-            (x, if upper { self.slab.top + y } else { self.slab.bottom() - y })
+            (
+                x,
+                if upper {
+                    self.slab.top + y
+                } else {
+                    self.slab.bottom() - y
+                },
+            )
         })
     }
 
@@ -746,8 +760,10 @@ impl RailLayout {
         };
         // Only the keep-open region bridges the gap. Never intercept clicks there.
         let column = self.to_panel_rect(column);
-        py >= area.top && py <= area.bottom()
-            && px >= area.left.min(column.left) && px <= area.right().max(column.right())
+        py >= area.top
+            && py <= area.bottom()
+            && px >= area.left.min(column.left)
+            && px <= area.right().max(column.right())
     }
 }
 
@@ -774,9 +790,9 @@ impl Reveal {
         let elapsed = now.saturating_sub(self.start);
         let position = match self.direction {
             Some(Phase::Open) => self.from.saturating_add(elapsed).min(REVEAL_MS),
-            Some(Phase::Closing) => self.from.saturating_sub(
-                elapsed.saturating_mul(self.from) / retract.max(1),
-            ),
+            Some(Phase::Closing) => self
+                .from
+                .saturating_sub(elapsed.saturating_mul(self.from) / retract.max(1)),
             _ => 0,
         };
         let position = match phase {
@@ -975,10 +991,7 @@ mod tests {
         assert!((layout.work_width_rail - layout.slab.right() - EDGE_GAP_DIP).abs() < 0.001);
 
         let (screen_x, _) = layout.to_screen(layout.slab.left, 0.0);
-        assert!(
-            (layout.work.right() - (screen_x + layout.slab.width * layout.scale)).abs()
-                < 0.01
-        );
+        assert!((layout.work.right() - (screen_x + layout.slab.width * layout.scale)).abs() < 0.01);
     }
 
     #[test]
@@ -999,7 +1012,9 @@ mod tests {
             assert!((step - RING_PITCH_DIP).abs() < 0.001);
         }
         assert!((layout.ring_centres[0].1 - layout.slab.top - FIRST_RING_DIP).abs() < 0.001);
-        assert!((layout.settings_disc.top - layout.slab.bottom() - DISC_GAP_SLAB_DIP).abs() < 0.001);
+        assert!(
+            (layout.settings_disc.top - layout.slab.bottom() - DISC_GAP_SLAB_DIP).abs() < 0.001
+        );
         assert!(
             (layout.music_disc.top - layout.settings_disc.bottom() - DISC_GAP_DIP).abs() < 0.001
         );
@@ -1015,7 +1030,10 @@ mod tests {
         assert!(!hidden.music_visible);
         assert_eq!(full.slab, hidden.slab);
         assert_eq!(full.grip_rect(), hidden.grip_rect());
-        assert!(!hidden.in_music_disc(hidden.settings_disc.centre_x(), hidden.settings_disc.centre_y()));
+        assert!(!hidden.in_music_disc(
+            hidden.settings_disc.centre_x(),
+            hidden.settings_disc.centre_y()
+        ));
         assert_eq!(hidden.music_disc, hidden.settings_disc);
         assert!(
             (hidden.settings_disc.top - hidden.slab.bottom() - DISC_GAP_SLAB_DIP).abs() < 0.001
@@ -1056,7 +1074,11 @@ mod tests {
                         RailEdge::Right => (disc.left + panel.right()) / 2.0,
                     };
                     let ratio = layout.panel_scale / layout.scale;
-                    assert!(layout.keeps_open(x * ratio, disc.centre_y() * ratio, RailPanel::Music));
+                    assert!(layout.keeps_open(
+                        x * ratio,
+                        disc.centre_y() * ratio,
+                        RailPanel::Music
+                    ));
                 }
             }
         }

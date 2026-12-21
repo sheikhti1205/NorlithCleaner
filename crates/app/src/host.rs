@@ -2248,7 +2248,9 @@ impl App {
     fn flush_rail_edit(&mut self) {
         if self.rail_edit_pending {
             // SAFETY: only cancel the timer this window scheduled for a rail edit.
-            unsafe { let _ = KillTimer(Some(self.window), RAIL_EDIT_TIMER_ID); }
+            unsafe {
+                let _ = KillTimer(Some(self.window), RAIL_EDIT_TIMER_ID);
+            }
             self.rail_edit_pending = false;
         }
         rail::refresh_preview();
@@ -2506,12 +2508,18 @@ impl App {
         let music_visible = !settings.rail_music_autohide || self.shell.music_playing();
         if !self.dragging_rail_position {
             let layout = pages::settings::rail_preview_geometry_at(
-                frame, size, settings.rail_edge, settings.rail_position_percent, music_visible,
+                frame,
+                size,
+                settings.rail_edge,
+                settings.rail_position_percent,
+                music_visible,
             );
             let rx = (x - frame.left) / layout.scale;
             let ry = (y - frame.top) / layout.scale;
-            self.rail_preview_grab = if layout.in_grip(rx, ry) || layout.in_slab(rx, ry)
-                || layout.in_music_disc(rx, ry) || layout.in_settings_disc(rx, ry)
+            self.rail_preview_grab = if layout.in_grip(rx, ry)
+                || layout.in_slab(rx, ry)
+                || layout.in_music_disc(rx, ry)
+                || layout.in_settings_disc(rx, ry)
             {
                 y - frame.top - layout.slab.centre_y() * layout.scale
             } else {

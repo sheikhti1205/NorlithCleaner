@@ -4037,7 +4037,10 @@ mod tests {
         assert_eq!(shell.current_settings().rail_size_dip, 68);
         shell.preview_rail_position(10);
         shell.finish_rail_preview(false);
-        assert_eq!(shell.rail_settings().rail_position_percent, before.rail_position_percent);
+        assert_eq!(
+            shell.rail_settings().rail_position_percent,
+            before.rail_position_percent
+        );
         assert_eq!(state.saves.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 

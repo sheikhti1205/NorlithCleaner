@@ -177,7 +177,12 @@ pub(crate) fn rail_preview_geometry_at(
     let scale = (height(frame) / 600.0).max(0.001);
     let work = RectF::new(0.0, 0.0, (width(frame) / scale).max(1.0), 600.0);
     let mut layout = RailLayout::compute_at_with_music(
-        work, 96.0, rail_size_dip, edge, position_percent, music_visible,
+        work,
+        96.0,
+        rail_size_dip,
+        edge,
+        position_percent,
+        music_visible,
     );
     layout.scale *= scale;
     layout.window.left = -frame.left;
@@ -198,8 +203,9 @@ pub fn rail_preview_percent_for_y(
     if !travel.is_finite() || travel <= 0.0 {
         return 50;
     }
-    let desired_top = ((y - frame.top) / layout.scale - GRIP_SPACE_DIP - 1.0
-        - layout.slab.height * 0.5).clamp(0.0, travel);
+    let desired_top =
+        ((y - frame.top) / layout.scale - GRIP_SPACE_DIP - 1.0 - layout.slab.height * 0.5)
+            .clamp(0.0, travel);
     clamp_rail_position_percent((desired_top / travel * 100.0).round() as u32)
 }
 
@@ -2003,10 +2009,16 @@ fn draw_rail_preview(
         canvas.stroke_round(frame, RADIUS_SMALL, brush_ref(&canvas.brushes.border), 1.0);
         let settings = context.shell.rail_settings();
         let geometry = rail_preview_geometry_at(
-            frame, rail_size_dip, edge, settings.rail_position_percent, music_visible,
+            frame,
+            rail_size_dip,
+            edge,
+            settings.rail_position_percent,
+            music_visible,
         );
         let theme = crate::theme::resolved_theme(&settings, crate::theme::system_is_light());
-        let reveal = context.motion.sample(crate::ui::motion::RAIL_PREVIEW, context.now_ms)
+        let reveal = context
+            .motion
+            .sample(crate::ui::motion::RAIL_PREVIEW, context.now_ms)
             .unwrap_or(1.0);
         let readings = crate::rail::preview_readings().unwrap_or_else(|| {
             // With the rail disabled (and in render captures) use the page's
@@ -2019,8 +2031,12 @@ fn draw_rail_preview(
                 Some(&bundle.storage.activity),
                 Some(&bundle.battery.percent),
                 None,
-            ].map(|entry| {
-                entry.filter(|entry| !entry.stale && entry.is_available() && entry.value.value.is_finite())
+            ]
+            .map(|entry| {
+                entry
+                    .filter(|entry| {
+                        !entry.stale && entry.is_available() && entry.value.value.is_finite()
+                    })
                     .map(|entry| (entry.value.value / 100.0) as f32)
             });
             crate::rail::PreviewReadings {
@@ -2031,7 +2047,13 @@ fn draw_rail_preview(
             }
         });
         let _ = rail_paint::draw_preview(
-            canvas.target, canvas.write, &geometry, &settings, theme, reveal, &readings,
+            canvas.target,
+            canvas.write,
+            &geometry,
+            &settings,
+            theme,
+            reveal,
+            &readings,
         );
     }
 

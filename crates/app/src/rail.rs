@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use norlith_core::rail::{
     Machine, Phase, PointerInput, RailLayout, RailMetric, RailPanel, RailTiming, RailVariant,
-    RailVisualStyle, RectF, Reveal, FRAME_MS, GRIP_SPACE_DIP, NEAR_EDGE_DIP,
-    POLL_FAR_MS, POLL_NEAR_MS, REVEAL_MS, RING_COUNT,
+    RailVisualStyle, RectF, Reveal, FRAME_MS, GRIP_SPACE_DIP, NEAR_EDGE_DIP, POLL_FAR_MS,
+    POLL_NEAR_MS, REVEAL_MS, RING_COUNT,
 };
 use norlith_core::settings::{AppTheme, CleanerSettings, RailAccent, RailEdge, RailTheme};
 use windows::core::{Interface, PCWSTR};
@@ -176,12 +176,14 @@ pub(crate) struct PreviewReadings {
 }
 
 pub(crate) fn preview_readings() -> Option<PreviewReadings> {
-    RAIL.with(|state| state.borrow().as_ref().map(|runtime| PreviewReadings {
-        values: runtime.readings.values,
-        trends: runtime.trends,
-        media: runtime.media.info().clone(),
-        offset: runtime.scroll_offset,
-    }))
+    RAIL.with(|state| {
+        state.borrow().as_ref().map(|runtime| PreviewReadings {
+            values: runtime.readings.values,
+            trends: runtime.trends,
+            media: runtime.media.info().clone(),
+            offset: runtime.scroll_offset,
+        })
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -430,8 +432,13 @@ impl Composed {
             ended.map_err(|error| format!("the rail surface could not be finished: {error}"))?;
             let place = |area: RectF| {
                 SetWindowPos(
-                    hwnd, None, area.left as i32, area.top as i32,
-                    area.width as i32, area.height as i32, SWP_NOACTIVATE | SWP_NOZORDER,
+                    hwnd,
+                    None,
+                    area.left as i32,
+                    area.top as i32,
+                    area.width as i32,
+                    area.height as i32,
+                    SWP_NOACTIVATE | SWP_NOZORDER,
                 )
             };
             if previous.window != window {
@@ -446,7 +453,11 @@ impl Composed {
                     return Err(error);
                 }
             }
-            if let Err(error) = self.visual.SetContent(&surface).and_then(|_| self.composition.Commit()) {
+            if let Err(error) = self
+                .visual
+                .SetContent(&surface)
+                .and_then(|_| self.composition.Commit())
+            {
                 let _ = self.visual.SetContent(&self.surface);
                 if previous.window != window {
                     let _ = place(previous.window);
@@ -473,7 +484,9 @@ struct RailRegion(HRGN);
 impl Drop for RailRegion {
     fn drop(&mut self) {
         // SAFETY: only regions not handed to the HWND reach this destructor.
-        unsafe { let _ = DeleteObject(HGDIOBJ(self.0.0)); }
+        unsafe {
+            let _ = DeleteObject(HGDIOBJ(self.0 .0));
+        }
     }
 }
 
@@ -519,13 +532,23 @@ impl RailRegion {
                     y: (dy + y * layout.scale).round() as i32
                         + if y < layout.slab.centre_y() { -1 } else { 1 },
                 });
-                let edge = if layout.edge == RailEdge::Left { 0 } else { layout.window.width as i32 };
+                let edge = if layout.edge == RailEdge::Left {
+                    0
+                } else {
+                    layout.window.width as i32
+                };
                 points[0].x = edge;
                 points[97].x = edge;
                 Self::new(CreatePolygonRgn(&points, ALTERNATE))?
             };
-            for disc in [Some(layout.grip_rect()), Some(layout.settings_disc),
-                layout.music_visible.then_some(layout.music_disc)].into_iter().flatten() {
+            for disc in [
+                Some(layout.grip_rect()),
+                Some(layout.settings_disc),
+                layout.music_visible.then_some(layout.music_disc),
+            ]
+            .into_iter()
+            .flatten()
+            {
                 let disc = if moving { disc.grow(5.0) } else { disc };
                 let (l, t, r, b) = bounds(disc, layout.scale);
                 region.add(CreateEllipticRgn(l, t, r, b))?;
@@ -903,9 +926,15 @@ impl RailRuntime {
         }
         let size_changed = key.rail_size_dip != self.settings_key.rail_size_dip;
         if size_changed {
-            self.size_tween = (self.interactive && !self.shell.rail_slider_active()
+            self.size_tween = (self.interactive
+                && !self.shell.rail_slider_active()
                 && !crate::ui::motion::system_reduced_motion())
-                .then(|| (Instant::now(), self.presented.rail_scale * self.presented.slab.width));
+            .then(|| {
+                (
+                    Instant::now(),
+                    self.presented.rail_scale * self.presented.slab.width,
+                )
+            });
             if self.size_tween.is_some() {
                 self.set_timer(FRAME_MS as u32);
             }
@@ -995,7 +1024,9 @@ impl RailRuntime {
         let mut size = settings.rail_size_dip as f32;
         if let Some((start, from)) = self.size_tween {
             let t = start.elapsed().as_secs_f32() / 0.12;
-            if t >= 1.0 || !self.shown || self.shell.rail_slider_active()
+            if t >= 1.0
+                || !self.shown
+                || self.shell.rail_slider_active()
                 || crate::ui::motion::system_reduced_motion()
             {
                 self.size_tween = None;
@@ -1260,7 +1291,9 @@ impl RailRuntime {
             let path = capture.folder.join("rail-resized.png");
             let image = crate::render::capture_screen(self.presented.window, &path);
             photographed = matches!(image, Ok((colours, bytes)) if colours >= 2 && bytes > 0);
-            capture.mark(&format!("resized frame: on_screen={on_screen} saved={photographed}"));
+            capture.mark(&format!(
+                "resized frame: on_screen={on_screen} saved={photographed}"
+            ));
         }
         let original = if let Some(state) = self.resize_state.as_mut() {
             state.after_visible = visible && on_screen && photographed;
@@ -1379,15 +1412,21 @@ impl RailRuntime {
         let moving = self.reveal_ms < REVEAL_MS;
         let mask = (if moving { RailPanel::None } else { self.panel }, moving);
         let frame = self.composed.draw(
-            self.hwnd, &self.presented, (self.presented_mask, mask),
-            &self.factory, &self.write, &self.layout, &scene,
+            self.hwnd,
+            &self.presented,
+            (self.presented_mask, mask),
+            &self.factory,
+            &self.write,
+            &self.layout,
+            &scene,
         );
         match frame {
             Ok(()) => {
                 self.presented = self.layout;
                 self.presented_mask = Some(mask);
                 self.retry_layout = false;
-                self.interactive = self.reveal_ms == REVEAL_MS && self.machine.phase() == Phase::Open;
+                self.interactive =
+                    self.reveal_ms == REVEAL_MS && self.machine.phase() == Phase::Open;
                 self.last_draw = "ok".to_string();
                 self.dirty = false;
             }
@@ -1460,10 +1499,11 @@ impl RailRuntime {
         }
 
         let reduced = crate::ui::motion::system_reduced_motion();
-        let scroll_animating = !reduced && self
-            .scroll_anim_started
-            .map(|started| started.elapsed() < Duration::from_millis(180))
-            .unwrap_or(false);
+        let scroll_animating = !reduced
+            && self
+                .scroll_anim_started
+                .map(|started| started.elapsed() < Duration::from_millis(180))
+                .unwrap_or(false);
         if self.scroll_anim_started.is_some() && !scroll_animating {
             self.scroll_anim_started = None;
             self.dirty = true;
@@ -1490,7 +1530,9 @@ impl RailRuntime {
             if suppressed || !captured {
                 self.dragging_rail = false;
                 if captured {
-                    unsafe { let _ = ReleaseCapture(); }
+                    unsafe {
+                        let _ = ReleaseCapture();
+                    }
                 }
                 self.rebuild_layout();
             } else if button_down {
@@ -1498,7 +1540,9 @@ impl RailRuntime {
             } else {
                 self.update_rail_drag(point);
                 self.dragging_rail = false;
-                unsafe { let _ = ReleaseCapture(); }
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
                 if self.drag_percent != self.shell.current_settings().rail_position_percent {
                     self.shell.set_rail_position_percent(self.drag_percent);
                 }
@@ -1534,7 +1578,11 @@ impl RailRuntime {
                         .map(|_| RailPanel::Card(slot))
                 })
                 .unwrap_or_else(|| match self.panel {
-                    RailPanel::Card(slot) if (ry - self.layout.ring_centres[slot].1).abs() < 46.0 => self.panel,
+                    RailPanel::Card(slot)
+                        if (ry - self.layout.ring_centres[slot].1).abs() < 46.0 =>
+                    {
+                        self.panel
+                    }
                     _ => RailPanel::None,
                 })
         } else if self.layout.music_visible && self.layout.in_music_disc(rx, ry) {
@@ -1580,15 +1628,24 @@ impl RailRuntime {
             self.panel = RailPanel::None;
             self.interactive = false;
             if self.shown {
-                unsafe { let _ = ShowWindow(self.hwnd, SW_HIDE); }
+                unsafe {
+                    let _ = ShowWindow(self.hwnd, SW_HIDE);
+                }
                 self.shown = false;
             }
         }
-        let animating = !reduced && (scroll_animating
-            || (phase == Phase::Open && self.reveal_ms < REVEAL_MS)
-            || (phase == Phase::Closing && self.reveal_ms > 0));
-        if visible && (self.dirty || animating || previous != self.reveal_ms
-            || phase != self.last_phase || self.panel != self.last_panel || !self.shown) {
+        let animating = !reduced
+            && (scroll_animating
+                || (phase == Phase::Open && self.reveal_ms < REVEAL_MS)
+                || (phase == Phase::Closing && self.reveal_ms > 0));
+        if visible
+            && (self.dirty
+                || animating
+                || previous != self.reveal_ms
+                || phase != self.last_phase
+                || self.panel != self.last_panel
+                || !self.shown)
+        {
             let tracing_draw = self.capture.as_ref().map_or(false, |capture| {
                 capture.stage != 0 && capture.trace.is_some()
             });
@@ -1606,7 +1663,9 @@ impl RailRuntime {
                 self.mark_capture("tick draw end");
             }
             if !self.shown && !self.dirty {
-                unsafe { let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE); }
+                unsafe {
+                    let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                }
                 self.shown = true;
             }
         }
@@ -1616,7 +1675,10 @@ impl RailRuntime {
         let near = in_zone || self.layout.distance_to_rail(rx, ry) <= NEAR_EDGE_DIP;
         let interval = match phase {
             Phase::Open => {
-                let probing = self.capture.as_ref().is_some_and(|capture| (1..=3).contains(&capture.stage));
+                let probing = self
+                    .capture
+                    .as_ref()
+                    .is_some_and(|capture| (1..=3).contains(&capture.stage));
                 if animating || self.dragging_rail || self.size_tween.is_some() || probing {
                     FRAME_MS as u32
                 } else {
@@ -1664,7 +1726,9 @@ impl RailRuntime {
             self.redraw_now();
             let (visible, valid, width, slab, _) = self.resize_snapshot();
             if let Some(state) = self.resize_state.as_mut() {
-                state.before_rect_ok &= visible && valid && width == state.before_width
+                state.before_rect_ok &= visible
+                    && valid
+                    && width == state.before_width
                     && slab == (size as f32 * self.presented.dpi_scale).round();
             }
             if stage != 3 {
