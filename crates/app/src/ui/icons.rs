@@ -344,7 +344,13 @@ pub fn draw(canvas: &Canvas<'_>, icon: Icon, bounds: D2D_RECT_F, brush: &ID2D1Br
                 (0.18, 0.31),
                 (0.31, 0.18),
             ]);
-            poly(&[(0.36, 0.36), (0.64, 0.36), (0.64, 0.64), (0.36, 0.64), (0.36, 0.36)]);
+            poly(&[
+                (0.36, 0.36),
+                (0.64, 0.36),
+                (0.64, 0.64),
+                (0.36, 0.64),
+                (0.36, 0.36),
+            ]);
         }
         Icon::Restart => {
             // Circular arrow with a gap and an arrowhead at the open end.
@@ -354,10 +360,7 @@ pub fn draw(canvas: &Canvas<'_>, icon: Icon, bounds: D2D_RECT_F, brush: &ID2D1Br
             let mut arc = Vec::with_capacity(14);
             for step in 0..=12 {
                 let angle = start + (end - start) * step as f32 / 12.0;
-                arc.push((
-                    0.50 + radius * angle.cos(),
-                    0.50 + radius * angle.sin(),
-                ));
+                arc.push((0.50 + radius * angle.cos(), 0.50 + radius * angle.sin()));
             }
             poly(&arc);
             let tip_angle = start;

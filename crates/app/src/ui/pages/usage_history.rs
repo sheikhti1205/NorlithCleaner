@@ -24,9 +24,7 @@ use crate::ui::tokens::{
     RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_HEADING,
     TYPE_SMALL,
 };
-use crate::ui::widgets::{
-    brush_ref, height, rect, width, ButtonKind, Canvas, TextAlign,
-};
+use crate::ui::widgets::{brush_ref, height, rect, width, ButtonKind, Canvas, TextAlign};
 
 use super::{
     add_hit, draw_bar_row, draw_card_title, draw_page_heading, page_header_layout,
@@ -458,7 +456,11 @@ fn session_visual_rows(sessions: &[AppForegroundSession]) -> Vec<VisualRow> {
         .map(|session| {
             let duration = session.duration_ms();
             VisualRow {
-                label: format!("{}  {}", format_clock(session.start_ms), session.display_name),
+                label: format!(
+                    "{}  {}",
+                    format_clock(session.start_ms),
+                    session.display_name
+                ),
                 value: format_duration_ms(duration),
                 detail: format!(
                     "{} opens · cpu {} · peak {}",
@@ -615,10 +617,7 @@ fn activity_visual_rows(records: &[ActivityRecord]) -> Vec<VisualRow> {
                 - record.available_before_bytes as i128) as f64
                 / (1024.0 * 1024.0);
             VisualRow {
-                label: format!(
-                    "{} · {status}",
-                    local_timestamp_ms(record.started_at_ms)
-                ),
+                label: format!("{} · {status}", local_timestamp_ms(record.started_at_ms)),
                 value: format!("{delta_mb:+.1} MiB"),
                 detail: format!(
                     "{} ops · {} failed",
@@ -813,7 +812,12 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
     let inner_width = (inner_right - inner_left).max(0.0);
     let calendar_state = context.shell.usage_calendar();
     let calendar_top = y;
-    let calendar_card = rect(0.0, calendar_top, width, calendar_top + CALENDAR_CARD_HEIGHT);
+    let calendar_card = rect(
+        0.0,
+        calendar_top,
+        width,
+        calendar_top + CALENDAR_CARD_HEIGHT,
+    );
     let nav_top = calendar_top + 42.0;
     let next_month = rect(
         (inner_right - 64.0).max(inner_left),
@@ -849,7 +853,12 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
     let grid_top = calendar_top + 98.0;
     let calendar_cells = calendar_month_cells(&calendar_state, inner_left, grid_top, cell_width);
     let day_summary_top = grid_top + CALENDAR_ROWS as f32 * CALENDAR_CELL_HEIGHT + 6.0;
-    let day_summary = rect(inner_left, day_summary_top, inner_right, day_summary_top + 26.0);
+    let day_summary = rect(
+        inner_left,
+        day_summary_top,
+        inner_right,
+        day_summary_top + 26.0,
+    );
     y = calendar_card.bottom + SECTION_GAP;
 
     let toolbar_card = rect(0.0, y, width, y + TOOLBAR_CARD_HEIGHT);
@@ -900,7 +909,12 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
     };
 
     let timeline_top = y;
-    let timeline_summary = rect(row_left, timeline_top + 40.0, row_right, timeline_top + 62.0);
+    let timeline_summary = rect(
+        row_left,
+        timeline_top + 40.0,
+        row_right,
+        timeline_top + 62.0,
+    );
     let mut body_y = timeline_top + 68.0;
     let mut timeline_apps_label = None;
     let mut timeline_sessions_label = None;
@@ -931,7 +945,13 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
         }
     }
     let timeline_card = rect(0.0, timeline_top, width, body_y + SPACE_3);
-    debug_assert!((timeline_card.bottom - timeline_top - timeline_height_for(visuals.day_apps.len(), visuals.timeline_sessions.len())).abs() < 0.01);
+    debug_assert!(
+        (timeline_card.bottom
+            - timeline_top
+            - timeline_height_for(visuals.day_apps.len(), visuals.timeline_sessions.len()))
+        .abs()
+            < 0.01
+    );
     y = timeline_card.bottom + SECTION_GAP;
 
     let apps_card = rect(0.0, y, width, y + section_height(visuals.apps.len()));
@@ -1134,13 +1154,16 @@ fn draw_visual_row(canvas: &Canvas<'_>, bounds: D2D_RECT_F, row: &VisualRow) {
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return;
     }
-    let value_width = (width(bounds) * 0.30)
-        .clamp(64.0, 150.0)
-        .min(width(bounds));
+    let value_width = (width(bounds) * 0.30).clamp(64.0, 150.0).min(width(bounds));
     let gap = SPACE_2;
     let value_left = (bounds.right - value_width).max(bounds.left);
     let label_right = (value_left - gap).max(bounds.left);
-    let top_line = rect(bounds.left, bounds.top + 2.0, bounds.right, (bounds.top + 18.0).min(bounds.bottom));
+    let top_line = rect(
+        bounds.left,
+        bounds.top + 2.0,
+        bounds.right,
+        (bounds.top + 18.0).min(bounds.bottom),
+    );
     let label_bounds = rect(bounds.left, top_line.top, label_right, top_line.bottom);
     let value_bounds = rect(value_left, top_line.top, bounds.right, top_line.bottom);
     let _ = canvas.text(
@@ -1654,7 +1677,11 @@ fn draw_timeline_card(
         let bounds = screen_rect(context.viewport, label, context.scroll_offset);
         canvas.text_caption("Apps on this day", bounds, brush_ref(&canvas.brushes.muted));
     }
-    for (world, row) in measured.timeline_day_app_rows.iter().zip(visuals.day_apps.iter()) {
+    for (world, row) in measured
+        .timeline_day_app_rows
+        .iter()
+        .zip(visuals.day_apps.iter())
+    {
         let bounds = screen_rect(context.viewport, *world, context.scroll_offset);
         if bounds.bottom <= card.top || bounds.top >= card.bottom {
             continue;
@@ -1671,7 +1698,11 @@ fn draw_timeline_card(
         let bounds = screen_rect(context.viewport, label, context.scroll_offset);
         canvas.text_caption("Sessions", bounds, brush_ref(&canvas.brushes.muted));
     }
-    for (world, row) in measured.timeline_rows.iter().zip(visuals.timeline_sessions.iter()) {
+    for (world, row) in measured
+        .timeline_rows
+        .iter()
+        .zip(visuals.timeline_sessions.iter())
+    {
         let bounds = screen_rect(context.viewport, *world, context.scroll_offset);
         if bounds.bottom <= card.top + 60.0 || bounds.top >= card.bottom {
             continue;

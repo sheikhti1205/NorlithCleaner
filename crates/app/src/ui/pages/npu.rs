@@ -140,7 +140,12 @@ fn device_section_layout(
     let rows_bottom = rows.last().map(|bounds| bounds.bottom).unwrap_or(body_top);
     let note = if has_note {
         let note_top = rows_bottom + if rows.is_empty() { 0.0 } else { SPACE_1 };
-        Some(rect(inner_left, note_top, inner_right, note_top + DEVICE_NOTE_HEIGHT))
+        Some(rect(
+            inner_left,
+            note_top,
+            inner_right,
+            note_top + DEVICE_NOTE_HEIGHT,
+        ))
     } else {
         None
     };
@@ -270,12 +275,7 @@ fn npu_memory_value(used: u64, capacity: Option<u64>) -> String {
     }
 }
 
-fn push_npu_memory_rows(
-    rows: &mut Vec<BarListRow>,
-    label: &str,
-    used: u64,
-    capacity: Option<u64>,
-) {
+fn push_npu_memory_rows(rows: &mut Vec<BarListRow>, label: &str, used: u64, capacity: Option<u64>) {
     rows.push(BarListRow {
         label: format!("{label} used"),
         value: npu_memory_value(used, capacity),

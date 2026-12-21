@@ -387,9 +387,7 @@ impl SearchIndex {
     /// the discrete page, the static title otherwise.
     pub fn display_title<'a>(item: &SearchItem, pages: &'a SidebarPages) -> &'a str {
         match item.action {
-            SearchAction::Navigate(Page::DiscreteGpu) => {
-                pages.label_for(Page::DiscreteGpu)
-            }
+            SearchAction::Navigate(Page::DiscreteGpu) => pages.label_for(Page::DiscreteGpu),
             _ => item.title,
         }
     }

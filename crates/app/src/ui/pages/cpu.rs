@@ -22,11 +22,7 @@ const SUMMARY_CARDS: usize = 4;
 
 const CPU_ALL_METRICS: [MetricId; 3] = [ids::CPU_TOTAL, ids::CPU_KERNEL, ids::CPU_USER];
 const CPU_ALL_LABELS: [&str; 3] = ["Total", "Kernel", "User"];
-const CPU_ALL_COLORS: [SeriesColor; 3] = [
-    SeriesColor::Blue,
-    SeriesColor::Mauve,
-    SeriesColor::Teal,
-];
+const CPU_ALL_COLORS: [SeriesColor; 3] = [SeriesColor::Blue, SeriesColor::Mauve, SeriesColor::Teal];
 /// Busy CPU time is disjointly Kernel + User; Petals never includes Total
 /// alongside them or the composition would double-count.
 const CPU_PETAL_METRICS: [MetricId; 2] = [ids::CPU_KERNEL, ids::CPU_USER];
@@ -162,9 +158,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let (metrics, labels, colors) = chart_series_plan(presentation);
     let series: Vec<Series> = metrics
         .iter()
-        .map(|&metric| {
-            series_for_metric(context, metric, MetricUnit::Percent, chart_seed(metric))
-        })
+        .map(|&metric| series_for_metric(context, metric, MetricUnit::Percent, chart_seed(metric)))
         .collect();
     let reason = metric_entry(context.telemetry, ids::CPU_TOTAL)
         .and_then(|entry| entry.reason())
@@ -286,7 +280,10 @@ mod tests {
         assert!((fractions[0] + fractions[1] - (total / total)).abs() < 1e-9);
 
         let (full_metrics, full_labels, _) = chart_series_plan(ChartPresentation::Combo);
-        assert_eq!(full_metrics, &[ids::CPU_TOTAL, ids::CPU_KERNEL, ids::CPU_USER][..]);
+        assert_eq!(
+            full_metrics,
+            &[ids::CPU_TOTAL, ids::CPU_KERNEL, ids::CPU_USER][..]
+        );
         assert_eq!(full_labels, &["Total", "Kernel", "User"][..]);
     }
 
@@ -296,7 +293,12 @@ mod tests {
         let layout = layout_for(content_width, 8, 4);
         assert_eq!(layout.cores.cards.len(), 8);
         assert_eq!(
-            layout.cores.cards.iter().map(|card| card.left).fold(0.0_f32, f32::min),
+            layout
+                .cores
+                .cards
+                .iter()
+                .map(|card| card.left)
+                .fold(0.0_f32, f32::min),
             0.0
         );
         for card in &layout.cores.cards {
@@ -305,6 +307,10 @@ mod tests {
             assert!(card.bottom <= layout.cores.title.top + layout.cores.height + 1e-3);
             assert!(card.bottom <= layout.processes.card.top + 1e-3);
         }
-        assert!(layout.cores.cards.iter().all(|card| card.bottom <= layout.content_height));
+        assert!(layout
+            .cores
+            .cards
+            .iter()
+            .all(|card| card.bottom <= layout.content_height));
     }
 }

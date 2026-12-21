@@ -1424,7 +1424,8 @@ impl Shell {
             self.set_status(format!("The schedule could not be saved: {message}"));
             return Err(message);
         }
-        if let Err(message) = self.apply_schedule_task_transition(Some(&previous), Some(&candidate)) {
+        if let Err(message) = self.apply_schedule_task_transition(Some(&previous), Some(&candidate))
+        {
             let restore = self.save_schedule_list(current.schedules.clone());
             let text = match restore {
                 Ok(()) => format!("Schedule could not be changed: {message}"),
@@ -1445,7 +1446,8 @@ impl Shell {
     fn commit_schedule_draft_new(&self, mut candidate: CleanupSchedule) -> Result<(), String> {
         let current = self.settings.current();
         candidate.last_run_ms = None;
-        let schedules = match crate::schedules::add_schedule(&current.schedules, candidate.clone()) {
+        let schedules = match crate::schedules::add_schedule(&current.schedules, candidate.clone())
+        {
             Ok(schedules) => schedules,
             Err(error) => {
                 let message = error.to_string();
@@ -3907,11 +3909,7 @@ mod tests {
             &self,
             operation: norlith_core::operations::MemoryOperation,
         ) -> norlith_core::operations::OperationOutcome {
-            norlith_core::operations::OperationOutcome::failure(
-                operation,
-                1,
-                "draft test",
-            )
+            norlith_core::operations::OperationOutcome::failure(operation, 1, "draft test")
         }
     }
 
@@ -3959,12 +3957,7 @@ mod tests {
         assert_eq!(draft.original_index, None);
         assert!(!draft.schedule.enabled);
         assert_eq!(shell.current_settings(), before);
-        assert_eq!(
-            state
-                .saves
-                .load(std::sync::atomic::Ordering::SeqCst),
-            0
-        );
+        assert_eq!(state.saves.load(std::sync::atomic::Ordering::SeqCst), 0);
 
         shell.apply_page_command(PageCommand::AdjustScheduleCooldown(5));
         shell.apply_page_command(PageCommand::SetSelectedScheduleTrigger(0));
@@ -3974,22 +3967,13 @@ mod tests {
         assert_eq!(changed.schedule.trigger, ScheduleTrigger::SignIn);
         assert!(changed.schedule.enabled);
         assert_eq!(shell.current_settings(), before);
-        assert_eq!(
-            state
-                .saves
-                .load(std::sync::atomic::Ordering::SeqCst),
-            0
-        );
+        assert_eq!(state.saves.load(std::sync::atomic::Ordering::SeqCst), 0);
 
         assert!(shell.begin_schedule_name_edit());
         shell.set_schedule_name_draft("Discarded".to_string(), "Discarded".len());
         assert_eq!(shell.commit_schedule_name_edit(), Ok(()));
         assert_eq!(
-            shell
-                .schedule_draft()
-                .expect("draft open")
-                .schedule
-                .name,
+            shell.schedule_draft().expect("draft open").schedule.name,
             "Discarded"
         );
         assert_eq!(shell.current_settings(), before);
@@ -3999,12 +3983,7 @@ mod tests {
         assert!(!shell.schedule_name_editing());
         assert_eq!(shell.current_settings(), before);
         assert!(shell.current_settings().schedules.is_empty());
-        assert_eq!(
-            state
-                .saves
-                .load(std::sync::atomic::Ordering::SeqCst),
-            0
-        );
+        assert_eq!(state.saves.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     #[test]
@@ -4024,22 +4003,12 @@ mod tests {
         assert_eq!(changed.schedule.name, "Renamed draft");
         assert_eq!(changed.schedule.cooldown_minutes, 10);
         assert_eq!(shell.current_settings().schedules[0], original);
-        assert_eq!(
-            state
-                .saves
-                .load(std::sync::atomic::Ordering::SeqCst),
-            0
-        );
+        assert_eq!(state.saves.load(std::sync::atomic::Ordering::SeqCst), 0);
 
         shell.cancel_schedule_draft();
         assert!(shell.schedule_draft().is_none());
         assert_eq!(shell.current_settings().schedules[0], original);
-        assert_eq!(
-            state
-                .saves
-                .load(std::sync::atomic::Ordering::SeqCst),
-            0
-        );
+        assert_eq!(state.saves.load(std::sync::atomic::Ordering::SeqCst), 0);
 
         assert!(shell.open_schedule_draft_existing(0));
         shell.apply_page_command(PageCommand::AdjustScheduleCooldown(10));
@@ -4050,12 +4019,7 @@ mod tests {
         assert_eq!(saved.name, original.name);
         assert_eq!(saved.cooldown_minutes, original.cooldown_minutes + 10);
         assert!(!saved.enabled);
-        assert_eq!(
-            state
-                .saves
-                .load(std::sync::atomic::Ordering::SeqCst),
-            1
-        );
+        assert_eq!(state.saves.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -4066,26 +4030,21 @@ mod tests {
         assert!(shell.begin_schedule_name_edit());
         shell.set_schedule_name_draft(String::new(), 0);
         assert_eq!(shell.commit_schedule_name_edit(), Ok(()));
-        let error = shell.save_schedule_draft().expect_err("empty name rejected");
+        let error = shell
+            .save_schedule_draft()
+            .expect_err("empty name rejected");
         assert!(error.contains("name"));
         let kept = shell.schedule_draft().expect("draft stays open");
         assert!(kept.error.is_some());
         assert_eq!(shell.current_settings(), before);
-        assert_eq!(
-            state
-                .saves
-                .load(std::sync::atomic::Ordering::SeqCst),
-            0
-        );
+        assert_eq!(state.saves.load(std::sync::atomic::Ordering::SeqCst), 0);
 
         let _ = shell.set_selected_schedule_name("Valid draft");
         let draft = shell.schedule_draft().expect("draft open");
         if draft.schedule.operations.is_empty() {
             let index = MemoryOperation::ALL
                 .iter()
-                .position(|operation| {
-                    *operation == MemoryOperation::LowPriorityStandbyList
-                })
+                .position(|operation| *operation == MemoryOperation::LowPriorityStandbyList)
                 .expect("standby operation");
             shell.apply_page_command(PageCommand::ToggleScheduleOperation(index));
         }
@@ -4096,21 +4055,11 @@ mod tests {
         let added = &settings.schedules[0];
         assert_eq!(added.name, "Valid draft");
         assert!(!added.enabled);
-        assert_eq!(
-            state
-                .saves
-                .load(std::sync::atomic::Ordering::SeqCst),
-            1
-        );
+        assert_eq!(state.saves.load(std::sync::atomic::Ordering::SeqCst), 1);
 
         assert!(shell.open_schedule_draft_new());
         shell.cancel_schedule_draft();
         assert_eq!(shell.current_settings().schedules.len(), 1);
-        assert_eq!(
-            state
-                .saves
-                .load(std::sync::atomic::Ordering::SeqCst),
-            1
-        );
+        assert_eq!(state.saves.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }

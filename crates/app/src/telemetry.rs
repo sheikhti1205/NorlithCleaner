@@ -1149,10 +1149,7 @@ fn build_cpu(
                         factory.unavailable(
                             ids::CPU_CORE,
                             MetricUnit::Percent,
-                            format!(
-                                "Core {} could not be read in this refresh.",
-                                core.index
-                            ),
+                            format!("Core {} could not be read in this refresh.", core.index),
                         )
                     };
                     CoreReading {
@@ -1733,7 +1730,11 @@ fn npu_device_detail_rows(device: Option<&NpuDeviceFacts>) -> Vec<NpuDetailRow> 
     };
     let mut rows = Vec::new();
     push_npu_detail_row(&mut rows, "Device", device.device_name.as_deref());
-    push_npu_detail_row(&mut rows, "Driver version", device.driver_version.as_deref());
+    push_npu_detail_row(
+        &mut rows,
+        "Driver version",
+        device.driver_version.as_deref(),
+    );
     push_npu_detail_row(&mut rows, "Driver date", device.driver_date.as_deref());
     push_npu_detail_row(&mut rows, "Provider", device.driver_provider.as_deref());
     push_npu_detail_row(&mut rows, "Location", device.location.as_deref());
@@ -3092,12 +3093,7 @@ mod tests {
         let mut second_discrete = base.clone();
         second_discrete.name = "Second Test Adapter".to_string();
         second_discrete.luid = 5;
-        snapshot.gpu.adapters = Some(vec![
-            base,
-            integrated,
-            unknown,
-            second_discrete,
-        ]);
+        snapshot.gpu.adapters = Some(vec![base, integrated, unknown, second_discrete]);
         let bundle = TelemetryCollector::new().update(snapshot, 100);
         assert!(bundle.discrete_gpu.present());
         let names: Vec<&str> = bundle

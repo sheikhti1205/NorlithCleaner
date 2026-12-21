@@ -19,16 +19,16 @@ use windows::core::{GUID, PCWSTR};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
     SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceRegistryPropertyW, SetupDiOpenDevRegKey,
-    DICS_FLAG_GLOBAL, DIREG_DRV, DIGCF_PRESENT, HDEVINFO, SETUP_DI_REGISTRY_PROPERTY,
+    DICS_FLAG_GLOBAL, DIGCF_PRESENT, DIREG_DRV, HDEVINFO, SETUP_DI_REGISTRY_PROPERTY,
     SPDRP_DEVICEDESC, SPDRP_FRIENDLYNAME, SPDRP_HARDWAREID, SPDRP_LOCATION_INFORMATION,
     SP_DEVINFO_DATA,
 };
 use windows::Win32::Foundation::{ERROR_SUCCESS, LUID};
 use windows::Win32::Graphics::DXCore::{
+    DXCoreAdapterProperty, DXCoreCreateAdapterFactory, DXCoreHardwareIDParts,
     DedicatedAdapterMemory, DedicatedSystemMemory, DriverDescription, DriverVersion,
-    DXCoreAdapterProperty, DXCoreCreateAdapterFactory, DXCoreHardwareIDParts, HardwareIDParts,
-    IDXCoreAdapter, IDXCoreAdapterFactory, IDXCoreAdapterList, InstanceLuid, IsDetachable,
-    IsHardware, IsIntegrated, SharedSystemMemory,
+    HardwareIDParts, IDXCoreAdapter, IDXCoreAdapterFactory, IDXCoreAdapterList, InstanceLuid,
+    IsDetachable, IsHardware, IsIntegrated, SharedSystemMemory,
 };
 use windows::Win32::System::Registry::{
     RegCloseKey, RegQueryValueExW, HKEY, KEY_READ, REG_EXPAND_SZ, REG_MULTI_SZ, REG_SZ,
@@ -437,7 +437,10 @@ fn read_driver_properties(
 }
 
 fn query_registry_string(key: HKEY, value_name: &str) -> Option<String> {
-    let wide_name: Vec<u16> = value_name.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide_name: Vec<u16> = value_name
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let mut value_type = REG_VALUE_TYPE::default();
     let mut size = 0u32;
     // SAFETY: key is live and wide_name is NUL-terminated; a null data buffer
@@ -539,7 +542,10 @@ fn read_dxcore_npu_devices() -> Result<Vec<DxCoreNpu>, String> {
     };
 
     // SAFETY: adapter_list is a live COM interface returned by the factory.
-    let count = u32::min(unsafe { adapter_list.GetAdapterCount() }, MAX_DXCORE_ADAPTERS);
+    let count = u32::min(
+        unsafe { adapter_list.GetAdapterCount() },
+        MAX_DXCORE_ADAPTERS,
+    );
     let mut adapters = Vec::new();
     for index in 0..count {
         // SAFETY: index is bounded by the adapter count reported for this list.
@@ -781,10 +787,8 @@ fn merge_npu_sources(
     pnp_devices: Vec<NpuDeviceFacts>,
     dxcore_devices: Vec<DxCoreNpu>,
 ) -> Vec<NpuDeviceFacts> {
-    let pnp_parts: Vec<Option<HardwareParts>> = pnp_devices
-        .iter()
-        .map(pnp_hardware_parts)
-        .collect();
+    let pnp_parts: Vec<Option<HardwareParts>> =
+        pnp_devices.iter().map(pnp_hardware_parts).collect();
     let mut used_pnp = vec![false; pnp_devices.len()];
     let mut merged = Vec::with_capacity(dxcore_devices.len().max(pnp_devices.len()));
     let single_pair = pnp_devices.len() == 1 && dxcore_devices.len() == 1;

@@ -106,21 +106,19 @@ fn adapter_rows(prefix: &str, adapter: &GpuAdapterReading) -> Vec<BarListRow> {
         MemoryDisplay::format_bytes(adapter.shared_system_memory_bytes),
         0.0,
     ));
-    let (dedicated_value, dedicated_fraction) = match (
-        adapter.vram_used_bytes,
-        adapter.vram_budget_bytes,
-    ) {
-        (Some(used), Some(budget)) if budget > 0 => (
-            format!(
-                "{} / {}",
-                MemoryDisplay::format_bytes(used),
-                MemoryDisplay::format_bytes(budget)
+    let (dedicated_value, dedicated_fraction) =
+        match (adapter.vram_used_bytes, adapter.vram_budget_bytes) {
+            (Some(used), Some(budget)) if budget > 0 => (
+                format!(
+                    "{} / {}",
+                    MemoryDisplay::format_bytes(used),
+                    MemoryDisplay::format_bytes(budget)
+                ),
+                (used as f64 / budget as f64).clamp(0.0, 1.0) as f32,
             ),
-            (used as f64 / budget as f64).clamp(0.0, 1.0) as f32,
-        ),
-        (Some(used), _) => (MemoryDisplay::format_bytes(used), 0.0),
-        _ => ("Unavailable".to_string(), 0.0),
-    };
+            (Some(used), _) => (MemoryDisplay::format_bytes(used), 0.0),
+            _ => ("Unavailable".to_string(), 0.0),
+        };
     rows.push(row(
         "Dedicated memory used",
         dedicated_value,
@@ -233,9 +231,7 @@ mod tests {
         assert_eq!(row_value(&rows, "Shared GPU memory used"), "Unavailable");
         assert_eq!(row_value(&rows, "Max engine activity"), "Unavailable");
         assert_eq!(
-            rows.iter()
-                .filter(|row| row.value == "Unavailable")
-                .count(),
+            rows.iter().filter(|row| row.value == "Unavailable").count(),
             3
         );
         assert_eq!(row_value(&rows, "Vendor ID"), "0x1234");
@@ -243,10 +239,7 @@ mod tests {
 
     #[test]
     fn multiple_discrete_adapters_are_listed_in_order() {
-        let rows = detail_rows(&[
-            adapter("Test Adapter One"),
-            adapter("Test Adapter Two"),
-        ]);
+        let rows = detail_rows(&[adapter("Test Adapter One"), adapter("Test Adapter Two")]);
         assert_eq!(rows.len(), 16);
         assert_eq!(row_value(&rows, "Adapter 1 Name"), "Test Adapter One");
         assert_eq!(row_value(&rows, "Adapter 2 Name"), "Test Adapter Two");

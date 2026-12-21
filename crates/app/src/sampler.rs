@@ -246,7 +246,11 @@ impl Sampler {
     fn refresh_npu_facts(&mut self, observed_luids: &[u64]) {
         let needs_refresh = !self.npu_facts.loaded
             || self.npu_facts.observed_luids != observed_luids
-            || self.npu_facts.devices.iter().any(|device| device.error.is_some());
+            || self
+                .npu_facts
+                .devices
+                .iter()
+                .any(|device| device.error.is_some());
         if !needs_refresh {
             return;
         }
@@ -1537,7 +1541,9 @@ fn neural_luids_from_entries(engine: Option<&[NamedEntry]>) -> Vec<u64> {
 }
 
 fn luid_is_observed(device: &NpuDeviceFacts, observed_luids: &[u64]) -> bool {
-    device.luid.map_or(false, |luid| observed_luids.contains(&luid))
+    device
+        .luid
+        .map_or(false, |luid| observed_luids.contains(&luid))
 }
 
 /// Chooses the OS-reported NPU entry that matches the live neural engine.
@@ -1993,15 +1999,9 @@ fn dxgi_adapters() -> Result<Vec<GpuAdapterSample>, String> {
             Ok(adapter3) => {
                 let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
                 match unsafe {
-                    adapter3.QueryVideoMemoryInfo(
-                        0,
-                        DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
-                        &mut info,
-                    )
+                    adapter3.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info)
                 } {
-                    Ok(()) if info.Budget > 0 => {
-                        (Some(info.CurrentUsage), Some(info.Budget))
-                    }
+                    Ok(()) if info.Budget > 0 => (Some(info.CurrentUsage), Some(info.Budget)),
                     _ => (None, None),
                 }
             }
@@ -2435,7 +2435,10 @@ mod tests {
             None
         );
         let invalid = vec![("luid_0x00000000_0x00001137_phys_0".to_string(), None)];
-        assert_eq!(adapter_shared_usage_from_entries(Some(&invalid), luid), None);
+        assert_eq!(
+            adapter_shared_usage_from_entries(Some(&invalid), luid),
+            None
+        );
         let duplicate = vec![
             (
                 "luid_0x00000000_0x00001137_phys_0".to_string(),
@@ -2702,7 +2705,10 @@ mod tests {
         assert_eq!(snapshot.error, None);
         // The busiest engine's LUID selects its matching device.
         assert_eq!(
-            snapshot.device.as_ref().and_then(|d| d.device_name.as_deref()),
+            snapshot
+                .device
+                .as_ref()
+                .and_then(|d| d.device_name.as_deref()),
             Some("Second NPU")
         );
         // Another observed LUID still matches its own device when nothing is busy.
@@ -2748,10 +2754,17 @@ mod tests {
         assert!(snapshot.dedicated_memory_bytes.is_none());
         assert!(snapshot.shared_memory_bytes.is_none());
         assert_eq!(
-            snapshot.device.as_ref().and_then(|d| d.device_name.as_deref()),
+            snapshot
+                .device
+                .as_ref()
+                .and_then(|d| d.device_name.as_deref()),
             Some("Generic NPU")
         );
-        assert!(snapshot.error.as_deref().unwrap_or_default().contains("device details"));
+        assert!(snapshot
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("device details"));
     }
 
     #[test]

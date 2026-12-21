@@ -50,8 +50,8 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, VK_ADD, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN,
-    VK_END, VK_ESCAPE, VK_F5, VK_HOME, VK_LEFT, VK_NUMPAD0, VK_OEM_MINUS, VK_OEM_PLUS,
-    VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SNAPSHOT, VK_SPACE, VK_SUBTRACT, VK_TAB, VK_UP,
+    VK_END, VK_ESCAPE, VK_F5, VK_HOME, VK_LEFT, VK_NUMPAD0, VK_OEM_MINUS, VK_OEM_PLUS, VK_RETURN,
+    VK_RIGHT, VK_SHIFT, VK_SNAPSHOT, VK_SPACE, VK_SUBTRACT, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -63,9 +63,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_EX_STYLE,
     WINDOW_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
     WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETTINGCHANGE,
-    WM_SIZE, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPED,
-    WS_SYSMENU, WS_THICKFRAME,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE,
+    WM_TIMER, WNDCLASSW, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    WS_THICKFRAME,
 };
 
 #[cfg(feature = "product")]
@@ -1434,14 +1434,12 @@ impl App {
                 self.motion.set(motion::THEME, 0.0);
                 self.start_motion(motion::THEME, 1.0, motion::DURATION_BLEND, Easing::Standard);
             }
-            PageCommand::SetSelectedScheduleTrigger(_)
-            | PageCommand::SetScheduleTriggerKind(_) => {
+            PageCommand::SetSelectedScheduleTrigger(_) | PageCommand::SetScheduleTriggerKind(_) => {
                 self.shell.apply_page_command(command);
                 if self.shell.schedule_draft_open() {
                     if let Some(draft) = self.shell.schedule_draft() {
-                        self.focus.set_order(pages::schedule::popup_focus_order(
-                            draft.schedule.trigger,
-                        ));
+                        self.focus
+                            .set_order(pages::schedule::popup_focus_order(draft.schedule.trigger));
                         self.sync_focus();
                     }
                 }
@@ -1481,13 +1479,10 @@ impl App {
         let Some(draft) = self.shell.schedule_draft() else {
             return;
         };
-        if !self
-            .focus
-            .open_overlay(
-                OverlayKind::Dialog,
-                pages::schedule::popup_focus_order(draft.schedule.trigger),
-            )
-        {
+        if !self.focus.open_overlay(
+            OverlayKind::Dialog,
+            pages::schedule::popup_focus_order(draft.schedule.trigger),
+        ) {
             self.shell.cancel_schedule_draft();
             return;
         }
@@ -2115,8 +2110,7 @@ impl App {
                     ui::paint_search_overlay(&canvas, &layout, &frame, alphas.search)
                 })?;
             } else if let Some(snapshot) = &self.closing_search {
-                let mut close_frame =
-                    ShellFrame::for_page(page, frame.scroll, frame.sidebar_pages);
+                let mut close_frame = ShellFrame::for_page(page, frame.scroll, frame.sidebar_pages);
                 close_frame.search_open = true;
                 close_frame.search_query = snapshot.query.as_str();
                 close_frame.search_results = snapshot.results.as_slice();
@@ -2750,8 +2744,7 @@ impl App {
         self.reveal_sidebar_page(page);
         if self.focus.overlay_depth() == 0 {
             let pages = self.sidebar_pages();
-            self.focus
-                .set_order(base_focus_order(page, &pages));
+            self.focus.set_order(base_focus_order(page, &pages));
         }
         self.focus.focus(ui::page_entry(page).focus);
         self.sync_focus();
@@ -4440,29 +4433,20 @@ fn build_a11y_tree(frame: &A11yFrame<'_>, dpi: u32, origin: (i32, i32)) -> A11yT
         } else {
             "Add schedule"
         };
-        let mut container =
-            a11y::dialog_node("schedule-popup", title, bounds(popup.layout.bounds));
+        let mut container = a11y::dialog_node("schedule-popup", title, bounds(popup.layout.bounds));
         container.help_text = Some("Draft · changes are not saved yet.".to_string());
         let popup_node = tree.add_child(root, container);
         for control in pages::schedule::popup_controls(&popup.layout) {
             let mut node = if control.focus == pages::schedule::SCHEDULE_NAME_FOCUS {
                 let mut node = A11yNode::new(control.focus.as_str(), A11yRole::Edit, control.label)
                     .with_bounds(bounds(control.bounds))
-                    .with_actions([
-                        A11yAction::Invoke,
-                        A11yAction::SetFocus,
-                        A11yAction::Select,
-                    ]);
+                    .with_actions([A11yAction::Invoke, A11yAction::SetFocus, A11yAction::Select]);
                 node.value = Some(popup.name.clone());
                 node
             } else {
                 A11yNode::new(control.focus.as_str(), A11yRole::Button, control.label)
                     .with_bounds(bounds(control.bounds))
-                    .with_actions([
-                        A11yAction::Invoke,
-                        A11yAction::SetFocus,
-                        A11yAction::Select,
-                    ])
+                    .with_actions([A11yAction::Invoke, A11yAction::SetFocus, A11yAction::Select])
             };
             node.state.focused = focused(control.focus.as_str());
             schedule_popup_order.push(tree.add_child(popup_node, node));

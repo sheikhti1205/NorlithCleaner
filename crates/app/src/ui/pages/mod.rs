@@ -39,7 +39,9 @@ use crate::sampler::telemetry::{
     CoreReading, MetricEntry, ProcessActionMask, ProcessReading, TelemetryBundle,
 };
 use crate::state::{Page, PageCommand, ProcessSort, ProcessSortKey, Shell};
-use crate::ui::charts::{self, ChartInput, ChartMotion, ChartPresentation, ChartWindow, SeriesColor};
+use crate::ui::charts::{
+    self, ChartInput, ChartMotion, ChartPresentation, ChartWindow, SeriesColor,
+};
 use crate::ui::focus::FocusId;
 use crate::ui::icons::{self, Icon};
 use crate::ui::motion::{self, MotionState};
@@ -78,7 +80,8 @@ pub const PROCESS_ACTION_BUTTON_GAP: f32 = 4.0;
 /// Every process row shows Stop, Restart and Restart Explorer.
 pub const PROCESS_ACTION_COUNT: usize = 3;
 /// Trailing action column reserved in inline process tables.
-pub const PROCESS_ACTION_COLUMN_WIDTH: f32 = PROCESS_ACTION_BUTTON_SIZE * PROCESS_ACTION_COUNT as f32
+pub const PROCESS_ACTION_COLUMN_WIDTH: f32 = PROCESS_ACTION_BUTTON_SIZE
+    * PROCESS_ACTION_COUNT as f32
     + PROCESS_ACTION_BUTTON_GAP * (PROCESS_ACTION_COUNT as f32 - 1.0);
 /// Row height used when process actions stack below the row text.
 pub const PROCESS_ACTION_STACKED_ROW_HEIGHT: f32 = 62.0;
@@ -2945,14 +2948,13 @@ fn process_table_layout_for(width: f32, y: f32, rows: usize, actions: bool) -> P
     let (title, search_field, clear_search, header_top) = if search_inline {
         let clear_width = PROCESS_SEARCH_CLEAR_WIDTH.min(inner_width).max(0.0);
         let gap = SPACE_1;
-        let max_field = (inner_width
-            - PROCESS_SEARCH_TITLE_MIN_WIDTH
-            - SPACE_2
-            - gap
-            - clear_width)
-            .max(0.0);
+        let max_field =
+            (inner_width - PROCESS_SEARCH_TITLE_MIN_WIDTH - SPACE_2 - gap - clear_width).max(0.0);
         let field_width = (inner_width * 0.34)
-            .clamp(PROCESS_SEARCH_FIELD_MIN_WIDTH, PROCESS_SEARCH_FIELD_MAX_WIDTH)
+            .clamp(
+                PROCESS_SEARCH_FIELD_MIN_WIDTH,
+                PROCESS_SEARCH_FIELD_MAX_WIDTH,
+            )
             .min(max_field);
         let group_width = field_width + gap + clear_width;
         let group_left = (inner_right - group_width).max(inner_left);
@@ -3125,7 +3127,10 @@ pub fn process_action_buttons(
         _ => row_bounds.top + (height(row_bounds) - size) * 0.5,
     };
     let top = desired_top
-        .clamp(row_bounds.top, (row_bounds.bottom - size).max(row_bounds.top))
+        .clamp(
+            row_bounds.top,
+            (row_bounds.bottom - size).max(row_bounds.top),
+        )
         .min(row_bounds.bottom);
     let bottom = (top + size).min(row_bounds.bottom);
     let mut buttons = Vec::with_capacity(specs.len());
@@ -3140,7 +3145,12 @@ pub fn process_action_buttons(
             icon,
             enabled: row_allowed && allowed && command.is_some(),
         });
-        cursor += size + if index + 1 < PROCESS_ACTION_COUNT { gap } else { 0.0 };
+        cursor += size
+            + if index + 1 < PROCESS_ACTION_COUNT {
+                gap
+            } else {
+                0.0
+            };
     }
     buttons
 }
@@ -3259,13 +3269,7 @@ pub fn process_table_hits(
         let buttons = process_action_buttons(layout.action_mode, *row, entry, protected);
         for button in buttons.iter().filter(|button| button.enabled) {
             if let Some(command) = button.command {
-                add_hit(
-                    hits,
-                    context,
-                    button.bounds,
-                    Action::Command(command),
-                    None,
-                );
+                add_hit(hits, context, button.bounds, Action::Command(command), None);
             }
         }
         if let Some(pid) = entry.pid {
@@ -3538,11 +3542,7 @@ fn draw_process_table_body(
     );
     let query = context.shell.process_search_query(context.page);
     let editing = context.shell.process_search_editing();
-    let search_bounds = screen_rect(
-        context.viewport,
-        layout.search_field,
-        context.scroll_offset,
-    );
+    let search_bounds = screen_rect(context.viewport, layout.search_field, context.scroll_offset);
     if width(search_bounds) > 0.0 && height(search_bounds) > 0.0 {
         canvas.fill_round(
             search_bounds,
@@ -3563,8 +3563,7 @@ fn draw_process_table_body(
             }),
             1.0,
         );
-        if process_search_focus_id(context.page).map_or(false, |id| Some(id) == context.focused)
-        {
+        if process_search_focus_id(context.page).map_or(false, |id| Some(id) == context.focused) {
             canvas.focus_ring(search_bounds, RADIUS_CONTROL);
         }
         let text_bounds = rect(
@@ -3594,11 +3593,7 @@ fn draw_process_table_body(
             brush,
         );
     }
-    let clear_bounds = screen_rect(
-        context.viewport,
-        layout.clear_search,
-        context.scroll_offset,
-    );
+    let clear_bounds = screen_rect(context.viewport, layout.clear_search, context.scroll_offset);
     if width(clear_bounds) > 0.0 && height(clear_bounds) > 0.0 {
         paint_button_feedback(
             canvas,
@@ -4723,7 +4718,8 @@ mod tests {
                 Page::Gpu => telemetry.gpu.top_processes = processes,
                 _ => {}
             }
-            let tokens = crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
+            let tokens =
+                crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
             let view = PageViewState::default();
             let mut motion = MotionState::new(true);
             motion.snap_all(0);
@@ -5293,7 +5289,10 @@ mod tests {
         assert!(!explorer_buttons[0].enabled);
         assert!(!explorer_buttons[1].enabled);
         assert!(explorer_buttons[2].enabled);
-        assert_eq!(explorer_buttons[2].command, Some(PageCommand::RestartExplorer));
+        assert_eq!(
+            explorer_buttons[2].command,
+            Some(PageCommand::RestartExplorer)
+        );
         assert!(explorer_buttons[2].bounds.right <= row.right + 1e-3);
 
         let allowed = process_reading_masked(Some(303), "game.exe", true, true, true, None);
@@ -5304,7 +5303,10 @@ mod tests {
         assert_eq!(open_buttons.len(), 3);
         assert!(open_buttons.iter().all(|button| button.enabled));
         assert_eq!(open_buttons[0].command, Some(PageCommand::StopProcess(303)));
-        assert_eq!(open_buttons[1].command, Some(PageCommand::RestartProcess(303)));
+        assert_eq!(
+            open_buttons[1].command,
+            Some(PageCommand::RestartProcess(303))
+        );
         assert_eq!(open_buttons[2].command, Some(PageCommand::RestartExplorer));
         for pair in open_buttons.windows(2) {
             assert!(pair[0].bounds.right <= pair[1].bounds.left + 1e-3);
@@ -5344,7 +5346,9 @@ mod tests {
             }
         }
         let sample = process_reading(Some(303), "sample.exe");
-        assert!(process_action_buttons(display.action_mode, display.rows[0], &sample, false).is_empty());
+        assert!(
+            process_action_buttons(display.action_mode, display.rows[0], &sample, false).is_empty()
+        );
     }
 
     #[test]
@@ -5387,7 +5391,10 @@ mod tests {
         assert_eq!(ordered.len(), 1);
         assert_eq!(ordered[0].pid, Some(202));
         fixture.shell.backspace_process_search();
-        assert_eq!(fixture.shell.process_search_query(Page::Overview), "EXPLORE");
+        assert_eq!(
+            fixture.shell.process_search_query(Page::Overview),
+            "EXPLORE"
+        );
 
         fixture.shell.clear_process_search();
         fixture.shell.append_process_search("303");
@@ -5401,14 +5408,20 @@ mod tests {
         fixture.shell.clear_process_search();
         fixture.shell.end_process_search_edit();
         fixture.shell.append_process_search("ignored");
-        assert!(fixture.shell.process_search_query(Page::Overview).is_empty());
+        assert!(fixture
+            .shell
+            .process_search_query(Page::Overview)
+            .is_empty());
         assert_eq!(visible_process_count(&tile, entries), 4);
 
         fixture.shell.navigate(Page::Cpu);
         fixture.shell.begin_process_search_edit();
         fixture.shell.append_process_search("101");
         assert_eq!(fixture.shell.process_search_query(Page::Cpu), "101");
-        assert!(fixture.shell.process_search_query(Page::Overview).is_empty());
+        assert!(fixture
+            .shell
+            .process_search_query(Page::Overview)
+            .is_empty());
         fixture
             .shell
             .apply_page_command(PageCommand::ClearProcessSearch);
@@ -5491,10 +5504,9 @@ mod tests {
                 1,
                 "{page:?}"
             );
-            assert!(full_hits.iter().any(|hit| matches!(
-                hit.action,
-                Action::Command(PageCommand::StopProcess(101))
-            )));
+            assert!(full_hits
+                .iter()
+                .any(|hit| matches!(hit.action, Action::Command(PageCommand::StopProcess(101)))));
 
             fixture
                 .shell
@@ -5520,10 +5532,9 @@ mod tests {
                     | Action::Command(PageCommand::RestartProcess(101))
                     | Action::Command(PageCommand::SelectProcess(101))
             )));
-            assert!(filtered_hits.iter().any(|hit| matches!(
-                hit.action,
-                Action::Command(PageCommand::RestartExplorer)
-            )));
+            assert!(filtered_hits
+                .iter()
+                .any(|hit| matches!(hit.action, Action::Command(PageCommand::RestartExplorer))));
 
             fixture.shell.clear_process_search();
             fixture.shell.append_process_search("zzz");
@@ -5625,9 +5636,24 @@ mod tests {
         let viewport = rect(0.0, 0.0, 400.0, 300.0);
         let action = rect(160.0, 24.0, 186.0, 50.0);
         assert!(!process_row_hovered(row, viewport, None, &[action]));
-        assert!(!process_row_hovered(row, viewport, Some((5.0, 5.0)), &[action]));
-        assert!(process_row_hovered(row, viewport, Some((40.0, 30.0)), &[action]));
-        assert!(!process_row_hovered(row, viewport, Some((170.0, 30.0)), &[action]));
+        assert!(!process_row_hovered(
+            row,
+            viewport,
+            Some((5.0, 5.0)),
+            &[action]
+        ));
+        assert!(process_row_hovered(
+            row,
+            viewport,
+            Some((40.0, 30.0)),
+            &[action]
+        ));
+        assert!(!process_row_hovered(
+            row,
+            viewport,
+            Some((170.0, 30.0)),
+            &[action]
+        ));
         assert!(process_row_hovered(row, viewport, Some((170.0, 30.0)), &[]));
         let clipped = rect(0.0, 0.0, 100.0, 40.0);
         assert!(!process_row_hovered(row, clipped, Some((150.0, 30.0)), &[]));

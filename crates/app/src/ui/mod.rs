@@ -253,8 +253,7 @@ impl SidebarPages {
     }
 
     pub fn visible_index(&self, page: Page) -> Option<usize> {
-        self.visible_entries()
-            .position(|entry| entry.page == page)
+        self.visible_entries().position(|entry| entry.page == page)
     }
 
     pub fn visible_at(&self, index: usize) -> Option<&'static PageEntry> {
@@ -909,10 +908,7 @@ fn paint_sidebar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> R
         };
         paint_brand(canvas, layout, frame, label_alpha)?;
         let visible_count = frame.sidebar_pages.visible_count();
-        let fallback_pos = frame
-            .sidebar_pages
-            .visible_index(frame.page)
-            .unwrap_or(0) as f32;
+        let fallback_pos = frame.sidebar_pages.visible_index(frame.page).unwrap_or(0) as f32;
         let active_pos = frame.sidebar_active.unwrap_or(fallback_pos);
         let active_pos = if active_pos.is_finite() && visible_count > 0 {
             active_pos.clamp(0.0, (visible_count - 1) as f32)
@@ -1027,11 +1023,8 @@ fn paint_sidebar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> R
                     bounds.bottom,
                 );
                 if width(label_bounds) > 4.0 {
-                    let label = fitted_sidebar_label(
-                        frame.sidebar_pages,
-                        entry.page,
-                        width(label_bounds),
-                    );
+                    let label =
+                        fitted_sidebar_label(frame.sidebar_pages, entry.page, width(label_bounds));
                     canvas.text_alpha(
                         &label,
                         label_bounds,
@@ -1824,7 +1817,10 @@ mod tests {
             resolve_visible_page(Page::DiscreteGpu, &SidebarPages::without_discrete_gpu()),
             Page::Gpu
         );
-        assert_eq!(resolve_visible_page(Page::DiscreteGpu, &pages), Page::DiscreteGpu);
+        assert_eq!(
+            resolve_visible_page(Page::DiscreteGpu, &pages),
+            Page::DiscreteGpu
+        );
         assert_eq!(
             icons::for_page(Page::DiscreteGpu),
             icons::for_page(Page::Gpu)

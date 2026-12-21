@@ -249,8 +249,7 @@ pub fn capture_page_with_options(
         crate::sampler::telemetry::TelemetryCollector::new()
             .collect(&mut crate::sampler::Sampler::new())
     });
-    let sidebar_pages =
-        ui::SidebarPages::from_discrete_name(telemetry.discrete_gpu.primary_name());
+    let sidebar_pages = ui::SidebarPages::from_discrete_name(telemetry.discrete_gpu.primary_name());
     let search_results = if search_open {
         search_index.filter_for(&query, &sidebar_pages)
     } else {

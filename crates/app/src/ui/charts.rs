@@ -547,10 +547,7 @@ impl ChartWindow {
         if !span.is_finite() || span <= 0.0 {
             return full;
         }
-        chart::Domain::new(
-            full.min + span * window.start,
-            full.min + span * window.end,
-        )
+        chart::Domain::new(full.min + span * window.start, full.min + span * window.end)
     }
 
     /// Fraction of the plot under pointer `x` in `plot` bounds, clamped to
@@ -1179,10 +1176,8 @@ pub fn combo_domains_windowed(series: &[Series], window: ChartWindow) -> LineDom
     };
     let x = match (visible_categories.first(), visible_categories.last()) {
         (Some(first), Some(last)) if step > 0.0 => {
-            let extended = chart::Domain::new(
-                first.at as f64 - step * 0.5,
-                last.at as f64 + step * 0.5,
-            );
+            let extended =
+                chart::Domain::new(first.at as f64 - step * 0.5, last.at as f64 + step * 0.5);
             if !extended.is_empty() && extended.span() > 0.0 {
                 extended
             } else {
@@ -1359,13 +1354,7 @@ pub fn hit_test(
     cursor_x: f32,
     cursor_y: f32,
 ) -> Option<ChartHit> {
-    hit_test_windowed(
-        input,
-        plot_bounds,
-        cursor_x,
-        cursor_y,
-        ChartWindow::FULL,
-    )
+    hit_test_windowed(input, plot_bounds, cursor_x, cursor_y, ChartWindow::FULL)
 }
 
 /// Resolves the nearest sample or bar under a cursor in the zoomed view.
@@ -5369,12 +5358,8 @@ mod tests {
             assert!(narrow_placed.right <= narrow.right + 0.01);
             let narrow_inner = inset(narrow_placed, SPACE_3, SPACE_2);
             for entry in &hit.entries {
-                let (label_bounds, value_bounds) = tooltip_row_columns(
-                    narrow_inner,
-                    0.0,
-                    TOOLTIP_ROW_HEIGHT,
-                    entry,
-                );
+                let (label_bounds, value_bounds) =
+                    tooltip_row_columns(narrow_inner, 0.0, TOOLTIP_ROW_HEIGHT, entry);
                 assert!(width(label_bounds) >= 0.0);
                 assert_eq!(
                     fit_text(&entry.value_text, width(value_bounds), TYPE_CAPTION),
@@ -5504,7 +5489,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![10, 20, 30]
         );
-        assert!(zoomed_geometry.segments.iter().all(|segment| segment.category < 3));
+        assert!(zoomed_geometry
+            .segments
+            .iter()
+            .all(|segment| segment.category < 3));
         assert!(zoomed_geometry.domain.max <= 4.0);
         assert_eq!(
             bar_geometry_windowed(&bar_spec, bounds, ChartWindow::FULL)
@@ -5519,9 +5507,11 @@ mod tests {
         let full_combo = combo_domains(&data);
         let zoom_combo = combo_domains_windowed(&data, window);
         assert!(zoom_combo.x.min > full_combo.x.min && zoom_combo.x.max < full_combo.x.max);
-        assert!(combo_bar_geometry_windowed(&combo_spec, bounds, window)
-            .categories
-            .len()
-            < bar_categories(&data).len());
+        assert!(
+            combo_bar_geometry_windowed(&combo_spec, bounds, window)
+                .categories
+                .len()
+                < bar_categories(&data).len()
+        );
     }
 }

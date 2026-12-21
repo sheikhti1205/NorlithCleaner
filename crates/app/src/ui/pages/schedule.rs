@@ -621,7 +621,9 @@ fn calendar_dot_centers(bounds: D2D_RECT_F, count: usize) -> Vec<(f32, f32)> {
     }
     let usable = (width(bounds) - margin * 2.0 - diameter).max(0.0);
     let spacing = if count > 1 {
-        CALENDAR_DOT_SPACING.min(usable / (count - 1) as f32).max(0.0)
+        CALENDAR_DOT_SPACING
+            .min(usable / (count - 1) as f32)
+            .max(0.0)
     } else {
         0.0
     };
@@ -837,19 +839,14 @@ pub fn upcoming_entries(schedules: &[CleanupSchedule], now_unix_ms: u64) -> Vec<
 fn popup_toggle_row(y: f32, left: f32, right: f32) -> ScheduleToggleRowLayout {
     let row = rect(left, y, right, y + POPUP_TOGGLE_ROW_HEIGHT);
     let toggle_width = POPUP_TOGGLE_WIDTH.min(width(row));
-    let toggle = rect(
-        (right - toggle_width).max(left),
-        y + 4.0,
-        right,
-        y + 24.0,
+    let toggle = rect((right - toggle_width).max(left), y + 4.0, right, y + 24.0);
+    let label = rect(left, y + 5.0, (toggle.left - SPACE_2).max(left), y + 23.0);
+    let detail = rect(
+        label.left,
+        y + POPUP_TOGGLE_ROW_HEIGHT,
+        label.right,
+        y + POPUP_TOGGLE_ROW_HEIGHT,
     );
-    let label = rect(
-        left,
-        y + 5.0,
-        (toggle.left - SPACE_2).max(left),
-        y + 23.0,
-    );
-    let detail = rect(label.left, y + POPUP_TOGGLE_ROW_HEIGHT, label.right, y + POPUP_TOGGLE_ROW_HEIGHT);
     ScheduleToggleRowLayout {
         row,
         label,
@@ -913,11 +910,7 @@ fn popup_window_metrics(window_width: f32) -> (f32, f32, f32, f32, f32) {
         SPACE_3
     };
     let card_width = (window_width - margin * 2.0).max(0.0).min(POPUP_MAX_WIDTH);
-    let padding = if card_width < 360.0 {
-        SPACE_3
-    } else {
-        SPACE_4
-    };
+    let padding = if card_width < 360.0 { SPACE_3 } else { SPACE_4 };
     let inner_width = (card_width - padding * 2.0).max(0.0);
     let columns = if inner_width >= 200.0 { 2.0 } else { 1.0 };
     let col_gap = SPACE_2;
@@ -926,7 +919,17 @@ fn popup_window_metrics(window_width: f32) -> (f32, f32, f32, f32, f32) {
     } else {
         inner_width
     };
-    (margin, card_width, padding, col_gap, if columns > 1.0 { col_width } else { inner_width })
+    (
+        margin,
+        card_width,
+        padding,
+        col_gap,
+        if columns > 1.0 {
+            col_width
+        } else {
+            inner_width
+        },
+    )
 }
 
 fn popup_right_height(sub_cols: usize) -> f32 {
@@ -1002,7 +1005,12 @@ fn popup_layout_with(
     let title_top = header_top + 2.0;
     let title_right = (close.left - SPACE_2).max(inner_left);
     let chip_width = if inner_width >= 320.0 {
-        charts::badge_width("Draft").min(width(rect(inner_left, title_top, title_right, title_top + 18.0)))
+        charts::badge_width("Draft").min(width(rect(
+            inner_left,
+            title_top,
+            title_right,
+            title_top + 18.0,
+        )))
     } else {
         0.0
     };
@@ -1022,12 +1030,7 @@ fn popup_layout_with(
         draft_chip.map_or(title_right, |chip| (chip.left - SPACE_2).max(inner_left)),
         title_top + 24.0,
     );
-    let subtitle = rect(
-        inner_left,
-        title_top + 26.0,
-        inner_right,
-        title_top + 40.0,
-    );
+    let subtitle = rect(inner_left, title_top + 26.0, inner_right, title_top + 40.0);
     let content_top = subtitle.bottom + 10.0;
 
     let left = inner_left;
@@ -1115,7 +1118,8 @@ fn popup_layout_with(
     right_y = protected_top + protected_lines as f32 * POPUP_TOGGLE_ROW_HEIGHT;
     let content_bottom = left_bottom.max(right_y);
 
-    let footer_top = (content_bottom + 10.0).min((bounds.bottom - padding - POPUP_BUTTON_HEIGHT).max(bounds.top));
+    let footer_top = (content_bottom + 10.0)
+        .min((bounds.bottom - padding - POPUP_BUTTON_HEIGHT).max(bounds.top));
     let save_width = (inner_width * 0.45).clamp(84.0, 132.0).min(inner_width);
     let save = rect(
         (inner_right - save_width).max(inner_left),
@@ -1126,7 +1130,12 @@ fn popup_layout_with(
     let discard_width = (inner_width * 0.36).clamp(72.0, 104.0);
     let discard_right = (save.left - SPACE_2).max(inner_left);
     let discard_left = (discard_right - discard_width).max(inner_left);
-    let discard = rect(discard_left, footer_top, discard_right, footer_top + POPUP_BUTTON_HEIGHT);
+    let discard = rect(
+        discard_left,
+        footer_top,
+        discard_right,
+        footer_top + POPUP_BUTTON_HEIGHT,
+    );
     let footer_note = rect(
         inner_left,
         footer_top + 7.0,
@@ -1250,8 +1259,11 @@ pub fn popup_controls(layout: &SchedulePopupLayout) -> Vec<PopupControl> {
         label: "Schedule name",
     });
     for (index, focus) in SCHEDULE_TRIGGER_FOCUS.iter().enumerate() {
-        if let Some(bounds) = segment_rect(layout.trigger_row.control, index, SCHEDULE_TRIGGER_FOCUS.len())
-        {
+        if let Some(bounds) = segment_rect(
+            layout.trigger_row.control,
+            index,
+            SCHEDULE_TRIGGER_FOCUS.len(),
+        ) {
             controls.push(PopupControl {
                 bounds,
                 action: Action::Command(PageCommand::SetScheduleTriggerKind(index == 0)),
@@ -2415,7 +2427,10 @@ fn draw_schedule_list_card(
             false,
         );
     }
-    for (index, (schedule, row)) in schedules.iter().zip(measured.schedule_rows.iter()).enumerate()
+    for (index, (schedule, row)) in schedules
+        .iter()
+        .zip(measured.schedule_rows.iter())
+        .enumerate()
     {
         let row_bounds = screen_rect(context.viewport, row.row, context.scroll_offset);
         if row_bounds.bottom <= card.top || row_bounds.top >= card.bottom {
@@ -2489,7 +2504,11 @@ pub fn paint_popup(
     if width(layout.bounds) <= 0.0 || height(layout.bounds) <= 0.0 {
         return;
     }
-    canvas.fill_round(layout.bounds, RADIUS_DIALOG, brush_ref(&canvas.brushes.card));
+    canvas.fill_round(
+        layout.bounds,
+        RADIUS_DIALOG,
+        brush_ref(&canvas.brushes.card),
+    );
     canvas.stroke_round(
         layout.bounds,
         RADIUS_DIALOG,
@@ -2575,9 +2594,7 @@ pub fn paint_popup(
     );
     let border = if editing {
         brush_ref(&canvas.brushes.accent)
-    } else if popup_context.hover
-        == Some(Action::Command(PageCommand::BeginScheduleNameEdit))
-    {
+    } else if popup_context.hover == Some(Action::Command(PageCommand::BeginScheduleNameEdit)) {
         brush_ref(&canvas.brushes.border_strong)
     } else {
         brush_ref(&canvas.brushes.border)
@@ -2607,11 +2624,7 @@ pub fn paint_popup(
         canvas.focus_ring(layout.name_field, RADIUS_CONTROL);
     }
 
-    let validation_override = if editing {
-        name_draft.as_deref()
-    } else {
-        None
-    };
+    let validation_override = if editing { name_draft.as_deref() } else { None };
     let live_validation = schedule_validation_message(&draft.schedule, validation_override);
     match draft
         .error
@@ -3178,14 +3191,7 @@ mod tests {
     fn layout_fits_calendar_and_schedule_list_at_narrow_and_wide_widths() {
         let calendar = CalendarState::new(date(2026, 12, 20));
         for width_value in [426.0_f32, 720.0_f32] {
-            let layout = layout_for(
-                width_value,
-                Some(&calendar),
-                3,
-                2,
-                true,
-                2,
-            );
+            let layout = layout_for(width_value, Some(&calendar), 3, 2, true, 2);
             assert_eq!(layout.calendar_cells.len(), 42);
             assert!(layout.calendar_card.right <= width_value + 0.001);
             assert!(layout.calendar_card.bottom < layout.selected_card.top);
@@ -3312,11 +3318,7 @@ mod tests {
             .find(|control| control.focus == SCHEDULE_SAVE_FOCUS)
             .expect("save control");
         assert_eq!(
-            popup_hit(
-                &layout,
-                save.bounds.left + 2.0,
-                save.bounds.top + 2.0
-            ),
+            popup_hit(&layout, save.bounds.left + 2.0, save.bounds.top + 2.0),
             SchedulePopupHit::Control {
                 action: Action::Command(PageCommand::SaveScheduleDraft),
                 focus: SCHEDULE_SAVE_FOCUS,
@@ -3327,11 +3329,7 @@ mod tests {
             .find(|control| control.focus == SCHEDULE_DISCARD_FOCUS)
             .expect("discard control");
         assert_eq!(
-            popup_hit(
-                &layout,
-                discard.bounds.left + 2.0,
-                discard.bounds.top + 2.0
-            ),
+            popup_hit(&layout, discard.bounds.left + 2.0, discard.bounds.top + 2.0),
             SchedulePopupHit::Control {
                 action: Action::Command(PageCommand::DiscardScheduleDraft),
                 focus: SCHEDULE_DISCARD_FOCUS,
@@ -3377,15 +3375,15 @@ mod tests {
                 order.contains(&SCHEDULE_VALUE_MINUS_FOCUS),
                 schedule_has_value_row(trigger)
             );
-            assert_eq!(popup_focus_by_id("page-schedule-popup-save"), Some(SCHEDULE_SAVE_FOCUS));
+            assert_eq!(
+                popup_focus_by_id("page-schedule-popup-save"),
+                Some(SCHEDULE_SAVE_FOCUS)
+            );
             assert_eq!(
                 popup_focus_command(SCHEDULE_ENABLED_FOCUS),
                 Some(PageCommand::ToggleSelectedSchedule)
             );
-            assert_eq!(
-                popup_focus_command(SCHEDULE_SAVE_FOCUS),
-                None
-            );
+            assert_eq!(popup_focus_command(SCHEDULE_SAVE_FOCUS), None);
         }
     }
 
@@ -3430,14 +3428,7 @@ mod tests {
     fn selected_rows_stay_inside_selected_card_without_overlap() {
         let calendar = CalendarState::new(date(2026, 12, 20));
         for width_value in [426.0_f32, 720.0_f32] {
-            let layout = layout_for(
-                width_value,
-                Some(&calendar),
-                4,
-                2,
-                true,
-                1,
-            );
+            let layout = layout_for(width_value, Some(&calendar), 4, 2, true, 1);
             let mut previous_bottom = layout.selected_subtitle.bottom;
             if let Some(note) = layout.selected_note {
                 previous_bottom = note.bottom;
