@@ -1212,7 +1212,7 @@ fn process_pid_names(cpu: &CpuSnapshot) -> HashMap<u32, String> {
 }
 
 fn cpu_cores_from_values(values: &[(String, f64)], logical_processors: u32) -> Vec<CoreSample> {
-    let mut readings: HashMap<u32, f64> = HashMap::new();
+    let mut readings: HashMap<u32, f32> = HashMap::new();
     let mut highest_index: Option<u32> = None;
     for (name, value) in values {
         let Ok(index) = name.parse::<u32>() else {

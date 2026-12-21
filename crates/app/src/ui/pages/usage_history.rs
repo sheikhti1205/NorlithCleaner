@@ -505,7 +505,8 @@ fn battery_visual_rows(archive: &UsageStore, query: &str) -> Vec<VisualRow> {
 }
 
 fn comparison_visual_rows(archive: &UsageStore) -> Vec<VisualRow> {
-    let Some(latest) = archive.recorded_calendar_days().last() else {
+    let recorded = archive.recorded_calendar_days();
+    let Some(latest) = recorded.last() else {
         return Vec::new();
     };
     let compare = archive.compare_ranges(

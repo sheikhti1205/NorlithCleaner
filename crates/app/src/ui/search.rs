@@ -201,6 +201,15 @@ pub struct SearchIndex {
     items: Vec<SearchItem>,
 }
 
+/// Title shown for a search result: the runtime discrete adapter name for
+/// the discrete page, the static title otherwise.
+pub fn display_title<'a>(item: &SearchItem, pages: &'a SidebarPages) -> &'a str {
+    match item.action {
+        SearchAction::Navigate(Page::DiscreteGpu) => pages.label_for(Page::DiscreteGpu),
+        _ => item.title,
+    }
+}
+
 impl SearchIndex {
     /// Builds the index for the product or diagnostic capability set.
     pub fn build(diagnostic: bool, can_import: bool) -> Self {
@@ -381,15 +390,6 @@ impl SearchIndex {
 
     pub fn items(&self) -> &[SearchItem] {
         &self.items
-    }
-
-    /// Title shown for a search result: the runtime discrete adapter name for
-    /// the discrete page, the static title otherwise.
-    pub fn display_title<'a>(item: &SearchItem, pages: &'a SidebarPages) -> &'a str {
-        match item.action {
-            SearchAction::Navigate(Page::DiscreteGpu) => pages.label_for(Page::DiscreteGpu),
-            _ => item.title,
-        }
     }
 
     /// Case-insensitive, token-filtered results ordered by match quality.
