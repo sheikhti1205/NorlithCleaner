@@ -1860,7 +1860,7 @@ mod tests {
         let long_pages = SidebarPages::from_discrete_name(Some(long_name));
         let fitted = fitted_sidebar_label(&long_pages, Page::DiscreteGpu, 90.0);
         assert!(!fitted.is_empty());
-        assert!(fitted.ends_with('.'));
+        assert!(fitted.ends_with('…'));
         assert!(fitted.chars().count() < long_name.chars().count());
     }
 

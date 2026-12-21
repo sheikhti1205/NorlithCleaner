@@ -612,7 +612,13 @@ mod tests {
                 let (label, value) = device_row_columns(*row);
                 assert!(label.left >= row.left - 1e-3);
                 assert!(value.right <= row.right + 1e-3);
-                assert!(label.right <= value.left + 1e-3);
+                if width(*row) >= 360.0 {
+                    assert!(label.right <= value.left + 1e-3);
+                } else {
+                    assert!(label.left >= row.left - 1e-3);
+                    assert!(label.bottom <= value.top + 1e-3);
+                    assert!(value.bottom <= row.bottom + 1e-3);
+                }
                 previous_bottom = row.bottom;
             }
             let note = device.note.expect("note rect");

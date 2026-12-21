@@ -5676,6 +5676,11 @@ mod tests {
         let layout = crate::ui::shell_layout(1280.0, 900.0, false);
         let viewport = crate::ui::content_viewport(&layout);
         let content_width = page_content_width(viewport);
+        let scroll_offset = overview::layout_for(content_width, 3)
+            .processes
+            .card
+            .top
+            .max(0.0);
         let context = PageContext {
             page: Page::Overview,
             shell: &shell,
@@ -5689,7 +5694,7 @@ mod tests {
             viewport_width: width(viewport),
             viewport_height: height(viewport),
             content_width,
-            scroll_offset: 0.0,
+            scroll_offset,
             motion: &motion,
             now_ms: 0,
             hover: None,

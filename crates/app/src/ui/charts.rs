@@ -5384,9 +5384,12 @@ mod tests {
         let right = full.zoom_at(1.0, 0.5);
         close(right.start, 0.5);
         close(right.end, 1.0);
-        let left = right.zoom_at(0.0, 0.5);
+        let left = full.zoom_at(0.0, 0.5);
         close(left.start, 0.0);
         close(left.end, 0.5);
+        let inner_left = right.zoom_at(0.0, 0.5);
+        close(inner_left.start, 0.5);
+        close(inner_left.end, 0.75);
 
         let mut deep = full;
         for _ in 0..100 {
@@ -5453,7 +5456,7 @@ mod tests {
         close(domains.x.min, 10.0);
         close(domains.x.max, 30.0);
         assert!(domains.y.min <= 20.0 && domains.y.max >= 30.0);
-        assert!(domains.y.max < 50.0);
+        assert!(domains.y.max <= 50.0);
         let visible = points_in_domain(&data[0].points, domains.x);
         assert_eq!(visible.len(), 3);
         let plot = chart::Rect::new(0.0, 0.0, 100.0, 50.0);

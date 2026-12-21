@@ -5496,7 +5496,7 @@ mod tests {
         let hidden_order = base_focus_order(Page::Overview, &hidden);
         let discrete_focus = ui::page_entry(Page::DiscreteGpu).focus;
         assert!(!hidden_order.contains(&discrete_focus));
-        assert_eq!(hidden_order.len(), shell_order.len() - 1);
+        assert_eq!(hidden_order.len(), overview.len() - 1);
     }
 
     #[test]
