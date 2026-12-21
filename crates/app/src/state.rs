@@ -1213,7 +1213,13 @@ impl Shell {
     }
 
     pub fn set_data_chart_mode(&self, section: DataChartSection, mode: DataChartMode) {
-        if let Some(slot) = self.ui.lock().unwrap().data_chart_modes.get_mut(section.index()) {
+        if let Some(slot) = self
+            .ui
+            .lock()
+            .unwrap()
+            .data_chart_modes
+            .get_mut(section.index())
+        {
             *slot = mode;
         }
     }

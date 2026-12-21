@@ -25,9 +25,7 @@ use crate::ui::icons::Icon;
 use crate::ui::tokens::{
     RADIUS_CONTROL, RADIUS_SMALL, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_HEADING, TYPE_SMALL,
 };
-use crate::ui::widgets::{
-    brush_ref, height, rect, width, ButtonKind, Canvas, TextAlign,
-};
+use crate::ui::widgets::{brush_ref, height, rect, width, ButtonKind, Canvas, TextAlign};
 
 use super::data_chart::{self, DataChartMode, DataChartSection, VisualRow};
 use super::{
@@ -264,12 +262,7 @@ fn section_card_layout(
     let rows = data_chart::body_rows(body, row_count);
     let more = if hidden > 0 {
         let top = body.bottom + 2.0;
-        Some(rect(
-            inner_left,
-            top,
-            inner_right,
-            top + MORE_LINE_HEIGHT,
-        ))
+        Some(rect(inner_left, top, inner_right, top + MORE_LINE_HEIGHT))
     } else {
         None
     };
@@ -886,9 +879,8 @@ fn metric_visual_rows_from(mut metrics: Vec<MetricSnapshot>) -> (Vec<VisualRow>,
                     lifetime.min,
                     lifetime.max
                 ),
-                fraction: (max_average > 0.0).then(|| {
-                    (average.abs() / max_average).clamp(0.0, 1.0) as f32
-                }),
+                fraction: (max_average > 0.0)
+                    .then(|| (average.abs() / max_average).clamp(0.0, 1.0) as f32),
                 amount: Some(average.abs()),
             }
         })
@@ -926,9 +918,7 @@ fn activity_visual_rows(records: &[ActivityRecord]) -> (Vec<VisualRow>, usize) {
                     record.succeeded_count + record.failed_count,
                     record.failed_count
                 ),
-                fraction: (max_delta > 0.0).then(|| {
-                    (magnitude / max_delta).clamp(0.0, 1.0) as f32
-                }),
+                fraction: (max_delta > 0.0).then(|| (magnitude / max_delta).clamp(0.0, 1.0) as f32),
                 amount: Some(magnitude),
             }
         })
@@ -1043,7 +1033,12 @@ fn summary_item_rects(bounds: D2D_RECT_F, count: usize) -> Vec<D2D_RECT_F> {
                 (left + each - SPACE_2).max(left)
             };
             let top = bounds.top + row as f32 * 20.0;
-            rect(left, top, right.min(bounds.right), (top + 18.0).min(bounds.bottom))
+            rect(
+                left,
+                top,
+                right.min(bounds.right),
+                (top + 18.0).min(bounds.bottom),
+            )
         })
         .collect()
 }
@@ -1174,12 +1169,7 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
         inner_right,
         day_summary_top + summary_h,
     );
-    let calendar_card = rect(
-        0.0,
-        calendar_card_top,
-        width,
-        day_summary.bottom + SPACE_3,
-    );
+    let calendar_card = rect(0.0, calendar_card_top, width, day_summary.bottom + SPACE_3);
     y = calendar_card.bottom + SECTION_GAP;
 
     let toolbar_card = rect(0.0, y, width, y + TOOLBAR_CARD_HEIGHT);
@@ -1253,15 +1243,9 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
         if !visuals.day_apps.is_empty() {
             timeline_apps_label = Some(rect(row_left, body_y, row_right, body_y + 16.0));
             body_y += 18.0;
-            timeline_apps_selector = Some(rect(
-                row_left,
-                body_y,
-                row_right,
-                body_y + selector_h,
-            ));
+            timeline_apps_selector = Some(rect(row_left, body_y, row_right, body_y + selector_h));
             body_y += selector_h + 4.0;
-            let body_h =
-                data_chart::body_height(timeline_apps_mode, visuals.day_apps.len());
+            let body_h = data_chart::body_height(timeline_apps_mode, visuals.day_apps.len());
             let body = rect(row_left, body_y, row_right, body_y + body_h);
             timeline_apps_body = Some(body);
             timeline_day_app_rows = data_chart::body_rows(body, visuals.day_apps.len());
@@ -1270,17 +1254,11 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
         if !visuals.timeline_sessions.is_empty() {
             timeline_sessions_label = Some(rect(row_left, body_y, row_right, body_y + 16.0));
             body_y += 18.0;
-            timeline_sessions_selector = Some(rect(
-                row_left,
-                body_y,
-                row_right,
-                body_y + selector_h,
-            ));
+            timeline_sessions_selector =
+                Some(rect(row_left, body_y, row_right, body_y + selector_h));
             body_y += selector_h + 4.0;
-            let body_h = data_chart::body_height(
-                timeline_sessions_mode,
-                visuals.timeline_sessions.len(),
-            );
+            let body_h =
+                data_chart::body_height(timeline_sessions_mode, visuals.timeline_sessions.len());
             let body = rect(row_left, body_y, row_right, body_y + body_h);
             timeline_sessions_body = Some(body);
             timeline_rows = data_chart::body_rows(body, visuals.timeline_sessions.len());
@@ -1300,7 +1278,9 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
     let timeline_card = rect(0.0, timeline_top, width, body_y + SPACE_3);
     y = timeline_card.bottom + SECTION_GAP;
 
-    let apps_mode = context.shell.data_chart_mode(DataChartSection::UsageTopApps);
+    let apps_mode = context
+        .shell
+        .data_chart_mode(DataChartSection::UsageTopApps);
     let chart = apps_chart_layout(width, y, visuals.app_chart.entries.len(), apps_mode);
     let apps_card = chart.card;
     let apps_chart_selector = chart.selector;
@@ -1308,22 +1288,12 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
     let app_chart_rows = chart.rows;
     y = apps_card.bottom + SECTION_GAP;
 
-    let section_layout = |y: f32,
-                          row_count: usize,
-                          mode: DataChartMode,
-                          hidden: usize|
-     -> SectionCardLayout {
-        section_card_layout(
-            width,
-            y,
-            row_left,
-            row_right,
-            row_count,
-            mode,
-            hidden,
-            selector_h,
-        )
-    };
+    let section_layout =
+        |y: f32, row_count: usize, mode: DataChartMode, hidden: usize| -> SectionCardLayout {
+            section_card_layout(
+                width, y, row_left, row_right, row_count, mode, hidden, selector_h,
+            )
+        };
 
     let sessions_layout = section_layout(
         y,
@@ -1713,15 +1683,7 @@ fn draw_section_card(
     let selector = screen_rect(context.viewport, selector_world, context.scroll_offset);
     data_chart::draw_mode_selector(canvas, context, section, selector);
     data_chart::draw_section_body(
-        canvas,
-        context,
-        section,
-        body_world,
-        rows,
-        lines,
-        mode,
-        unit,
-        empty,
+        canvas, context, section, body_world, rows, lines, mode, unit, empty,
     );
     if let Some(world) = more_bounds {
         if !more_text.is_empty() {
@@ -1749,7 +1711,9 @@ fn draw_apps_chart_card(
         .iter()
         .map(|entry| entry.row.clone())
         .collect();
-    let mode = context.shell.data_chart_mode(DataChartSection::UsageTopApps);
+    let mode = context
+        .shell
+        .data_chart_mode(DataChartSection::UsageTopApps);
     draw_section_card(
         canvas,
         context,
@@ -2416,11 +2380,11 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
 
 #[cfg(test)]
 mod tests {
+    use super::data_chart;
     use super::*;
     use crate::activity_store::ActivitySource;
     use norlith_core::history::RollupAggregate;
     use norlith_core::usage::{month_index, BatterySessionKind, UsageStore};
-    use super::data_chart;
 
     fn session(
         id: u64,
@@ -2538,7 +2502,10 @@ mod tests {
     #[test]
     fn section_heights_stay_positive_and_grow_with_rows() {
         assert!(data_chart::body_height(DataChartMode::Bars, 0) > 50.0);
-        assert!(data_chart::body_height(DataChartMode::Bars, 3) > data_chart::body_height(DataChartMode::Bars, 1));
+        assert!(
+            data_chart::body_height(DataChartMode::Bars, 3)
+                > data_chart::body_height(DataChartMode::Bars, 1)
+        );
         assert!(data_chart::body_height(DataChartMode::Line, 5) >= data_chart::CHART_BODY_HEIGHT);
         assert_eq!(
             data_chart::body_height(DataChartMode::List, 2),
@@ -2576,7 +2543,12 @@ mod tests {
     #[test]
     fn summary_columns_stay_inside_bounds_without_overlap() {
         for width_value in [120.0_f32, 394.0, 720.0] {
-            let bounds = rect(16.0, 10.0, 16.0 + width_value, 10.0 + summary_layout_height(width_value, 6));
+            let bounds = rect(
+                16.0,
+                10.0,
+                16.0 + width_value,
+                10.0 + summary_layout_height(width_value, 6),
+            );
             let columns = summary_item_rects(bounds, 6);
             assert_eq!(columns.len(), 6);
             for column in &columns {
@@ -3072,9 +3044,12 @@ mod tests {
                 assert!(layout.selector.top > layout.card.top + 40.0);
                 assert!(layout.selector.bottom <= layout.body.top + 0.001);
                 assert!(layout.body.bottom <= layout.card.bottom + 0.001);
-                assert!(layout.rows.iter().all(|row| row.left >= layout.body.left - 0.001
-                    && row.right <= layout.body.right + 0.001
-                    && row.bottom <= layout.body.bottom + 0.001));
+                assert!(layout
+                    .rows
+                    .iter()
+                    .all(|row| row.left >= layout.body.left - 0.001
+                        && row.right <= layout.body.right + 0.001
+                        && row.bottom <= layout.body.bottom + 0.001));
                 for pair in layout.rows.windows(2) {
                     assert!(pair[0].bottom <= pair[1].top + 0.001);
                 }
@@ -3119,12 +3094,15 @@ mod tests {
             Some(10.0)
         );
         assert!(comparison_visual_rows(&UsageStore::new(1)).is_empty());
-        assert_eq!(comparison_fraction(&MetricDelta {
-            current: 1,
-            baseline: 1,
-            absolute_delta: 0,
-            percent_change: Some(0.0),
-            percent_unavailable_reason: None,
-        }), Some(0.0));
+        assert_eq!(
+            comparison_fraction(&MetricDelta {
+                current: 1,
+                baseline: 1,
+                absolute_delta: 0,
+                percent_change: Some(0.0),
+                percent_unavailable_reason: None,
+            }),
+            Some(0.0)
+        );
     }
 }

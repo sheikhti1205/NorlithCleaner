@@ -14,9 +14,7 @@ use crate::ui::charts::{
     self, ChartMotion, ChartPresentation, DonutHover, DonutSlice, SeriesColor,
 };
 use crate::ui::focus::FocusId;
-use crate::ui::tokens::{
-    RADIUS_CONTROL, RADIUS_SMALL, SPACE_2, TYPE_CAPTION, TYPE_SMALL,
-};
+use crate::ui::tokens::{RADIUS_CONTROL, RADIUS_SMALL, SPACE_2, TYPE_CAPTION, TYPE_SMALL};
 use crate::ui::widgets::{brush_ref, height, rect, segment_rect, width, Canvas, TextAlign};
 
 use super::{add_hit, screen_rect, Action, HitRegion, PageContext};
@@ -97,9 +95,7 @@ impl DataChartSection {
     /// Focus id registered in the page's focus metadata.
     pub const fn focus_id(self) -> FocusId {
         match self {
-            DataChartSection::UsageTimelineApps => {
-                FocusId::new("page-usage-chart-timeline-apps")
-            }
+            DataChartSection::UsageTimelineApps => FocusId::new("page-usage-chart-timeline-apps"),
             DataChartSection::UsageTimelineSessions => {
                 FocusId::new("page-usage-chart-timeline-sessions")
             }
@@ -110,12 +106,8 @@ impl DataChartSection {
             DataChartSection::UsageDays => FocusId::new("page-usage-chart-days"),
             DataChartSection::UsageMetrics => FocusId::new("page-usage-chart-metrics"),
             DataChartSection::UsageActivity => FocusId::new("page-usage-chart-activity"),
-            DataChartSection::ActivityCleanupRuns => {
-                FocusId::new("page-activity-chart-runs")
-            }
-            DataChartSection::ActivitySchedules => {
-                FocusId::new("page-activity-chart-schedules")
-            }
+            DataChartSection::ActivityCleanupRuns => FocusId::new("page-activity-chart-runs"),
+            DataChartSection::ActivitySchedules => FocusId::new("page-activity-chart-schedules"),
         }
     }
 
@@ -263,8 +255,8 @@ pub fn petal_values(rows: &[VisualRow]) -> Vec<(usize, f64)> {
 /// on narrow cards so no segment text is squeezed into overlapping controls.
 pub fn selector_height(available_width: f32) -> f32 {
     let width = available_width.max(0.0);
-    let per_row = ((width / SELECTOR_SEGMENT_MIN_WIDTH).floor() as usize)
-        .clamp(2, DATA_CHART_MODES.len());
+    let per_row =
+        ((width / SELECTOR_SEGMENT_MIN_WIDTH).floor() as usize).clamp(2, DATA_CHART_MODES.len());
     let rows = (DATA_CHART_MODES.len() + per_row - 1) / per_row;
     rows as f32 * SELECTOR_ROW_HEIGHT + rows.saturating_sub(1) as f32 * SELECTOR_ROW_GAP
 }
@@ -340,11 +332,7 @@ pub fn draw_mode_selector(
         if width(row.bounds) <= 0.0 || height(row.bounds) <= 0.0 {
             continue;
         }
-        canvas.fill_round(
-            row.bounds,
-            RADIUS_CONTROL,
-            brush_ref(&canvas.brushes.track),
-        );
+        canvas.fill_round(row.bounds, RADIUS_CONTROL, brush_ref(&canvas.brushes.track));
         for (mode, segment) in row.segments {
             if mode == selected {
                 canvas.fill_round(segment, RADIUS_SMALL, brush_ref(&canvas.brushes.card));
@@ -355,17 +343,9 @@ pub fn draw_mode_selector(
                     1.0,
                 );
             } else if hovered == Some(mode) {
-                canvas.fill_round(
-                    segment,
-                    RADIUS_SMALL,
-                    brush_ref(&canvas.brushes.card_hover),
-                );
+                canvas.fill_round(segment, RADIUS_SMALL, brush_ref(&canvas.brushes.card_hover));
             }
-            let label = charts::fit_text(
-                mode.label(),
-                (width(segment) - 4.0).max(0.0),
-                TYPE_SMALL,
-            );
+            let label = charts::fit_text(mode.label(), (width(segment) - 4.0).max(0.0), TYPE_SMALL);
             let brush = if mode == selected || hovered == Some(mode) {
                 brush_ref(&canvas.brushes.ink)
             } else {
@@ -466,8 +446,18 @@ pub fn draw_visual_row(
         .min((width(bounds) - 48.0).max(0.0));
     let value_left = (bounds.right - value_width).max(bounds.left);
     let label_right = (value_left - gap).max(bounds.left);
-    let label_bounds = rect(bounds.left, line_bounds.top, label_right, line_bounds.bottom);
-    let value_bounds = rect(value_left, line_bounds.top, bounds.right, line_bounds.bottom);
+    let label_bounds = rect(
+        bounds.left,
+        line_bounds.top,
+        label_right,
+        line_bounds.bottom,
+    );
+    let value_bounds = rect(
+        value_left,
+        line_bounds.top,
+        bounds.right,
+        line_bounds.bottom,
+    );
     if width(label_bounds) > 0.0 {
         let label = charts::fit_text(&row.label, width(label_bounds), TYPE_SMALL);
         let _ = canvas.text(
@@ -524,11 +514,7 @@ pub fn draw_visual_row(
     let detail_bounds = rect(bounds.left, detail_top, bounds.right, detail_bottom);
     if height(detail_bounds) > 0.0 && !row.detail.is_empty() {
         let detail = charts::fit_text(&row.detail, width(detail_bounds), TYPE_CAPTION);
-        canvas.text_caption(
-            &detail,
-            detail_bounds,
-            brush_ref(&canvas.brushes.muted),
-        );
+        canvas.text_caption(&detail, detail_bounds, brush_ref(&canvas.brushes.muted));
     }
     canvas.line(
         bounds.left,
@@ -679,7 +665,11 @@ fn draw_plot_chart(
 
     // Lines and markers.
     {
-        let line_width = if mode == DataChartMode::Spark { 1.5 } else { 2.0 };
+        let line_width = if mode == DataChartMode::Spark {
+            1.5
+        } else {
+            2.0
+        };
         for index in 0..count.saturating_sub(1) {
             let (Some(y1), Some(y2)) = (point_y(index), point_y(index + 1)) else {
                 continue;
@@ -720,7 +710,11 @@ fn draw_plot_chart(
         }
         for index in 0..count {
             if let Some(y) = point_y(index) {
-                let radius = if mode == DataChartMode::Dotted { 2.4 } else { 2.8 };
+                let radius = if mode == DataChartMode::Dotted {
+                    2.4
+                } else {
+                    2.8
+                };
                 canvas.fill_circle(
                     x_center(index),
                     y,
@@ -770,12 +764,7 @@ fn draw_plot_chart(
                 brush_ref(&canvas.brushes.accent),
             );
             if let Some(y) = point_y(index) {
-                canvas.fill_circle(
-                    center,
-                    y,
-                    3.5,
-                    brush_ref(&canvas.brushes.accent),
-                );
+                canvas.fill_circle(center, y, 3.5, brush_ref(&canvas.brushes.accent));
             }
             let row = &rows[index];
             let tooltip_width = (width(bounds) * 0.5).clamp(120.0, 220.0).min(width(bounds));
@@ -786,11 +775,7 @@ fn draw_plot_chart(
                 (bounds.top + 46.0).min(bounds.bottom),
             );
             if width(tooltip) > 0.0 && height(tooltip) > 0.0 {
-                canvas.fill_round(
-                    tooltip,
-                    RADIUS_SMALL,
-                    brush_ref(&canvas.brushes.card_alt),
-                );
+                canvas.fill_round(tooltip, RADIUS_SMALL, brush_ref(&canvas.brushes.card_alt));
                 canvas.stroke_round(
                     tooltip,
                     RADIUS_SMALL,
@@ -874,11 +859,8 @@ pub fn draw_section_body(
                 );
                 return;
             }
-            let motion = ChartMotion::from_state(
-                context.motion,
-                context.now_ms,
-                ChartPresentation::Donut,
-            );
+            let motion =
+                ChartMotion::from_state(context.motion, context.now_ms, ChartPresentation::Donut);
             charts::draw_donut_chart(
                 canvas,
                 body,
@@ -924,8 +906,9 @@ mod tests {
     fn every_data_chart_focus_id_is_registered_in_page_focus_order() {
         for section in DataChartSection::ALL {
             let page = match section {
-                DataChartSection::ActivityCleanupRuns
-                | DataChartSection::ActivitySchedules => crate::state::Page::Activity,
+                DataChartSection::ActivityCleanupRuns | DataChartSection::ActivitySchedules => {
+                    crate::state::Page::Activity
+                }
                 _ => crate::state::Page::Usage,
             };
             assert!(
@@ -951,7 +934,12 @@ mod tests {
     #[test]
     fn selector_wraps_into_non_overlapping_segments_at_every_width() {
         for width_value in [760.0_f32, 420.0, 240.0, 160.0, 80.0] {
-            let selector = bounds(10.0, 20.0, 10.0 + width_value, 20.0 + selector_height(width_value));
+            let selector = bounds(
+                10.0,
+                20.0,
+                10.0 + width_value,
+                20.0 + selector_height(width_value),
+            );
             let rows = selector_rows(selector);
             assert!(!rows.is_empty());
             let segments: Vec<(DataChartMode, D2D_RECT_F)> = rows

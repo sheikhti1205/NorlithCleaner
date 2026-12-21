@@ -9,9 +9,7 @@ use crate::state::PageCommand;
 use crate::ui::charts;
 use crate::ui::focus::FocusId;
 use crate::ui::icons::{self, Icon};
-use crate::ui::tokens::{
-    RADIUS_CONTROL, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL,
-};
+use crate::ui::tokens::{RADIUS_CONTROL, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL};
 use crate::ui::widgets::{
     brush_ref, height, rect, segment_rect, width, ButtonKind, Canvas, ChipTone,
 };
@@ -181,8 +179,7 @@ pub fn layout_for_modes(
         inner_left,
         history_body_top,
         inner_right,
-        history_body_top
-            + data_chart::body_height(record_mode, shown_records),
+        history_body_top + data_chart::body_height(record_mode, shown_records),
     );
     let record_rows: Vec<D2D_RECT_F> = if shown_records == 0 {
         Vec::new()
@@ -191,12 +188,7 @@ pub fn layout_for_modes(
     };
     let history_more = if hidden_records > 0 {
         let top = history_body.bottom + 2.0;
-        Some(rect(
-            inner_left,
-            top,
-            inner_right,
-            top + MORE_LINE_HEIGHT,
-        ))
+        Some(rect(inner_left, top, inner_right, top + MORE_LINE_HEIGHT))
     } else {
         None
     };
@@ -319,12 +311,7 @@ pub fn layout_for_modes(
         (0..shown_schedules)
             .map(|index| {
                 let top = schedules_body_top + index as f32 * SCHEDULE_ROW_HEIGHT;
-                rect(
-                    inner_left,
-                    top,
-                    inner_right,
-                    top + SCHEDULE_ROW_HEIGHT,
-                )
+                rect(inner_left, top, inner_right, top + SCHEDULE_ROW_HEIGHT)
             })
             .collect()
     } else {
@@ -342,12 +329,7 @@ pub fn layout_for_modes(
     };
     let schedules_more = if hidden_schedules > 0 {
         let top = schedules_body.bottom + 2.0;
-        Some(rect(
-            inner_left,
-            top,
-            inner_right,
-            top + MORE_LINE_HEIGHT,
-        ))
+        Some(rect(inner_left, top, inner_right, top + MORE_LINE_HEIGHT))
     } else {
         None
     };
@@ -1205,7 +1187,10 @@ mod tests {
         let (empty, empty_hidden) = activity_record_rows(&[]);
         assert!(empty.is_empty());
         assert_eq!(empty_hidden, 0);
-        assert_eq!(more_summary(3, "cleanup runs"), "3 more cleanup runs not shown");
+        assert_eq!(
+            more_summary(3, "cleanup runs"),
+            "3 more cleanup runs not shown"
+        );
     }
 
     #[test]
@@ -1238,15 +1223,7 @@ mod tests {
     fn activity_layout_chart_modes_fit_wide_and_narrow_cards() {
         for mode in data_chart::DATA_CHART_MODES {
             for width_value in [760.0_f32, 420.0, 240.0, 160.0] {
-                let layout = layout_for_modes(
-                    width_value,
-                    7,
-                    7,
-                    true,
-                    true,
-                    mode,
-                    mode,
-                );
+                let layout = layout_for_modes(width_value, 7, 7, true, true, mode, mode);
                 assert!(layout.history_card.right <= width_value + 0.001);
                 assert!(layout.history_selector.left >= layout.history_card.left - 0.001);
                 assert!(layout.history_selector.right <= layout.history_card.right + 0.001);

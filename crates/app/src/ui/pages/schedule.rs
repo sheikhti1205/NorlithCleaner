@@ -1256,24 +1256,18 @@ fn popup_left_height(
     height
 }
 
-fn popup_right_height(
-    metrics: &PopupMetrics,
-    cooldown_stacked: bool,
-    sub_cols: usize,
-) -> f32 {
+fn popup_right_height(metrics: &PopupMetrics, cooldown_stacked: bool, sub_cols: usize) -> f32 {
     let cooldown_h = if cooldown_stacked {
         metrics.adjust_stacked_height()
     } else {
         metrics.adjust_row_h
     };
     let mut height = cooldown_h + metrics.list_top_gap;
-    height += metrics.label_h
-        + metrics.list_label_gap
-        + popup_toggle_list_height(metrics, 8, sub_cols);
+    height +=
+        metrics.label_h + metrics.list_label_gap + popup_toggle_list_height(metrics, 8, sub_cols);
     height += metrics.list_section_gap;
-    height += metrics.label_h
-        + metrics.list_label_gap
-        + popup_toggle_list_height(metrics, 3, sub_cols);
+    height +=
+        metrics.label_h + metrics.list_label_gap + popup_toggle_list_height(metrics, 3, sub_cols);
     height
 }
 
@@ -1300,16 +1294,13 @@ fn popup_footer_widths(inner_width: f32) -> (f32, f32) {
     if discard_width + SPACE_2 + save_width > inner_width {
         let available = (inner_width - SPACE_2).max(0.0);
         discard_width = (available * 0.5).min(POPUP_DISCARD_WIDTH).max(0.0);
-        save_width = (available - discard_width)
-            .min(POPUP_SAVE_WIDTH)
-            .max(0.0);
+        save_width = (available - discard_width).min(POPUP_SAVE_WIDTH).max(0.0);
     }
     (discard_width, save_width)
 }
 
 fn popup_footer_inline(inner_width: f32, discard_width: f32, save_width: f32) -> bool {
-    inner_width + 0.001
-        >= POPUP_FOOTER_NOTE_WIDTH + SPACE_2 + discard_width + SPACE_2 + save_width
+    inner_width + 0.001 >= POPUP_FOOTER_NOTE_WIDTH + SPACE_2 + discard_width + SPACE_2 + save_width
 }
 
 fn popup_footer_height(metrics: &PopupMetrics, inline: bool) -> f32 {
@@ -1430,8 +1421,7 @@ fn popup_layout_with(
         0.0
     };
     let draft_chip = if chip_width > 0.0 {
-        let chip_top = header_top
-            + ((POPUP_TITLE_HEIGHT - metrics.chip_h).max(0.0) / 2.0);
+        let chip_top = header_top + ((POPUP_TITLE_HEIGHT - metrics.chip_h).max(0.0) / 2.0);
         Some(rect(
             title_right - chip_width,
             chip_top,
@@ -1528,12 +1518,7 @@ fn popup_layout_with(
         metrics.adjust_row_h
     };
     right_y += metrics.list_top_gap;
-    let operations_label = rect(
-        right_left,
-        right_y,
-        right_right,
-        right_y + metrics.label_h,
-    );
+    let operations_label = rect(right_left, right_y, right_right, right_y + metrics.label_h);
     right_y += metrics.label_h + metrics.list_label_gap;
     let operations_top = right_y;
     let sub_gap = metrics.list_sub_gap;
@@ -1555,15 +1540,8 @@ fn popup_layout_with(
         )
     });
     let ops_lines = 8usize.div_ceil(sub_cols.max(1));
-    right_y = operations_top
-        + ops_lines as f32 * metrics.list_row_h
-        + metrics.list_section_gap;
-    let protected_label = rect(
-        right_left,
-        right_y,
-        right_right,
-        right_y + metrics.label_h,
-    );
+    right_y = operations_top + ops_lines as f32 * metrics.list_row_h + metrics.list_section_gap;
+    let protected_label = rect(right_left, right_y, right_right, right_y + metrics.label_h);
     right_y += metrics.label_h + metrics.list_label_gap;
     let protected_top = right_y;
     let protected_rows = std::array::from_fn(|index| {
@@ -1606,13 +1584,12 @@ fn popup_layout_with(
         button_top + metrics.footer_button_h,
     );
     let footer_note = if footer_inline {
-        let note_top = footer_top
-            + ((metrics.footer_button_h - POPUP_FOOTER_NOTE_HEIGHT).max(0.0) / 2.0);
+        let note_top =
+            footer_top + ((metrics.footer_button_h - POPUP_FOOTER_NOTE_HEIGHT).max(0.0) / 2.0);
         rect(
             inner_left,
             note_top,
-            (inner_left + POPUP_FOOTER_NOTE_WIDTH)
-                .min((discard.left - SPACE_2).max(inner_left)),
+            (inner_left + POPUP_FOOTER_NOTE_WIDTH).min((discard.left - SPACE_2).max(inner_left)),
             note_top + POPUP_FOOTER_NOTE_HEIGHT,
         )
     } else {
@@ -4071,7 +4048,10 @@ mod tests {
                 row.row.right - row.row.left > 0.5 && row.row.bottom - row.row.top > 0.5,
                 "{group} {index} row has empty bounds"
             );
-            assert!(popup_in(row.row, bounds), "{group} {index} row outside card");
+            assert!(
+                popup_in(row.row, bounds),
+                "{group} {index} row outside card"
+            );
             assert!(
                 popup_in(row.label, row.row),
                 "{group} {index} label outside row"
@@ -4081,8 +4061,7 @@ mod tests {
                 "{group} {index} toggle outside row"
             );
             assert!(
-                row.label.right - row.label.left > 0.5
-                    && row.label.bottom - row.label.top > 0.5,
+                row.label.right - row.label.left > 0.5 && row.label.bottom - row.label.top > 0.5,
                 "{group} {index} label has empty bounds"
             );
             assert!(
@@ -4097,11 +4076,7 @@ mod tests {
         }
     }
 
-    fn assert_popup_adjust_row_sane(
-        row: &ScheduleAdjustRowLayout,
-        bounds: D2D_RECT_F,
-        name: &str,
-    ) {
+    fn assert_popup_adjust_row_sane(row: &ScheduleAdjustRowLayout, bounds: D2D_RECT_F, name: &str) {
         assert!(row.row.right - row.row.left > 0.5, "{name} row empty");
         assert!(row.row.bottom - row.row.top > 0.5, "{name} row empty");
         assert!(popup_in(row.row, bounds), "{name} row outside card");
@@ -4116,10 +4091,7 @@ mod tests {
                 rect.right - rect.left > 0.5 && rect.bottom - rect.top > 0.5,
                 "{name} {part} has empty bounds"
             );
-            assert!(
-                popup_in(rect, row.row),
-                "{name} {part} outside adjust row"
-            );
+            assert!(popup_in(rect, row.row), "{name} {part} outside adjust row");
             assert!(popup_in(rect, bounds), "{name} {part} outside card");
         }
         for (index, (first_name, first)) in parts.iter().enumerate() {
@@ -4137,14 +4109,20 @@ mod tests {
         let label = format!("{}x{} {:?}", width(window), height(window), trigger);
         assert!(width(layout.bounds) > 0.5, "{label}: empty card width");
         assert!(height(layout.bounds) > 0.5, "{label}: empty card height");
-        assert!(popup_in(layout.bounds, window), "{label}: card outside window");
+        assert!(
+            popup_in(layout.bounds, window),
+            "{label}: card outside window"
+        );
         let leaves = popup_leaf_rects(&layout);
         for (name, rect) in &leaves {
             assert!(
                 rect.right - rect.left > 0.5 && rect.bottom - rect.top > 0.5,
                 "{label}: {name} has empty bounds"
             );
-            assert!(popup_in(*rect, layout.bounds), "{label}: {name} outside card");
+            assert!(
+                popup_in(*rect, layout.bounds),
+                "{label}: {name} outside card"
+            );
         }
         for (index, (first_name, first)) in leaves.iter().enumerate() {
             for (second_name, second) in leaves.iter().skip(index + 1) {
@@ -4352,11 +4330,7 @@ mod tests {
         );
         let memory_value = low_memory.value_row.expect("memory value row");
         assert_eq!(
-            charts::fit_text(
-                "Memory threshold",
-                width(memory_value.label),
-                TYPE_SMALL
-            ),
+            charts::fit_text("Memory threshold", width(memory_value.label), TYPE_SMALL),
             "Memory threshold"
         );
         let sign_in = popup_layout(window, ScheduleTrigger::SignIn);
@@ -4440,11 +4414,7 @@ mod tests {
                     );
                 }
                 assert_eq!(
-                    popup_hit(
-                        &layout,
-                        layout.bounds.left + 2.0,
-                        layout.bounds.top + 2.0
-                    ),
+                    popup_hit(&layout, layout.bounds.left + 2.0, layout.bounds.top + 2.0),
                     SchedulePopupHit::Card
                 );
                 assert_eq!(popup_hit(&layout, 0.5, 0.5), SchedulePopupHit::Backdrop);
