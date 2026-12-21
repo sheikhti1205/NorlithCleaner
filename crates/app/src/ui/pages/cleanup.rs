@@ -302,7 +302,12 @@ fn hovered_operation_row(rows: &[D2D_RECT_F], mouse: Option<(f32, f32)>) -> Opti
 fn operation_tooltip_placement(row: D2D_RECT_F, viewport: D2D_RECT_F) -> (D2D_RECT_F, Point) {
     let toggle = operation_toggle_bounds(row);
     let right = (toggle.left - SPACE_2).min(viewport.right);
-    let area = rect(viewport.left, viewport.top, right.max(viewport.left), viewport.bottom);
+    let area = rect(
+        viewport.left,
+        viewport.top,
+        right.max(viewport.left),
+        viewport.bottom,
+    );
     let anchor = Point::new(right as f64, (row.top + height(row) * 0.5) as f64);
     (area, anchor)
 }
@@ -549,11 +554,7 @@ fn draw_operations(
 
 /// Paints the tooltip for the operation row under the pointer, above the
 /// cards so the copy is not clipped by the row it describes.
-fn draw_operation_tooltip(
-    canvas: &Canvas<'_>,
-    context: &PageContext<'_>,
-    layout: &CleanupLayout,
-) {
+fn draw_operation_tooltip(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &CleanupLayout) {
     let rows = operation_row_bounds(context, layout);
     let Some(index) = hovered_operation_row(&rows, context.mouse) else {
         return;

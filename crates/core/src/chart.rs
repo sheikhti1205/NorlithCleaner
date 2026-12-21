@@ -1010,7 +1010,7 @@ pub fn grouped_bars(
     };
     let bar_width = (((group_width - gap * (series_count as f64 - 1.0)) / series_count as f64)
         .max(0.0))
-        .min(MAX_BAR_WIDTH);
+    .min(MAX_BAR_WIDTH);
     let drawn_group_width =
         (bar_width * series_count as f64 + gap * (series_count as f64 - 1.0)).min(group_width);
     let zero_y = scale_y(domain, plot, 0.0);
@@ -2100,7 +2100,10 @@ mod tests {
         approx(pair[0].rect.width, MAX_BAR_WIDTH);
         approx(pair[1].rect.width, MAX_BAR_WIDTH);
         approx(pair[1].rect.left() - pair[0].rect.right(), 4.0);
-        approx((pair[0].rect.left() + pair[1].rect.right()) * 0.5, plot.center().x);
+        approx(
+            (pair[0].rect.left() + pair[1].rect.right()) * 0.5,
+            plot.center().x,
+        );
 
         // Narrow slots shrink the column below the cap and still center it in the slot.
         let many = [5.0_f64; 60];

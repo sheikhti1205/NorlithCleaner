@@ -2705,7 +2705,11 @@ mod tests {
         assert!(same_color(system_gradient.solid, ramp(0.25)));
 
         let mut seen: Vec<D2D1_COLOR_F> = Vec::new();
-        for theme in RailTheme::ALL.iter().copied().filter(|theme| *theme != RailTheme::System) {
+        for theme in RailTheme::ALL
+            .iter()
+            .copied()
+            .filter(|theme| *theme != RailTheme::System)
+        {
             let flat = dark_accent(theme, false, 0.9);
             assert!(!flat.gradient);
             assert!(same_color(flat.solid, flat.stops[1]));

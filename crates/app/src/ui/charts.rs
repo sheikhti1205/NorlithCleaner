@@ -3396,8 +3396,8 @@ fn draw_tooltip_entry_row(canvas: &Canvas<'_>, inner: D2D_RECT_F, top: f32, entr
         );
     }
     let text_left = (dot_x + TOOLTIP_SWATCH_RADIUS + SPACE_2).min(inner.right);
-    let value_width = estimated_text_width(&entry.value_text, TYPE_CAPTION)
-        .min((width(inner) * 0.5).max(0.0));
+    let value_width =
+        estimated_text_width(&entry.value_text, TYPE_CAPTION).min((width(inner) * 0.5).max(0.0));
     let value_left = (inner.right - value_width).max(text_left);
     let label_right = (value_left - SPACE_1).max(text_left);
     let row_brush = if entry.is_missing() {
@@ -4147,7 +4147,11 @@ mod tests {
         let (title_lines, detail_lines) =
             tooltip_wrapped("Standby list, low priority", detail, width);
         assert!(!title_lines.is_empty());
-        assert!(detail_lines.len() > 4, "detail wrapped to {} lines", detail_lines.len());
+        assert!(
+            detail_lines.len() > 4,
+            "detail wrapped to {} lines",
+            detail_lines.len()
+        );
         assert_eq!(detail_lines.join(" "), detail);
         let minimum = SPACE_2 + 18.0 + 2.0 + detail_lines.len() as f32 * 16.0;
         assert!(height >= minimum, "height {height} below {minimum}");
@@ -4541,8 +4545,14 @@ mod tests {
     #[test]
     fn multi_series_line_hover_lists_every_series_value() {
         let data = [
-            series(Provenance::Live, &[(3600, 30.0), (7200, 40.0), (10800, 35.0)]),
-            series(Provenance::Live, &[(3600, 60.0), (7200, 55.0), (10800, 58.0)]),
+            series(
+                Provenance::Live,
+                &[(3600, 30.0), (7200, 40.0), (10800, 35.0)],
+            ),
+            series(
+                Provenance::Live,
+                &[(3600, 60.0), (7200, 55.0), (10800, 58.0)],
+            ),
         ];
         let labels = ["Used", "Available"];
         let colors = [SeriesColor::Blue, SeriesColor::Mint];

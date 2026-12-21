@@ -3311,9 +3311,7 @@ mod tests {
             let chips = &layout.rail_theme_chips;
             assert_eq!(chips.len(), RailTheme::ALL.len());
             assert!(layout.rail_theme_row.control.top <= chips[0].top + 1e-3);
-            assert!(
-                layout.rail_theme_row.control.bottom >= chips[chips.len() - 1].bottom - 1e-3
-            );
+            assert!(layout.rail_theme_row.control.bottom >= chips[chips.len() - 1].bottom - 1e-3);
             assert!(
                 layout.rail_theme_row.control.bottom <= layout.rail_gradient_row.row.top + 1e-3
             );

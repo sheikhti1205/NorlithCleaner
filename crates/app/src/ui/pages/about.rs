@@ -39,7 +39,10 @@ enum EntrySpec {
     Paragraph(&'static str),
     Bullet(&'static str),
     /// A one-line entry label whose explanation appears on hover.
-    Described { label: &'static str, detail: &'static str },
+    Described {
+        label: &'static str,
+        detail: &'static str,
+    },
     Note(&'static str),
 }
 
