@@ -1104,6 +1104,20 @@ mod tests {
     use super::data_chart;
     use super::*;
 
+    fn activity_record(started_at_ms: u64, delta_mib: u64) -> ActivityRecord {
+        ActivityRecord {
+            started_at_ms,
+            finished_at_ms: started_at_ms + 100,
+            elapsed_ms: 100,
+            available_before_bytes: 0,
+            available_after_bytes: delta_mib * 1024 * 1024,
+            succeeded_count: 1,
+            failed_count: 0,
+            source: crate::activity_store::ActivitySource::Manual,
+            rows: Vec::new(),
+        }
+    }
+
     #[test]
     fn activity_layout_stacks_history_export_and_schedules() {
         let layout = layout_for(720.0, 3, 2, false, false);

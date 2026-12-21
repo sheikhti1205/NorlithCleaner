@@ -154,10 +154,7 @@ fn draw_bundled(
         if points.len() < 4 {
             continue;
         }
-        let mut previous = (
-            left + points[0] * size,
-            top + points[1] * size,
-        );
+        let mut previous = (left + points[0] * size, top + points[1] * size);
         for pair in points[2..].chunks_exact(2) {
             let next = (left + pair[0] * size, top + pair[1] * size);
             canvas.line(previous.0, previous.1, next.0, next.1, stroke, brush);
@@ -517,7 +514,10 @@ mod tests {
     #[test]
     fn bundled_icon_tables_cover_every_icon_with_normalized_points() {
         assert_eq!(Icon::ALL.len(), 39);
-        for (name, table) in [("lucide", &icon_data::LUCIDE[..]), ("tabler", &icon_data::TABLER[..])] {
+        for (name, table) in [
+            ("lucide", &icon_data::LUCIDE[..]),
+            ("tabler", &icon_data::TABLER[..]),
+        ] {
             assert_eq!(table.len(), Icon::ALL.len(), "{name} table size");
             for (index, paths) in table.iter().enumerate() {
                 assert!(!paths.is_empty(), "{name} icon {index} has no paths");

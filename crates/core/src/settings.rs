@@ -74,8 +74,7 @@ impl IconPack {
 
     pub fn parse(value: &str) -> IconPack {
         let trimmed = value.trim();
-        if trimmed.eq_ignore_ascii_case("Tabler") || trimmed.eq_ignore_ascii_case("tabler-icons")
-        {
+        if trimmed.eq_ignore_ascii_case("Tabler") || trimmed.eq_ignore_ascii_case("tabler-icons") {
             IconPack::Tabler
         } else if trimmed.eq_ignore_ascii_case("Classic")
             || trimmed.eq_ignore_ascii_case("Original")
@@ -442,8 +441,8 @@ impl ChartWindowSetting {
         }
         if self.end - self.start < CHART_WINDOW_MIN_SPAN {
             let center = (self.start + self.end) / 2.0;
-            let start = (center - CHART_WINDOW_MIN_SPAN / 2.0)
-                .clamp(0.0, 1.0 - CHART_WINDOW_MIN_SPAN);
+            let start =
+                (center - CHART_WINDOW_MIN_SPAN / 2.0).clamp(0.0, 1.0 - CHART_WINDOW_MIN_SPAN);
             return Some(Self {
                 start,
                 end: start + CHART_WINDOW_MIN_SPAN,
@@ -1137,13 +1136,12 @@ impl SettingsStore for JsonSettingsStore {
                 settings
                     .data_chart_modes
                     .iter()
-                    .map(|mode| match mode
-                        .as_deref()
-                        .and_then(normalize_data_chart_mode_name)
-                    {
-                        Some(name) => Value::String(name.to_string()),
-                        None => Value::Null,
-                    })
+                    .map(
+                        |mode| match mode.as_deref().and_then(normalize_data_chart_mode_name) {
+                            Some(name) => Value::String(name.to_string()),
+                            None => Value::Null,
+                        },
+                    )
                     .collect(),
             ),
         );
@@ -1736,7 +1734,10 @@ fn parse_chart_selections(document: &Value) -> [ChartSelectionSetting; CHART_PAG
             .and_then(Value::as_str)
             .and_then(normalize_chart_presentation_name)
             .map(str::to_string);
-        ChartSelectionSetting { range, presentation }
+        ChartSelectionSetting {
+            range,
+            presentation,
+        }
     })
 }
 
@@ -2150,8 +2151,14 @@ mod tests {
                 presentation: Some("Bars".to_string()),
             }
         );
-        assert_eq!(result.settings.chart_selections[1], ChartSelectionSetting::default());
-        assert_eq!(result.settings.chart_selections[2], ChartSelectionSetting::default());
+        assert_eq!(
+            result.settings.chart_selections[1],
+            ChartSelectionSetting::default()
+        );
+        assert_eq!(
+            result.settings.chart_selections[2],
+            ChartSelectionSetting::default()
+        );
         assert_eq!(
             result.settings.chart_zooms[0],
             Some(ChartWindowSetting {
@@ -2163,7 +2170,10 @@ mod tests {
         assert_eq!(result.settings.chart_zooms[2], None);
         assert_eq!(result.settings.chart_zooms[3], None);
         assert_eq!(result.settings.chart_zooms[4], None);
-        assert_eq!(result.settings.data_chart_modes[0], Some("Line".to_string()));
+        assert_eq!(
+            result.settings.data_chart_modes[0],
+            Some("Line".to_string())
+        );
         assert_eq!(result.settings.data_chart_modes[1], None);
         assert_eq!(result.settings.data_chart_modes[2], None);
         assert_eq!(result.settings.data_chart_modes[3], None);
@@ -3262,7 +3272,11 @@ mod tests {
         assert!(result.warning.is_none());
         assert_eq!(result.settings.icon_pack, IconPack::Tabler);
 
-        fs::write(dir.file(), r#"{ "operations": ["StandbyList"], "iconPack": "astral" }"#).unwrap();
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["StandbyList"], "iconPack": "astral" }"#,
+        )
+        .unwrap();
         let result = store.load();
         assert!(result.warning.is_none());
         assert_eq!(result.settings.icon_pack, IconPack::Lucide);
