@@ -619,6 +619,7 @@ pub struct Shell {
     sign_in_machine: Mutex<Option<AutoStartState>>,
     sign_in_message: Mutex<Option<String>>,
     slider_preview: Mutex<Option<u32>>,
+    rail_position_preview: Mutex<Option<u8>>,
     tray_present: AtomicBool,
     rail_visible: AtomicBool,
     music_playing: AtomicBool,
@@ -804,6 +805,7 @@ impl Shell {
             sign_in_machine: Mutex::new(None),
             sign_in_message: Mutex::new(None),
             slider_preview: Mutex::new(None),
+            rail_position_preview: Mutex::new(None),
             tray_present: AtomicBool::new(false),
             rail_visible: AtomicBool::new(false),
             music_playing: AtomicBool::new(false),
@@ -3486,6 +3488,40 @@ impl Shell {
             dip.map(|value| value.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP));
     }
 
+    pub fn preview_rail_position(&self, percent: u8) {
+        *self.rail_position_preview.lock().unwrap() = Some(percent.min(100));
+    }
+
+    pub fn rail_slider_active(&self) -> bool {
+        self.slider_preview.lock().unwrap().is_some()
+    }
+
+    /// Preview edits never enter unrelated settings saves.
+    pub fn rail_settings(&self) -> CleanerSettings {
+        let mut settings = self.current_settings();
+        if let Some(size) = *self.slider_preview.lock().unwrap() {
+            settings.rail_size_dip = size;
+        }
+        if let Some(position) = *self.rail_position_preview.lock().unwrap() {
+            settings.rail_position_percent = position;
+        }
+        settings
+    }
+
+    pub fn finish_rail_preview(&self, save: bool) {
+        let size = self.slider_preview.lock().unwrap().take();
+        let position = self.rail_position_preview.lock().unwrap().take();
+        if save {
+            let current = self.current_settings();
+            if let Some(size) = size.filter(|size| *size != current.rail_size_dip) {
+                self.set_rail_size(size);
+            }
+            if let Some(position) = position.filter(|p| *p != current.rail_position_percent) {
+                self.set_rail_position_percent(position);
+            }
+        }
+    }
+
     pub fn slider_value(&self) -> u32 {
         self.slider_preview
             .lock()
@@ -3986,6 +4022,23 @@ mod tests {
             import_refusal: Some("draft test".to_string()),
         });
         (shell, state)
+    }
+
+    #[test]
+    fn rail_drag_only_persists_the_released_value() {
+        let (shell, state) = draft_shell(Vec::new());
+        let before = shell.current_settings();
+        for size in [34, 51, 57, 68] {
+            shell.set_slider_preview(Some(size));
+            assert_eq!(shell.rail_settings().rail_size_dip, size);
+            assert_eq!(shell.current_settings(), before);
+        }
+        shell.finish_rail_preview(true);
+        assert_eq!(shell.current_settings().rail_size_dip, 68);
+        shell.preview_rail_position(10);
+        shell.finish_rail_preview(false);
+        assert_eq!(shell.rail_settings().rail_position_percent, before.rail_position_percent);
+        assert_eq!(state.saves.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]

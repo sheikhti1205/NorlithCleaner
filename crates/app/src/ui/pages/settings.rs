@@ -3,9 +3,7 @@
 
 use norlith_core::operations::{MemoryOperation, MemoryOperationCatalog};
 use norlith_core::rail::{
-    RailMetric, RailVariant, RailVisualStyle, DISC_DIAMETER_DIP, DISC_GAP_DIP, DISC_GAP_SLAB_DIP,
-    EDGE_GAP_DIP, FIRST_RING_DIP, RING_COUNT, RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP,
-    SLAB_CORNER_DIP, SLAB_HEIGHT_DIP, SLAB_WIDTH_DIP,
+    RailLayout, RailMetric, RailVariant, RailVisualStyle, RectF, GRIP_SPACE_DIP,
 };
 use norlith_core::settings::{
     clamp_rail_position_percent, AppTheme, CleanerSettings, RailAccent, RailAccentSlot, RailEdge,
@@ -14,15 +12,14 @@ use norlith_core::settings::{
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_SEMI_BOLD;
 
-use crate::rail_paint::{self, RailLook};
+use crate::rail_paint;
 use crate::state::{
     next_rail_size, quiet_window_preset_index, AlertField, AutoStart, PageCommand, RailTimingField,
     PROTECTED_PROCESS_CANDIDATES, QUIET_WINDOW_PRESET_LABELS, RAIL_SIZE_STEPS,
 };
 use crate::ui::charts;
 use crate::ui::focus::FocusId;
-use crate::ui::icons::{self, Icon};
-use crate::ui::motion;
+use crate::ui::icons::Icon;
 use crate::ui::tokens::{
     RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL,
 };
@@ -170,103 +167,22 @@ const RAIL_THEME_CHIP_HEIGHT: f32 = 40.0;
 const RAIL_THEME_CHIP_GAP: f32 = 8.0;
 const RAIL_THEME_CHIP_TOP: f32 = 28.0;
 
-/// Content-space shape preview of the edge rail at one size and side.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct RailPreviewGeometry {
-    slab: D2D_RECT_F,
-    music_disc: D2D_RECT_F,
-    settings_disc: D2D_RECT_F,
-    corner_radius: f32,
-    ring_centres: [(f32, f32); RING_COUNT],
-    ring_radius: f32,
-    ring_stroke: f32,
-    disc_radius: f32,
-}
-
-fn rail_preview_geometry(
-    frame: D2D_RECT_F,
-    rail_size_dip: u32,
-    edge: RailEdge,
-) -> RailPreviewGeometry {
-    rail_preview_geometry_at(frame, rail_size_dip, edge, 50, true)
-}
-
-fn rail_preview_geometry_at(
+pub(crate) fn rail_preview_geometry_at(
     frame: D2D_RECT_F,
     rail_size_dip: u32,
     edge: RailEdge,
     position_percent: u8,
     music_visible: bool,
-) -> RailPreviewGeometry {
-    let size = rail_size_dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP);
-    let rail_scale = size as f32 / SLAB_WIDTH_DIP;
-    let frame_height = height(frame).max(0.0);
-    let frame_width = width(frame).max(0.0);
-    let full_stack_dip =
-        SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP + DISC_DIAMETER_DIP + DISC_GAP_DIP + DISC_DIAMETER_DIP;
-    let stack_dip = if music_visible {
-        full_stack_dip
-    } else {
-        SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP + DISC_DIAMETER_DIP
-    };
-    let base_scale = ((frame_height - 16.0).max(40.0)) / full_stack_dip;
-    let scale = base_scale * rail_scale;
-    let slab_width = SLAB_WIDTH_DIP * scale;
-    let slab_height = SLAB_HEIGHT_DIP * scale;
-    let gap = (EDGE_GAP_DIP * scale)
-        .clamp(6.0, 18.0)
-        .min(frame_width * 0.2);
-    let stack_height = stack_dip * scale;
-    let travel = (frame_height - stack_height).max(0.0);
-    let position = position_percent.min(100) as f32 / 100.0;
-    let top = frame.top + travel * position;
-    let left = match edge {
-        RailEdge::Left => frame.left + gap,
-        RailEdge::Right => frame.right - gap - slab_width,
-    };
-    let slab = rect(left, top, left + slab_width, top + slab_height);
-    let center_x = slab.left + slab_width * 0.5;
-    let ring_radius = RING_RADIUS_DIP * scale;
-    let ring_stroke = (RING_STROKE_DIP * scale).max(1.1);
-    let ring_centres = std::array::from_fn(|index| {
-        (
-            center_x,
-            slab.top + (FIRST_RING_DIP + RING_PITCH_DIP * index as f32) * scale,
-        )
-    });
-    let disc_radius = DISC_DIAMETER_DIP * 0.5 * scale;
-    let music_top = slab.bottom + DISC_GAP_SLAB_DIP * scale;
-    let settings_top = if music_visible {
-        music_top + DISC_DIAMETER_DIP * scale + DISC_GAP_DIP * scale
-    } else {
-        music_top
-    };
-    let settings_disc = rect(
-        center_x - disc_radius,
-        settings_top,
-        center_x + disc_radius,
-        settings_top + disc_radius * 2.0,
+) -> RailLayout {
+    let scale = (height(frame) / 600.0).max(0.001);
+    let work = RectF::new(0.0, 0.0, (width(frame) / scale).max(1.0), 600.0);
+    let mut layout = RailLayout::compute_at_with_music(
+        work, 96.0, rail_size_dip, edge, position_percent, music_visible,
     );
-    let music_disc = if music_visible {
-        rect(
-            center_x - disc_radius,
-            music_top,
-            center_x + disc_radius,
-            music_top + disc_radius * 2.0,
-        )
-    } else {
-        settings_disc
-    };
-    RailPreviewGeometry {
-        slab,
-        music_disc,
-        settings_disc,
-        corner_radius: SLAB_CORNER_DIP * scale,
-        ring_centres,
-        ring_radius,
-        ring_stroke,
-        disc_radius,
-    }
+    layout.scale *= scale;
+    layout.window.left = -frame.left;
+    layout.window.top = -frame.top;
+    layout
 }
 
 /// Maps a pointer's vertical position over the Settings rail preview to the
@@ -277,25 +193,13 @@ pub fn rail_preview_percent_for_y(
     y: f32,
     music_visible: bool,
 ) -> u8 {
-    let size = rail_size_dip.clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP);
-    let rail_scale = size as f32 / SLAB_WIDTH_DIP;
-    let frame_height = height(frame).max(0.0);
-    let full_stack_dip =
-        SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP + DISC_DIAMETER_DIP + DISC_GAP_DIP + DISC_DIAMETER_DIP;
-    let stack_dip = if music_visible {
-        full_stack_dip
-    } else {
-        SLAB_HEIGHT_DIP + DISC_GAP_SLAB_DIP + DISC_DIAMETER_DIP
-    };
-    let base_scale = ((frame_height - 16.0).max(40.0)) / full_stack_dip;
-    let scale = base_scale * rail_scale;
-    let stack_height = stack_dip * scale;
-    let slab_height = SLAB_HEIGHT_DIP * scale;
-    let travel = frame_height - stack_height;
+    let layout = rail_preview_geometry_at(frame, rail_size_dip, RailEdge::Left, 0, music_visible);
+    let travel = layout.travel();
     if !travel.is_finite() || travel <= 0.0 {
         return 50;
     }
-    let desired_top = (y - frame.top - slab_height * 0.5).clamp(0.0, travel);
+    let desired_top = ((y - frame.top) / layout.scale - GRIP_SPACE_DIP - 1.0
+        - layout.slab.height * 0.5).clamp(0.0, travel);
     clamp_rail_position_percent((desired_top / travel * 100.0).round() as u32)
 }
 
@@ -315,23 +219,6 @@ fn rail_preview_note_text(rail_enabled: bool, suppressed: bool) -> String {
     } else {
         "Edge rail is currently off. Preview only; changes apply immediately.".to_string()
     }
-}
-
-/// Shifts the preview slab and rings toward its frame edge while the reveal
-/// channel runs from 0 to 1. At 0 the slab sits at the frame edge, at 1 it is
-/// fully settled in its real gap, so reduced motion lands directly on settled.
-fn rail_preview_reveal_shift(
-    frame: D2D_RECT_F,
-    edge: RailEdge,
-    geometry: &RailPreviewGeometry,
-    reveal: f32,
-) -> f32 {
-    let reveal = reveal.clamp(0.0, 1.0);
-    let gap = match edge {
-        RailEdge::Left => geometry.slab.left - frame.left,
-        RailEdge::Right => frame.right - geometry.slab.right,
-    };
-    gap.max(0.0) * (1.0 - reveal)
 }
 
 /// One label, detail line and switch row.
@@ -2095,10 +1982,7 @@ fn draw_rail_preview(
     rail_enabled: bool,
     edge: RailEdge,
     rail_size_dip: u32,
-    style: RailVisualStyle,
-    items: &[RailMetric],
     music_visible: bool,
-    look: &RailLook,
 ) {
     let heading_bounds = screen_rect(
         context.viewport,
@@ -2117,191 +2001,38 @@ fn draw_rail_preview(
     if width(frame) > 0.0 && height(frame) > 0.0 {
         canvas.fill_round(frame, RADIUS_SMALL, brush_ref(&canvas.brushes.card_alt));
         canvas.stroke_round(frame, RADIUS_SMALL, brush_ref(&canvas.brushes.border), 1.0);
-        let edge_inset = 8.0_f32.min(width(frame) * 0.06);
-        let edge_x = match edge {
-            RailEdge::Left => frame.left + edge_inset,
-            RailEdge::Right => frame.right - edge_inset,
-        };
-        canvas.line(
-            edge_x,
-            frame.top + SPACE_3,
-            edge_x,
-            frame.bottom - SPACE_3,
-            1.0,
-            brush_ref(&canvas.brushes.border),
+        let settings = context.shell.rail_settings();
+        let geometry = rail_preview_geometry_at(
+            frame, rail_size_dip, edge, settings.rail_position_percent, music_visible,
         );
-        let reveal = context
-            .motion
-            .sample(motion::RAIL_PREVIEW, context.now_ms)
+        let theme = crate::theme::resolved_theme(&settings, crate::theme::system_is_light());
+        let reveal = context.motion.sample(crate::ui::motion::RAIL_PREVIEW, context.now_ms)
             .unwrap_or(1.0);
-        let position = context.shell.current_settings().rail_position_percent;
-        let mut geometry =
-            rail_preview_geometry_at(frame, rail_size_dip, edge, position, music_visible);
-        let shift = rail_preview_reveal_shift(frame, edge, &geometry, reveal);
-        let direction = match edge {
-            RailEdge::Left => -1.0,
-            RailEdge::Right => 1.0,
-        };
-        let dx = direction * shift;
-        let shift_rect = |bounds: D2D_RECT_F| {
-            rect(
-                bounds.left + dx,
-                bounds.top,
-                bounds.right + dx,
-                bounds.bottom,
-            )
-        };
-        geometry.slab = shift_rect(geometry.slab);
-        geometry.music_disc = shift_rect(geometry.music_disc);
-        geometry.settings_disc = shift_rect(geometry.settings_disc);
-        for centre in &mut geometry.ring_centres {
-            centre.0 += dx;
-        }
-        if width(geometry.slab) > 0.0 && height(geometry.slab) > 0.0 {
-            let slab_brush = if suppressed {
-                brush_ref(&canvas.brushes.border)
-            } else {
-                brush_ref(&canvas.brushes.accent_soft)
-            };
-            canvas.fill_round(geometry.slab, geometry.corner_radius, slab_brush);
-            canvas.stroke_round(
-                geometry.slab,
-                geometry.corner_radius,
-                brush_ref(&canvas.brushes.border_strong),
-                1.0,
-            );
-            let visible = items.len().min(RING_COUNT);
-            let preview_theme = crate::theme::resolved_theme(
-                &context.shell.current_settings(),
-                crate::theme::system_is_light(),
-            );
-            for slot in 0..visible {
-                let (cx, cy) = geometry.ring_centres[slot];
-                let metric = items[slot];
-                let accent = rail_paint::preview_ring_accent(preview_theme, look, metric, 0.62);
-                let solid_color = if suppressed {
-                    canvas.tokens.muted
-                } else {
-                    accent.solid
-                };
-                let accent_brush = solid(canvas.target, solid_color).ok();
-                let brush = accent_brush
-                    .as_ref()
-                    .map(brush_ref)
-                    .unwrap_or_else(|| brush_ref(&canvas.brushes.accent));
-                match style {
-                    RailVisualStyle::Ring => {
-                        if !suppressed && accent.gradient {
-                            draw_preview_gradient_ring(
-                                canvas,
-                                cx,
-                                cy,
-                                geometry.ring_radius,
-                                geometry.ring_stroke,
-                                &accent.stops,
-                            );
-                        } else {
-                            canvas.stroke_circle(
-                                cx,
-                                cy,
-                                geometry.ring_radius,
-                                brush,
-                                geometry.ring_stroke,
-                            );
-                        }
-                    }
-                    RailVisualStyle::Bar => {
-                        let bar_width = geometry.ring_radius * 1.9;
-                        let bar_height = (geometry.ring_stroke * 1.8).max(2.0);
-                        let track = rect(
-                            cx - bar_width * 0.5,
-                            cy + geometry.ring_radius * 0.35,
-                            cx + bar_width * 0.5,
-                            cy + geometry.ring_radius * 0.35 + bar_height,
-                        );
-                        canvas.fill_round(
-                            track,
-                            bar_height * 0.5,
-                            brush_ref(&canvas.brushes.border),
-                        );
-                        let fill = rect(
-                            track.left,
-                            track.top,
-                            track.left + width(track) * 0.62,
-                            track.bottom,
-                        );
-                        canvas.fill_round(fill, bar_height * 0.5, brush);
-                    }
-                    RailVisualStyle::Graph => {
-                        let left = cx - geometry.ring_radius;
-                        let right = cx + geometry.ring_radius;
-                        let top = cy - geometry.ring_radius * 0.6;
-                        let bottom = cy + geometry.ring_radius * 0.6;
-                        let points = [
-                            (left, (top + bottom) * 0.55),
-                            (left + (right - left) * 0.22, top + (bottom - top) * 0.15),
-                            (left + (right - left) * 0.45, (top + bottom) * 0.62),
-                            (left + (right - left) * 0.68, bottom - (bottom - top) * 0.18),
-                            (right, (top + bottom) * 0.38),
-                        ];
-                        for pair in points.windows(2) {
-                            canvas.line(
-                                pair[0].0,
-                                pair[0].1,
-                                pair[1].0,
-                                pair[1].1,
-                                (geometry.ring_stroke * 0.45).max(1.2),
-                                brush,
-                            );
-                        }
-                    }
-                }
+        let readings = crate::rail::preview_readings().unwrap_or_else(|| {
+            // With the rail disabled (and in render captures) use the page's
+            // available percentages. Network throughput is not a percentage.
+            let bundle = context.telemetry;
+            let values = [
+                Some(&bundle.cpu.total),
+                Some(&bundle.gpu.max_engine),
+                Some(&bundle.memory.utilization),
+                Some(&bundle.storage.activity),
+                Some(&bundle.battery.percent),
+                None,
+            ].map(|entry| {
+                entry.filter(|entry| !entry.stale && entry.is_available() && entry.value.value.is_finite())
+                    .map(|entry| (entry.value.value / 100.0) as f32)
+            });
+            crate::rail::PreviewReadings {
+                values,
+                trends: [[f32::NAN; rail_paint::TREND_POINTS]; RailMetric::COUNT],
+                media: Default::default(),
+                offset: 0,
             }
-            let disc_brush = if suppressed {
-                brush_ref(&canvas.brushes.border)
-            } else {
-                brush_ref(&canvas.brushes.card)
-            };
-            let icon_size = (geometry.disc_radius * 1.15).max(6.0);
-            let disc_icon = |center: D2D_RECT_F, icon: Icon, accent: RailAccent| {
-                let cx = center.left + width(center) * 0.5;
-                let cy = center.top + height(center) * 0.5;
-                canvas.fill_circle(cx, cy, geometry.disc_radius, disc_brush);
-                let ring_color = if suppressed {
-                    canvas.tokens.border_strong
-                } else {
-                    rail_paint::preview_disc_ring_color(preview_theme, look, accent)
-                };
-                let ring_brush = solid(canvas.target, ring_color).ok();
-                canvas.stroke_circle(
-                    cx,
-                    cy,
-                    geometry.disc_radius,
-                    ring_brush
-                        .as_ref()
-                        .map(brush_ref)
-                        .unwrap_or_else(|| brush_ref(&canvas.brushes.border_strong)),
-                    1.0,
-                );
-                let icon_bounds = rect(
-                    cx - icon_size * 0.5,
-                    cy - icon_size * 0.5,
-                    cx + icon_size * 0.5,
-                    cy + icon_size * 0.5,
-                );
-                icons::draw(
-                    canvas,
-                    icon,
-                    icon_bounds,
-                    brush_ref(&canvas.brushes.ink),
-                    1.5,
-                );
-            };
-            if music_visible {
-                disc_icon(geometry.music_disc, Icon::Music, look.music_accent);
-            }
-            disc_icon(geometry.settings_disc, Icon::Settings, look.settings_accent);
-        }
+        });
+        let _ = rail_paint::draw_preview(
+            canvas.target, canvas.write, &geometry, &settings, theme, reveal, &readings,
+        );
     }
 
     let note_bounds = screen_rect(
@@ -2319,50 +2050,6 @@ fn draw_rail_preview(
             &canvas.brushes.amber
         }),
     );
-}
-
-fn preview_gradient_sample(stops: &[D2D1_COLOR_F; 3], t: f32) -> D2D1_COLOR_F {
-    let t = t.clamp(0.0, 1.0);
-    let (from, to, amount) = if t <= 0.5 {
-        (stops[0], stops[1], t * 2.0)
-    } else {
-        (stops[1], stops[2], (t - 0.5) * 2.0)
-    };
-    D2D1_COLOR_F {
-        r: from.r + (to.r - from.r) * amount,
-        g: from.g + (to.g - from.g) * amount,
-        b: from.b + (to.b - from.b) * amount,
-        a: 1.0,
-    }
-}
-
-fn draw_preview_gradient_ring(
-    canvas: &Canvas<'_>,
-    cx: f32,
-    cy: f32,
-    radius: f32,
-    thickness: f32,
-    stops: &[D2D1_COLOR_F; 3],
-) {
-    let segments = 48usize;
-    let tau = std::f32::consts::TAU;
-    for index in 0..segments {
-        let t0 = index as f32 / segments as f32;
-        let t1 = (index + 1) as f32 / segments as f32;
-        let a0 = -std::f32::consts::FRAC_PI_2 + tau * t0;
-        let a1 = -std::f32::consts::FRAC_PI_2 + tau * t1;
-        let color = preview_gradient_sample(stops, (t0 + t1) * 0.5);
-        if let Ok(brush) = solid(canvas.target, color) {
-            canvas.line(
-                cx + radius * a0.cos(),
-                cy + radius * a0.sin(),
-                cx + radius * a1.cos(),
-                cy + radius * a1.sin(),
-                thickness,
-                brush_ref(&brush),
-            );
-        }
-    }
 }
 
 fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &SettingsLayout) {
@@ -2657,7 +2344,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             canvas,
             context,
             &measured.rail_size_row,
-            settings.rail_size_dip,
+            context.shell.slider_value(),
             RAIL_SIZE_FOCUS,
         );
         draw_update_latency_row(
@@ -2725,18 +2412,14 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             }
         }
         let music_visible = !settings.rail_music_autohide || context.shell.music_playing();
-        let look = RailLook::from_settings(&settings);
         draw_rail_preview(
             canvas,
             context,
             &measured,
             settings.rail_enabled,
             settings.rail_edge,
-            settings.rail_size_dip,
-            settings.rail_visual_style,
-            &settings.rail_items,
+            context.shell.slider_value(),
             music_visible,
-            &look,
         );
         draw_update_latency_menu(
             canvas,
@@ -3220,40 +2903,27 @@ mod tests {
     #[test]
     fn rail_preview_geometry_matches_approved_proportions_and_saved_edge() {
         let frame = rect(16.0, 100.0, 776.0, 400.0);
-        let left = rail_preview_geometry(frame, 51, RailEdge::Left);
-        let right = rail_preview_geometry(frame, 51, RailEdge::Right);
-        let small = rail_preview_geometry(frame, 34, RailEdge::Left);
-        let large = rail_preview_geometry(frame, 68, RailEdge::Left);
-        assert!(width(small.slab) < width(left.slab));
-        assert!(width(left.slab) < width(large.slab));
-        let ratio = height(left.slab) / width(left.slab);
-        assert!((ratio - SLAB_HEIGHT_DIP / SLAB_WIDTH_DIP).abs() < 0.05);
-        let disc_ratio =
-            width(left.music_disc) / width(left.slab) - DISC_DIAMETER_DIP / SLAB_WIDTH_DIP;
-        assert!(disc_ratio.abs() < 0.02);
-        assert!(left.music_disc.top > left.slab.bottom);
-        assert!(left.settings_disc.top > left.music_disc.bottom);
-        let expected_music_left =
-            left.slab.left + (width(left.slab) - width(left.music_disc)) * 0.5;
-        assert!((left.music_disc.left - expected_music_left).abs() < 1e-3);
-        assert!(left.slab.left >= frame.left);
-        assert!(right.slab.right <= frame.right);
-        assert!((left.slab.top - right.slab.top).abs() < 1e-3);
-        assert!(left.slab.top >= frame.top);
-        assert!(left.settings_disc.bottom <= frame.bottom);
-        for (cx, cy) in left.ring_centres {
-            assert!(cx > left.slab.left && cx < left.slab.right);
-            assert!(cy > left.slab.top && cy < left.slab.bottom);
+        for size in RAIL_SIZE_STEPS {
+            let left = rail_preview_geometry_at(frame, size, RailEdge::Left, 50, true);
+            let right = rail_preview_geometry_at(frame, size, RailEdge::Right, 50, true);
+            assert_eq!(left.slab.left, 0.0);
+            assert!((right.slab.right() * right.scale - width(frame)).abs() < 0.001);
+            assert_eq!(left.slab.top, right.slab.top);
+            assert!((left.slab.width * left.scale - size as f32 / 2.0).abs() < 0.001);
+            assert!(left.grip_rect().top > 0.0);
+            assert!(left.music_disc.top > left.settings_disc.bottom());
+            assert!(left.music_disc.bottom() * left.scale <= height(frame));
         }
     }
 
     #[test]
-    fn rail_preview_auto_hide_moves_the_settings_disc_into_the_music_slot() {
+    fn rail_preview_auto_hide_keeps_settings_in_place() {
         let frame = rect(16.0, 100.0, 776.0, 400.0);
         let hidden = rail_preview_geometry_at(frame, 51, RailEdge::Right, 50, false);
         assert_eq!(hidden.music_disc, hidden.settings_disc);
-        assert!(hidden.settings_disc.top > hidden.slab.bottom);
-        assert!(hidden.settings_disc.bottom <= frame.bottom + 1e-3);
+        let full = rail_preview_geometry_at(frame, 51, RailEdge::Right, 50, true);
+        assert_eq!(hidden.settings_disc, full.settings_disc);
+        assert_eq!(hidden.slab, full.slab);
     }
 
     #[test]
@@ -3284,21 +2954,16 @@ mod tests {
     }
 
     #[test]
-    fn rail_preview_reveal_shift_lands_on_real_gap_and_never_leaves_frame() {
+    fn rail_preview_drag_round_trips_at_every_size() {
         let frame = rect(0.0, 0.0, 360.0, 140.0);
         for edge in [RailEdge::Left, RailEdge::Right] {
-            let geometry = rail_preview_geometry(frame, 34, edge);
-            let settled = rail_preview_reveal_shift(frame, edge, &geometry, 1.0);
-            assert!(settled.abs() < 1e-4);
-            let start = rail_preview_reveal_shift(frame, edge, &geometry, 0.0);
-            let gap = match edge {
-                RailEdge::Left => geometry.slab.left - frame.left,
-                RailEdge::Right => frame.right - geometry.slab.right,
-            };
-            assert!(start > 0.0);
-            assert!((start - gap).abs() < 1e-4);
-            let clamped = rail_preview_reveal_shift(frame, edge, &geometry, 2.0);
-            assert!(clamped.abs() < 1e-4);
+            for size in RAIL_SIZE_STEPS {
+                for percent in [0, 50, 100] {
+                    let layout = rail_preview_geometry_at(frame, size, edge, percent, true);
+                    let y = frame.top + layout.slab.centre_y() * layout.scale;
+                    assert_eq!(rail_preview_percent_for_y(frame, size, y, true), percent);
+                }
+            }
         }
     }
 

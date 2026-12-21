@@ -57,12 +57,13 @@ if (-not (Test-Path -LiteralPath $OutFolder -PathType Container)) {
 
 $report = Join-Path $OutFolder $reportName
 $image = Join-Path $OutFolder $imageName
+$resized = Join-Path $OutFolder 'rail-resized.png'
 $timing = Join-Path $OutFolder $timingName
 
 # A report left by an earlier run would let a deadline or a crash look like a
 # pass, so refuse instead of overwriting it. The timing trace counts for the
 # same reason: an old trace could describe a run that never happened here.
-foreach ($stale in @($report, $image, $timing)) {
+foreach ($stale in @($report, $image, $resized, $timing)) {
     if (Test-Path -LiteralPath $stale) {
         throw "Refusing to run: '$stale' already exists. Point -OutFolder at an empty folder or remove the earlier capture."
     }
@@ -141,6 +142,9 @@ if ($text -notmatch '(?m)^last-draw=ok[ \t]*\r?$') {
 if ($text -notmatch '(?m)^live-resize: original=\d+ alternate=\d+ visible=true/true/true rect-ok=true/true/true width-changed=true width-restored=true draw=ok[ \t]*\r?$') {
     throw 'The rail capture did not prove a live resize kept the rail visible and restored its width.'
 }
+if ($text -notmatch '(?m)^resize-pixels: slab=(\d+)/(\d+)/\1 hwnd=(\d+)/\3/\3 surface=\3x\d+\r?$' -or $Matches[1] -eq $Matches[2]) {
+    throw 'The slab must change width and return to its original size without resizing the window or surface.'
+}
 
 $window = [regex]::Match($text, '(?m)^rail-window=rail-window\.png colours=(\d+) bytes=(\d+)\s*$')
 if (-not $window.Success) {
@@ -175,16 +179,18 @@ if ($actualBytes -ne $reportedBytes) {
 
 # The byte count alone could match a corrupt or non-picture file; confirm the
 # PNG signature without loading any image library.
-$stream = [System.IO.File]::OpenRead($image)
-try {
-    $signature = [byte[]]::new(8)
-    $read = $stream.Read($signature, 0, $signature.Length)
-}
-finally {
-    $stream.Dispose()
-}
-if ($read -ne 8 -or [System.BitConverter]::ToString($signature) -ne '89-50-4E-47-0D-0A-1A-0A') {
-    throw "The picture at '$image' is not a PNG file."
+foreach ($picture in @($image, $resized)) {
+    $stream = [System.IO.File]::OpenRead($picture)
+    try {
+        $signature = [byte[]]::new(8)
+        $read = $stream.Read($signature, 0, $signature.Length)
+    }
+    finally {
+        $stream.Dispose()
+    }
+    if ($read -ne 8 -or [System.BitConverter]::ToString($signature) -ne '89-50-4E-47-0D-0A-1A-0A') {
+        throw "The picture at '$picture' is not a PNG file."
+    }
 }
 
 $drawn = [regex]::Match($text, '(?m)^elapsed: .*drawn-ago=(\d+)ms')

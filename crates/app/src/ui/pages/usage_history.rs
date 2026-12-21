@@ -2905,7 +2905,7 @@ mod tests {
         assert_eq!(rows[0].value, "7.0 s");
         assert_eq!(rows[4].value, "3.0 s");
         let (filtered, filtered_hidden) =
-            battery_visual_rows_from(&sessions, "Charging", TOP_ITEMS);
+            battery_visual_rows_from(&sessions, "no-such-kind", TOP_ITEMS);
         assert!(filtered.is_empty());
         assert_eq!(filtered_hidden, 0);
         let (empty, empty_hidden) = battery_visual_rows_from(&[], "", TOP_ITEMS);
@@ -2930,7 +2930,7 @@ mod tests {
             rows[0].label,
             format!("{:04}-{:02}-{:02}", newest.year, newest.month, newest.day)
         );
-        assert_eq!(rows[0].value, "70.0 s");
+        assert_eq!(rows[0].value, "1.2 min");
         let fifth = civil_date_from_day(102);
         assert_eq!(
             rows[4].label,

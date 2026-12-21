@@ -6,10 +6,9 @@
 //! layered DirectComposition window and the CI picture.
 
 use norlith_core::rail::{
-    clamp01, ease_in_out, ease_out, ease_out_back, lerp, RailLayout, RailMetric, RailPanel,
-    RailVariant, RailVisualStyle, RectF, BALLOON_MS, EDGE_GAP_DIP, FIRST_RING_DIP, GLOW_LENGTH_MS,
-    GLYPH_SIZE_DIP, RING_COUNT, RING_PITCH_DIP, RING_RADIUS_DIP, RING_STROKE_DIP, SLAB_CORNER_DIP,
-    SLAB_HEIGHT_DIP, SLAB_WIDTH_DIP,
+    clamp01, ease_out, lerp, RailLayout, RailMetric, RailPanel, RailVariant, RailVisualStyle,
+    RectF, GLYPH_SIZE_DIP, REVEAL_MS, RING_COUNT, RING_RADIUS_DIP, RING_STROKE_DIP,
+    RING_PITCH_DIP, SLAB_WIDTH_DIP,
 };
 use norlith_core::settings::{AppTheme, RailAccent, RailEdge, RailTheme};
 
@@ -103,7 +102,7 @@ pub(crate) struct RingAccentPaint {
     pub gradient: bool,
 }
 
-/// What the rail shows at one instant. Slots are the four visible rail ring
+/// What the rail shows at one instant. Slots are the three visible rail ring
 /// positions; the app maps the configured item order and scroll offset into
 /// them before painting.
 #[allow(dead_code)]
@@ -114,6 +113,8 @@ pub struct Scene {
     pub variant: RailVariant,
     /// Milliseconds since the opening began; `u64::MAX` means settled.
     pub elapsed_ms: u64,
+    pub entry_fraction: f32,
+    pub armed: bool,
     pub panel: RailPanel,
     pub style: RailVisualStyle,
     /// Visible slot shares, each 0..=1, or `None` when unavailable.
@@ -182,53 +183,6 @@ fn faded(color: D2D1_COLOR_F, opacity: f32) -> D2D1_COLOR_F {
     }
 }
 
-/// The entry animation's clock, in milliseconds after the edge is woken.
-struct Timings {
-    glow_in: f32,
-    glow_hold: f32,
-    glow_out: f32,
-    glow_total: f32,
-    balloon_start: f32,
-    balloon_dur: f32,
-    balloon_end: f32,
-    rail_in: f32,
-    row_start: f32,
-    row_stagger: f32,
-    row_dur: f32,
-    wash_in: f32,
-    wash_dur: f32,
-    settled: f32,
-}
-
-impl Timings {
-    fn approved() -> Timings {
-        let glow_ms = GLOW_LENGTH_MS as f32;
-        let glow_in = (glow_ms * 0.3).min(240.0);
-        let glow_hold = glow_ms * 0.45;
-        let glow_out = glow_ms * 0.25;
-        let balloon_start = (glow_ms * 0.55).round();
-        let balloon_dur = BALLOON_MS as f32;
-        let balloon_end = balloon_start + balloon_dur;
-        let wash_in = balloon_start + 290.0;
-        let wash_dur = 300.0;
-        Timings {
-            glow_in,
-            glow_hold,
-            glow_out,
-            glow_total: glow_in + glow_hold + glow_out,
-            balloon_start,
-            balloon_dur,
-            balloon_end,
-            rail_in: balloon_start + 170.0,
-            row_start: balloon_start + 300.0,
-            row_stagger: 22.0,
-            row_dur: 170.0,
-            wash_in,
-            wash_dur,
-            settled: (wash_in + wash_dur).max(glow_ms + 120.0),
-        }
-    }
-}
 
 impl RailPalette {
     fn for_theme(theme: AppTheme) -> RailPalette {
@@ -253,12 +207,12 @@ impl RailPalette {
     fn new(light: bool) -> RailPalette {
         if light {
             RailPalette {
-                island: color(0xf8, 0xf8, 0xf8, 1.0),
+                island: color(0xff, 0xff, 0xff, 1.0),
                 face: color(0xec, 0xec, 0xec, 1.0),
                 ink: color(0x00, 0x00, 0x00, 1.0),
                 ink2: color(0x00, 0x00, 0x00, 0.62),
                 ink3: color(0x00, 0x00, 0x00, 0.40),
-                track: color(0x00, 0x00, 0x00, 0.14),
+                track: color(0xd8, 0xda, 0xdf, 1.0),
                 bar_track: color(0x00, 0x00, 0x00, 0.12),
                 light: color(0x2b, 0x2b, 0x2b, 1.0),
                 panel: color(0xfa, 0xfa, 0xfa, 1.0),
@@ -279,12 +233,12 @@ impl RailPalette {
             }
         } else {
             RailPalette {
-                island: color(0x00, 0x00, 0x00, 1.0),
+                island: color(0x10, 0x10, 0x12, 1.0),
                 face: color(0x12, 0x12, 0x12, 1.0),
                 ink: color(0xff, 0xff, 0xff, 1.0),
                 ink2: color(0xff, 0xff, 0xff, 0.64),
                 ink3: color(0xff, 0xff, 0xff, 0.40),
-                track: color(0xff, 0xff, 0xff, 0.17),
+                track: color(0x35, 0x35, 0x38, 1.0),
                 bar_track: color(0xff, 0xff, 0xff, 0.14),
                 light: color(0xff, 0xff, 0xff, 1.0),
                 panel: color(0x13, 0x13, 0x13, 1.0),
@@ -308,6 +262,7 @@ impl RailPalette {
 
     fn amoled(mut self) -> RailPalette {
         self.island = color(0x00, 0x00, 0x00, 1.0);
+        self.track = color(0x30, 0x30, 0x33, 1.0);
         self.face = color(0x00, 0x00, 0x00, 1.0);
         self.panel = color(0x04, 0x06, 0x09, 1.0);
         self.music_card = color(0x07, 0x09, 0x0c, 1.0);
@@ -363,7 +318,7 @@ impl RailPalette {
         }
         let stops = theme_stops(self.rail_theme, self.light_surface);
         let solid = if self.rail_theme == RailTheme::System {
-            ramp(value)
+            stops_at(&stops, ((value - 0.21) / 0.55).clamp(0.0, 1.0))
         } else {
             stops[1]
         };
@@ -375,8 +330,7 @@ impl RailPalette {
     }
 }
 
-/// The ring accent the Settings preview shows: the same resolution the rail
-/// paints with, at the given reading.
+#[cfg(test)]
 pub(crate) fn preview_ring_accent(
     theme: AppTheme,
     look: &RailLook,
@@ -385,18 +339,6 @@ pub(crate) fn preview_ring_accent(
 ) -> RingAccentPaint {
     let palette = RailPalette::for_look(theme, *look);
     palette.ring_accent(metric, Some(share))
-}
-
-/// The disc ring colour the Settings preview shows: the same accent override
-/// and light-surface Mono darkening the live rail uses, with the live border
-/// fallback when the disc follows the theme.
-pub(crate) fn preview_disc_ring_color(
-    theme: AppTheme,
-    look: &RailLook,
-    accent: RailAccent,
-) -> D2D1_COLOR_F {
-    let palette = RailPalette::for_look(theme, *look);
-    accent_solid(accent, palette.light_surface).unwrap_or(palette.island_line)
 }
 
 /// A fixed accent override as a paint colour, darkened for Mono on a light
@@ -412,7 +354,16 @@ fn accent_solid(accent: RailAccent, light_surface: bool) -> Option<D2D1_COLOR_F>
 /// Three colour stops for a rail theme on a dark or light rail surface.
 fn theme_stops(theme: RailTheme, light_surface: bool) -> [D2D1_COLOR_F; 3] {
     match theme {
-        RailTheme::System => [ramp(0.0), ramp(0.5), ramp(1.0)],
+        RailTheme::System if light_surface => [
+            color(0x00, 0x87, 0x5c, 1.0),
+            color(0x96, 0x76, 0x00, 1.0),
+            color(0xc6, 0x47, 0x16, 1.0),
+        ],
+        RailTheme::System => [
+            color(0x17, 0xe5, 0x9a, 1.0),
+            color(0xf4, 0xee, 0x32, 1.0),
+            color(0xff, 0x63, 0x2d, 1.0),
+        ],
         RailTheme::Aurora => [
             color(0x5f, 0xd3, 0x9a, 1.0),
             color(0x35, 0xc8, 0xff, 1.0),
@@ -825,23 +776,6 @@ fn stroke_style(factory: &ID2D1Factory) -> Result<ID2D1StrokeStyle> {
 
 /// A reading's colour on the good-to-bad ramp: green under half load, amber
 /// near it and red at full load, matching the reference's ring colours.
-fn ramp(share: f32) -> D2D1_COLOR_F {
-    let low = color(0x5f, 0xd3, 0x9a, 1.0);
-    let mid = color(0xff, 0xc2, 0x4d, 1.0);
-    let high = color(0xff, 0x6b, 0x5e, 1.0);
-    let value = share.clamp(0.0, 1.0);
-    let (from, to, amount) = if value <= 0.5 {
-        (low, mid, value * 2.0)
-    } else {
-        (mid, high, value * 2.0 - 1.0)
-    };
-    D2D1_COLOR_F {
-        r: from.r + (to.r - from.r) * amount,
-        g: from.g + (to.g - from.g) * amount,
-        b: from.b + (to.b - from.b) * amount,
-        a: 1.0,
-    }
-}
 
 fn polyline(
     target: &ID2D1RenderTarget,
@@ -1370,36 +1304,23 @@ fn draw_ring(
         write,
         &label,
         if available.is_some() { 15.0 } else { 13.0 },
-        DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        rect(cx - 30.0, cy + 24.0, cx + 30.0, cy + 46.0),
+        DWRITE_FONT_WEIGHT_NORMAL,
+        rect(cx - 30.0, cy + 26.0, cx + 30.0, cy + 48.0),
         &ink,
         DWRITE_TEXT_ALIGNMENT_CENTER,
     )?;
     Ok(())
 }
-fn draw_slab(target: &ID2D1RenderTarget, palette: &RailPalette, layout: &RailLayout, opacity: f32) {
-    let palette = palette.faded(opacity);
-    let slab = rounded_rect(layout.slab, SLAB_CORNER_DIP);
-    if let Ok(island) = brush(target, palette.island) {
-        fill_rr(target, &slab, &island);
-    }
-    if let Ok(line_brush) = brush(target, palette.island_line) {
-        stroke_rr(target, &slab, &line_brush, 1.0);
-    }
-    if let Ok(grip) = brush(target, palette.ink) {
-        let area = layout.grip_rect();
-        for column in [0.3_f32, 0.7] {
-            for row in [0.25_f32, 0.5, 0.75] {
-                circle(
-                    target,
-                    area.left + area.width * column,
-                    area.top + area.height * row,
-                    1.15,
-                    &grip,
-                );
-            }
-        }
-    }
+fn draw_slab(
+    target: &ID2D1RenderTarget,
+    factory: &ID2D1Factory,
+    palette: &RailPalette,
+    layout: &RailLayout,
+    opacity: f32,
+) -> Result<()> {
+    let points = layout.contour().map(|(x, y)| Vector2 { x, y });
+    let island = brush(target, faded(palette.island, opacity))?;
+    fill_polygon(target, factory, &points, &island)
 }
 
 /// Dots at the foot of the slab showing which group of rail items is visible.
@@ -1407,13 +1328,14 @@ fn draw_scroll_hint(
     target: &ID2D1RenderTarget,
     palette: &RailPalette,
     layout: &RailLayout,
-    scene: &Scene,
+    item_count: usize,
+    scroll_offset: usize,
 ) {
-    if scene.item_count <= RING_COUNT {
+    if item_count <= RING_COUNT {
         return;
     }
-    let pages = (scene.item_count - RING_COUNT + 1).min(5);
-    let active = scene.scroll_offset.min(pages.saturating_sub(1));
+    let pages = (item_count - RING_COUNT + 1).min(5);
+    let active = scroll_offset.min(pages.saturating_sub(1));
     let Ok(ink) = brush(target, palette.ink2) else {
         return;
     };
@@ -1421,7 +1343,7 @@ fn draw_scroll_hint(
         return;
     };
     let centre_x = layout.slab.left + SLAB_WIDTH_DIP / 2.0;
-    let y = layout.slab.bottom() - 15.0;
+    let y = layout.slab.bottom() - 11.0;
     for page in 0..pages {
         let x = centre_x + (page as f32 - (pages as f32 - 1.0) / 2.0) * 7.5;
         if page == active {
@@ -1443,6 +1365,14 @@ fn draw_discs(
     let palette = palette.faded(opacity);
     let settings = layout.settings_disc;
     let circle_brush = brush(target, palette.island)?;
+    let grip = layout.grip_rect();
+    let dots = brush(target, palette.ink)?;
+    circle(target, grip.centre_x(), grip.centre_y(), grip.width / 2.0, &circle_brush);
+    for dx in [-4.0, 4.0] {
+        for dy in [-7.0, 0.0, 7.0] {
+            circle(target, grip.centre_x() + dx, grip.centre_y() + dy, 1.8, &dots);
+        }
+    }
     let border = brush(target, palette.island_line)?;
     let ink = brush(target, palette.ink)?;
     let music_tint = accent_solid(palette.music_accent, palette.light_surface);
@@ -1620,11 +1550,16 @@ fn curve_to(
     control2: Vector2,
     to: Vector2,
 ) {
-    let steps = 14;
-    for step in 1..=steps {
-        let t = step as f32 / steps as f32;
+    for point in curve_points(from, control1, control2, to) {
+        let _ = unsafe { sink.AddLine(point) };
+    }
+}
+
+fn curve_points(from: Vector2, control1: Vector2, control2: Vector2, to: Vector2) -> [Vector2; 14] {
+    std::array::from_fn(|step| {
+        let t = (step + 1) as f32 / 14.0;
         let u = 1.0 - t;
-        let point = Vector2 {
+        Vector2 {
             x: u * u * u * from.x
                 + 3.0 * u * u * t * control1.x
                 + 3.0 * u * t * t * control2.x
@@ -1633,9 +1568,26 @@ fn curve_to(
                 + 3.0 * u * u * t * control1.y
                 + 3.0 * u * t * t * control2.y
                 + t * t * t * to.y,
-        };
-        let _ = unsafe { sink.AddLine(point) };
-    }
+        }
+    })
+}
+
+/// Outside boundary of the media body and clock tab, excluding their shared seam.
+pub(crate) fn music_outline(area: RectF) -> Vec<Vector2> {
+    let p = |x: f32, y: f32| Vector2 { x: area.left + x, y: area.top + y };
+    let mut path = Vec::with_capacity(90);
+    path.extend([p(28.0, 0.0), p(138.0, 0.0)]);
+    path.extend(curve_points(p(138.0, 0.0), p(150.0, 0.0), p(156.0, 7.0), p(161.0, 17.0)));
+    path.push(p(219.0, 17.0));
+    path.extend(curve_points(p(219.0, 17.0), p(234.0, 17.0), p(246.0, 29.0), p(246.0, 46.0)));
+    path.extend(curve_points(p(243.0, 45.0), p(255.0, 45.0), p(264.0, 54.0), p(264.0, 66.0)));
+    path.push(p(264.0, 177.0));
+    path.extend(curve_points(p(264.0, 177.0), p(264.0, 194.0), p(250.0, 205.0), p(232.0, 205.0)));
+    path.push(p(32.0, 205.0));
+    path.extend(curve_points(p(32.0, 205.0), p(14.0, 205.0), p(0.0, 194.0), p(0.0, 177.0)));
+    path.push(p(0.0, 28.0));
+    path.extend(curve_points(p(0.0, 28.0), p(0.0, 12.0), p(14.0, 0.0), p(28.0, 0.0)));
+    path
 }
 
 fn music_source_label(music: &MediaInfo) -> &str {
@@ -2254,14 +2206,13 @@ fn draw_cue(
     layout: &RailLayout,
     height: f32,
     opacity: f32,
-    scale_x: f32,
+    origin_y: f32,
 ) {
     let centre_x = match layout.edge {
         RailEdge::Right => layout.work_width_rail,
         RailEdge::Left => 0.0,
     };
-    let half = 3.0 * scale_x;
-    let origin_y = layout.slab.top + FIRST_RING_DIP + RING_PITCH_DIP;
+    let half = 3.0_f32;
     if let Ok(glow) = brush(target, faded(palette.light, 0.24 * opacity)) {
         let halo = rr(
             centre_x - half - 4.0,
@@ -2284,6 +2235,43 @@ fn draw_cue(
     }
 }
 
+pub(crate) fn draw_preview(
+    target: &ID2D1RenderTarget,
+    write: &IDWriteFactory,
+    layout: &RailLayout,
+    settings: &norlith_core::settings::CleanerSettings,
+    theme: AppTheme,
+    reveal: f32,
+    readings: &crate::rail::PreviewReadings,
+) -> Result<()> {
+    let mut saved = identity();
+    // SAFETY: the host keeps the canvas alive; restore its page transform on
+    // both success and drawing failure. Geometry must use this target's factory.
+    let factory = unsafe {
+        target.GetTransform(&mut saved);
+        target.GetFactory()?
+    };
+    let palette = RailPalette::for_look(theme, RailLook::from_settings(settings));
+    let style = stroke_style(&factory)?;
+    let items = &settings.rail_items;
+    let offset = readings.offset.min(items.len().saturating_sub(RING_COUNT));
+    let anchor = if layout.edge == RailEdge::Left { layout.slab.left } else { layout.slab.right() };
+    let entrance = scaled_about(anchor, layout.slab.centre_y(), 0.0, 0.0, 0.1 + 0.9 * clamp01(reveal));
+    set_transform(target, multiply(multiply(entrance, work_transform(layout)), saved));
+    let result = (|| {
+        draw_slab(target, &factory, &palette, layout, 1.0)?;
+        for (slot, metric) in items.iter().skip(offset).take(RING_COUNT).copied().enumerate() {
+            draw_ring(target, &factory, write, &palette, layout, slot, metric,
+                readings.values[metric.index()], false, &style, 1.0, settings.rail_visual_style,
+                &readings.trends[metric.index()])?;
+        }
+        draw_scroll_hint(target, &palette, layout, items.len(), offset);
+        draw_discs(target, &factory, &palette, layout, &readings.media, &style, 1.0)
+    })();
+    set_transform(target, saved);
+    result
+}
+
 /// Draws the full rail scene at `scene.elapsed_ms` into the current target.
 pub fn draw_scene(
     target: &ID2D1RenderTarget,
@@ -2295,180 +2283,48 @@ pub fn draw_scene(
     let palette = RailPalette::for_look(scene.theme, scene.look);
     let style = stroke_style(factory)?;
     let base = work_transform(layout);
-    let settled_scene = scene.elapsed_ms == u64::MAX;
-    let timings = Timings::approved();
     let dir = match layout.edge {
         RailEdge::Right => 1.0_f32,
         RailEdge::Left => -1.0_f32,
     };
-    let origin_y = layout.slab.top + FIRST_RING_DIP + RING_PITCH_DIP;
-    let u = if settled_scene {
-        f32::MAX
-    } else {
-        scene.elapsed_ms as f32
-    };
-
-    let mut slab_present = true;
-    let mut slab_shift = 0.0_f32;
-    let mut ring_enter = [1.0_f32; RING_COUNT];
-    let mut ring_dx = [0.0_f32; RING_COUNT];
-    let mut ring_dy = [0.0_f32; RING_COUNT];
-    let mut ring_scale = [1.0_f32; RING_COUNT];
-    let mut discs_opacity = 1.0_f32;
-
-    if !settled_scene {
-        match scene.variant {
-            RailVariant::Balloon => {
-                slab_present = u >= timings.rail_in;
-                for index in 0..RING_COUNT {
-                    let start =
-                        timings.row_start + timings.row_stagger * (index as f32 - 1.0).abs();
-                    let enter = if u < 0.0 {
-                        0.0
-                    } else {
-                        ease_out((u - start) / timings.row_dur)
-                    };
-                    ring_enter[index] = enter;
-                    ring_dy[index] = (1.0 - enter) * 16.0;
-                    ring_scale[index] = 0.93 + 0.07 * enter;
-                }
-            }
-            RailVariant::Slide => {
-                slab_present = u >= 30.0;
-                if u >= 0.0 && u < 240.0 {
-                    slab_shift = (1.0 - ease_out(u / 240.0)) * (SLAB_WIDTH_DIP + 14.0) * dir;
-                }
-                for index in 0..RING_COUNT {
-                    let enter = if u < 0.0 {
-                        0.0
-                    } else {
-                        ease_out((u - (40.0 + 14.0 * index as f32)) / 160.0)
-                    };
-                    ring_enter[index] = enter;
-                    ring_dx[index] = (1.0 - enter) * 14.0 * dir;
-                    ring_scale[index] = 0.9 + 0.1 * enter;
-                }
-            }
-            RailVariant::Fade => {
-                for index in 0..RING_COUNT {
-                    let enter = if u < 0.0 { 0.0 } else { ease_out(u / 160.0) };
-                    ring_enter[index] = enter;
-                    ring_dx[index] = (1.0 - enter) * 14.0 * dir;
-                    ring_scale[index] = 0.9 + 0.1 * enter;
-                }
-            }
-            RailVariant::GlowOnly => {
-                slab_present = u >= timings.glow_total;
-                for index in 0..RING_COUNT {
-                    let enter = if u < 0.0 {
-                        0.0
-                    } else {
-                        ease_out((u - timings.glow_total) / 120.0)
-                    };
-                    ring_enter[index] = enter;
-                    ring_dx[index] = (1.0 - enter) * 14.0 * dir;
-                    ring_scale[index] = 0.9 + 0.1 * enter;
-                }
-            }
-        }
-        discs_opacity = ease_out((u - timings.settled) / 140.0);
-    }
-
-    // A wheel or click scroll settles the visible rings with a short fade and
-    // scale so the item change reads as motion rather than a hard swap.
-    let scroll_settle = ease_out(clamp01(scene.scroll_progress));
-    if scroll_settle < 1.0 {
-        for index in 0..RING_COUNT {
-            ring_enter[index] *= scroll_settle;
-            ring_dy[index] += (1.0 - scroll_settle) * 8.0;
-            ring_scale[index] *= 0.94 + 0.06 * scroll_settle;
-        }
-    }
-
+    let u = scene.elapsed_ms.min(REVEAL_MS) as f32;
+    let origin_y = layout.slab.top + layout.slab.height * scene.entry_fraction.clamp(0.1, 0.9);
     set_transform(target, base);
-
-    // The light on the screen edge at the pointer's row.
-    if !settled_scene && scene.variant != RailVariant::Fade && u >= 0.0 && u < timings.glow_total {
-        let grow = ease_out(u / timings.glow_in);
-        let dim = if u > timings.glow_in + timings.glow_hold {
-            1.0 - ((u - (timings.glow_in + timings.glow_hold)) / timings.glow_out)
-        } else {
-            1.0
-        };
-        let opacity = clamp01(grow * dim);
-        let height = lerp(40.0, 132.0, grow);
-        let scale_x = 0.6 + 0.4 * grow;
-        draw_cue(target, &palette, layout, height, opacity, scale_x);
+    if scene.armed || (scene.variant == RailVariant::GlowOnly && u < 95.0) {
+        draw_cue(target, &palette, layout, 56.0, 0.75, origin_y);
+        set_transform(target, identity());
+        return Ok(());
     }
-
-    // The balloon: the slab's own rectangle swelling out of the light.
-    if !settled_scene
-        && scene.variant == RailVariant::Balloon
-        && u >= timings.balloon_start
-        && u < timings.balloon_end + 60.0
+    let grow = ease_out(clamp01(u / 260.0));
+    let edge = if dir > 0.0 { layout.slab.right() } else { layout.slab.left };
+    let mut local = identity();
+    let mut opacity = 1.0;
+    match scene.variant {
+        RailVariant::Balloon => {
+            local.m11 = lerp(0.05, 1.0, grow);
+            local.m22 = lerp(0.15, 1.0, grow);
+            local.m31 = edge * (1.0 - local.m11);
+            local.m32 = origin_y * (1.0 - local.m22);
+        }
+        RailVariant::Slide => local = translated(dir * (1.0 - grow) * SLAB_WIDTH_DIP, 0.0),
+        RailVariant::Fade => opacity = ease_out(clamp01(u / 170.0)),
+        RailVariant::GlowOnly => {}
+    }
+    let discs_opacity = ease_out(clamp01((u - 190.0) / 160.0));
+    let scroll = ease_out(clamp01(scene.scroll_progress));
     {
-        let bu = clamp01((u - timings.balloon_start) / timings.balloon_dur);
-        let be = ease_out_back(ease_in_out(bu), 1.0);
-        let width = lerp(10.0, SLAB_WIDTH_DIP, be);
-        let height = lerp(66.0, SLAB_HEIGHT_DIP, be);
-        let centre = lerp(
-            origin_y,
-            layout.slab.top + SLAB_HEIGHT_DIP / 2.0,
-            ease_out(bu),
-        );
-        let radius = (height / 2.0).min(lerp(33.0, SLAB_CORNER_DIP, ease_in_out(bu)));
-        let anchor = match layout.edge {
-            RailEdge::Right => lerp(
-                layout.work_width_rail,
-                layout.work_width_rail - EDGE_GAP_DIP,
-                ease_in_out(bu),
-            ),
-            RailEdge::Left => lerp(0.0, EDGE_GAP_DIP, ease_in_out(bu)),
-        };
-        let left = match layout.edge {
-            RailEdge::Right => anchor - width,
-            RailEdge::Left => anchor,
-        };
-        let top = centre - height / 2.0;
-        let fade_out = 1.0 - ease_in_out(((bu - 0.86) / 0.14).clamp(0.0, 1.0));
-
-        let margin = lerp(13.0, 4.0, ease_out(bu));
-        let halo_alpha = 0.72 * (1.0 - bu).powf(1.1);
-        if let Ok(halo) = brush(target, faded(palette.light, halo_alpha)) {
-            let halo_radius = (height / 2.0 + margin).min(radius + margin);
-            fill_rr(
-                target,
-                &rr(
-                    left - margin,
-                    top - margin,
-                    width + 2.0 * margin,
-                    height + 2.0 * margin,
-                    halo_radius,
-                ),
-                &halo,
-            );
-        }
-        if let Ok(island) = brush(target, faded(palette.island, fade_out)) {
-            fill_rr(target, &rr(left, top, width, height, radius), &island);
-        }
-        let glow_alpha =
-            fade_out * (1.0 - ease_in_out(((bu - 0.42) / 0.34).clamp(0.0, 1.0))) * 0.55;
-        if let Ok(glow) = brush(target, faded(palette.light, glow_alpha)) {
-            stroke_rr(target, &rr(left, top, width, height, radius), &glow, 1.5);
-        }
-    }
-
-    // The slab and its rings.
-    if slab_present {
-        let slab_matrix = multiply(translated(slab_shift, 0.0), base);
+        let slab_matrix = multiply(local, base);
         set_transform(target, slab_matrix);
-        draw_slab(target, &palette, layout, 1.0);
+        draw_slab(target, factory, &palette, layout, opacity)?;
         for index in 0..scene.visible_slots.min(RING_COUNT) {
-            if ring_enter[index] <= 0.001 {
+            let (cx, cy) = layout.ring_centres[index];
+            let stagger = (cy - origin_y).abs() / RING_PITCH_DIP * 20.0;
+            let enter = ease_out(clamp01((u - 114.0 - stagger) / 155.0)) * scroll;
+            if enter <= 0.001 {
                 continue;
             }
-            let (cx, cy) = layout.ring_centres[index];
-            let local = scaled_about(cx, cy, ring_dx[index], ring_dy[index], ring_scale[index]);
+            let dx = if scene.variant == RailVariant::Fade { 0.0 } else { dir * 5.0 * (1.0 - enter) };
+            let local = scaled_about(cx, cy, dx, 6.0 * (1.0 - scroll), 0.96 + 0.04 * enter);
             set_transform(target, multiply(local, slab_matrix));
             draw_ring(
                 target,
@@ -2481,28 +2337,22 @@ pub fn draw_scene(
                 scene.values[index],
                 matches!(scene.panel, RailPanel::Card(active) if active == index),
                 &style,
-                ring_enter[index],
+                enter,
                 scene.style,
                 &scene.trends[index],
             )?;
             set_transform(target, slab_matrix);
         }
-        draw_scroll_hint(target, &palette, layout, scene);
-        if !settled_scene
-            && scene.variant == RailVariant::Balloon
-            && u >= timings.wash_in
-            && u < timings.wash_in + timings.wash_dur
-        {
-            let p = (u - timings.wash_in) / timings.wash_dur;
-            let wash_alpha = 0.16 * 0.75 * (1.0 - ease_out(p));
-            if let Ok(wash) = brush(target, faded(palette.light, wash_alpha)) {
-                fill_rr(target, &rounded_rect(layout.slab, SLAB_CORNER_DIP), &wash);
-            }
+        if discs_opacity > 0.0 {
+            draw_scroll_hint(target, &palette.faded(discs_opacity), layout, scene.item_count, scene.scroll_offset);
         }
         set_transform(target, base);
     }
 
     if discs_opacity > 0.001 {
+        if scene.variant != RailVariant::Fade {
+            set_transform(target, multiply(translated(dir * 5.0 * (1.0 - discs_opacity), 0.0), base));
+        }
         draw_discs(
             target,
             factory,
@@ -2514,6 +2364,10 @@ pub fn draw_scene(
         )?;
     }
 
+    if scene.elapsed_ms < REVEAL_MS || scroll < 1.0 {
+        set_transform(target, identity());
+        return Ok(());
+    }
     set_transform(target, panel_work_transform(layout));
     match scene.panel {
         RailPanel::Card(ring) => {
@@ -2546,8 +2400,22 @@ pub fn draw_scene(
     Ok(())
 }
 
-/// The rounded panel geometry exposed for hit-testing documentation.
-#[allow(dead_code)]
+pub fn panel_hit(layout: &RailLayout, panel: RailPanel, x: f32, y: f32) -> bool {
+    let Some(area) = panel_bounds(layout, panel).filter(|area| area.contains(x, y)) else {
+        return false;
+    };
+    if panel == RailPanel::Music {
+        return music_outline(area).windows(2).fold(false, |inside, edge| {
+            let (a, b) = (edge[0], edge[1]);
+            inside ^ ((a.y > y) != (b.y > y)
+                && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x)
+        });
+    }
+    let dx = x - x.clamp(area.left + 14.0, area.right() - 14.0);
+    let dy = y - y.clamp(area.top + 14.0, area.bottom() - 14.0);
+    dx.hypot(dy) <= 14.0
+}
+
 pub fn panel_bounds(layout: &RailLayout, panel: RailPanel) -> Option<RectF> {
     match panel {
         RailPanel::None => None,
@@ -2562,6 +2430,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn popup_corners_and_clock_cutout_are_not_clickable() {
+        let layout = RailLayout::compute(RectF::new(0.0, 0.0, 1280.0, 720.0), 120.0, 51, RailEdge::Right);
+        for panel in [RailPanel::Card(0), RailPanel::Music, RailPanel::Sheet] {
+            let area = panel_bounds(&layout, panel).unwrap();
+            assert!(!panel_hit(&layout, panel, area.left, area.top));
+            assert!(panel_hit(&layout, panel, area.centre_x(), area.centre_y()));
+        }
+        let music = layout.music_rect();
+        assert!(!panel_hit(&layout, RailPanel::Music, music.left + 200.0, music.top + 8.0));
+        assert!(panel_hit(&layout, RailPanel::Music, music.left + 200.0, music.top + 25.0));
+    }
+
+    #[test]
     fn rail_palette_distinguishes_light_dark_and_amoled() {
         let light = RailPalette::for_theme(AppTheme::Light);
         let dark = RailPalette::for_theme(AppTheme::Dark);
@@ -2569,7 +2450,7 @@ mod tests {
         let amoled = RailPalette::for_theme(AppTheme::Amoled);
 
         assert!(light.island.r > 0.9);
-        assert!(dark.island.r < 0.01);
+        assert!(dark.island.r < 0.1 && dark.island.r > amoled.island.r);
         assert!(dark.face.r > amoled.face.r);
         assert_eq!(amoled.face.r, 0.0);
         assert!(dark.panel.r > amoled.panel.r);
@@ -2696,13 +2577,13 @@ mod tests {
     fn preset_themes_supply_distinct_stops_and_follow_the_gradient_flag() {
         let system_flat = dark_accent(RailTheme::System, false, 0.25);
         assert!(!system_flat.gradient);
-        assert!(same_color(system_flat.solid, ramp(0.25)));
-        assert!(same_color(system_flat.stops[0], ramp(0.0)));
-        assert!(same_color(system_flat.stops[2], ramp(1.0)));
+        assert!(system_flat.solid.g > system_flat.solid.r);
+        assert!(same_color(system_flat.stops[0], color(0x17, 0xe5, 0x9a, 1.0)));
+        assert!(same_color(system_flat.stops[2], color(0xff, 0x63, 0x2d, 1.0)));
 
         let system_gradient = dark_accent(RailTheme::System, true, 0.25);
         assert!(system_gradient.gradient);
-        assert!(same_color(system_gradient.solid, ramp(0.25)));
+        assert!(same_color(system_gradient.solid, system_flat.solid));
 
         let mut seen: Vec<D2D1_COLOR_F> = Vec::new();
         for theme in RailTheme::ALL

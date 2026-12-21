@@ -55,9 +55,9 @@ trimming text, so no layout engine is lost, and the rectangles the rail uses are
 computed in its specification. UI Automation has to be provided per element instead of arriving
 with a control framework, and that is the real price.
 
-The rail's silhouette is a rounded rectangle, so nothing arbitrary has to be clipped. This
-matters because WinUI's `UIElement.Clip` accepts only a rectangle, which is why the outline had
-to be a filled path rather than a clip; Direct2D has no such limit.
+The rail meets the work-area edge through mirrored, curved shoulders. Direct2D draws
+the same contour used for pointer input. A separate move bubble sits above the three
+visible gauges. Settings and optional music controls sit below or move inward on short displays.
 
 The rest of this file still describes the retired build in places. The behaviour it records —
 one elevated process, a logon task, the tray, the rail's sampling — is still the design; its

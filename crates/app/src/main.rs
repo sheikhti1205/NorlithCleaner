@@ -174,6 +174,7 @@ fn run_rail_render(folder: &Path) -> u8 {
     let settings = CleanerSettings::default_settings();
     let items = settings.rail_items.clone();
     let scene = |theme, variant, style, elapsed_ms, panel, scroll_offset: usize| {
+        let scroll_offset = scroll_offset.min(items.len().saturating_sub(RING_COUNT));
         let visible_slots = items.len().min(RING_COUNT);
         let mut values = [None; RING_COUNT];
         let mut cards: [rail_paint::CardMetric; RING_COUNT] =
@@ -194,6 +195,8 @@ fn run_rail_render(folder: &Path) -> u8 {
             look: rail_paint::RailLook::from_settings(&settings),
             variant,
             elapsed_ms,
+            entry_fraction: 0.5,
+            armed: false,
             panel,
             style,
             values,
@@ -278,14 +281,17 @@ fn run_rail_render(folder: &Path) -> u8 {
         (
             "rail-balloon-260",
             RailLayout::compute(work, 96.0, 68, RailEdge::Right),
-            scene(
-                AppTheme::Dark,
-                RailVariant::Balloon,
-                RailVisualStyle::Ring,
-                260,
-                RailPanel::None,
-                0,
-            ),
+            rail_paint::Scene {
+                entry_fraction: 0.25,
+                ..scene(
+                    AppTheme::Dark,
+                    RailVariant::Balloon,
+                    RailVisualStyle::Ring,
+                    260,
+                    RailPanel::None,
+                    0,
+                )
+            },
         ),
         (
             "rail-balloon-540",
@@ -464,6 +470,8 @@ fn run_music_probe(folder: &Path) -> u8 {
         look: rail_paint::RailLook::from_settings(&settings),
         variant: RailVariant::Balloon,
         elapsed_ms: u64::MAX,
+        entry_fraction: 0.5,
+        armed: false,
         panel: RailPanel::Music,
         style: RailVisualStyle::Ring,
         values,

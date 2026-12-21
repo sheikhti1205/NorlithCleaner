@@ -153,6 +153,7 @@ const TELEMETRY_TIMER_ID: usize = 2;
 const TOAST_TIMER_ID: usize = 3;
 /// Timer id for the short live-value tween after a telemetry refresh.
 const VALUE_TIMER_ID: usize = 4;
+const RAIL_EDIT_TIMER_ID: usize = 5;
 /// Telemetry cadence defaults to one second and follows the saved update
 /// latency setting.
 /// Number of telemetry ticks between periodic history flushes; five ticks
@@ -417,6 +418,7 @@ struct App {
     dragging_scrollbar: bool,
     dragging_rail_size: bool,
     dragging_rail_position: bool,
+    rail_preview_grab: f32,
     rail_identity: RailIdentity,
     focus: FocusState,
     motion: MotionState,
@@ -445,7 +447,8 @@ struct App {
     history_dirty: bool,
     history_flush_in_flight: Arc<AtomicBool>,
     history_flush_thread: Option<JoinHandle<()>>,
-    rail_preview_key: Option<(norlith_core::settings::AppTheme, RailEdge, u32, bool)>,
+    rail_edit_pending: bool,
+    preview_enabled: Option<bool>,
     alert_motion_key: String,
     cleanup_was_running: bool,
     search_selection_seen: Option<usize>,
@@ -1914,7 +1917,16 @@ impl App {
 
     fn paint(&mut self) {
         self.drain_a11y_actions();
-        self.sync_rail_preview_motion();
+        let enabled = self.shell.current_settings().rail_enabled;
+        if self.preview_enabled.replace(enabled) == Some(false) && enabled {
+            self.motion.set(motion::RAIL_PREVIEW, 0.0);
+            self.start_motion(
+                motion::RAIL_PREVIEW,
+                1.0,
+                motion::DURATION_QUICK,
+                Easing::Standard,
+            );
+        }
         if !self.window_shown && unsafe { IsWindowVisible(self.window).as_bool() } {
             self.window_shown = true;
             self.motion.set(motion::WINDOW, 0.0);
@@ -2220,29 +2232,27 @@ impl App {
         }
     }
 
-    /// Retargets the Settings rail preview reveal whenever an input it draws
-    /// changes, so theme, edge, size, enable and quiet state all animate through
-    /// one shared channel. Reduced motion lands directly on the settled value.
-    fn sync_rail_preview_motion(&mut self) {
-        let settings = self.shell.current_settings();
-        let key = (
-            settings.theme,
-            settings.rail_edge,
-            settings.rail_size_dip,
-            settings.rail_enabled,
-        );
-        if let Some(previous) = self.rail_preview_key {
-            if previous != key {
-                self.motion.set(motion::RAIL_PREVIEW, 0.0);
-                self.start_motion(
-                    motion::RAIL_PREVIEW,
-                    1.0,
-                    motion::DURATION_QUICK,
-                    Easing::Standard,
-                );
+    /// Coalesce drag updates without restarting the reveal or delaying release.
+    fn queue_rail_edit(&mut self) {
+        if !self.rail_edit_pending {
+            // SAFETY: the host owns the timer and handles it on this UI thread.
+            self.rail_edit_pending = unsafe {
+                SetTimer(Some(self.window), RAIL_EDIT_TIMER_ID, MOTION_FRAME_MS, None) != 0
+            };
+            if !self.rail_edit_pending {
+                self.flush_rail_edit();
             }
         }
-        self.rail_preview_key = Some(key);
+    }
+
+    fn flush_rail_edit(&mut self) {
+        if self.rail_edit_pending {
+            // SAFETY: only cancel the timer this window scheduled for a rail edit.
+            unsafe { let _ = KillTimer(Some(self.window), RAIL_EDIT_TIMER_ID); }
+            self.rail_edit_pending = false;
+        }
+        rail::refresh_preview();
+        invalidate(self.window);
     }
 
     fn start_motion(&mut self, name: &'static str, to: f32, duration_ms: u32, easing: Easing) {
@@ -2463,17 +2473,18 @@ impl App {
     }
 
     fn rail_size_slider_target(&self, x: f32, y: f32) -> Option<u32> {
-        if !self.point_in_rail_size_slider(x, y) {
+        if !self.dragging_rail_size && !self.point_in_rail_size_slider(x, y) {
             return None;
         }
-        let region = self.page_hit_region(x, y)?;
-        match region.action {
-            pages::Action::Command(PageCommand::SetRailSize(size)) => Some(size),
-            _ => None,
-        }
+        let viewport = ui::content_viewport(&self.layout);
+        let measured = pages::settings::layout_for(pages::page_content_width(viewport));
+        let slider = pages::screen_rect(viewport, measured.rail_size_row.slider, 0.0);
+        let steps = crate::state::RAIL_SIZE_STEPS;
+        let fraction = ((x - slider.left) / (slider.right - slider.left).max(1.0)).clamp(0.0, 1.0);
+        Some(steps[(fraction * (steps.len() - 1) as f32).round() as usize])
     }
 
-    fn rail_preview_target(&self, x: f32, y: f32) -> Option<u8> {
+    fn rail_preview_target(&mut self, x: f32, y: f32) -> Option<u8> {
         if self.shell.current_page() != Page::Settings {
             return None;
         }
@@ -2487,16 +2498,30 @@ impl App {
             viewport_height,
         );
         let frame = pages::screen_rect(viewport, measured.rail_preview, scroll);
-        if !ui::widgets::contains(frame, x, y) {
+        if !self.dragging_rail_position && !ui::widgets::contains(frame, x, y) {
             return None;
         }
         let settings = self.shell.current_settings();
         let size = settings.rail_size_dip;
         let music_visible = !settings.rail_music_autohide || self.shell.music_playing();
+        if !self.dragging_rail_position {
+            let layout = pages::settings::rail_preview_geometry_at(
+                frame, size, settings.rail_edge, settings.rail_position_percent, music_visible,
+            );
+            let rx = (x - frame.left) / layout.scale;
+            let ry = (y - frame.top) / layout.scale;
+            self.rail_preview_grab = if layout.in_grip(rx, ry) || layout.in_slab(rx, ry)
+                || layout.in_music_disc(rx, ry) || layout.in_settings_disc(rx, ry)
+            {
+                y - frame.top - layout.slab.centre_y() * layout.scale
+            } else {
+                0.0
+            };
+        }
         Some(pages::settings::rail_preview_percent_for_y(
             frame,
             size,
-            y,
+            y - self.rail_preview_grab,
             music_visible,
         ))
     }
@@ -2505,12 +2530,11 @@ impl App {
         let Some(percent) = self.rail_preview_target(x, y) else {
             return;
         };
-        if self.shell.current_settings().rail_position_percent == percent {
+        if self.shell.rail_settings().rail_position_percent == percent {
             return;
         }
-        self.activate_page_action(pages::Action::Command(PageCommand::SetRailPosition(
-            percent,
-        )));
+        self.shell.preview_rail_position(percent);
+        self.queue_rail_edit();
     }
 
     fn drag_rail_size_to(&mut self, x: f32, y: f32) {
@@ -2520,10 +2544,11 @@ impl App {
         let Some(size) = self.rail_size_slider_target(x, y) else {
             return;
         };
-        if self.shell.current_settings().rail_size_dip == size {
+        if self.shell.slider_value() == size {
             return;
         }
-        self.activate_page_action(pages::Action::Command(PageCommand::SetRailSize(size)));
+        self.shell.set_slider_preview(Some(size));
+        self.queue_rail_edit();
     }
 
     /// Clears any active drag and reports whether the window still holds the
@@ -2532,6 +2557,10 @@ impl App {
     /// `WM_CAPTURECHANGED` synchronously.
     fn release_drag(&mut self) -> bool {
         if self.dragging_scrollbar || self.dragging_rail_size || self.dragging_rail_position {
+            if self.dragging_rail_size || self.dragging_rail_position {
+                self.shell.finish_rail_preview(true);
+                self.flush_rail_edit();
+            }
             self.dragging_scrollbar = false;
             self.dragging_rail_size = false;
             self.dragging_rail_position = false;
@@ -3843,9 +3872,8 @@ impl App {
             unsafe {
                 let _ = SetCapture(self.window);
             }
-            self.activate_page_action(pages::Action::Command(PageCommand::SetRailPosition(
-                percent,
-            )));
+            self.shell.preview_rail_position(percent);
+            self.queue_rail_edit();
             return;
         }
         if let Some(region) = self.page_hit_region(x, y) {
@@ -3859,6 +3887,8 @@ impl App {
                 unsafe {
                     let _ = SetCapture(self.window);
                 }
+                self.drag_rail_size_to(x, y);
+                return;
             }
             self.activate_page_action(region.action);
         }
@@ -4846,6 +4876,10 @@ unsafe extern "system" fn window_proc(
                     if app.pressed_action.take().is_some() {
                         invalidate(app.window);
                     }
+                    if app.dragging_rail_size || app.dragging_rail_position {
+                        app.shell.finish_rail_preview(false);
+                        app.flush_rail_edit();
+                    }
                     app.dragging_scrollbar = false;
                     app.dragging_rail_size = false;
                     app.dragging_rail_position = false;
@@ -4885,7 +4919,15 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_TIMER => {
-            if wparam.0 == MOTION_TIMER_ID {
+            if wparam.0 == RAIL_EDIT_TIMER_ID {
+                APP.with(|state| {
+                    if let Some(app) = state.borrow_mut().as_mut() {
+                        if app.rail_edit_pending {
+                            app.flush_rail_edit();
+                        }
+                    }
+                });
+            } else if wparam.0 == MOTION_TIMER_ID {
                 APP.with(|state| {
                     if let Some(app) = state.borrow_mut().as_mut() {
                         app.on_timer();
@@ -5376,6 +5418,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             dragging_scrollbar: false,
             dragging_rail_size: false,
             dragging_rail_position: false,
+            rail_preview_grab: 0.0,
             rail_identity: identity.rail,
             focus,
             motion: motion_state,
@@ -5404,7 +5447,8 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             history_dirty,
             history_flush_in_flight: Arc::new(AtomicBool::new(false)),
             history_flush_thread: None,
-            rail_preview_key: None,
+            rail_edit_pending: false,
+            preview_enabled: None,
             alert_motion_key: String::new(),
             cleanup_was_running: false,
             search_selection_seen: None,
