@@ -1483,7 +1483,13 @@ pub const SCHEDULE_FOCUS: [FocusEntry; 4] = [
         label: "Add schedule",
     },
 ];
-pub const USAGE_FOCUS: [FocusEntry; 13] = [
+pub const USAGE_FOCUS: [FocusEntry; 14] = [
+    FocusEntry {
+        focus: FocusId::new("page-usage-presentation"),
+        page: Page::Usage,
+        control: PageControl::Command(PageCommand::CycleUsagePresentation),
+        label: "Usage chart presentation",
+    },
     FocusEntry {
         focus: FocusId::new("page-usage-prev-month"),
         page: Page::Usage,
@@ -4976,7 +4982,7 @@ mod tests {
         }
         for (page, len) in [
             (Page::Network, 2),
-            (Page::Usage, 13),
+            (Page::Usage, 14),
             (Page::Cleanup, 10),
             (Page::Schedule, 4),
             (Page::Activity, 5),

@@ -55,8 +55,9 @@ use crate::alerts::{AlertBridge, AlertOutput, AlertStatus, NotificationRequest, 
 use crate::history_store::HistoryStore;
 use crate::sampler::telemetry::TelemetryBundle;
 use crate::schedules::{DueSchedule, ScheduleRuntime};
+use crate::ui::charts::ChartPresentation;
 use crate::ui::pages::schedule::{initial_calendar_state, CalendarState, ScheduleDate};
-use crate::ui::pages::usage_history::UsageCalendarState;
+use crate::ui::pages::usage_history::{UsageCalendarState, USAGE_CHART_PRESENTATIONS};
 
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::{
@@ -396,6 +397,8 @@ pub enum PageCommand {
     ClearProcessSearch,
     SetUsageSort(UsageSortKey),
     ToggleUsageSortDirection,
+    SetUsagePresentation(ChartPresentation),
+    CycleUsagePresentation,
     SetTheme(AppTheme),
     SetSystemDarkAmoled(bool),
     CycleSystemDarkAmoled,
@@ -521,6 +524,7 @@ pub struct UiSessionState {
     pub process_search_editing: bool,
     pub process_search_queries: [String; Page::COUNT],
     pub usage_sort: UsageSort,
+    pub usage_presentation: ChartPresentation,
     pub schedule_name_editing: bool,
     pub schedule_name_draft: String,
     pub schedule_name_caret: usize,
@@ -551,6 +555,7 @@ impl Default for UiSessionState {
             process_search_editing: false,
             process_search_queries: std::array::from_fn(|_| String::new()),
             usage_sort: UsageSort::default(),
+            usage_presentation: ChartPresentation::Bars,
             schedule_name_editing: false,
             schedule_name_draft: String::new(),
             schedule_name_caret: 0,
@@ -1186,6 +1191,18 @@ impl Shell {
     pub fn toggle_usage_sort_direction(&self) {
         let mut ui = self.ui.lock().unwrap();
         ui.usage_sort.descending = !ui.usage_sort.descending;
+    }
+
+    /// Presentation for the Usage history top-apps chart; Bars by default and
+    /// Petals for the same top 5 + Other composition.
+    pub fn usage_presentation(&self) -> ChartPresentation {
+        self.ui.lock().unwrap().usage_presentation
+    }
+
+    pub fn set_usage_presentation(&self, presentation: ChartPresentation) {
+        if USAGE_CHART_PRESENTATIONS.contains(&presentation) {
+            self.ui.lock().unwrap().usage_presentation = presentation;
+        }
     }
 
     /// Writes the complete local usage archive as JSON or sectioned CSV to a
@@ -2559,6 +2576,16 @@ impl Shell {
             PageCommand::ClearProcessSearch => self.clear_process_search(),
             PageCommand::SetUsageSort(key) => self.set_usage_sort(key),
             PageCommand::ToggleUsageSortDirection => self.toggle_usage_sort_direction(),
+            PageCommand::SetUsagePresentation(presentation) => {
+                self.set_usage_presentation(presentation)
+            }
+            PageCommand::CycleUsagePresentation => {
+                let next = match self.usage_presentation() {
+                    ChartPresentation::Bars => ChartPresentation::Donut,
+                    _ => ChartPresentation::Bars,
+                };
+                self.set_usage_presentation(next);
+            }
             PageCommand::Export { range, json } => {
                 let _ = (range, json);
                 self.set_status("Open Export from Activity to choose where to save the report.");
@@ -3814,6 +3841,19 @@ mod tests {
         assert!(!ui.process_search_editing);
         assert_eq!(ui.process_search_queries.len(), Page::COUNT);
         assert!(ui.process_search_queries.iter().all(String::is_empty));
+        assert_eq!(ui.usage_presentation, ChartPresentation::Bars);
+    }
+
+    #[test]
+    fn usage_presentation_switches_between_bars_and_petals() {
+        let (shell, _) = draft_shell(Vec::new());
+        assert_eq!(shell.usage_presentation(), ChartPresentation::Bars);
+        shell.apply_page_command(PageCommand::SetUsagePresentation(ChartPresentation::Donut));
+        assert_eq!(shell.usage_presentation(), ChartPresentation::Donut);
+        shell.apply_page_command(PageCommand::SetUsagePresentation(ChartPresentation::Line));
+        assert_eq!(shell.usage_presentation(), ChartPresentation::Donut);
+        shell.apply_page_command(PageCommand::SetUsagePresentation(ChartPresentation::Bars));
+        assert_eq!(shell.usage_presentation(), ChartPresentation::Bars);
     }
 
     #[test]
