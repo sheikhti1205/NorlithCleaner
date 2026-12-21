@@ -19,6 +19,8 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
 };
 
+use norlith_core::settings::IconPack;
+
 use crate::ui::icons::{self, Icon};
 use crate::ui::tokens::{
     mix_color, Tokens, RADIUS_CARD, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_SMALL, SPACE_2, SPACE_3,
@@ -200,6 +202,7 @@ pub struct Canvas<'a> {
     pub write: &'a IDWriteFactory,
     pub tokens: &'a Tokens,
     pub brushes: Brushes,
+    icon_pack: IconPack,
 }
 
 impl<'a> Canvas<'a> {
@@ -207,6 +210,7 @@ impl<'a> Canvas<'a> {
         target: &'a ID2D1RenderTarget,
         write: &'a IDWriteFactory,
         tokens: &'a Tokens,
+        icon_pack: IconPack,
     ) -> Result<Self> {
         let brushes = Brushes::new(target, tokens)?;
         Ok(Self {
@@ -214,7 +218,13 @@ impl<'a> Canvas<'a> {
             write,
             tokens,
             brushes,
+            icon_pack,
         })
+    }
+
+    /// The icon style selected in Settings for this paint.
+    pub fn icon_pack(&self) -> IconPack {
+        self.icon_pack
     }
 
     pub fn brush(&self, color: D2D1_COLOR_F) -> Result<ID2D1SolidColorBrush> {

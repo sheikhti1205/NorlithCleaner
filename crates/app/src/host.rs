@@ -17,7 +17,7 @@ use std::time::{Instant, SystemTime};
 
 use norlith_core::metrics::{MetricUnit, Provenance, Range};
 use norlith_core::motion::Easing;
-use norlith_core::settings::RailEdge;
+use norlith_core::settings::{CleanerSettings, RailEdge};
 use norlith_core::usage::BatterySessionKind;
 use windows::core::{Result, PCWSTR};
 use windows::Foundation::Numerics::Matrix3x2;
@@ -570,6 +570,20 @@ impl App {
             },
             focused: self.focus.active(),
             view: &self.page_view,
+        }
+    }
+
+    /// Writes the per-page chart selections and zoom windows to settings.
+    fn persist_chart_view(&self) {
+        let chart_selections = self.page_view.chart_selections();
+        let chart_zooms = self.page_view.chart_zooms();
+        if let Err(error) = self.shell.settings.change(|settings| CleanerSettings {
+            chart_selections,
+            chart_zooms,
+            ..settings.clone()
+        }) {
+            self.shell
+                .set_status(format!("The change could not be saved: {error}"));
         }
     }
 
@@ -1217,14 +1231,22 @@ impl App {
     fn activate_page_action(&mut self, action: pages::Action) {
         match action {
             pages::Action::SetRange(page, range) => {
+                let previous = self.page_view.selection(page);
                 self.page_view.set_range(page, range);
+                if self.page_view.selection(page) != previous {
+                    self.persist_chart_view();
+                }
                 self.restart_chart_motion();
                 self.hover.page_action = None;
                 self.sync_a11y();
                 invalidate(self.window);
             }
             pages::Action::SetPresentation(page, presentation) => {
+                let previous = self.page_view.selection(page);
                 self.page_view.set_presentation(page, presentation);
+                if self.page_view.selection(page) != previous {
+                    self.persist_chart_view();
+                }
                 self.restart_chart_motion();
                 self.hover.page_action = None;
                 self.sync_a11y();
@@ -2089,7 +2111,12 @@ impl App {
             }
         }
         let paint_result: Result<()> = paint_with_alpha(target, bounds, window_alpha, || {
-            let canvas = Canvas::new(target, &self.write, &tokens)?;
+            let canvas = Canvas::new(
+                target,
+                &self.write,
+                &tokens,
+                self.shell.current_settings().icon_pack,
+            )?;
             ui::paint_shell(&canvas, &layout, &frame)?;
             let context = self.page_context(
                 page,
@@ -2649,6 +2676,7 @@ impl App {
                         self.page_view.pan_chart(page, notches as f64)
                     };
                     if changed {
+                        self.persist_chart_view();
                         self.hover.page_action = None;
                         self.sync_a11y();
                         invalidate(self.window);
@@ -2776,8 +2804,6 @@ impl App {
         self.shell.end_process_search_edit();
         self.shell.clear_selected_process();
         self.shell.navigate(page);
-        // Page changes start the chart at its full unzoomed range.
-        self.page_view.reset_zoom(page);
         self.reveal_sidebar_page(page);
         if self.focus.overlay_depth() == 0 {
             let pages = self.sidebar_pages();
@@ -2989,6 +3015,7 @@ impl App {
             DialogEffect::ClearHistory => {
                 let _ = self.history.clear();
                 self.page_view.reset_all_zooms();
+                self.persist_chart_view();
                 self.history_dirty = false;
                 self.shell.set_status("Metric history cleared.");
                 self.refresh_tooltip();
@@ -3663,6 +3690,7 @@ impl App {
                 self.page_view.zoom_chart(page, 0.5, zoom_in_key)
             };
             if changed {
+                self.persist_chart_view();
                 invalidate(self.window);
             }
             return;
@@ -4136,6 +4164,7 @@ fn refused_audit_record(
 fn settings_row_bounds(layout: &pages::settings::SettingsLayout, row: SettingsRow) -> D2D_RECT_F {
     match row {
         SettingsRow::Theme => layout.theme_row.control,
+        SettingsRow::Icons => layout.icon_pack_row.control,
         SettingsRow::StartWithWindows => layout.start_row.row,
         SettingsRow::CloseToTray => layout.tray_row.row,
         SettingsRow::Rail => layout.rail_enabled_row.row,
@@ -4830,6 +4859,7 @@ unsafe extern "system" fn window_proc(
                     if app.chart_plot_at(dip_x, dip_y).is_some() {
                         let page = app.shell.current_page();
                         if app.page_view.reset_zoom(page) {
+                            app.persist_chart_view();
                             app.hover.page_action = None;
                             app.sync_a11y();
                             invalidate(app.window);
@@ -5409,6 +5439,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
         unsafe { SetTimer(Some(window), TELEMETRY_TIMER_ID, telemetry_interval, None) != 0 };
 
     let a11y = a11y::provider_for(Arc::new(Mutex::new(A11yTree::new())));
+    let page_view = PageViewState::from_settings(&shell.current_settings());
     let run_schedules_at_startup = options.self_check.is_none();
     #[cfg(feature = "product")]
     let process_audit = AuditLog::open_default();
@@ -5449,7 +5480,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             usage,
             usage_dirty,
             usage_tracker: UsageTracker::default(),
-            page_view: PageViewState::default(),
+            page_view,
             telemetry_timer_on,
             telemetry_ticks: 0,
             history_dirty,

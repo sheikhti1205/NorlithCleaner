@@ -8,6 +8,7 @@ pub mod a11y;
 pub mod charts;
 pub mod dialogs;
 pub mod focus;
+pub mod icon_data;
 pub mod icons;
 pub mod motion;
 pub mod pages;

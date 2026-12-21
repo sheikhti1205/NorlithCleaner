@@ -40,6 +40,7 @@ pub fn focus_order() -> Vec<FocusId> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsRow {
     Theme,
+    Icons,
     StartWithWindows,
     CloseToTray,
     Rail,
@@ -59,8 +60,9 @@ pub enum SettingsRow {
 }
 
 impl SettingsRow {
-    pub const ALL: [SettingsRow; 17] = [
+    pub const ALL: [SettingsRow; 18] = [
         SettingsRow::Theme,
+        SettingsRow::Icons,
         SettingsRow::StartWithWindows,
         SettingsRow::CloseToTray,
         SettingsRow::Rail,
@@ -82,6 +84,7 @@ impl SettingsRow {
     pub fn label(self) -> &'static str {
         match self {
             SettingsRow::Theme => "Theme",
+            SettingsRow::Icons => "App icons",
             SettingsRow::StartWithWindows => "Start with Windows",
             SettingsRow::CloseToTray => "Close to tray",
             SettingsRow::Rail => "Edge rail",
@@ -104,6 +107,7 @@ impl SettingsRow {
     pub fn target_id(self) -> &'static str {
         match self {
             SettingsRow::Theme => "settings-theme",
+            SettingsRow::Icons => "settings-icon-pack",
             SettingsRow::StartWithWindows => "settings-start-with-windows",
             SettingsRow::CloseToTray => "settings-close-to-tray",
             SettingsRow::Rail => "settings-rail",
@@ -126,6 +130,7 @@ impl SettingsRow {
     pub fn keywords(self) -> &'static str {
         match self {
             SettingsRow::Theme => "theme light dark amoled system appearance colours",
+            SettingsRow::Icons => "app icons icon pack lucide tabler classic style appearance",
             SettingsRow::StartWithWindows => "startup logon sign-in task automatic launch",
             SettingsRow::CloseToTray => "tray notification area close window hide",
             SettingsRow::Rail => "edge rail floating overlay enable show hide",

@@ -30,11 +30,13 @@ use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 use norlith_core::settings::JsonSettingsStore;
 use norlith_core::settings::{
     clamp_rail_close_grace_ms, clamp_rail_dwell_ms, clamp_rail_position_percent,
-    clamp_rail_retract_ms, clamp_toast_duration_ms, clamp_update_latency_ms, AppTheme,
-    CleanerSettings, HealthAlertSettings, RailAccent, RailAccentSlot, RailEdge, RailTheme,
-    SettingsSession, SettingsStore, RAIL_CLOSE_GRACE_MAX_MS, RAIL_CLOSE_GRACE_MIN_MS,
-    RAIL_DWELL_MAX_MS, RAIL_DWELL_MIN_MS, RAIL_RETRACT_MAX_MS, RAIL_RETRACT_MIN_MS,
-    RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP, TOAST_DURATION_MAX_MS, TOAST_DURATION_MIN_MS,
+    clamp_rail_retract_ms, clamp_toast_duration_ms, clamp_update_latency_ms,
+    normalize_data_chart_mode_name, AppTheme, CleanerSettings, HealthAlertSettings, IconPack,
+    RailAccent, RailAccentSlot, RailEdge, RailTheme, SettingsSession, SettingsStore,
+    RAIL_CLOSE_GRACE_MAX_MS,
+    RAIL_CLOSE_GRACE_MIN_MS, RAIL_DWELL_MAX_MS, RAIL_DWELL_MIN_MS, RAIL_RETRACT_MAX_MS,
+    RAIL_RETRACT_MIN_MS, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP, TOAST_DURATION_MAX_MS,
+    TOAST_DURATION_MIN_MS,
 };
 use norlith_core::startup::{
     capture_sign_in, reconcile_sign_in, AutoStartRegistration, AutoStartState,
@@ -55,7 +57,7 @@ use crate::alerts::{AlertBridge, AlertOutput, AlertStatus, NotificationRequest, 
 use crate::history_store::HistoryStore;
 use crate::sampler::telemetry::TelemetryBundle;
 use crate::schedules::{DueSchedule, ScheduleRuntime};
-use crate::ui::pages::data_chart::{DataChartMode, DataChartSection};
+use crate::ui::pages::data_chart::{DataChartMode, DataChartSection, DATA_CHART_MODES};
 use crate::ui::pages::schedule::{initial_calendar_state, CalendarState, ScheduleDate};
 use crate::ui::pages::usage_history::UsageCalendarState;
 
@@ -66,6 +68,22 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+
+impl DataChartMode {
+    /// Name stored in settings; matches the selector label.
+    pub fn name(self) -> &'static str {
+        self.label()
+    }
+
+    /// Matches a stored mode name without regard to case or surrounding space.
+    pub fn parse(value: &str) -> Option<DataChartMode> {
+        let normalized = normalize_data_chart_mode_name(value)?;
+        DATA_CHART_MODES
+            .iter()
+            .copied()
+            .find(|mode| mode.label() == normalized)
+    }
+}
 
 /// Whether a trigger is backed by a Task Scheduler task rather than the in-process
 /// low-memory monitor.
@@ -403,6 +421,8 @@ pub enum PageCommand {
     },
     CycleDataChartMode(DataChartSection),
     SetTheme(AppTheme),
+    SetIconPack(IconPack),
+    CycleIconPack,
     SetSystemDarkAmoled(bool),
     CycleSystemDarkAmoled,
     CycleTheme,
@@ -780,10 +800,17 @@ impl Shell {
         settings.load();
         let load_warning = settings.load_warning();
         let initial_settings = settings.current();
-        let ui = UiSessionState {
+        let mut ui = UiSessionState {
             theme: initial_settings.theme,
             ..UiSessionState::default()
         };
+        for (index, stored) in initial_settings.data_chart_modes.iter().enumerate() {
+            if let Some(mode) = stored.as_deref().and_then(DataChartMode::parse) {
+                if let Some(slot) = ui.data_chart_modes.get_mut(index) {
+                    *slot = mode;
+                }
+            }
+        }
         let activity = ActivityStore::open(&settings_path, cfg!(feature = "product"));
         let schedule_runtime = ScheduleRuntime::new(&initial_settings);
 
@@ -1201,7 +1228,8 @@ impl Shell {
     }
 
     /// Presentation chosen for one Usage history or Activity data section.
-    /// Every section keeps its own choice independently for the session.
+    /// Every section keeps its own choice independently across navigation and
+    /// restarts.
     pub fn data_chart_mode(&self, section: DataChartSection) -> DataChartMode {
         self.ui
             .lock()
@@ -1213,14 +1241,24 @@ impl Shell {
     }
 
     pub fn set_data_chart_mode(&self, section: DataChartSection, mode: DataChartMode) {
-        if let Some(slot) = self
-            .ui
-            .lock()
-            .unwrap()
-            .data_chart_modes
-            .get_mut(section.index())
-        {
-            *slot = mode;
+        if self.data_chart_mode(section) == mode {
+            return;
+        }
+        let index = section.index();
+        let result = self.settings.change(|settings| {
+            let mut next = settings.clone();
+            if let Some(slot) = next.data_chart_modes.get_mut(index) {
+                *slot = Some(mode.name().to_string());
+            }
+            next
+        });
+        match result {
+            Ok(()) => {
+                if let Some(slot) = self.ui.lock().unwrap().data_chart_modes.get_mut(index) {
+                    *slot = mode;
+                }
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
         }
     }
 
@@ -2621,6 +2659,15 @@ impl Shell {
                 };
                 self.set_theme(next);
             }
+            PageCommand::SetIconPack(pack) => self.set_icon_pack(pack),
+            PageCommand::CycleIconPack => {
+                let current = self.settings.current().icon_pack;
+                let index = IconPack::ALL
+                    .iter()
+                    .position(|pack| *pack == current)
+                    .unwrap_or(0);
+                self.set_icon_pack(IconPack::ALL[(index + 1) % IconPack::ALL.len()]);
+            }
             PageCommand::ToggleAutoStart => self.toggle_auto_start(),
             PageCommand::ToggleCloseToTray => self.toggle_close_to_tray(),
             PageCommand::ToggleRailEnabled => self.toggle_rail_enabled(),
@@ -2945,6 +2992,22 @@ impl Shell {
             Ok(()) => {
                 self.ui.lock().unwrap().theme = theme;
                 self.set_status(format!("Theme: {}.", theme.name()));
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn set_icon_pack(&self, pack: IconPack) {
+        if self.settings.current().icon_pack == pack {
+            return;
+        }
+        match self.settings.change(|settings| CleanerSettings {
+            icon_pack: pack,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!("App icons: {}.", pack.name()));
+                self.post(WM_APP_SETTINGS_CHANGED);
             }
             Err(error) => self.set_status(format!("The change could not be saved: {error}")),
         }
@@ -4046,13 +4109,9 @@ mod tests {
         )
     }
 
-    fn draft_shell(
-        schedules: Vec<CleanupSchedule>,
+    fn draft_shell_with_settings(
+        settings: norlith_core::settings::CleanerSettings,
     ) -> (std::sync::Arc<Shell>, std::sync::Arc<DraftStoreState>) {
-        let settings = norlith_core::settings::CleanerSettings {
-            schedules,
-            ..norlith_core::settings::CleanerSettings::default_settings()
-        };
         let state = std::sync::Arc::new(DraftStoreState {
             current: std::sync::Mutex::new(settings),
             saves: std::sync::atomic::AtomicUsize::new(0),
@@ -4070,6 +4129,81 @@ mod tests {
             import_refusal: Some("draft test".to_string()),
         });
         (shell, state)
+    }
+
+    fn draft_shell(
+        schedules: Vec<CleanupSchedule>,
+    ) -> (std::sync::Arc<Shell>, std::sync::Arc<DraftStoreState>) {
+        draft_shell_with_settings(norlith_core::settings::CleanerSettings {
+            schedules,
+            ..norlith_core::settings::CleanerSettings::default_settings()
+        })
+    }
+
+    #[test]
+    fn data_chart_modes_persist_and_hydrate_from_saved_settings() {
+        let mut settings = norlith_core::settings::CleanerSettings::default_settings();
+        settings.data_chart_modes[DataChartSection::UsageTopApps.index()] =
+            Some("Petals".to_string());
+        settings.data_chart_modes[DataChartSection::ActivityCleanupRuns.index()] =
+            Some("area".to_string());
+        let (shell, state) = draft_shell_with_settings(settings);
+        let top_apps = DataChartSection::UsageTopApps;
+        let sessions = DataChartSection::UsageSessions;
+        let activity = DataChartSection::ActivityCleanupRuns;
+        assert_eq!(shell.data_chart_mode(top_apps), DataChartMode::Petals);
+        assert_eq!(shell.data_chart_mode(activity), DataChartMode::Area);
+        assert_eq!(shell.data_chart_mode(sessions), DataChartMode::Bars);
+        shell.apply_page_command(PageCommand::SetDataChartMode {
+            section: sessions,
+            mode: DataChartMode::Line,
+        });
+        assert_eq!(shell.data_chart_mode(sessions), DataChartMode::Line);
+        assert_eq!(
+            state.current.lock().unwrap().data_chart_modes[sessions.index()].as_deref(),
+            Some("Line")
+        );
+        shell.apply_page_command(PageCommand::CycleDataChartMode(sessions));
+        assert_eq!(shell.data_chart_mode(sessions), DataChartMode::Area);
+        assert_eq!(
+            state.current.lock().unwrap().data_chart_modes[sessions.index()].as_deref(),
+            Some("Area")
+        );
+        assert_eq!(state.saves.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn data_chart_mode_names_round_trip_case_insensitively() {
+        assert_eq!(
+            DataChartSection::COUNT,
+            norlith_core::settings::DATA_CHART_SECTION_COUNT
+        );
+        for mode in DATA_CHART_MODES {
+            assert_eq!(DataChartMode::parse(mode.label()), Some(mode));
+            assert_eq!(
+                DataChartMode::parse(&mode.label().to_ascii_lowercase()),
+                Some(mode)
+            );
+            assert_eq!(
+                normalize_data_chart_mode_name(mode.name()),
+                Some(mode.name())
+            );
+        }
+        assert_eq!(DataChartMode::parse("Chart"), None);
+    }
+
+    #[test]
+    fn icon_pack_defaults_to_lucide_persists_and_cycles() {
+        let (shell, state) = draft_shell(Vec::new());
+        assert_eq!(shell.current_settings().icon_pack, IconPack::Lucide);
+        shell.apply_page_command(PageCommand::SetIconPack(IconPack::Tabler));
+        assert_eq!(shell.current_settings().icon_pack, IconPack::Tabler);
+        assert_eq!(state.current.lock().unwrap().icon_pack, IconPack::Tabler);
+        shell.apply_page_command(PageCommand::CycleIconPack);
+        assert_eq!(shell.current_settings().icon_pack, IconPack::Classic);
+        assert_eq!(state.current.lock().unwrap().icon_pack, IconPack::Classic);
+        shell.apply_page_command(PageCommand::CycleIconPack);
+        assert_eq!(shell.current_settings().icon_pack, IconPack::Lucide);
     }
 
     #[test]

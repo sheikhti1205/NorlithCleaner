@@ -6,8 +6,8 @@ use norlith_core::rail::{
     RailLayout, RailMetric, RailVariant, RailVisualStyle, RectF, GRIP_SPACE_DIP,
 };
 use norlith_core::settings::{
-    clamp_rail_position_percent, AppTheme, CleanerSettings, RailAccent, RailAccentSlot, RailEdge,
-    RailTheme, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP, UPDATE_LATENCY_OPTIONS_MS,
+    clamp_rail_position_percent, AppTheme, CleanerSettings, IconPack, RailAccent, RailAccentSlot,
+    RailEdge, RailTheme, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP, UPDATE_LATENCY_OPTIONS_MS,
 };
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_SEMI_BOLD;
@@ -42,6 +42,7 @@ const THEMES: [AppTheme; 4] = [
 ];
 
 const THEME_LABELS: [&str; 4] = ["Light", "Dark", "AMOLED", "System"];
+const ICON_PACK_LABELS: [&str; 3] = ["Lucide", "Tabler", "Classic"];
 const EDGE_LABELS: [&str; 2] = ["Left", "Right"];
 const PROTECTED_LABELS: [&str; 3] = [
     "Protect explorer.exe",
@@ -50,6 +51,7 @@ const PROTECTED_LABELS: [&str; 3] = [
 ];
 
 const THEME_FOCUS: FocusId = FocusId::new("settings-theme");
+const ICON_PACK_FOCUS: FocusId = FocusId::new("settings-icon-pack");
 const DARK_STYLE_FOCUS: FocusId = FocusId::new("settings-dark-style");
 const START_FOCUS: FocusId = FocusId::new("settings-start-with-windows");
 const TRAY_FOCUS: FocusId = FocusId::new("settings-close-to-tray");
@@ -274,6 +276,7 @@ pub struct SettingsLayout {
     pub appearance_title: D2D_RECT_F,
     pub appearance_subtitle: D2D_RECT_F,
     pub theme_row: SegmentRowLayout,
+    pub icon_pack_row: SegmentRowLayout,
     pub dark_style_row: SegmentRowLayout,
     pub start_row: ToggleRowLayout,
     pub tray_row: ToggleRowLayout,
@@ -622,6 +625,8 @@ fn layout_with(width: f32) -> SettingsLayout {
     let mut row_y = y + 64.0;
     let theme_row = segment_row(row_y, inner_left, inner_right);
     row_y += SEGMENT_ROW_HEIGHT;
+    let icon_pack_row = segment_row(row_y, inner_left, inner_right);
+    row_y += SEGMENT_ROW_HEIGHT;
     let dark_style_row = segment_row(row_y, inner_left, inner_right);
     row_y += SEGMENT_ROW_HEIGHT;
     let start_row = toggle_row(row_y, inner_left, inner_right);
@@ -845,6 +850,7 @@ fn layout_with(width: f32) -> SettingsLayout {
         appearance_title,
         appearance_subtitle,
         theme_row,
+        icon_pack_row,
         dark_style_row,
         start_row,
         tray_row,
@@ -911,6 +917,13 @@ pub fn layout(context: &PageContext<'_>) -> SettingsLayout {
 
 fn theme_index(theme: AppTheme) -> usize {
     THEMES.iter().position(|item| *item == theme).unwrap_or(3)
+}
+
+fn icon_pack_index(pack: IconPack) -> usize {
+    IconPack::ALL
+        .iter()
+        .position(|item| *item == pack)
+        .unwrap_or(0)
 }
 
 fn edge_index(edge: RailEdge) -> usize {
@@ -1033,6 +1046,15 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         THEMES.len(),
         |index| Action::Command(PageCommand::SetTheme(THEMES[index])),
         THEME_FOCUS,
+        true,
+    );
+    add_segment_hits(
+        &mut hits,
+        context,
+        measured.icon_pack_row.control,
+        IconPack::ALL.len(),
+        |index| Action::Command(PageCommand::SetIconPack(IconPack::ALL[index])),
+        ICON_PACK_FOCUS,
         true,
     );
     add_segment_hits(
@@ -2213,6 +2235,19 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
                 hovered_theme,
                 THEME_FOCUS,
             );
+            let hovered_icon_pack = IconPack::ALL.iter().position(|pack| {
+                context.hover == Some(Action::Command(PageCommand::SetIconPack(*pack)))
+            });
+            draw_segmented_row(
+                canvas,
+                context,
+                &measured.icon_pack_row,
+                "App icons",
+                &ICON_PACK_LABELS,
+                icon_pack_index(settings.icon_pack),
+                hovered_icon_pack,
+                ICON_PACK_FOCUS,
+            );
             let hovered_dark_style = (0..2).find(|index| {
                 context.hover
                     == Some(Action::Command(PageCommand::SetSystemDarkAmoled(
@@ -3027,6 +3062,10 @@ mod tests {
         assert_eq!(theme_index(AppTheme::Amoled), 2);
         assert_eq!(theme_index(AppTheme::System), 3);
         assert_eq!(THEME_LABELS[2], "AMOLED");
+        assert_eq!(ICON_PACK_LABELS, ["Lucide", "Tabler", "Classic"]);
+        for (index, pack) in IconPack::ALL.iter().copied().enumerate() {
+            assert_eq!(icon_pack_index(pack), index);
+        }
         assert_eq!(edge_index(RailEdge::Left), 0);
         assert_eq!(edge_index(RailEdge::Right), 1);
     }

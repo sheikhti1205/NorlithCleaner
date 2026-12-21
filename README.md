@@ -38,6 +38,9 @@ until a stable release exists here.
 - Sits in the notification area if you want it to, and can start with Windows.
 - Shows dedicated Overview, CPU, Memory, GPU, NPU, Storage, Battery, Network, Usage history,
   Cleanup, Schedule, Activity, Settings and About pages, with honest unavailable states.
+- Switches the app's vector icon style between the bundled Lucide (default), Tabler and
+  original Classic sets, and keeps chart range, presentation and zoom per page across
+  navigation and restarts.
 - Keeps a compact floating rail at the screen edge with CPU, GPU, memory, disk, battery and
   network readings, Ring/Bar/Graph styles, motion variants, rail theme presets, gradient
   rings, per-ring and per-disc accent colors, item visibility and order, timing controls,

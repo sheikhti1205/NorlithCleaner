@@ -30,6 +30,9 @@ use norlith_core::metrics::{MetricId, MetricUnit, Provenance, Range, Series, Ser
 use norlith_core::motion::Easing;
 use norlith_core::preview::PreviewSpec;
 use norlith_core::rail::{RailMetric, RailVisualStyle};
+use norlith_core::settings::{
+    ChartSelectionSetting, ChartWindowSetting, CleanerSettings, CHART_PAGE_COUNT,
+};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
 use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_NORMAL;
@@ -134,8 +137,8 @@ pub struct PageViewState {
     selections: [ChartSelection; Page::COUNT],
     /// Per-page chart zoom window. `None` is the full unzoomed range. Windows
     /// are fractional so live appends keep the same relative slice and a
-    /// right-anchored zoom stays on the newest data; they reset on page, range
-    /// or presentation changes and when history is cleared.
+    /// right-anchored zoom stays on the newest data; they reset on range or
+    /// presentation changes and when history is cleared.
     zoom: [Option<ChartWindow>; Page::COUNT],
 }
 
@@ -193,6 +196,69 @@ impl Default for PageViewState {
             }),
             zoom: [None; Page::COUNT],
         }
+    }
+}
+
+impl PageViewState {
+    /// Builds the saved per-page chart range, presentation and zoom windows.
+    pub fn from_settings(settings: &CleanerSettings) -> Self {
+        let mut state = Self::default();
+        for page in Page::ALL {
+            let index = page.index();
+            if let Some(setting) = settings.chart_selections.get(index) {
+                state.set_range(page, setting.range);
+                if let Some(presentation) = setting
+                    .presentation
+                    .as_deref()
+                    .and_then(ChartPresentation::from_label)
+                {
+                    state.set_presentation(page, presentation);
+                }
+            }
+            if let Some(window) = settings
+                .chart_zooms
+                .get(index)
+                .and_then(|window| *window)
+                .and_then(ChartWindowSetting::normalized)
+            {
+                state.set_zoom(
+                    page,
+                    ChartWindow {
+                        start: window.start,
+                        end: window.end,
+                    },
+                );
+            }
+        }
+        state
+    }
+
+    /// Per-page chart selections ready to store, in page order.
+    pub fn chart_selections(&self) -> [ChartSelectionSetting; CHART_PAGE_COUNT] {
+        std::array::from_fn(|index| {
+            let selection = self.selection(Page::from_u8(index as u8));
+            ChartSelectionSetting {
+                range: selection.range,
+                presentation: Some(selection.presentation.label().to_string()),
+            }
+        })
+    }
+
+    /// Per-page zoom windows ready to store, in page order.
+    pub fn chart_zooms(&self) -> [Option<ChartWindowSetting>; CHART_PAGE_COUNT] {
+        std::array::from_fn(|index| {
+            self.zoom
+                .get(index)
+                .and_then(|window| *window)
+                .and_then(|window| {
+                    let window = window.normalized();
+                    ChartWindowSetting {
+                        start: window.start,
+                        end: window.end,
+                    }
+                    .normalized()
+                })
+        })
     }
 }
 
@@ -821,12 +887,18 @@ pub const ACTIVITY_FOCUS: [FocusEntry; 7] = [
     },
 ];
 
-pub const SETTINGS_FOCUS: [FocusEntry; 82] = [
+pub const SETTINGS_FOCUS: [FocusEntry; 83] = [
     FocusEntry {
         focus: FocusId::new("settings-theme"),
         page: Page::Settings,
         control: PageControl::Command(PageCommand::CycleTheme),
         label: "Theme",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-icon-pack"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleIconPack),
+        label: "App icons",
     },
     FocusEntry {
         focus: FocusId::new("settings-dark-style"),
@@ -4923,7 +4995,7 @@ mod tests {
     }
 
     #[test]
-    fn zoom_state_clamps_pans_and_resets_on_selection_or_page_changes() {
+    fn zoom_state_clamps_pans_and_resets_on_selection_changes() {
         let mut state = PageViewState::default();
         assert!(state.zoom(Page::Overview).is_full());
         assert!(state.zoom_chart(Page::Overview, 0.5, true));
@@ -4962,6 +5034,68 @@ mod tests {
         );
         state.reset_all_zooms();
         assert!(state.zoom(Page::Cpu).is_full());
+    }
+
+    #[test]
+    fn page_view_state_hydrates_from_saved_chart_settings() {
+        let mut settings = CleanerSettings::default_settings();
+        settings.chart_selections[Page::Cpu.index()] = ChartSelectionSetting {
+            range: Range::Day,
+            presentation: Some("bars".to_string()),
+        };
+        settings.chart_selections[Page::Overview.index()] = ChartSelectionSetting {
+            range: Range::Month,
+            presentation: Some("nonsense".to_string()),
+        };
+        settings.chart_zooms[Page::Cpu.index()] = Some(ChartWindowSetting {
+            start: 0.25,
+            end: 0.75,
+        });
+        settings.chart_zooms[Page::Memory.index()] = Some(ChartWindowSetting {
+            start: 1.5,
+            end: 2.0,
+        });
+        let state = PageViewState::from_settings(&settings);
+        assert_eq!(state.range(Page::Cpu), Range::Day);
+        assert_eq!(state.presentation(Page::Cpu), ChartPresentation::Bars);
+        assert!((state.zoom(Page::Cpu).start - 0.25).abs() < 1e-9);
+        assert!((state.zoom(Page::Cpu).end - 0.75).abs() < 1e-9);
+        assert_eq!(state.range(Page::Overview), Range::Month);
+        assert_eq!(state.presentation(Page::Overview), ChartPresentation::Combo);
+        assert!(state.zoom(Page::Memory).is_full());
+    }
+
+    #[test]
+    fn page_view_state_saves_and_clears_persisted_zoom_windows() {
+        let mut state = PageViewState::default();
+        state.set_presentation(Page::Cpu, ChartPresentation::Donut);
+        state.set_range(Page::Cpu, Range::Day);
+        assert!(state.zoom_chart(Page::Cpu, 0.5, true));
+        let selections = state.chart_selections();
+        assert_eq!(selections[Page::Cpu.index()].range, Range::Day);
+        assert_eq!(
+            selections[Page::Cpu.index()].presentation.as_deref(),
+            Some("Petals")
+        );
+        let zooms = state.chart_zooms();
+        assert!(zooms[Page::Cpu.index()].is_some());
+        state.set_range(Page::Cpu, Range::Week);
+        assert!(state.chart_zooms()[Page::Cpu.index()].is_none());
+        assert!(state.zoom_chart(Page::Memory, 0.5, true));
+        state.reset_all_zooms();
+        assert!(state.chart_zooms().iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn saved_chart_presentation_names_match_selector_labels() {
+        assert_eq!(Page::COUNT, CHART_PAGE_COUNT);
+        for presentation in ChartPresentation::ALL {
+            let name = presentation.label();
+            assert_eq!(
+                norlith_core::settings::normalize_chart_presentation_name(name),
+                Some(name)
+            );
+        }
     }
 
     #[test]
@@ -5069,7 +5203,7 @@ mod tests {
             (Page::Cleanup, 10),
             (Page::Schedule, 4),
             (Page::Activity, 7),
-            (Page::Settings, 82),
+            (Page::Settings, 83),
             (Page::About, 0),
             (Page::DiscreteGpu, 0),
         ] {

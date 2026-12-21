@@ -388,7 +388,12 @@ pub fn capture_page_with_options(
         };
         let bounds = ui::window_bounds(&layout);
         let draw_result: windows::core::Result<()> = (|| {
-            let canvas = Canvas::new(base, &write, &tokens)?;
+            let canvas = Canvas::new(
+                base,
+                &write,
+                &tokens,
+                shell.current_settings().icon_pack,
+            )?;
             crate::host::paint_with_alpha(base, bounds, window_alpha, || {
                 ui::paint_shell(&canvas, &layout, &frame)?;
                 crate::host::paint_with_alpha(base, bounds, alphas.page, || {

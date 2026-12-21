@@ -4,7 +4,10 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::ID2D1Brush;
 
+use norlith_core::settings::IconPack;
+
 use crate::state::Page;
+use crate::ui::icon_data::{self, IconPath};
 use crate::ui::widgets::{height, rect, width, Canvas};
 
 /// One named interface icon.
@@ -51,6 +54,51 @@ pub enum Icon {
     RestartExplorer,
 }
 
+impl Icon {
+    /// Every icon in the order of the generated Lucide and Tabler tables.
+    pub const ALL: [Icon; 39] = [
+        Icon::Overview,
+        Icon::Cpu,
+        Icon::Memory,
+        Icon::Gpu,
+        Icon::Npu,
+        Icon::Storage,
+        Icon::Battery,
+        Icon::Cleanup,
+        Icon::Activity,
+        Icon::Settings,
+        Icon::Search,
+        Icon::Plus,
+        Icon::Minus,
+        Icon::Check,
+        Icon::Cross,
+        Icon::Alert,
+        Icon::Bell,
+        Icon::Clock,
+        Icon::Play,
+        Icon::Download,
+        Icon::Upload,
+        Icon::Copy,
+        Icon::Trash,
+        Icon::Calendar,
+        Icon::Palette,
+        Icon::Rail,
+        Icon::Shield,
+        Icon::Info,
+        Icon::Music,
+        Icon::Save,
+        Icon::Sliders,
+        Icon::ChevronLeft,
+        Icon::ChevronRight,
+        Icon::ArrowUp,
+        Icon::ArrowDown,
+        Icon::Brand,
+        Icon::Stop,
+        Icon::Restart,
+        Icon::RestartExplorer,
+    ];
+}
+
 /// The sidebar icon for one route, shown in both expanded and collapsed states.
 pub fn for_page(page: Page) -> Icon {
     match page {
@@ -72,8 +120,70 @@ pub fn for_page(page: Page) -> Icon {
     }
 }
 
-/// Draws `icon` inside `bounds` with a consistent stroke weight.
+/// Draws `icon` inside `bounds` with a consistent stroke weight using the
+/// icon style currently active on the canvas.
 pub fn draw(canvas: &Canvas<'_>, icon: Icon, bounds: D2D_RECT_F, brush: &ID2D1Brush, stroke: f32) {
+    match canvas.icon_pack() {
+        IconPack::Lucide => draw_bundled(canvas, &icon_data::LUCIDE, icon, bounds, brush, stroke),
+        IconPack::Tabler => draw_bundled(canvas, &icon_data::TABLER, icon, bounds, brush, stroke),
+        IconPack::Classic => draw_classic(canvas, icon, bounds, brush, stroke),
+    }
+}
+
+fn draw_bundled(
+    canvas: &Canvas<'_>,
+    pack: &[&[IconPath]],
+    icon: Icon,
+    bounds: D2D_RECT_F,
+    brush: &ID2D1Brush,
+    stroke: f32,
+) {
+    let w = width(bounds);
+    let h = height(bounds);
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let size = w.min(h);
+    let left = bounds.left + (w - size) * 0.5;
+    let top = bounds.top + (h - size) * 0.5;
+    let Some(paths) = pack.get(icon as usize).copied() else {
+        return;
+    };
+    for path in paths {
+        let points = path.points;
+        if points.len() < 4 {
+            continue;
+        }
+        let mut previous = (
+            left + points[0] * size,
+            top + points[1] * size,
+        );
+        for pair in points[2..].chunks_exact(2) {
+            let next = (left + pair[0] * size, top + pair[1] * size);
+            canvas.line(previous.0, previous.1, next.0, next.1, stroke, brush);
+            previous = next;
+        }
+        if path.closed {
+            canvas.line(
+                previous.0,
+                previous.1,
+                left + points[0] * size,
+                top + points[1] * size,
+                stroke,
+                brush,
+            );
+        }
+    }
+}
+
+/// Draws the original hand-built icon used when Classic is selected.
+fn draw_classic(
+    canvas: &Canvas<'_>,
+    icon: Icon,
+    bounds: D2D_RECT_F,
+    brush: &ID2D1Brush,
+    stroke: f32,
+) {
     let w = width(bounds);
     let h = height(bounds);
     if w <= 0.0 || h <= 0.0 {
@@ -396,6 +506,34 @@ pub fn draw(canvas: &Canvas<'_>, icon: Icon, bounds: D2D_RECT_F, brush: &ID2D1Br
                 tip,
                 (tip.0 - 0.02, tip.1 - 0.11),
             ]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_icon_tables_cover_every_icon_with_normalized_points() {
+        assert_eq!(Icon::ALL.len(), 39);
+        for (name, table) in [("lucide", &icon_data::LUCIDE[..]), ("tabler", &icon_data::TABLER[..])] {
+            assert_eq!(table.len(), Icon::ALL.len(), "{name} table size");
+            for (index, paths) in table.iter().enumerate() {
+                assert!(!paths.is_empty(), "{name} icon {index} has no paths");
+                for path in *paths {
+                    assert!(
+                        path.points.len() >= 4 && path.points.len() % 2 == 0,
+                        "{name} icon {index} has an invalid point count"
+                    );
+                    for value in path.points {
+                        assert!(
+                            value.is_finite() && (0.0..=1.0).contains(value),
+                            "{name} icon {index} has an out-of-range coordinate {value}"
+                        );
+                    }
+                }
+            }
         }
     }
 }

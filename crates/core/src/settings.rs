@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use serde_json::{json, Map, Value};
 
 use crate::alerts::{AlertConfig, QuietWindow};
+use crate::metrics::Range;
 use crate::operations::{CleanupPresetCatalog, MemoryOperation, MemoryOperationCatalog};
 use crate::rail::{RailMetric, RailVariant, RailVisualStyle};
 use crate::schedule::{CleanupSchedule, ScheduleTrigger};
@@ -47,6 +48,53 @@ impl AppTheme {
 }
 
 impl fmt::Display for AppTheme {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+/// Bundled vector icon style used across the app shell and pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IconPack {
+    Lucide,
+    Tabler,
+    Classic,
+}
+
+impl IconPack {
+    pub const ALL: [IconPack; 3] = [IconPack::Lucide, IconPack::Tabler, IconPack::Classic];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            IconPack::Lucide => "Lucide",
+            IconPack::Tabler => "Tabler",
+            IconPack::Classic => "Classic",
+        }
+    }
+
+    pub fn parse(value: &str) -> IconPack {
+        let trimmed = value.trim();
+        if trimmed.eq_ignore_ascii_case("Tabler") || trimmed.eq_ignore_ascii_case("tabler-icons")
+        {
+            IconPack::Tabler
+        } else if trimmed.eq_ignore_ascii_case("Classic")
+            || trimmed.eq_ignore_ascii_case("Original")
+            || trimmed.eq_ignore_ascii_case("Legacy")
+        {
+            IconPack::Classic
+        } else {
+            IconPack::Lucide
+        }
+    }
+}
+
+impl Default for IconPack {
+    fn default() -> Self {
+        IconPack::Lucide
+    }
+}
+
+impl fmt::Display for IconPack {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.name())
     }
@@ -344,6 +392,96 @@ pub fn clamp_rail_position_percent(value: u32) -> u8 {
     value.min(100) as u8
 }
 
+/// Number of dashboard pages whose chart view state is remembered.
+pub const CHART_PAGE_COUNT: usize = 15;
+/// Number of Usage history and Activity sections whose presentation is remembered.
+pub const DATA_CHART_SECTION_COUNT: usize = 11;
+
+/// Saved range and presentation for one dashboard page's chart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChartSelectionSetting {
+    pub range: Range,
+    /// Presentation label as the chart selector shows it, or `None` when the
+    /// page's default presentation applies.
+    pub presentation: Option<String>,
+}
+
+impl Default for ChartSelectionSetting {
+    fn default() -> Self {
+        Self {
+            range: Range::Live,
+            presentation: None,
+        }
+    }
+}
+
+/// Saved horizontal zoom window for one page's chart, as fractions of the full
+/// range.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChartWindowSetting {
+    pub start: f64,
+    pub end: f64,
+}
+
+/// Smallest zoom span kept, matching the chart's `ChartWindow::MIN_SPAN`.
+const CHART_WINDOW_MIN_SPAN: f64 = 0.06;
+
+impl ChartWindowSetting {
+    /// Rejects non-finite or out-of-range windows; a window covering the full
+    /// range normalizes to `None` because it is not a zoom, and a smaller span
+    /// is clamped up to the minimum readable span.
+    pub fn normalized(self) -> Option<Self> {
+        if !self.start.is_finite() || !self.end.is_finite() {
+            return None;
+        }
+        if self.start < 0.0 || self.end > 1.0 || self.start >= self.end {
+            return None;
+        }
+        if self.start <= 0.0 && self.end >= 1.0 {
+            return None;
+        }
+        if self.end - self.start < CHART_WINDOW_MIN_SPAN {
+            let center = (self.start + self.end) / 2.0;
+            let start = (center - CHART_WINDOW_MIN_SPAN / 2.0)
+                .clamp(0.0, 1.0 - CHART_WINDOW_MIN_SPAN);
+            return Some(Self {
+                start,
+                end: start + CHART_WINDOW_MIN_SPAN,
+            });
+        }
+        Some(self)
+    }
+}
+
+/// Canonical name for a dashboard chart presentation label, matched without
+/// regard to case; accepts the older `Donut` spelling for `Petals`.
+pub fn normalize_chart_presentation_name(value: &str) -> Option<&'static str> {
+    let trimmed = value.trim();
+    if trimmed.eq_ignore_ascii_case("Donut") {
+        return Some("Petals");
+    }
+    const NAMES: [&str; 10] = [
+        "Line", "Area", "Dotted", "Combo", "Bars", "Grouped", "Stacked", "Ring", "Petals", "Spark",
+    ];
+    NAMES
+        .iter()
+        .copied()
+        .find(|name| trimmed.eq_ignore_ascii_case(*name))
+}
+
+/// Canonical name for a Usage history or Activity data chart mode label,
+/// matched without regard to case.
+pub fn normalize_data_chart_mode_name(value: &str) -> Option<&'static str> {
+    let trimmed = value.trim();
+    const NAMES: [&str; 8] = [
+        "List", "Bars", "Line", "Area", "Dotted", "Petals", "Spark", "Combo",
+    ];
+    NAMES
+        .iter()
+        .copied()
+        .find(|name| trimmed.eq_ignore_ascii_case(*name))
+}
+
 /// Thresholds, cooldown and quiet mode for the health alerts. Defaults match
 /// `core::alerts::AlertConfig`; tray notifications stay off until enabled.
 #[derive(Debug, Clone, PartialEq)]
@@ -468,6 +606,15 @@ pub struct CleanerSettings {
     pub schedules: Vec<CleanupSchedule>,
     /// Process names never trimmed by scheduled runs, matched by `core::schedule`.
     pub protected_process_names: Vec<String>,
+    /// Per-page chart range and presentation, in `Page::ALL` order.
+    pub chart_selections: [ChartSelectionSetting; CHART_PAGE_COUNT],
+    /// Per-page chart zoom windows, in `Page::ALL` order; `None` is unzoomed.
+    pub chart_zooms: [Option<ChartWindowSetting>; CHART_PAGE_COUNT],
+    /// Per-section Usage history and Activity presentation, in
+    /// `DataChartSection::ALL` order; `None` uses the section default.
+    pub data_chart_modes: [Option<String>; DATA_CHART_SECTION_COUNT],
+    /// Vector icon style used across the shell and pages.
+    pub icon_pack: IconPack,
 }
 
 impl CleanerSettings {
@@ -499,6 +646,10 @@ impl CleanerSettings {
             health_alerts: HealthAlertSettings::default_settings(),
             schedules: Vec::new(),
             protected_process_names: Vec::new(),
+            chart_selections: std::array::from_fn(|_| ChartSelectionSetting::default()),
+            chart_zooms: [None; CHART_PAGE_COUNT],
+            data_chart_modes: std::array::from_fn(|_| None),
+            icon_pack: IconPack::Lucide,
         }
     }
 
@@ -791,6 +942,13 @@ impl SettingsStore for JsonSettingsStore {
             &mut warnings,
             "protected process names",
         );
+        let chart_selections = parse_chart_selections(&document);
+        let chart_zooms = parse_chart_zooms(&document);
+        let data_chart_modes = parse_data_chart_modes(&document);
+        let icon_pack = get_ci(&document, "iconPack")
+            .and_then(Value::as_str)
+            .map(IconPack::parse)
+            .unwrap_or(IconPack::Lucide);
 
         SettingsLoadResult {
             settings: CleanerSettings {
@@ -820,6 +978,10 @@ impl SettingsStore for JsonSettingsStore {
                 health_alerts,
                 schedules,
                 protected_process_names,
+                chart_selections,
+                chart_zooms,
+                data_chart_modes,
+                icon_pack,
             },
             warning: if warnings.is_empty() {
                 None
@@ -930,6 +1092,7 @@ impl SettingsStore for JsonSettingsStore {
             "updateLatencyMs".to_string(),
             json!(clamp_update_latency_ms(settings.update_latency_ms)),
         );
+        document.insert("iconPack".to_string(), json!(settings.icon_pack.name()));
         document.insert(
             "healthAlerts".to_string(),
             health_alerts_to_value(&settings.health_alerts),
@@ -945,6 +1108,42 @@ impl SettingsStore for JsonSettingsStore {
                     .protected_process_names
                     .iter()
                     .map(|name| Value::String(name.clone()))
+                    .collect(),
+            ),
+        );
+        document.insert(
+            "chartSelections".to_string(),
+            Value::Array(
+                settings
+                    .chart_selections
+                    .iter()
+                    .map(chart_selection_to_value)
+                    .collect(),
+            ),
+        );
+        document.insert(
+            "chartZooms".to_string(),
+            Value::Array(
+                settings
+                    .chart_zooms
+                    .iter()
+                    .map(|window| chart_window_to_value(*window))
+                    .collect(),
+            ),
+        );
+        document.insert(
+            "dataChartModes".to_string(),
+            Value::Array(
+                settings
+                    .data_chart_modes
+                    .iter()
+                    .map(|mode| match mode
+                        .as_deref()
+                        .and_then(normalize_data_chart_mode_name)
+                    {
+                        Some(name) => Value::String(name.to_string()),
+                        None => Value::Null,
+                    })
                     .collect(),
             ),
         );
@@ -1521,6 +1720,92 @@ fn normalize_rail_items(items: &[RailMetric]) -> Vec<RailMetric> {
     normalized
 }
 
+fn parse_chart_selections(document: &Value) -> [ChartSelectionSetting; CHART_PAGE_COUNT] {
+    let Some(entries) = get_ci(document, "chartSelections").and_then(Value::as_array) else {
+        return std::array::from_fn(|_| ChartSelectionSetting::default());
+    };
+    std::array::from_fn(|index| {
+        let Some(entry) = entries.get(index).filter(|entry| entry.is_object()) else {
+            return ChartSelectionSetting::default();
+        };
+        let range = get_ci(entry, "range")
+            .and_then(Value::as_str)
+            .and_then(Range::parse)
+            .unwrap_or(Range::Live);
+        let presentation = get_ci(entry, "presentation")
+            .and_then(Value::as_str)
+            .and_then(normalize_chart_presentation_name)
+            .map(str::to_string);
+        ChartSelectionSetting { range, presentation }
+    })
+}
+
+fn parse_chart_zooms(document: &Value) -> [Option<ChartWindowSetting>; CHART_PAGE_COUNT] {
+    let mut zooms = [None; CHART_PAGE_COUNT];
+    let Some(entries) = get_ci(document, "chartZooms").and_then(Value::as_array) else {
+        return zooms;
+    };
+    for (index, slot) in zooms.iter_mut().enumerate() {
+        if let Some(entry) = entries.get(index) {
+            *slot = parse_chart_window(entry);
+        }
+    }
+    zooms
+}
+
+fn parse_chart_window(value: &Value) -> Option<ChartWindowSetting> {
+    if !value.is_object() {
+        return None;
+    }
+    let start = get_ci(value, "start")?.as_f64()?;
+    let end = get_ci(value, "end")?.as_f64()?;
+    ChartWindowSetting { start, end }.normalized()
+}
+
+fn parse_data_chart_modes(document: &Value) -> [Option<String>; DATA_CHART_SECTION_COUNT] {
+    let mut modes = std::array::from_fn(|_| None);
+    let Some(entries) = get_ci(document, "dataChartModes").and_then(Value::as_array) else {
+        return modes;
+    };
+    for (index, slot) in modes.iter_mut().enumerate() {
+        *slot = entries
+            .get(index)
+            .and_then(Value::as_str)
+            .and_then(normalize_data_chart_mode_name)
+            .map(str::to_string);
+    }
+    modes
+}
+
+fn chart_selection_to_value(setting: &ChartSelectionSetting) -> Value {
+    let mut object = Map::new();
+    object.insert("range".to_string(), json!(setting.range.name()));
+    let presentation = setting
+        .presentation
+        .as_deref()
+        .and_then(normalize_chart_presentation_name);
+    object.insert(
+        "presentation".to_string(),
+        match presentation {
+            Some(name) => Value::String(name.to_string()),
+            None => Value::Null,
+        },
+    );
+    Value::Object(object)
+}
+
+fn chart_window_to_value(window: Option<ChartWindowSetting>) -> Value {
+    match window.and_then(ChartWindowSetting::normalized) {
+        Some(window) => {
+            let mut object = Map::new();
+            object.insert("start".to_string(), json!(window.start));
+            object.insert("end".to_string(), json!(window.end));
+            Value::Object(object)
+        }
+        None => Value::Null,
+    }
+}
+
 /// Reads the saved rail item order, falling back to all items when absent.
 fn parse_rail_items(document: &Value) -> Vec<RailMetric> {
     let Some(value) = get_ci(document, "railItems") else {
@@ -1798,6 +2083,144 @@ mod tests {
         assert_eq!(result.settings.theme, AppTheme::Dark);
         assert!(result.settings.close_to_tray);
         assert!(result.warning.is_none());
+    }
+
+    #[test]
+    fn chart_view_and_data_chart_modes_survive_a_save_and_load() {
+        let dir = TempDir::new();
+        let store = JsonSettingsStore::new(dir.file());
+        let mut saved = CleanerSettings::default_settings();
+        saved.chart_selections[0] = ChartSelectionSetting {
+            range: Range::Week,
+            presentation: Some("Bars".to_string()),
+        };
+        saved.chart_selections[2] = ChartSelectionSetting {
+            range: Range::Day,
+            presentation: Some("Petals".to_string()),
+        };
+        saved.chart_zooms[0] = Some(ChartWindowSetting {
+            start: 0.25,
+            end: 0.75,
+        });
+        saved.chart_zooms[2] = Some(ChartWindowSetting {
+            start: 0.0,
+            end: 0.5,
+        });
+        saved.data_chart_modes[2] = Some("Petals".to_string());
+        saved.data_chart_modes[9] = Some("List".to_string());
+        store.save(&saved).unwrap();
+
+        let result = store.load();
+        assert!(result.warning.is_none());
+        assert_eq!(result.settings.chart_selections, saved.chart_selections);
+        assert_eq!(result.settings.chart_zooms, saved.chart_zooms);
+        assert_eq!(result.settings.data_chart_modes, saved.data_chart_modes);
+    }
+
+    #[test]
+    fn missing_or_invalid_chart_view_settings_fall_back_without_warnings() {
+        let dir = TempDir::new();
+        fs::write(
+            dir.file(),
+            r#"{
+                "operations": ["StandbyList"],
+                "chartSelections": [
+                    {"range": "day", "presentation": "bars"},
+                    {"range": "Bogus", "presentation": "Nope"},
+                    "not an object"
+                ],
+                "chartZooms": [
+                    {"start": 0.2, "end": 0.8},
+                    {"start": 0.8, "end": 0.2},
+                    {"start": -0.5, "end": 0.5},
+                    {"start": 1.5, "end": 2.0},
+                    {"start": "bad", "end": 0.5}
+                ],
+                "dataChartModes": ["line", "Bogus", null, 42]
+            }"#,
+        )
+        .unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        let result = store.load();
+        assert!(result.warning.is_none());
+        assert_eq!(
+            result.settings.chart_selections[0],
+            ChartSelectionSetting {
+                range: Range::Day,
+                presentation: Some("Bars".to_string()),
+            }
+        );
+        assert_eq!(result.settings.chart_selections[1], ChartSelectionSetting::default());
+        assert_eq!(result.settings.chart_selections[2], ChartSelectionSetting::default());
+        assert_eq!(
+            result.settings.chart_zooms[0],
+            Some(ChartWindowSetting {
+                start: 0.2,
+                end: 0.8,
+            })
+        );
+        assert_eq!(result.settings.chart_zooms[1], None);
+        assert_eq!(result.settings.chart_zooms[2], None);
+        assert_eq!(result.settings.chart_zooms[3], None);
+        assert_eq!(result.settings.chart_zooms[4], None);
+        assert_eq!(result.settings.data_chart_modes[0], Some("Line".to_string()));
+        assert_eq!(result.settings.data_chart_modes[1], None);
+        assert_eq!(result.settings.data_chart_modes[2], None);
+        assert_eq!(result.settings.data_chart_modes[3], None);
+    }
+
+    #[test]
+    fn chart_names_normalize_and_zoom_windows_reject_invalid_numbers() {
+        assert_eq!(normalize_chart_presentation_name("bars"), Some("Bars"));
+        assert_eq!(normalize_chart_presentation_name(" donut "), Some("Petals"));
+        assert_eq!(normalize_chart_presentation_name("nope"), None);
+        assert_eq!(normalize_data_chart_mode_name("line"), Some("Line"));
+        assert_eq!(normalize_data_chart_mode_name("petals"), Some("Petals"));
+        assert_eq!(normalize_data_chart_mode_name("Chart"), None);
+        assert_eq!(Range::parse("week").map(Range::name), Some("Week"));
+        assert_eq!(
+            ChartWindowSetting {
+                start: f64::NAN,
+                end: 0.5,
+            }
+            .normalized(),
+            None
+        );
+        assert_eq!(
+            ChartWindowSetting {
+                start: 0.2,
+                end: f64::INFINITY,
+            }
+            .normalized(),
+            None
+        );
+        assert_eq!(
+            ChartWindowSetting {
+                start: 0.0,
+                end: 1.0,
+            }
+            .normalized(),
+            None
+        );
+        assert_eq!(
+            ChartWindowSetting {
+                start: 0.25,
+                end: 0.75,
+            }
+            .normalized(),
+            Some(ChartWindowSetting {
+                start: 0.25,
+                end: 0.75,
+            })
+        );
+        let tiny = ChartWindowSetting {
+            start: 0.5,
+            end: 0.51,
+        }
+        .normalized()
+        .expect("tiny window clamps to the minimum span");
+        assert!((tiny.end - tiny.start - CHART_WINDOW_MIN_SPAN).abs() < 1e-9);
+        assert!(tiny.start >= 0.0 && tiny.end <= 1.0);
     }
 
     #[test]
@@ -2812,5 +3235,36 @@ mod tests {
         assert_eq!(schedule.cooldown_minutes, 0);
         assert!(schedule.last_run_ms.is_none());
         assert_eq!(schedule.trigger, ScheduleTrigger::SignIn);
+    }
+
+    #[test]
+    fn icon_pack_defaults_to_lucide_and_round_trips() {
+        assert_eq!(IconPack::default(), IconPack::Lucide);
+        for pack in IconPack::ALL {
+            assert_eq!(IconPack::parse(pack.name()), pack);
+        }
+        assert_eq!(IconPack::parse("tabler-icons"), IconPack::Tabler);
+        assert_eq!(IconPack::parse("original"), IconPack::Classic);
+        assert_eq!(IconPack::parse("unknown"), IconPack::Lucide);
+        assert_eq!(
+            IconPack::ALL.map(IconPack::name),
+            ["Lucide", "Tabler", "Classic"]
+        );
+
+        let dir = TempDir::new();
+        let store = JsonSettingsStore::new(dir.file());
+        let saved = CleanerSettings {
+            icon_pack: IconPack::Tabler,
+            ..CleanerSettings::default_settings()
+        };
+        store.save(&saved).unwrap();
+        let result = store.load();
+        assert!(result.warning.is_none());
+        assert_eq!(result.settings.icon_pack, IconPack::Tabler);
+
+        fs::write(dir.file(), r#"{ "operations": ["StandbyList"], "iconPack": "astral" }"#).unwrap();
+        let result = store.load();
+        assert!(result.warning.is_none());
+        assert_eq!(result.settings.icon_pack, IconPack::Lucide);
     }
 }
