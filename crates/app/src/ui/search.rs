@@ -8,7 +8,7 @@ use norlith_core::settings::AppTheme;
 
 use crate::state::Page;
 use crate::ui::focus::FocusId;
-use crate::ui::PAGE_REGISTRY;
+use crate::ui::{SidebarPages, PAGE_REGISTRY};
 
 /// Focus ids used while the search overlay captures input.
 pub const SEARCH_INPUT_ID: FocusId = FocusId::new("search-input");
@@ -206,11 +206,16 @@ impl SearchIndex {
     pub fn build(diagnostic: bool, can_import: bool) -> Self {
         let mut items = Vec::new();
         for entry in PAGE_REGISTRY.iter() {
+            let keywords = if entry.page == Page::DiscreteGpu {
+                "discrete gpu dedicated graphics adapter video memory"
+            } else {
+                entry.page.subtitle()
+            };
             items.push(SearchItem {
                 title: entry.label,
                 subtitle: "Page",
                 group: "Pages",
-                keywords: entry.page.subtitle(),
+                keywords,
                 action: SearchAction::Navigate(entry.page),
             });
         }
@@ -378,23 +383,48 @@ impl SearchIndex {
         &self.items
     }
 
+    /// Title shown for a search result: the runtime discrete adapter name for
+    /// the discrete page, the static title otherwise.
+    pub fn display_title<'a>(item: &SearchItem, pages: &'a SidebarPages) -> &'a str {
+        match item.action {
+            SearchAction::Navigate(Page::DiscreteGpu) => {
+                pages.label_for(Page::DiscreteGpu)
+            }
+            _ => item.title,
+        }
+    }
+
     /// Case-insensitive, token-filtered results ordered by match quality.
     pub fn filter(&self, query: &str) -> Vec<SearchItem> {
-        let trimmed = query.trim();
-        if trimmed.is_empty() {
-            return self.items.clone();
-        }
-        let lower = trimmed.to_lowercase();
-        let tokens: Vec<&str> = lower.split_whitespace().collect();
-        let mut scored: Vec<(u8, usize, SearchItem)> = self
+        self.filter_for(query, &SidebarPages::all_pages())
+    }
+
+    /// Filters with hidden routes omitted, such as the discrete page when no
+    /// discrete adapter is present, and matching the runtime adapter name.
+    pub fn filter_for(&self, query: &str, pages: &SidebarPages) -> Vec<SearchItem> {
+        let visible: Vec<(usize, &SearchItem)> = self
             .items
             .iter()
             .enumerate()
+            .filter(|(_, item)| match item.action {
+                SearchAction::Navigate(page) => pages.shows(page),
+                _ => true,
+            })
+            .collect();
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return visible.into_iter().map(|(_, item)| *item).collect();
+        }
+        let lower = trimmed.to_lowercase();
+        let tokens: Vec<&str> = lower.split_whitespace().collect();
+        let mut scored: Vec<(u8, usize, SearchItem)> = visible
+            .into_iter()
             .filter_map(|(index, item)| {
-                let title = item.title.to_lowercase();
+                let title_text = display_title(item, pages);
+                let title = title_text.to_lowercase();
                 let haystack = format!(
-                    "{} {} {} {}",
-                    item.title, item.subtitle, item.group, item.keywords
+                    "{} {} {} {} {}",
+                    title_text, item.title, item.subtitle, item.group, item.keywords
                 )
                 .to_lowercase();
                 if !tokens.iter().all(|token| haystack.contains(token)) {
@@ -664,6 +694,44 @@ mod tests {
             theme.first().map(|item| item.action),
             Some(SearchAction::SetTheme(AppTheme::Amoled))
         );
+    }
+
+    #[test]
+    fn hidden_discrete_page_is_not_searchable_and_visible_one_uses_runtime_name() {
+        let index = SearchIndex::build(false, true);
+        let hidden = SidebarPages::without_discrete_gpu();
+        let hidden_results = index.filter_for("discrete", &hidden);
+        assert!(!hidden_results
+            .iter()
+            .any(|item| item.action == SearchAction::Navigate(Page::DiscreteGpu)));
+        let all_visible = index.filter_for("", &hidden);
+        assert_eq!(all_visible.len(), index.items().len() - 1);
+
+        let pages = SidebarPages::with_discrete_name("Runtime Test Adapter");
+        let by_name = index.filter_for("runtime test", &pages);
+        let result = by_name
+            .iter()
+            .find(|item| item.action == SearchAction::Navigate(Page::DiscreteGpu))
+            .copied()
+            .expect("discrete result matched runtime adapter name");
+        assert_eq!(display_title(&result, &pages), "Runtime Test Adapter");
+        assert_eq!(
+            display_title(
+                &SearchItem {
+                    title: "Plain",
+                    subtitle: "Page",
+                    group: "Pages",
+                    keywords: "plain",
+                    action: SearchAction::Navigate(Page::Overview),
+                },
+                &pages
+            ),
+            "Plain"
+        );
+        let generic = index.filter_for("discrete gpu", &pages);
+        assert!(generic
+            .iter()
+            .any(|item| item.action == SearchAction::Navigate(Page::DiscreteGpu)));
     }
 
     #[test]

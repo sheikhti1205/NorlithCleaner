@@ -18,6 +18,7 @@ pub mod export;
 pub mod import;
 pub mod memory;
 pub mod network;
+pub mod npu;
 pub mod power;
 #[cfg(feature = "product")]
 pub mod process;

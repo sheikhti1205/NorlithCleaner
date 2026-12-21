@@ -956,9 +956,9 @@ fn sanitize_group_padding(padding: f64) -> f64 {
 /// column from the full category slot made the first bars fill most of the plot and then
 /// visibly thin out with every new sample. Capping the column keeps a lone bar the same thin
 /// width it has in a full chart, while slots narrower than the cap still shrink the bar so it
-/// stays inside the plot. Ten DIPs leaves room for the corner radius and stays readable at
-/// the rail and dashboard sizes without reading as a slab.
-const MAX_BAR_WIDTH: f64 = 10.0;
+/// stays inside the plot. Five DIPs reads as a thin column overlaid by chart lines instead of
+/// a slab, while leaving room for rounded corners and staying visible at dense live ranges.
+const MAX_BAR_WIDTH: f64 = 5.0;
 
 fn sanitize_bar_gap(gap: f64) -> f64 {
     if gap.is_finite() && gap > 0.0 {
@@ -1979,7 +1979,7 @@ mod tests {
             .iter()
             .find(|bar| bar.series == 1 && bar.category == 0)
             .unwrap();
-        approx(first.rect.x, 25.5);
+        approx(first.rect.x, 30.5);
         approx(first.rect.width, MAX_BAR_WIDTH);
         approx(second.rect.x, 39.5);
         approx(second.rect.width, MAX_BAR_WIDTH);
@@ -2055,7 +2055,7 @@ mod tests {
             approx(bar.rect.width, MAX_BAR_WIDTH);
         }
 
-        approx(bars[0].rect.x, 70.0);
+        approx(bars[0].rect.x, 72.5);
         approx(bars[0].rect.top(), y(3.0));
         approx(bars[0].rect.bottom(), zero_y);
         approx(bars[1].rect.top(), y(7.0));
@@ -2063,7 +2063,7 @@ mod tests {
         approx(bars[2].rect.top(), y(9.0));
         approx(bars[2].rect.bottom(), y(7.0));
 
-        approx(bars[3].rect.x, 220.0);
+        approx(bars[3].rect.x, 222.5);
         approx(bars[3].rect.top(), zero_y);
         approx(bars[3].rect.bottom(), y(-2.0));
         approx(bars[4].rect.top(), y(-2.0));
@@ -2133,6 +2133,32 @@ mod tests {
             assert!(bar.rect.width > 0.0);
             assert!(bar.rect.width < MAX_BAR_WIDTH);
             assert!(bar.rect.left() >= -1e-9 && bar.rect.right() <= narrow.right() + 1e-9);
+        }
+    }
+
+    #[test]
+    fn dense_bars_stay_positive_and_centered_without_vanishing() {
+        assert!(MAX_BAR_WIDTH >= 4.0 && MAX_BAR_WIDTH <= 5.0);
+        let plot = Rect::new(0.0, 0.0, 240.0, 100.0);
+        let domain = Domain::new(0.0, 10.0);
+        // More categories than pixels: each slot is sub-pixel but every bar stays positive
+        // and centered in its slot instead of disappearing.
+        let many = [5.0_f64; 480];
+        let grouped = grouped_bars(plot, domain, &[&many], 0.2, 4.0);
+        assert_eq!(grouped.len(), many.len());
+        let slot_width = plot.width / many.len() as f64;
+        for (index, bar) in grouped.iter().enumerate() {
+            assert!(bar.rect.width > 0.0);
+            assert!(bar.rect.width.is_finite());
+            approx(bar.rect.width, slot_width * 0.8);
+            approx(bar.rect.center().x, (index as f64 + 0.5) * slot_width);
+        }
+        let stacked = stacked_bars(plot, domain, &[&many], 0.2);
+        assert_eq!(stacked.len(), many.len());
+        for bar in &stacked {
+            assert!(bar.rect.width > 0.0);
+            assert!(bar.rect.width.is_finite());
+            approx(bar.rect.width, slot_width * 0.8);
         }
     }
 

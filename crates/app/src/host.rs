@@ -49,22 +49,23 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END,
-    VK_ESCAPE, VK_F5, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SNAPSHOT, VK_SPACE,
-    VK_TAB, VK_UP,
+    GetKeyState, ReleaseCapture, SetCapture, VK_ADD, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN,
+    VK_END, VK_ESCAPE, VK_F5, VK_HOME, VK_LEFT, VK_NUMPAD0, VK_OEM_MINUS, VK_OEM_PLUS,
+    VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SNAPSHOT, VK_SPACE, VK_SUBTRACT, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
     IsChild, IsIconic, IsWindowVisible, KillTimer, LoadCursorW, LoadIconW, PostMessageW,
     PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, TranslateMessage, WindowFromPoint, IDC_ARROW, IDI_APPLICATION,
-    MINMAXINFO, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW,
-    SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
-    WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSW,
-    WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_THICKFRAME,
+    SystemParametersInfoW, TranslateMessage, WindowFromPoint, CS_DBLCLKS, IDC_ARROW,
+    IDI_APPLICATION, MINMAXINFO, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE,
+    SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETTINGCHANGE,
+    WM_SIZE, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPED,
+    WS_SYSMENU, WS_THICKFRAME,
 };
 
 #[cfg(feature = "product")]
@@ -299,13 +300,22 @@ enum AlphaDraw {
 struct A11yFrame<'a> {
     page: Page,
     layout: &'a ShellLayout,
+    sidebar_pages: &'a ui::SidebarPages,
     sidebar_collapsed: bool,
     sidebar_scroll: f32,
     active: Option<FocusId>,
     page_hits: &'a [pages::HitRegion],
     search: Option<A11ySearch<'a>>,
     dialog: Option<A11yDialog<'a>>,
+    schedule_popup: Option<A11ySchedulePopup>,
     schedule_name: Option<String>,
+}
+
+/// Open Schedule draft popup mirrored into the accessibility tree.
+struct A11ySchedulePopup {
+    layout: pages::schedule::SchedulePopupLayout,
+    draft: crate::state::ScheduleDraft,
+    name: String,
 }
 
 /// Search overlay state mirrored into the accessibility tree.
@@ -332,6 +342,7 @@ struct HoverState {
     result: Option<usize>,
     dialog: Option<DialogHit>,
     page_action: Option<pages::Action>,
+    schedule_popup: Option<pages::Action>,
 }
 
 /// Process action requested from a process table row.
@@ -460,6 +471,17 @@ impl App {
         self.started.elapsed().as_millis() as u64
     }
 
+    /// Current sidebar visibility and runtime discrete adapter label.
+    fn sidebar_pages(&self) -> ui::SidebarPages {
+        ui::SidebarPages::from_discrete_name(self.telemetry.discrete_gpu.primary_name())
+    }
+
+    /// Search results for the current visible pages and runtime labels.
+    fn filter_search(&self, query: &str) -> Vec<SearchItem> {
+        let pages = self.sidebar_pages();
+        self.search_index.filter_for(query, &pages)
+    }
+
     fn current_dpi(&self) -> u32 {
         let dpi = unsafe { GetDpiForWindow(self.window) };
         if dpi == 0 {
@@ -512,7 +534,8 @@ impl App {
         viewport: D2D_RECT_F,
         scroll_offset: f32,
     ) -> PageContext<'a> {
-        let overlay_active = self.dialog.is_some() || self.shell.search_open();
+        let overlay_active =
+            self.dialog.is_some() || self.shell.search_open() || self.shell.schedule_draft_open();
         let viewport_width = (viewport.right - viewport.left).max(0.0);
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         PageContext {
@@ -578,7 +601,7 @@ impl App {
         let query = self.shell.search_query();
         let search_open = self.shell.search_open();
         let search_results = if search_open {
-            self.search_index.filter(&query)
+            self.filter_search(&query)
         } else {
             Vec::new()
         };
@@ -596,22 +619,44 @@ impl App {
             dialog: &open.dialog,
             layout: ui::dialog_layout(&self.layout, &open.dialog),
         });
+        let schedule_popup = self.shell.schedule_draft().map(|draft| {
+            let layout = pages::schedule::popup_layout(
+                ui::window_bounds(&self.layout),
+                draft.schedule.trigger,
+            );
+            let name = if self.shell.schedule_name_editing() {
+                self.shell
+                    .schedule_name_draft()
+                    .unwrap_or_else(|| draft.schedule.name.clone())
+            } else {
+                draft.schedule.name.clone()
+            };
+            A11ySchedulePopup {
+                layout,
+                draft,
+                name,
+            }
+        });
         let schedule_name = if page == Page::Schedule {
             self.shell
                 .schedule_name_draft()
+                .or_else(|| self.shell.schedule_draft().map(|draft| draft.schedule.name))
                 .or_else(|| self.shell.selected_schedule().map(|schedule| schedule.name))
         } else {
             None
         };
+        let sidebar_pages = self.sidebar_pages();
         let frame = A11yFrame {
             page,
             layout: &self.layout,
+            sidebar_pages: &sidebar_pages,
             sidebar_collapsed: self.shell.sidebar_collapsed(),
             sidebar_scroll: self.shell.sidebar_scroll(),
             active: self.focus.active(),
             page_hits: &page_hits,
             search,
             dialog,
+            schedule_popup,
             schedule_name,
         };
         let tree = build_a11y_tree(&frame, self.dpi, client_origin(self.window));
@@ -666,6 +711,26 @@ impl App {
             }
             return;
         }
+        if self.shell.schedule_draft_open() {
+            let Some(focus) = pages::schedule::popup_focus_by_id(id) else {
+                return;
+            };
+            match action {
+                A11yAction::Invoke | A11yAction::Toggle => {
+                    if self.focus.focus(focus) {
+                        self.activate_schedule_popup_focus();
+                    }
+                }
+                A11yAction::SetFocus | A11yAction::Select => {
+                    if self.focus.focus(focus) {
+                        self.sync_focus();
+                        invalidate(self.window);
+                    }
+                }
+                A11yAction::Expand | A11yAction::Collapse | A11yAction::Scroll => {}
+            }
+            return;
+        }
         if self.shell.schedule_name_editing() && id != "page-schedule-name" {
             if !self.commit_schedule_name_edit() {
                 self.cancel_schedule_name_edit();
@@ -698,7 +763,7 @@ impl App {
             }
             if let Some(index) = search::result_index_from_node_id(id) {
                 let query = self.shell.search_query();
-                let results = self.search_index.filter(&query);
+                let results = self.filter_search(&query);
                 if index >= results.len() {
                     return;
                 }
@@ -990,6 +1055,11 @@ impl App {
             }
         }
         self.telemetry = bundle;
+        if self.shell.current_page() == Page::DiscreteGpu
+            && self.telemetry.discrete_gpu.primary_name().is_none()
+        {
+            self.navigate(Page::Gpu);
+        }
         self.evaluate_live_alerts();
         if paint {
             self.telemetry_paint_pending = true;
@@ -1186,9 +1256,27 @@ impl App {
                 self.navigate(Page::Schedule);
                 return;
             }
+            PageCommand::AddSchedule => {
+                if self.shell.current_page() != Page::Schedule {
+                    self.navigate(Page::Schedule);
+                }
+                self.open_schedule_popup(None);
+                return;
+            }
             PageCommand::EditSchedule(index) => {
+                if self.shell.current_page() != Page::Schedule {
+                    self.navigate(Page::Schedule);
+                }
                 self.shell.set_schedule_selection(index);
-                self.navigate(Page::Schedule);
+                self.open_schedule_popup(Some(index));
+                return;
+            }
+            PageCommand::SaveScheduleDraft => {
+                self.save_schedule_popup();
+                return;
+            }
+            PageCommand::DiscardScheduleDraft => {
+                self.discard_schedule_popup();
                 return;
             }
             PageCommand::SelectProcess(pid) => {
@@ -1302,6 +1390,28 @@ impl App {
                 }
                 return;
             }
+            PageCommand::BeginProcessSearchEdit => {
+                if self.dialog.is_none() && self.shell.begin_process_search_edit() {
+                    let page = self.shell.current_page();
+                    if let Some(search_focus) = pages::process_search_focus_id(page) {
+                        if self.focus.focus(search_focus) {
+                            self.sync_focus();
+                        } else {
+                            self.sync_a11y();
+                        }
+                    }
+                    self.hover.page_action = None;
+                    self.sync_a11y();
+                    invalidate(self.window);
+                }
+                return;
+            }
+            PageCommand::ClearProcessSearch => {
+                self.shell.apply_page_command(command);
+                self.sync_a11y();
+                invalidate(self.window);
+                return;
+            }
             PageCommand::ToggleRailEnabled
             | PageCommand::SetRailEdge(_)
             | PageCommand::CycleRailEdge
@@ -1324,11 +1434,136 @@ impl App {
                 self.motion.set(motion::THEME, 0.0);
                 self.start_motion(motion::THEME, 1.0, motion::DURATION_BLEND, Easing::Standard);
             }
+            PageCommand::SetSelectedScheduleTrigger(_)
+            | PageCommand::SetScheduleTriggerKind(_) => {
+                self.shell.apply_page_command(command);
+                if self.shell.schedule_draft_open() {
+                    if let Some(draft) = self.shell.schedule_draft() {
+                        self.focus.set_order(pages::schedule::popup_focus_order(
+                            draft.schedule.trigger,
+                        ));
+                        self.sync_focus();
+                    }
+                }
+            }
             _ => self.shell.apply_page_command(command),
         }
         self.refresh_tooltip();
         self.sync_a11y();
         invalidate(self.window);
+    }
+
+    fn open_schedule_popup(&mut self, index: Option<usize>) {
+        if self.dialog.is_some() || self.shell.search_open() {
+            return;
+        }
+        if self.shell.schedule_draft_open() {
+            self.discard_schedule_popup();
+        }
+        self.shell.end_usage_search_edit();
+        self.shell.end_process_search_edit();
+        self.shell.cancel_schedule_name_edit();
+        let opened = match index {
+            Some(index) => self.shell.open_schedule_draft_existing(index),
+            None => self.shell.open_schedule_draft_new(),
+        };
+        if !opened {
+            self.sync_a11y();
+            invalidate(self.window);
+            return;
+        }
+        if let Some(index) = index {
+            self.shell.set_schedule_selection(index);
+        }
+        while self.focus.overlay_depth() > 0 {
+            let _ = self.focus.close_overlay();
+        }
+        let Some(draft) = self.shell.schedule_draft() else {
+            return;
+        };
+        if !self
+            .focus
+            .open_overlay(
+                OverlayKind::Dialog,
+                pages::schedule::popup_focus_order(draft.schedule.trigger),
+            )
+        {
+            self.shell.cancel_schedule_draft();
+            return;
+        }
+        self.focus.focus(pages::schedule::SCHEDULE_NAME_FOCUS);
+        self.shell.begin_schedule_name_edit();
+        self.hover = HoverState::default();
+        self.sync_focus();
+        self.sync_a11y();
+        invalidate(self.window);
+    }
+
+    fn discard_schedule_popup(&mut self) {
+        if !self.shell.schedule_draft_open() {
+            return;
+        }
+        self.shell.cancel_schedule_draft();
+        let page = self.shell.current_page();
+        if self.focus.overlay_kind() == Some(OverlayKind::Dialog) {
+            let sidebar_pages = self.sidebar_pages();
+            let _ = dialogs::restore_focus(&mut self.focus, base_focus_order(page, &sidebar_pages));
+        }
+        self.hover = HoverState::default();
+        self.sync_focus();
+        self.sync_a11y();
+        invalidate(self.window);
+    }
+
+    fn save_schedule_popup(&mut self) {
+        if !self.shell.schedule_draft_open() {
+            return;
+        }
+        if self.shell.schedule_name_editing() && !self.commit_schedule_name_edit() {
+            return;
+        }
+        match self.shell.save_schedule_draft() {
+            Ok(()) => {
+                let page = self.shell.current_page();
+                if self.focus.overlay_kind() == Some(OverlayKind::Dialog) {
+                    let sidebar_pages = self.sidebar_pages();
+                    let _ = dialogs::restore_focus(
+                        &mut self.focus,
+                        base_focus_order(page, &sidebar_pages),
+                    );
+                }
+                self.hover = HoverState::default();
+                self.sync_focus();
+                self.refresh_tooltip();
+                self.sync_a11y();
+                invalidate(self.window);
+            }
+            Err(_) => {
+                self.sync_focus();
+                self.refresh_tooltip();
+                self.sync_a11y();
+                invalidate(self.window);
+            }
+        }
+    }
+
+    fn activate_schedule_popup_focus(&mut self) {
+        let Some(active) = self.focus.active() else {
+            return;
+        };
+        if active == pages::schedule::SCHEDULE_SAVE_FOCUS {
+            self.save_schedule_popup();
+        } else if active == pages::schedule::SCHEDULE_DISCARD_FOCUS
+            || active == pages::schedule::SCHEDULE_POPUP_CLOSE_FOCUS
+        {
+            self.discard_schedule_popup();
+        } else if let Some(command) = pages::schedule::popup_focus_command(active) {
+            if self.shell.schedule_name_editing() && active != pages::schedule::SCHEDULE_NAME_FOCUS
+            {
+                let _ = self.commit_schedule_name_edit();
+            }
+            self.activate_page_action(pages::Action::Command(command));
+        }
     }
 
     #[cfg(feature = "product")]
@@ -1717,7 +1952,7 @@ impl App {
         let query = self.shell.search_query();
         let search_open = self.shell.search_open();
         let search_results: Vec<SearchItem> = if search_open {
-            self.search_index.filter(&query)
+            self.filter_search(&query)
         } else {
             Vec::new()
         };
@@ -1756,10 +1991,13 @@ impl App {
             .iter()
             .find(|entry| Some(entry.focus) == active)
             .map(|entry| entry.page);
-        let overlay_active = self.dialog.is_some() || search_open;
+        let overlay_active =
+            self.dialog.is_some() || search_open || self.shell.schedule_draft_open();
+        let sidebar_pages = self.sidebar_pages();
+        let active_slot = sidebar_pages.visible_index(page).unwrap_or(0) as f32;
         let sidebar_active = self
             .motion
-            .control_spring("sidebar-active", page.index() as f32, now);
+            .control_spring("sidebar-active", active_slot, now);
         let brand_target = if !overlay_active && (self.hover.brand || active == Some(brand_id)) {
             1.0
         } else {
@@ -1793,6 +2031,7 @@ impl App {
         };
         let frame = ShellFrame {
             page,
+            sidebar_pages: &sidebar_pages,
             search_open,
             search_query: &query,
             hovered_page: if overlay_active {
@@ -1857,6 +2096,13 @@ impl App {
                 ui::paint_scrollbar(&canvas, &layout, &frame);
                 Ok(())
             })?;
+            if let Some(draft) = self.shell.schedule_draft() {
+                let popup_context = PageContext {
+                    hover: self.hover.schedule_popup,
+                    ..context
+                };
+                pages::schedule::paint_popup(&canvas, &popup_context, bounds, &draft);
+            }
             if !self.toast_text.is_empty() {
                 let toast_alpha = clamp_alpha(motion_frame.toast);
                 paint_with_alpha(target, bounds, toast_alpha, || {
@@ -1869,7 +2115,8 @@ impl App {
                     ui::paint_search_overlay(&canvas, &layout, &frame, alphas.search)
                 })?;
             } else if let Some(snapshot) = &self.closing_search {
-                let mut close_frame = ShellFrame::for_page(page, frame.scroll);
+                let mut close_frame =
+                    ShellFrame::for_page(page, frame.scroll, frame.sidebar_pages);
                 close_frame.search_open = true;
                 close_frame.search_query = snapshot.query.as_str();
                 close_frame.search_results = snapshot.results.as_slice();
@@ -2301,8 +2548,46 @@ impl App {
         }
     }
 
-    fn wheel(&mut self, delta: i32) {
-        if self.dialog.is_some() || self.shell.search_open() {
+    fn chart_plot_at(&self, x: f32, y: f32) -> Option<(Page, D2D_RECT_F)> {
+        let page = self.shell.current_page();
+        if !matches!(
+            page,
+            Page::Overview
+                | Page::Cpu
+                | Page::Memory
+                | Page::Gpu
+                | Page::Npu
+                | Page::Storage
+                | Page::Battery
+                | Page::Network
+        ) {
+            return None;
+        }
+        let viewport = ui::content_viewport(&self.layout);
+        let system_light = theme::system_is_light();
+        let tokens = ui::tokens::for_settings(&self.shell.current_settings(), system_light);
+        let content_height = self.measured_content_height(page, &tokens);
+        let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+        let offset = ui::widgets::clamp_scroll_offset(
+            self.shell.scroll_offset(page),
+            content_height,
+            viewport_height,
+        );
+        let context = self.page_context(page, &tokens, &self.layout, viewport, offset);
+        let world = pages::main_chart_bounds(&context)?;
+        let card = pages::screen_rect(viewport, world, offset);
+        if x < card.left || x > card.right || y < card.top || y > card.bottom {
+            return None;
+        }
+        let presentation = self.page_view.presentation(page);
+        let show_axes = presentation.uses_axes();
+        let show_legend = pages::page_has_multi_series(page) && presentation.uses_legend();
+        let layout = crate::ui::charts::chart_layout(card, show_legend, show_axes);
+        Some((page, layout.plot))
+    }
+
+    fn wheel(&mut self, delta: i32, ctrl: bool, shift: bool) {
+        if self.dialog.is_some() || self.shell.search_open() || self.shell.schedule_draft_open() {
             return;
         }
         self.sync_sidebar_layout();
@@ -2310,7 +2595,8 @@ impl App {
         if let Some((x, y)) = self.mouse {
             let sidebar = self.layout.sidebar;
             if x >= sidebar.left && x <= sidebar.right && y >= sidebar.top && y <= sidebar.bottom {
-                let max = ui::sidebar_max_scroll(&self.layout);
+                let sidebar_pages = self.sidebar_pages();
+                let max = ui::sidebar_max_scroll_for(&self.layout, &sidebar_pages);
                 let current = self.shell.sidebar_scroll();
                 let next = (current + notches * 40.0).clamp(0.0, max);
                 if (next - current).abs() > f32::EPSILON {
@@ -2318,6 +2604,26 @@ impl App {
                     invalidate(self.window);
                 }
                 return;
+            }
+            if (ctrl || shift) && delta != 0 {
+                if let Some((page, plot)) = self.chart_plot_at(x, y) {
+                    let changed = if ctrl {
+                        let fraction = if plot.right > plot.left {
+                            ((x - plot.left) / (plot.right - plot.left)).clamp(0.0, 1.0) as f64
+                        } else {
+                            0.5
+                        };
+                        self.page_view.zoom_chart(page, fraction, delta > 0)
+                    } else {
+                        self.page_view.pan_chart(page, notches as f64)
+                    };
+                    if changed {
+                        self.hover.page_action = None;
+                        self.sync_a11y();
+                        invalidate(self.window);
+                    }
+                    return;
+                }
             }
         }
         let page = self.shell.current_page();
@@ -2430,13 +2736,22 @@ impl App {
     }
 
     fn navigate(&mut self, page: Page) {
+        let page = ui::resolve_visible_page(page, &self.sidebar_pages());
+        if self.shell.schedule_draft_open() {
+            self.discard_schedule_popup();
+        }
         self.shell.cancel_schedule_name_edit();
         self.shell.end_usage_search_edit();
+        self.shell.end_process_search_edit();
         self.shell.clear_selected_process();
         self.shell.navigate(page);
+        // Page changes start the chart at its full unzoomed range.
+        self.page_view.reset_zoom(page);
         self.reveal_sidebar_page(page);
         if self.focus.overlay_depth() == 0 {
-            self.focus.set_order(base_focus_order(page));
+            let pages = self.sidebar_pages();
+            self.focus
+                .set_order(base_focus_order(page, &pages));
         }
         self.focus.focus(ui::page_entry(page).focus);
         self.sync_focus();
@@ -2467,11 +2782,15 @@ impl App {
     }
 
     fn reveal_sidebar_page(&mut self, page: Page) {
-        let geometry = ui::sidebar_geometry(&self.layout);
+        let sidebar_pages = self.sidebar_pages();
+        if !sidebar_pages.shows(page) {
+            return;
+        }
+        let geometry = ui::sidebar_geometry_for(&self.layout, &sidebar_pages);
         let base = geometry.items[page.index()];
         let top_area = self.layout.brand_button.bottom + 8.0;
         let bottom_area = self.layout.height.max(top_area);
-        let max_scroll = ui::sidebar_max_scroll(&self.layout);
+        let max_scroll = ui::sidebar_max_scroll_for(&self.layout, &sidebar_pages);
         let current = self.shell.sidebar_scroll();
         let next = if base.top - current < top_area {
             (base.top - top_area).clamp(0.0, max_scroll)
@@ -2489,8 +2808,12 @@ impl App {
         if self.dialog.is_some() || self.shell.search_open() {
             return;
         }
+        if self.shell.schedule_draft_open() {
+            self.discard_schedule_popup();
+        }
         self.shell.cancel_schedule_name_edit();
         self.shell.end_usage_search_edit();
+        self.shell.end_process_search_edit();
         self.shell.open_search();
         self.search_caret = 0;
         if !self
@@ -2520,7 +2843,7 @@ impl App {
             return;
         }
         let query = self.shell.search_query();
-        let results = self.search_index.filter(&query);
+        let results = self.filter_search(&query);
         self.closing_search = Some(SearchCloseSnapshot {
             query,
             results,
@@ -2533,8 +2856,9 @@ impl App {
         self.shell.close_search();
         self.search_caret = 0;
         let _ = self.focus.close_overlay_of(OverlayKind::Search);
+        let sidebar_pages = self.sidebar_pages();
         self.focus
-            .set_order(base_focus_order(self.shell.current_page()));
+            .set_order(base_focus_order(self.shell.current_page(), &sidebar_pages));
         self.sync_focus();
         self.hover = HoverState::default();
         self.start_motion(
@@ -2551,8 +2875,12 @@ impl App {
         if self.dialog.is_some() {
             return;
         }
+        if self.shell.schedule_draft_open() {
+            self.discard_schedule_popup();
+        }
         self.shell.cancel_schedule_name_edit();
         self.shell.end_usage_search_edit();
+        self.shell.end_process_search_edit();
         if self.shell.search_open() {
             self.close_search();
         }
@@ -2603,7 +2931,8 @@ impl App {
         let pending_process = self.pending_process_action.take();
         let effect = dialog_effect(choice, open.action, open.dialog.kind);
         let page = self.shell.current_page();
-        let _ = dialogs::restore_focus(&mut self.focus, base_focus_order(page));
+        let sidebar_pages = self.sidebar_pages();
+        let _ = dialogs::restore_focus(&mut self.focus, base_focus_order(page, &sidebar_pages));
         self.sync_focus();
         self.closing_dialog = Some(open.dialog);
         self.start_motion(
@@ -2616,7 +2945,8 @@ impl App {
             DialogEffect::None => {}
             DialogEffect::StartCleanup => {
                 self.shell.navigate(Page::Overview);
-                self.focus.set_order(base_focus_order(Page::Overview));
+                self.focus
+                    .set_order(base_focus_order(Page::Overview, &sidebar_pages));
                 self.focus.focus(ui::page_entry(Page::Overview).focus);
                 self.sync_focus();
                 self.shell.start_cleanup();
@@ -2628,6 +2958,7 @@ impl App {
             }
             DialogEffect::ClearHistory => {
                 let _ = self.history.clear();
+                self.page_view.reset_all_zooms();
                 self.history_dirty = false;
                 self.shell.set_status("Metric history cleared.");
                 self.refresh_tooltip();
@@ -2718,7 +3049,7 @@ impl App {
 
     fn move_search_selection(&mut self, delta: i32) {
         let query = self.shell.search_query();
-        let results = self.search_index.filter(&query);
+        let results = self.filter_search(&query);
         let mut model = SearchModel {
             open: true,
             query,
@@ -2734,7 +3065,7 @@ impl App {
 
     fn activate_search_selection(&mut self) {
         let query = self.shell.search_query();
-        let results = self.search_index.filter(&query);
+        let results = self.filter_search(&query);
         let Some(index) = search::selected_index(self.shell.search_selection(), results.len())
         else {
             return;
@@ -3071,6 +3402,10 @@ impl App {
             } else if self.shell.usage_search_editing() {
                 self.shell.append_usage_search(&text);
                 invalidate(self.window);
+            } else if self.shell.process_search_editing() {
+                self.shell.append_process_search(&text);
+                self.sync_a11y();
+                invalidate(self.window);
             }
         }
     }
@@ -3087,20 +3422,34 @@ impl App {
         }
         if value == '/'
             && !self.shell.search_open()
+            && !self.shell.schedule_draft_open()
             && !self.shell.schedule_name_editing()
             && !self.shell.usage_search_editing()
+            && !self.shell.process_search_editing()
         {
             self.open_search();
             return;
         }
         let mut text = String::new();
         text.push(value);
-        if self.shell.search_open() {
+        if self.shell.schedule_draft_open() {
+            if self.shell.schedule_name_editing() {
+                self.insert_schedule_name_text(&text);
+            } else if self.focus.active() == Some(pages::schedule::SCHEDULE_NAME_FOCUS)
+                && self.shell.begin_schedule_name_edit()
+            {
+                self.insert_schedule_name_text(&text);
+            }
+        } else if self.shell.search_open() {
             self.insert_search_text(&text);
         } else if self.shell.schedule_name_editing() {
             self.insert_schedule_name_text(&text);
         } else if self.shell.usage_search_editing() {
             self.shell.append_usage_search(&text);
+            self.sync_a11y();
+            invalidate(self.window);
+        } else if self.shell.process_search_editing() {
+            self.shell.append_process_search(&text);
             self.sync_a11y();
             invalidate(self.window);
         }
@@ -3122,6 +3471,42 @@ impl App {
                 self.move_focus(if shift { -1 } else { 1 });
             } else if !ctrl && (key == VK_RETURN.0 || key == VK_SPACE.0) {
                 self.activate_dialog_focus();
+            }
+            return;
+        }
+        if self.shell.schedule_draft_open() {
+            if key == VK_ESCAPE.0 {
+                self.discard_schedule_popup();
+            } else if key == VK_TAB.0 {
+                if self.shell.schedule_name_editing() {
+                    let _ = self.commit_schedule_name_edit();
+                }
+                self.move_focus(if shift { -1 } else { 1 });
+            } else if self.shell.schedule_name_editing() {
+                if key == VK_RETURN.0 {
+                    let _ = self.commit_schedule_name_edit();
+                } else if key == VK_BACK.0 {
+                    self.backspace_schedule_name();
+                } else if key == VK_DELETE.0 {
+                    self.delete_schedule_name();
+                } else if key == VK_LEFT.0 {
+                    self.move_schedule_name_caret(-1);
+                } else if key == VK_RIGHT.0 {
+                    self.move_schedule_name_caret(1);
+                } else if key == VK_HOME.0 {
+                    self.move_schedule_name_caret_to(0);
+                } else if key == VK_END.0 {
+                    let end = self
+                        .shell
+                        .schedule_name_draft()
+                        .map(|draft| draft.len())
+                        .unwrap_or(0);
+                    self.move_schedule_name_caret_to(end);
+                } else if ctrl && key == b'V' as u16 {
+                    self.paste_clipboard();
+                }
+            } else if !ctrl && (key == VK_RETURN.0 || key == VK_SPACE.0) {
+                self.activate_schedule_popup_focus();
             }
             return;
         }
@@ -3196,6 +3581,37 @@ impl App {
             }
             return;
         }
+        if self.shell.process_search_editing() {
+            if key == VK_ESCAPE.0 || key == VK_RETURN.0 {
+                self.shell.end_process_search_edit();
+                self.sync_a11y();
+                invalidate(self.window);
+            } else if key == VK_TAB.0 {
+                self.shell.end_process_search_edit();
+                self.move_focus(if shift { -1 } else { 1 });
+            } else if key == VK_BACK.0 {
+                self.shell.backspace_process_search();
+                invalidate(self.window);
+            } else if ctrl && key == b'V' as u16 {
+                self.paste_clipboard();
+            }
+            return;
+        }
+        let zoom_in_key = key == VK_OEM_PLUS.0 || key == VK_ADD.0;
+        let zoom_out_key = key == VK_OEM_MINUS.0 || key == VK_SUBTRACT.0;
+        let zoom_reset_key = key == b'0' as u16 || key == VK_NUMPAD0.0;
+        if ctrl && (zoom_in_key || zoom_out_key || zoom_reset_key) {
+            let page = self.shell.current_page();
+            let changed = if zoom_reset_key {
+                self.page_view.reset_zoom(page)
+            } else {
+                self.page_view.zoom_chart(page, 0.5, zoom_in_key)
+            };
+            if changed {
+                invalidate(self.window);
+            }
+            return;
+        }
         if key == VK_F5.0 || (ctrl && key == b'R' as u16) {
             self.shell.refresh_memory();
             self.refresh_telemetry();
@@ -3252,6 +3668,45 @@ impl App {
     fn click(&mut self, px: f32, py: f32) {
         self.sync_sidebar_layout();
         let (x, y) = self.dip_point(px, py);
+        if self.shell.schedule_draft_open() {
+            let Some(draft) = self.shell.schedule_draft() else {
+                return;
+            };
+            let layout = pages::schedule::popup_layout(
+                ui::window_bounds(&self.layout),
+                draft.schedule.trigger,
+            );
+            match pages::schedule::popup_hit(&layout, x, y) {
+                pages::schedule::SchedulePopupHit::Backdrop => self.discard_schedule_popup(),
+                pages::schedule::SchedulePopupHit::Card => {
+                    if self.shell.schedule_name_editing() {
+                        let _ = self.commit_schedule_name_edit();
+                    }
+                }
+                pages::schedule::SchedulePopupHit::Control { action, focus } => {
+                    if self.focus.focus(focus) {
+                        self.sync_focus();
+                    }
+                    let is_name_field = matches!(
+                        action,
+                        pages::Action::Command(PageCommand::BeginScheduleNameEdit)
+                    );
+                    if self.shell.schedule_name_editing() && !is_name_field {
+                        let _ = self.commit_schedule_name_edit();
+                    }
+                    match action {
+                        pages::Action::Command(PageCommand::SaveScheduleDraft) => {
+                            self.save_schedule_popup()
+                        }
+                        pages::Action::Command(PageCommand::DiscardScheduleDraft) => {
+                            self.discard_schedule_popup()
+                        }
+                        other => self.activate_page_action(other),
+                    }
+                }
+            }
+            return;
+        }
         if self.dialog.is_some() {
             let (hit, has_confirm, has_cancel) = {
                 let Some(open) = self.dialog.as_ref() else {
@@ -3289,7 +3744,7 @@ impl App {
             if ui::search_palette_hit(&self.layout, x, y) {
                 if let Some(slot) = ui::search_row_slot_at(&self.layout, x, y) {
                     let query = self.shell.search_query();
-                    let results = self.search_index.filter(&query);
+                    let results = self.filter_search(&query);
                     let capacity = ui::search_result_capacity(&self.layout);
                     let (start, visible) = search::visible_result_range(
                         results.len(),
@@ -3328,6 +3783,14 @@ impl App {
                 self.shell.end_usage_search_edit();
             }
         }
+        if self.shell.process_search_editing() {
+            let on_search_field = self.page_hit_region(x, y).is_some_and(|region| {
+                region.action == pages::Action::Command(PageCommand::BeginProcessSearchEdit)
+            });
+            if !on_search_field {
+                self.shell.end_process_search_edit();
+            }
+        }
         if ui::brand_hit(&self.layout, x, y) {
             self.focus.focus(FocusId::new("sidebar-brand"));
             self.sync_focus();
@@ -3340,9 +3803,14 @@ impl App {
             self.open_search();
             return;
         }
-        if let Some(page) =
-            ui::sidebar_hit_scrolled(&self.layout, x, y, self.shell.sidebar_scroll())
-        {
+        let sidebar_pages = self.sidebar_pages();
+        if let Some(page) = ui::sidebar_hit_scrolled_for(
+            &self.layout,
+            x,
+            y,
+            self.shell.sidebar_scroll(),
+            &sidebar_pages,
+        ) {
             self.focus.focus(ui::page_entry(page).focus);
             self.sync_focus();
             self.navigate(page);
@@ -3392,14 +3860,26 @@ impl App {
         }
         let previous = self.hover;
         let mut next = HoverState::default();
-        if self.dialog.is_some() {
+        if self.shell.schedule_draft_open() {
+            if let Some(draft) = self.shell.schedule_draft() {
+                let layout = pages::schedule::popup_layout(
+                    ui::window_bounds(&self.layout),
+                    draft.schedule.trigger,
+                );
+                if let pages::schedule::SchedulePopupHit::Control { action, .. } =
+                    pages::schedule::popup_hit(&layout, x, y)
+                {
+                    next.schedule_popup = Some(action);
+                }
+            }
+        } else if self.dialog.is_some() {
             if let Some(open) = self.dialog.as_ref() {
                 let measured = ui::dialog_layout(&self.layout, &open.dialog);
                 next.dialog = Some(measured.hit(x, y));
             }
         } else if self.shell.search_open() {
             let query = self.shell.search_query();
-            let results = self.search_index.filter(&query);
+            let results = self.filter_search(&query);
             let capacity = ui::search_result_capacity(&self.layout);
             let (start, visible) = search::visible_result_range(
                 results.len(),
@@ -3416,7 +3896,14 @@ impl App {
                 }
             }
         } else {
-            next.page = ui::sidebar_hit_scrolled(&self.layout, x, y, self.shell.sidebar_scroll());
+            let sidebar_pages = self.sidebar_pages();
+            next.page = ui::sidebar_hit_scrolled_for(
+                &self.layout,
+                x,
+                y,
+                self.shell.sidebar_scroll(),
+                &sidebar_pages,
+            );
             next.brand = ui::brand_hit(&self.layout, x, y);
             next.search = ui::search_button_hit(&self.layout, x, y);
             next.scrollbar = self.dragging_scrollbar || self.scrollbar_hit(x, y);
@@ -3805,7 +4292,8 @@ fn build_a11y_tree(frame: &A11yFrame<'_>, dpi: u32, origin: (i32, i32)) -> A11yT
     tree.set_bounds(root, bounds(ui::window_bounds(frame.layout)));
 
     let mut base_order = Vec::new();
-    let geometry = ui::sidebar_geometry_scrolled(frame.layout, frame.sidebar_scroll);
+    let geometry =
+        ui::sidebar_geometry_scrolled_for(frame.layout, frame.sidebar_scroll, frame.sidebar_pages);
     let sidebar = tree.add_child(
         root,
         a11y::sidebar_node("sidebar", "Navigation", bounds(frame.layout.sidebar)),
@@ -3829,10 +4317,11 @@ fn build_a11y_tree(frame: &A11yFrame<'_>, dpi: u32, origin: (i32, i32)) -> A11yT
     let visible_top = bounds(frame.layout.brand_button).bottom();
     let sidebar_bounds = bounds(frame.layout.sidebar);
     let visible_bottom = sidebar_bounds.y + sidebar_bounds.h;
-    for entry in ui::PAGE_REGISTRY.iter() {
+    for entry in frame.sidebar_pages.visible_entries() {
         let id = entry.focus.as_str();
         let item_bounds = bounds(geometry.items[entry.page.index()]);
-        let mut node = a11y::button_node(id, entry.label, item_bounds);
+        let mut node =
+            a11y::button_node(id, frame.sidebar_pages.label_for(entry.page), item_bounds);
         node.actions.push(A11yAction::Select);
         node.state.selected = Some(entry.page == frame.page);
         node.state.focused = focused(id);
@@ -3854,7 +4343,11 @@ fn build_a11y_tree(frame: &A11yFrame<'_>, dpi: u32, origin: (i32, i32)) -> A11yT
 
     let page_node = tree.add_child(
         root,
-        a11y::page_node("page", frame.page.title(), bounds(frame.layout.content)),
+        a11y::page_node(
+            "page",
+            frame.sidebar_pages.label_for(frame.page),
+            bounds(frame.layout.content),
+        ),
     );
     for entry in pages::focus_entries(frame.page) {
         let mut combined: Option<D2D_RECT_F> = None;
@@ -3928,12 +4421,51 @@ fn build_a11y_tree(frame: &A11yFrame<'_>, dpi: u32, origin: (i32, i32)) -> A11yT
                 continue;
             };
             let id = search::result_node_id(index);
-            let mut result =
-                a11y::search_result_node(id.as_str(), item.title, bounds(result_bounds));
+            let mut result = a11y::search_result_node(
+                id.as_str(),
+                search::display_title(item, frame.sidebar_pages),
+                bounds(result_bounds),
+            );
             result.help_text = Some(item.subtitle.to_string());
             result.state.selected = Some(index == search.selection);
             result.state.focused = focused(id.as_str());
             tree.add_child(overlay_node, result);
+        }
+    }
+
+    let mut schedule_popup_order = Vec::new();
+    if let Some(popup) = &frame.schedule_popup {
+        let title = if popup.draft.original_index.is_some() {
+            "Edit schedule"
+        } else {
+            "Add schedule"
+        };
+        let mut container =
+            a11y::dialog_node("schedule-popup", title, bounds(popup.layout.bounds));
+        container.help_text = Some("Draft · changes are not saved yet.".to_string());
+        let popup_node = tree.add_child(root, container);
+        for control in pages::schedule::popup_controls(&popup.layout) {
+            let mut node = if control.focus == pages::schedule::SCHEDULE_NAME_FOCUS {
+                let mut node = A11yNode::new(control.focus.as_str(), A11yRole::Edit, control.label)
+                    .with_bounds(bounds(control.bounds))
+                    .with_actions([
+                        A11yAction::Invoke,
+                        A11yAction::SetFocus,
+                        A11yAction::Select,
+                    ]);
+                node.value = Some(popup.name.clone());
+                node
+            } else {
+                A11yNode::new(control.focus.as_str(), A11yRole::Button, control.label)
+                    .with_bounds(bounds(control.bounds))
+                    .with_actions([
+                        A11yAction::Invoke,
+                        A11yAction::SetFocus,
+                        A11yAction::Select,
+                    ])
+            };
+            node.state.focused = focused(control.focus.as_str());
+            schedule_popup_order.push(tree.add_child(popup_node, node));
         }
     }
 
@@ -3968,6 +4500,8 @@ fn build_a11y_tree(frame: &A11yFrame<'_>, dpi: u32, origin: (i32, i32)) -> A11yT
     let _ = tree.sync_from_focus(frame.active.map(|id| id.as_str()));
     if frame.dialog.is_some() {
         tree.set_focus_order(dialog_order);
+    } else if frame.schedule_popup.is_some() {
+        tree.set_focus_order(schedule_popup_order);
     } else if frame.search.is_some() {
         tree.set_focus_order(search_order);
     } else {
@@ -4005,8 +4539,8 @@ thread_local! {
 }
 
 /// Shell focus order plus the current page's focusable controls.
-fn base_focus_order(page: Page) -> Vec<FocusId> {
-    let mut order = ui::shell_focus_order();
+fn base_focus_order(page: Page, sidebar_pages: &ui::SidebarPages) -> Vec<FocusId> {
+    let mut order = ui::shell_focus_order_for(sidebar_pages);
     order.extend(pages::focus_order(page));
     order
 }
@@ -4240,6 +4774,28 @@ unsafe extern "system" fn window_proc(
             });
             LRESULT(0)
         }
+        WM_LBUTTONDBLCLK => {
+            let x = x_from_lparam(lparam);
+            let y = y_from_lparam(lparam);
+            APP.with(|state| {
+                if let Some(app) = state.borrow_mut().as_mut() {
+                    let (dip_x, dip_y) = app.dip_point(x, y);
+                    if app.chart_plot_at(dip_x, dip_y).is_some() {
+                        let page = app.shell.current_page();
+                        if app.page_view.reset_zoom(page) {
+                            app.hover.page_action = None;
+                            app.sync_a11y();
+                            invalidate(app.window);
+                        }
+                    } else {
+                        app.pressed_action = app.hover.page_action;
+                        app.click(x, y);
+                        invalidate(app.window);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
         WM_MOUSEMOVE => {
             let x = x_from_lparam(lparam);
             let y = y_from_lparam(lparam);
@@ -4290,9 +4846,11 @@ unsafe extern "system" fn window_proc(
         }
         WM_MOUSEWHEEL => {
             let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
+            let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0 || (wparam.0 & 0x0008) != 0;
+            let shift = GetKeyState(VK_SHIFT.0 as i32) < 0 || (wparam.0 & 0x0004) != 0;
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
-                    app.wheel(delta);
+                    app.wheel(delta, ctrl, shift);
                 }
             });
             LRESULT(0)
@@ -4500,6 +5058,9 @@ unsafe extern "system" fn window_proc(
             let mut handled = false;
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
+                    if app.shell.schedule_draft_open() {
+                        app.discard_schedule_popup();
+                    }
                     let tray_live = app.tray.as_ref().map_or(false, |tray| tray.is_showing());
                     let close_to_tray = app.shell.current_settings().close_to_tray;
                     if !app.exit_requested && tray_live && close_to_tray {
@@ -4572,6 +5133,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
         lpszClassName: identity.main_class,
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
         hIcon: unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap_or_default(),
+        style: CS_DBLCLKS,
         ..Default::default()
     };
 
@@ -4733,8 +5295,17 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
         shell.set_tray_present(true);
     }
 
+    let mut sampler = Sampler::new();
+    let mut telemetry_collector = TelemetryCollector::new();
+    let telemetry = telemetry_collector.collect(&mut sampler);
+
+    let initial_sidebar_pages =
+        ui::SidebarPages::from_discrete_name(telemetry.discrete_gpu.primary_name());
     let mut focus = FocusState::new();
-    focus.set_order(base_focus_order(shell.current_page()));
+    focus.set_order(base_focus_order(
+        shell.current_page(),
+        &initial_sidebar_pages,
+    ));
     let initial_focus = focus.active().map(|id| id.as_str().to_string());
     shell.set_focused_control(initial_focus);
     let reduced = motion::system_reduced_motion();
@@ -4749,9 +5320,6 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
         client_height as f32 * scale,
         shell.sidebar_collapsed(),
     );
-    let mut sampler = Sampler::new();
-    let mut telemetry_collector = TelemetryCollector::new();
-    let telemetry = telemetry_collector.collect(&mut sampler);
     let mut history = if shell.diagnostic {
         HistoryStore::new_in_memory()
     } else {
@@ -4924,19 +5492,27 @@ mod tests {
 
     #[test]
     fn base_focus_order_keeps_shell_order_and_appends_page_controls() {
-        let shell_order = ui::shell_focus_order();
-        let overview = base_focus_order(Page::Overview);
+        let sidebar = ui::SidebarPages::all_pages();
+        let shell_order = ui::shell_focus_order_for(&sidebar);
+        assert!(shell_order.contains(&ui::page_entry(Page::DiscreteGpu).focus));
+        let overview = base_focus_order(Page::Overview, &sidebar);
         assert_eq!(&overview[..shell_order.len()], shell_order.as_slice());
         assert_eq!(
             &overview[shell_order.len()..],
             pages::focus_order(Page::Overview).as_slice()
         );
-        let cleanup = base_focus_order(Page::Cleanup);
+        let cleanup = base_focus_order(Page::Cleanup, &sidebar);
         assert_eq!(&cleanup[..shell_order.len()], shell_order.as_slice());
         assert_eq!(
             &cleanup[shell_order.len()..],
             pages::focus_order(Page::Cleanup).as_slice()
         );
+
+        let hidden = ui::SidebarPages::without_discrete_gpu();
+        let hidden_order = base_focus_order(Page::Overview, &hidden);
+        let discrete_focus = ui::page_entry(Page::DiscreteGpu).focus;
+        assert!(!hidden_order.contains(&discrete_focus));
+        assert_eq!(hidden_order.len(), shell_order.len() - 1);
     }
 
     #[test]
@@ -4970,15 +5546,18 @@ mod tests {
         let layout = ui::shell_layout(1024.0, 700.0, false);
         let hits = overview_hits();
         let control_id = pages::focus_entries(Page::Overview)[0].focus;
+        let sidebar = ui::SidebarPages::all_pages();
         let frame = A11yFrame {
             page: Page::Overview,
             layout: &layout,
+            sidebar_pages: &sidebar,
             sidebar_collapsed: false,
             sidebar_scroll: 0.0,
             active: Some(ui::PAGE_REGISTRY[0].focus),
             page_hits: &hits,
             search: None,
             dialog: None,
+            schedule_popup: None,
             schedule_name: None,
         };
         let tree = build_a11y_tree(&frame, 120, (100, 50));
@@ -5029,17 +5608,82 @@ mod tests {
     }
 
     #[test]
+    fn a11y_sidebar_hides_discrete_route_without_adapter_and_names_it_when_present() {
+        let layout = ui::shell_layout(1024.0, 700.0, false);
+        let hidden = ui::SidebarPages::without_discrete_gpu();
+        let frame = A11yFrame {
+            page: Page::Overview,
+            layout: &layout,
+            sidebar_pages: &hidden,
+            sidebar_collapsed: false,
+            sidebar_scroll: 0.0,
+            active: None,
+            page_hits: &[],
+            search: None,
+            dialog: None,
+            schedule_popup: None,
+            schedule_name: None,
+        };
+        let tree = build_a11y_tree(&frame, 96, (0, 0));
+        assert!(tree.node_by_id("nav-discrete-gpu").is_none());
+        let order: Vec<&str> = tree
+            .focus_nodes()
+            .map(|(_, node)| node.id.as_str())
+            .collect();
+        assert!(!order.contains(&"nav-discrete-gpu"));
+
+        let visible = ui::SidebarPages::with_discrete_name("Runtime Test Adapter");
+        let frame = A11yFrame {
+            page: Page::DiscreteGpu,
+            layout: &layout,
+            sidebar_pages: &visible,
+            sidebar_collapsed: false,
+            sidebar_scroll: 0.0,
+            active: None,
+            page_hits: &[],
+            search: None,
+            dialog: None,
+            schedule_popup: None,
+            schedule_name: None,
+        };
+        let tree = build_a11y_tree(&frame, 96, (0, 0));
+        let node = tree
+            .node_by_id("nav-discrete-gpu")
+            .expect("visible discrete nav");
+        assert_eq!(node.name, "Runtime Test Adapter");
+        assert_eq!(
+            tree.node_by_id("page").expect("page").name,
+            "Runtime Test Adapter"
+        );
+        let order: Vec<&str> = tree
+            .focus_nodes()
+            .map(|(_, node)| node.id.as_str())
+            .collect();
+        let gpu = order.iter().position(|id| *id == "nav-gpu").expect("gpu");
+        let discrete = order
+            .iter()
+            .position(|id| *id == "nav-discrete-gpu")
+            .expect("discrete");
+        let npu = order.iter().position(|id| *id == "nav-npu").expect("npu");
+        assert_eq!(discrete, gpu + 1);
+        assert_eq!(npu, discrete + 1);
+    }
+
+    #[test]
     fn a11y_tree_brand_offers_expand_when_sidebar_is_collapsed() {
         let layout = ui::shell_layout(1024.0, 700.0, true);
+        let sidebar = ui::SidebarPages::all_pages();
         let frame = A11yFrame {
             page: Page::Cpu,
             layout: &layout,
+            sidebar_pages: &sidebar,
             sidebar_collapsed: true,
             sidebar_scroll: 0.0,
             active: Some(FocusId::new("sidebar-brand")),
             page_hits: &[],
             search: None,
             dialog: None,
+            schedule_popup: None,
             schedule_name: None,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
@@ -5085,9 +5729,11 @@ mod tests {
                 action: SearchAction::StartCleanup,
             },
         ];
+        let sidebar = ui::SidebarPages::all_pages();
         let frame = A11yFrame {
             page: Page::Overview,
             layout: &layout,
+            sidebar_pages: &sidebar,
             sidebar_collapsed: false,
             sidebar_scroll: 0.0,
             active: Some(search::SEARCH_INPUT_ID),
@@ -5098,6 +5744,7 @@ mod tests {
                 selection: 1,
             }),
             dialog: None,
+            schedule_popup: None,
             schedule_name: None,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
@@ -5149,9 +5796,11 @@ mod tests {
         let layout = ui::shell_layout(1024.0, 700.0, false);
         let dialog = Dialog::confirmation("Clean memory", "Free memory now?", "Clean", true);
         let measured = ui::dialog_layout(&layout, &dialog);
+        let sidebar = ui::SidebarPages::all_pages();
         let frame = A11yFrame {
             page: Page::Overview,
             layout: &layout,
+            sidebar_pages: &sidebar,
             sidebar_collapsed: false,
             sidebar_scroll: 0.0,
             active: Some(dialogs::DIALOG_CONFIRM_ID),
@@ -5161,6 +5810,7 @@ mod tests {
                 dialog: &dialog,
                 layout: measured,
             }),
+            schedule_popup: None,
             schedule_name: None,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));

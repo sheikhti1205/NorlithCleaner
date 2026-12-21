@@ -46,6 +46,9 @@ pub enum Icon {
     ArrowUp,
     ArrowDown,
     Brand,
+    Stop,
+    Restart,
+    RestartExplorer,
 }
 
 /// The sidebar icon for one route, shown in both expanded and collapsed states.
@@ -55,6 +58,7 @@ pub fn for_page(page: Page) -> Icon {
         Page::Cpu => Icon::Cpu,
         Page::Memory => Icon::Memory,
         Page::Gpu => Icon::Gpu,
+        Page::DiscreteGpu => Icon::Gpu,
         Page::Npu => Icon::Npu,
         Page::Storage => Icon::Storage,
         Page::Battery => Icon::Battery,
@@ -326,6 +330,69 @@ pub fn draw(canvas: &Canvas<'_>, icon: Icon, bounds: D2D_RECT_F, brush: &ID2D1Br
         }
         Icon::Brand => {
             poly(&[(0.26, 0.78), (0.26, 0.22), (0.74, 0.78), (0.74, 0.22)]);
+        }
+        Icon::Stop => {
+            // Octagonal stop mark in the same stroked vector style.
+            poly(&[
+                (0.31, 0.18),
+                (0.69, 0.18),
+                (0.82, 0.31),
+                (0.82, 0.69),
+                (0.69, 0.82),
+                (0.31, 0.82),
+                (0.18, 0.69),
+                (0.18, 0.31),
+                (0.31, 0.18),
+            ]);
+            poly(&[(0.36, 0.36), (0.64, 0.36), (0.64, 0.64), (0.36, 0.64), (0.36, 0.36)]);
+        }
+        Icon::Restart => {
+            // Circular arrow with a gap and an arrowhead at the open end.
+            let start = -1.15_f32;
+            let end = start + std::f32::consts::TAU * 0.82;
+            let radius = 0.29;
+            let mut arc = Vec::with_capacity(14);
+            for step in 0..=12 {
+                let angle = start + (end - start) * step as f32 / 12.0;
+                arc.push((
+                    0.50 + radius * angle.cos(),
+                    0.50 + radius * angle.sin(),
+                ));
+            }
+            poly(&arc);
+            let tip_angle = start;
+            let tip = (
+                0.50 + radius * tip_angle.cos(),
+                0.50 + radius * tip_angle.sin(),
+            );
+            poly(&[
+                (tip.0 - 0.10, tip.1 - 0.07),
+                tip,
+                (tip.0 - 0.01, tip.1 - 0.17),
+            ]);
+        }
+        Icon::RestartExplorer => {
+            // Desktop window with a small refresh arrow at the lower right.
+            outline(0.14, 0.18, 0.70, 0.72, 0.08);
+            line(0.14, 0.36, 0.70, 0.36);
+            line(0.27, 0.54, 0.50, 0.54);
+            let cx = 0.73;
+            let cy = 0.68;
+            let radius = 0.17;
+            let start = -0.35_f32;
+            let end = start + std::f32::consts::TAU * 0.80;
+            let mut arc = Vec::with_capacity(10);
+            for step in 0..=8 {
+                let angle = start + (end - start) * step as f32 / 8.0;
+                arc.push((cx + radius * angle.cos(), cy + radius * angle.sin()));
+            }
+            poly(&arc);
+            let tip = (cx + radius * start.cos(), cy + radius * start.sin());
+            poly(&[
+                (tip.0 - 0.08, tip.1 - 0.05),
+                tip,
+                (tip.0 - 0.02, tip.1 - 0.11),
+            ]);
         }
     }
 }

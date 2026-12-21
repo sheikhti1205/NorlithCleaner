@@ -7,9 +7,12 @@ use std::collections::BTreeMap;
 use norlith_core::memory::MemoryDisplay;
 use norlith_core::usage::{
     civil_date_from_day, month_day_bounds, month_index, month_parts, AppForegroundSession,
-    AppUsageSummary, CalendarDaySummary, MetricDelta, UsageRange,
+    AppUsageSummary, CalendarDaySummary, MetricDelta, UsageRange, UsageStore,
 };
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+};
 
 use crate::activity_store::ActivityRecord;
 use crate::clock::local_timestamp_ms;
@@ -21,20 +24,26 @@ use crate::ui::tokens::{
     RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_HEADING,
     TYPE_SMALL,
 };
-use crate::ui::widgets::{brush_ref, height, rect, width, ButtonKind, Canvas};
+use crate::ui::widgets::{
+    brush_ref, height, rect, width, ButtonKind, Canvas, TextAlign,
+};
 
 use super::{
-    add_hit, draw_card_title, draw_page_heading, page_header_layout, paint_button_feedback,
-    screen_rect, Action, HitRegion, PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
+    add_hit, draw_bar_row, draw_card_title, draw_page_heading, page_header_layout,
+    paint_button_feedback, screen_rect, Action, HitRegion, PageContext, PageOutput, BOTTOM_PADDING,
+    SECTION_GAP,
 };
 
 const SUMMARY_CARDS: usize = 4;
 const SUMMARY_HEIGHT: f32 = 88.0;
-const ROW_HEIGHT: f32 = 48.0;
+const ROW_HEIGHT: f32 = 44.0;
+const DAY_APP_ROW_HEIGHT: f32 = 30.0;
 const CALENDAR_ROWS: usize = 6;
 const CALENDAR_COLUMNS: usize = 7;
 const CALENDAR_CELLS: usize = CALENDAR_ROWS * CALENDAR_COLUMNS;
-const CALENDAR_CELL_HEIGHT: f32 = 34.0;
+const CALENDAR_CELL_HEIGHT: f32 = 32.0;
+const CALENDAR_CARD_HEIGHT: f32 = 334.0;
+const TOOLBAR_CARD_HEIGHT: f32 = 164.0;
 const WEEKDAY_LABELS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 const PREVIOUS_MONTH_FOCUS: FocusId = FocusId::new("page-usage-prev-month");
@@ -111,6 +120,27 @@ pub struct UsageCalendarCell {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+struct VisualRow {
+    label: String,
+    value: String,
+    detail: String,
+    fraction: Option<f32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct UsageVisuals {
+    apps: Vec<VisualRow>,
+    sessions: Vec<VisualRow>,
+    battery: Vec<VisualRow>,
+    comparison: Vec<VisualRow>,
+    day_apps: Vec<VisualRow>,
+    timeline_sessions: Vec<VisualRow>,
+    days: Vec<VisualRow>,
+    metrics: Vec<VisualRow>,
+    activity: Vec<VisualRow>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct UsageHistoryLayout {
     pub header: D2D_RECT_F,
     pub summary: [D2D_RECT_F; SUMMARY_CARDS],
@@ -132,7 +162,11 @@ pub struct UsageHistoryLayout {
     pub sort_direction: D2D_RECT_F,
     pub timeline_card: D2D_RECT_F,
     pub timeline_summary: D2D_RECT_F,
+    pub timeline_apps_label: Option<D2D_RECT_F>,
+    pub timeline_sessions_label: Option<D2D_RECT_F>,
+    pub timeline_day_app_rows: Vec<D2D_RECT_F>,
     pub timeline_rows: Vec<D2D_RECT_F>,
+    pub timeline_message: Option<D2D_RECT_F>,
     pub apps_card: D2D_RECT_F,
     pub app_rows: Vec<D2D_RECT_F>,
     pub sessions_card: D2D_RECT_F,
@@ -151,11 +185,21 @@ pub struct UsageHistoryLayout {
 }
 
 fn section_height(rows: usize) -> f32 {
-    76.0 + rows.max(1) as f32 * ROW_HEIGHT + SPACE_3
+    62.0 + rows.max(1) as f32 * ROW_HEIGHT + SPACE_3
 }
 
-fn timeline_height(rows: usize) -> f32 {
-    112.0 + rows.max(1) as f32 * ROW_HEIGHT + SPACE_3
+fn timeline_height_for(day_apps: usize, sessions: usize) -> f32 {
+    if day_apps == 0 && sessions == 0 {
+        return 68.0 + 28.0 + SPACE_3;
+    }
+    let mut height = 68.0;
+    if day_apps > 0 {
+        height += 18.0 + day_apps as f32 * DAY_APP_ROW_HEIGHT + SPACE_1;
+    }
+    if sessions > 0 {
+        height += 18.0 + sessions as f32 * ROW_HEIGHT;
+    }
+    height + SPACE_3
 }
 
 fn recorded_day_summaries(context: &PageContext<'_>) -> Vec<(i64, usize, u64)> {
@@ -174,16 +218,12 @@ fn recorded_day_summaries(context: &PageContext<'_>) -> Vec<(i64, usize, u64)> {
         .collect()
 }
 
-fn usage_days(context: &PageContext<'_>) -> Vec<CalendarDaySummary> {
-    context.shell.usage_archive().recorded_calendar_days()
-}
-
 fn merged_days(context: &PageContext<'_>) -> Vec<(i64, usize, u64)> {
     let mut days: BTreeMap<i64, (usize, u64)> = recorded_day_summaries(context)
         .into_iter()
         .map(|(day, metrics, samples)| (day, (metrics, samples)))
         .collect();
-    for day in usage_days(context) {
+    for day in context.shell.usage_archive().recorded_calendar_days() {
         days.entry(day.day).or_insert((0, 0));
     }
     days.into_iter()
@@ -294,7 +334,7 @@ fn filtered_apps(context: &PageContext<'_>) -> Vec<AppUsageSummary> {
 }
 
 fn filtered_sessions(
-    archive: &norlith_core::usage::UsageStore,
+    archive: &UsageStore,
     day: Option<i64>,
     query: &str,
     sort: UsageSort,
@@ -333,6 +373,14 @@ fn format_duration_ms(ms: u64) -> String {
     }
 }
 
+fn format_clock(ms: i64) -> String {
+    let full = local_timestamp_ms(ms.max(0) as u64);
+    match full.split_once(' ') {
+        Some((_, time)) => time.chars().take(5).collect(),
+        None => full,
+    }
+}
+
 fn format_delta(delta: &MetricDelta) -> String {
     let sign = if delta.absolute_delta >= 0 { "+" } else { "-" };
     let value = delta.absolute_delta.unsigned_abs();
@@ -342,84 +390,94 @@ fn format_delta(delta: &MetricDelta) -> String {
     }
 }
 
-struct UsageRows {
-    apps: Vec<String>,
-    sessions: Vec<String>,
-    battery: Vec<String>,
-    comparison: Vec<String>,
-    timeline: Vec<String>,
-    timeline_subtitle: String,
+fn normalized_fraction(fraction: f32) -> f32 {
+    if fraction.is_finite() {
+        fraction.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
-fn usage_rows(context: &PageContext<'_>) -> UsageRows {
-    let archive = context.shell.usage_archive();
-    let query = context.shell.usage_search_query();
-    let sort = context.shell.usage_sort();
-    let calendar = context.shell.usage_calendar();
-    let apps = filtered_apps(context)
-        .into_iter()
-        .map(|app| {
-            format!(
-                "{}  |  {} foreground  |  {} opens  |  peak {}  |  cpu {}",
-                app.display_name,
-                format_duration_ms(app.foreground_ms),
-                app.observed_activations,
-                MemoryDisplay::format_bytes(app.peak_working_set_bytes),
-                format_duration_ms(app.cpu_time_ms)
-            )
-        })
-        .collect();
-    let all_sessions = filtered_sessions(&archive, None, &query, sort);
-    let sessions = all_sessions
-        .iter()
-        .map(|session| {
-            format!(
-                "{}  |  {}  |  {}  |  {} opens  |  peak {}",
-                local_timestamp_ms(session.start_ms as u64),
-                session.display_name,
-                format_duration_ms(session.duration_ms()),
-                session.observed_activations,
-                MemoryDisplay::format_bytes(session.peak_working_set_bytes)
-            )
-        })
-        .collect();
-    let selected_sessions = filtered_sessions(&archive, Some(calendar.selected_day), &query, sort);
-    let timeline = selected_sessions
-        .iter()
-        .map(|session| {
-            format!(
-                "{}  |  {}  |  {}  |  {} opens  |  cpu {}  |  peak {}",
-                local_timestamp_ms(session.start_ms as u64),
-                session.display_name,
-                format_duration_ms(session.duration_ms()),
-                session.observed_activations,
-                format_duration_ms(session.cpu_time_ms),
-                MemoryDisplay::format_bytes(session.peak_working_set_bytes)
-            )
-        })
-        .collect();
-    let day = archive.calendar_day(calendar.selected_day);
-    let timeline_subtitle = if day.has_data {
-        format!(
-            "{}  |  {} foreground  |  {} opens  |  {} apps  |  {} battery sessions  |  {} metric samples",
-            calendar.selected_date_label(),
-            format_duration_ms(day.foreground_ms),
-            day.observed_activations,
-            day.app_count,
-            day.battery_sessions,
-            day.metric_samples
-        )
+fn bar_fraction_u64(value: u64, max: u64) -> f32 {
+    if max == 0 {
+        0.0
     } else {
-        format!(
-            "{}  |  No recorded app, battery or metric data on this day.",
-            calendar.selected_date_label()
-        )
-    };
-    let battery = archive
+        (value.min(max) as f32 / max as f32).clamp(0.0, 1.0)
+    }
+}
+
+fn comparison_fraction(delta: &MetricDelta) -> Option<f32> {
+    delta
+        .percent_change
+        .filter(|percent| percent.is_finite())
+        .map(|percent| ((percent.abs() / 100.0) as f32).clamp(0.0, 1.0))
+}
+
+fn selected_day_app_rows(sessions: &[AppForegroundSession]) -> Vec<VisualRow> {
+    let mut grouped: BTreeMap<String, (String, u64, u64, u64, u64)> = BTreeMap::new();
+    for session in sessions {
+        let entry = grouped
+            .entry(session.executable_key.clone())
+            .or_insert_with(|| (session.display_name.clone(), 0, 0, 0, 0));
+        entry.1 = entry.1.saturating_add(session.duration_ms());
+        entry.2 = entry.2.saturating_add(session.observed_activations);
+        entry.3 = entry.3.saturating_add(session.cpu_time_ms);
+        entry.4 = entry.4.max(session.peak_working_set_bytes);
+    }
+    let mut totals: Vec<(String, u64, u64, u64, u64)> = grouped.into_values().collect();
+    totals.sort_by(|left, right| {
+        right
+            .1
+            .cmp(&left.1)
+            .then_with(|| left.0.to_lowercase().cmp(&right.0.to_lowercase()))
+    });
+    let max = totals.iter().map(|total| total.1).max().unwrap_or(0);
+    totals
+        .into_iter()
+        .map(|(label, duration, opens, cpu, peak)| VisualRow {
+            label,
+            value: format_duration_ms(duration),
+            detail: format!(
+                "{opens} opens · cpu {} · peak {}",
+                format_duration_ms(cpu),
+                MemoryDisplay::format_bytes(peak)
+            ),
+            fraction: Some(bar_fraction_u64(duration, max)),
+        })
+        .collect()
+}
+
+fn session_visual_rows(sessions: &[AppForegroundSession]) -> Vec<VisualRow> {
+    let max = sessions
+        .iter()
+        .map(AppForegroundSession::duration_ms)
+        .max()
+        .unwrap_or(0);
+    sessions
+        .iter()
+        .map(|session| {
+            let duration = session.duration_ms();
+            VisualRow {
+                label: format!("{}  {}", format_clock(session.start_ms), session.display_name),
+                value: format_duration_ms(duration),
+                detail: format!(
+                    "{} opens · cpu {} · peak {}",
+                    session.observed_activations,
+                    format_duration_ms(session.cpu_time_ms),
+                    MemoryDisplay::format_bytes(session.peak_working_set_bytes)
+                ),
+                fraction: Some(bar_fraction_u64(duration, max)),
+            }
+        })
+        .collect()
+}
+
+fn battery_visual_rows(archive: &UsageStore, query: &str) -> Vec<VisualRow> {
+    archive
         .battery_sessions
         .iter()
         .rev()
-        .filter(|session| query.trim().is_empty() || matches_query(&query, &[session.kind.name()]))
+        .filter(|session| query.trim().is_empty() || matches_query(query, &[session.kind.name()]))
         .map(|session| {
             let percent = match (session.start_percent, session.end_percent) {
                 (Some(start), Some(end)) => format!("{start:.0}% to {end:.0}%"),
@@ -430,50 +488,194 @@ fn usage_rows(context: &PageContext<'_>) -> UsageRows {
                 .average_watts()
                 .map(|watts| format!("{watts:.1} W"))
                 .unwrap_or_else(|| "rate unavailable".to_string());
-            format!(
-                "{}  |  {}  |  {}  |  {}  |  {}",
-                local_timestamp_ms(session.start_ms as u64),
-                session.kind.name(),
-                format_duration_ms(session.duration_ms()),
-                percent,
-                watts
-            )
+            VisualRow {
+                label: format!(
+                    "{} · {}",
+                    local_timestamp_ms(session.start_ms as u64),
+                    session.kind.name()
+                ),
+                value: format_duration_ms(session.duration_ms()),
+                detail: format!("{percent} · {watts}"),
+                fraction: None,
+            }
+        })
+        .collect()
+}
+
+fn comparison_visual_rows(archive: &UsageStore) -> Vec<VisualRow> {
+    let Some(latest) = archive.recorded_calendar_days().last() else {
+        return Vec::new();
+    };
+    let compare = archive.compare_ranges(
+        UsageRange::Day(latest.day),
+        UsageRange::Day(latest.day.saturating_sub(1)),
+    );
+    let entries: [(&str, &MetricDelta); 5] = [
+        ("Foreground", &compare.foreground),
+        ("Opens", &compare.observed_activations),
+        ("CPU time", &compare.cpu_time),
+        ("Battery discharging", &compare.battery_discharging_duration),
+        ("Metric samples", &compare.recorded_duration),
+    ];
+    entries
+        .into_iter()
+        .map(|(label, delta)| VisualRow {
+            label: label.to_string(),
+            value: format_delta(delta),
+            detail: format!("now {} · before {}", delta.current, delta.baseline),
+            fraction: comparison_fraction(delta),
+        })
+        .collect()
+}
+
+fn day_visual_rows(context: &PageContext<'_>, archive: &UsageStore) -> Vec<VisualRow> {
+    let archive_days: BTreeMap<i64, CalendarDaySummary> = archive
+        .recorded_calendar_days()
+        .into_iter()
+        .map(|summary| (summary.day, summary))
+        .collect();
+    let max_foreground = archive_days
+        .values()
+        .map(|summary| summary.foreground_ms)
+        .max()
+        .unwrap_or(0);
+    merged_days(context)
+        .into_iter()
+        .map(|(day, metrics, buckets)| {
+            let date = civil_date_from_day(day);
+            let label = format!("{:04}-{:02}-{:02}", date.year, date.month, date.day);
+            match archive_days.get(&day) {
+                Some(summary) => VisualRow {
+                    label,
+                    value: format_duration_ms(summary.foreground_ms),
+                    detail: format!(
+                        "{} opens · {} battery · {} metric samples",
+                        summary.observed_activations,
+                        summary.battery_sessions,
+                        summary.metric_samples
+                    ),
+                    fraction: Some(bar_fraction_u64(summary.foreground_ms, max_foreground)),
+                },
+                None => VisualRow {
+                    label,
+                    value: format!("{buckets} rollup samples"),
+                    detail: format!("{metrics} metrics · no foreground data"),
+                    fraction: None,
+                },
+            }
+        })
+        .collect()
+}
+
+fn metric_visual_rows(context: &PageContext<'_>) -> Vec<VisualRow> {
+    let snapshot = context.history.snapshot();
+    snapshot
+        .metrics
+        .into_iter()
+        .map(|metric| {
+            let unit = metric.unit.trim();
+            let lifetime = metric.lifetime;
+            let average = if lifetime.count > 0 {
+                lifetime.sum / lifetime.count as f64
+            } else {
+                0.0
+            };
+            let value = if unit.is_empty() {
+                format!("avg {average:.1}")
+            } else {
+                format!("avg {average:.1} {unit}")
+            };
+            VisualRow {
+                label: metric.metric,
+                value,
+                detail: format!(
+                    "{} raw · {} buckets · {:.1}..{:.1}",
+                    metric.raw.len(),
+                    metric.days.len(),
+                    lifetime.min,
+                    lifetime.max
+                ),
+                fraction: None,
+            }
+        })
+        .collect()
+}
+
+fn activity_visual_rows(records: &[ActivityRecord]) -> Vec<VisualRow> {
+    records
+        .iter()
+        .rev()
+        .map(|record| {
+            let status = if record.failed_count == 0 {
+                "ok"
+            } else {
+                "partial"
+            };
+            let delta_mb = (record.available_after_bytes as i128
+                - record.available_before_bytes as i128) as f64
+                / (1024.0 * 1024.0);
+            VisualRow {
+                label: format!(
+                    "{} · {status}",
+                    local_timestamp_ms(record.started_at_ms)
+                ),
+                value: format!("{delta_mb:+.1} MiB"),
+                detail: format!(
+                    "{} ops · {} failed",
+                    record.succeeded_count + record.failed_count,
+                    record.failed_count
+                ),
+                fraction: None,
+            }
+        })
+        .collect()
+}
+
+fn usage_visuals(context: &PageContext<'_>) -> UsageVisuals {
+    let archive = context.shell.usage_archive();
+    let query = context.shell.usage_search_query();
+    let sort = context.shell.usage_sort();
+    let calendar = context.shell.usage_calendar();
+    let filtered = filtered_apps(context);
+    let max_foreground = filtered
+        .iter()
+        .map(|app| app.foreground_ms)
+        .max()
+        .unwrap_or(0);
+    let apps = filtered
+        .iter()
+        .map(|app| VisualRow {
+            label: app.display_name.clone(),
+            value: format_duration_ms(app.foreground_ms),
+            detail: format!(
+                "{} opens · peak {} · cpu {}",
+                app.observed_activations,
+                MemoryDisplay::format_bytes(app.peak_working_set_bytes),
+                format_duration_ms(app.cpu_time_ms)
+            ),
+            fraction: Some(bar_fraction_u64(app.foreground_ms, max_foreground)),
         })
         .collect();
-    let comparison = archive
-        .recorded_calendar_days()
-        .last()
-        .map(|latest| {
-            let compare = archive.compare_ranges(
-                UsageRange::Day(latest.day),
-                UsageRange::Day(latest.day.saturating_sub(1)),
-            );
-            let date = civil_date_from_day(latest.day);
-            vec![
-                format!(
-                    "{:04}-{:02}-{:02} vs previous day  |  foreground {}  |  opens {}",
-                    date.year,
-                    date.month,
-                    date.day,
-                    format_delta(&compare.foreground),
-                    format_delta(&compare.observed_activations)
-                ),
-                format!(
-                    "CPU time {}  |  battery discharging {}  |  metric samples {}",
-                    format_delta(&compare.cpu_time),
-                    format_delta(&compare.battery_discharging_duration),
-                    format_delta(&compare.recorded_duration)
-                ),
-            ]
-        })
-        .unwrap_or_default();
-    UsageRows {
+    let all_sessions = filtered_sessions(&archive, None, &query, sort);
+    let sessions = session_visual_rows(&all_sessions);
+    let selected_sessions = filtered_sessions(&archive, Some(calendar.selected_day), &query, sort);
+    let day_apps = selected_day_app_rows(&selected_sessions);
+    let timeline_sessions = session_visual_rows(&selected_sessions);
+    let battery = battery_visual_rows(&archive, &query);
+    let comparison = comparison_visual_rows(&archive);
+    let days = day_visual_rows(context, &archive);
+    let metrics = metric_visual_rows(context);
+    let activity = activity_visual_rows(&context.shell.activity_records());
+    UsageVisuals {
         apps,
         sessions,
         battery,
         comparison,
-        timeline,
-        timeline_subtitle,
+        day_apps,
+        timeline_sessions,
+        days,
+        metrics,
+        activity,
     }
 }
 
@@ -505,6 +707,83 @@ fn calendar_month_cells(
     })
 }
 
+fn calendar_dot_bounds(cell: D2D_RECT_F) -> D2D_RECT_F {
+    let center_x = cell.left + width(cell) * 0.5;
+    rect(
+        center_x - 2.0,
+        cell.bottom - 9.0,
+        center_x + 2.0,
+        cell.bottom - 5.0,
+    )
+}
+
+fn summary_column_rects(bounds: D2D_RECT_F, count: usize) -> Vec<D2D_RECT_F> {
+    if count == 0 || width(bounds) <= 0.0 {
+        return Vec::new();
+    }
+    let each = width(bounds) / count as f32;
+    (0..count)
+        .map(|index| {
+            let left = bounds.left + each * index as f32;
+            let right = if index + 1 == count {
+                bounds.right
+            } else {
+                (bounds.left + each * (index + 1) as f32 - SPACE_2).max(left)
+            };
+            rect(left, bounds.top, right.min(bounds.right), bounds.bottom)
+        })
+        .collect()
+}
+
+fn export_button_bounds(
+    inner_left: f32,
+    inner_right: f32,
+    top: f32,
+    button_height: f32,
+) -> (D2D_RECT_F, D2D_RECT_F) {
+    let inner_width = (inner_right - inner_left).max(0.0);
+    let gap = 6.0;
+    let (csv_width, json_width) = if inner_width < 250.0 {
+        let each = ((inner_width - gap) * 0.5).max(0.0);
+        (each, each)
+    } else {
+        let csv = 136.0_f32.min(inner_width);
+        let json = 96.0_f32.min((inner_width - gap - csv).max(0.0));
+        (csv, json)
+    };
+    let csv = rect(
+        inner_left,
+        top,
+        (inner_left + csv_width).min(inner_right),
+        top + button_height,
+    );
+    let json_left = (csv.right + gap).min(inner_right);
+    let json = rect(
+        json_left,
+        top,
+        (json_left + json_width).min(inner_right),
+        top + button_height,
+    );
+    (csv, json)
+}
+
+fn selected_day_summary_items(date_label: &str, day: &CalendarDaySummary) -> Vec<String> {
+    let mut items = vec![date_label.to_string()];
+    if day.has_data {
+        items.push(format!(
+            "{} foreground",
+            format_duration_ms(day.foreground_ms)
+        ));
+        items.push(format!("{} opens", day.observed_activations));
+        items.push(format!("{} apps", day.app_count));
+        items.push(format!("{} battery", day.battery_sessions));
+        items.push(format!("{} samples", day.metric_samples));
+    } else {
+        items.push("No recorded data on this day.".to_string());
+    }
+    items
+}
+
 pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
     let width = context.content_width.max(0.0);
     let header = page_header_layout(width);
@@ -534,144 +813,153 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
     let inner_width = (inner_right - inner_left).max(0.0);
     let calendar_state = context.shell.usage_calendar();
     let calendar_top = y;
-    let calendar_card = rect(0.0, calendar_top, width, calendar_top + 340.0);
+    let calendar_card = rect(0.0, calendar_top, width, calendar_top + CALENDAR_CARD_HEIGHT);
+    let nav_top = calendar_top + 42.0;
     let next_month = rect(
         (inner_right - 64.0).max(inner_left),
-        calendar_top + 10.0,
+        nav_top,
         inner_right,
-        calendar_top + 40.0,
+        nav_top + 30.0,
     );
     let today_button = rect(
         (next_month.left - 6.0 - 76.0).max(inner_left),
-        calendar_top + 10.0,
+        nav_top,
         (next_month.left - 6.0).max(inner_left),
-        calendar_top + 40.0,
+        nav_top + 30.0,
     );
     let previous_month = rect(
         (today_button.left - 6.0 - 64.0).max(inner_left),
-        calendar_top + 10.0,
+        nav_top,
         (today_button.left - 6.0).max(inner_left),
-        calendar_top + 40.0,
+        nav_top + 30.0,
     );
     let month_label = rect(
         inner_left,
-        calendar_top + 38.0,
+        nav_top + 6.0,
         (previous_month.left - SPACE_2).max(inner_left),
-        calendar_top + 54.0,
+        nav_top + 24.0,
     );
     let weekdays = rect(
         inner_left,
-        calendar_top + 58.0,
+        calendar_top + 78.0,
         inner_right,
-        calendar_top + 74.0,
+        calendar_top + 94.0,
     );
     let cell_width = inner_width / CALENDAR_COLUMNS as f32;
-    let grid_top = calendar_top + 78.0;
+    let grid_top = calendar_top + 98.0;
     let calendar_cells = calendar_month_cells(&calendar_state, inner_left, grid_top, cell_width);
-    let day_summary = rect(
-        inner_left,
-        grid_top + CALENDAR_ROWS as f32 * CALENDAR_CELL_HEIGHT + 8.0,
-        inner_right,
-        grid_top + CALENDAR_ROWS as f32 * CALENDAR_CELL_HEIGHT + 34.0,
-    );
+    let day_summary_top = grid_top + CALENDAR_ROWS as f32 * CALENDAR_CELL_HEIGHT + 6.0;
+    let day_summary = rect(inner_left, day_summary_top, inner_right, day_summary_top + 26.0);
     y = calendar_card.bottom + SECTION_GAP;
 
-    let toolbar_card = rect(0.0, y, width, y + 184.0);
+    let toolbar_card = rect(0.0, y, width, y + TOOLBAR_CARD_HEIGHT);
     let clear_search = rect(
         (inner_right - 68.0).max(inner_left),
-        y + 36.0,
+        y + 38.0,
         inner_right,
         y + 66.0,
     );
     let search_field = rect(
         inner_left,
-        y + 36.0,
+        y + 38.0,
         (clear_search.left - SPACE_2).max(inner_left),
         y + 66.0,
     );
-    let export_csv = rect(
-        inner_left,
-        y + 74.0,
-        (inner_left + 136.0).min(inner_right),
-        y + 104.0,
-    );
-    let export_json = rect(
-        (export_csv.right + 6.0).min(inner_right),
-        y + 74.0,
-        (export_csv.right + 6.0 + 96.0).min(inner_right),
-        y + 104.0,
-    );
-    let sort_label = rect(inner_left, y + 110.0, inner_right, y + 126.0);
+    let (export_csv, export_json) = export_button_bounds(inner_left, inner_right, y + 72.0, 28.0);
+    let sort_label = rect(inner_left, y + 106.0, inner_right, y + 122.0);
     let sort_gap = 4.0;
     let sort_width = ((inner_width - sort_gap * 5.0) / 6.0).max(0.0);
-    let sort_top = y + 128.0;
+    let sort_top = y + 124.0;
     let sort_buttons = std::array::from_fn(|index| {
         let left = inner_left + index as f32 * (sort_width + sort_gap);
         rect(
             left,
             sort_top,
             (left + sort_width).min(inner_right),
-            sort_top + 32.0,
+            sort_top + 28.0,
         )
     });
     let sort_direction = rect(
         (inner_left + 5.0 * (sort_width + sort_gap)).min(inner_right),
         sort_top,
         inner_right,
-        sort_top + 32.0,
+        sort_top + 28.0,
     );
     y = toolbar_card.bottom + SECTION_GAP;
 
-    let rows = usage_rows(context);
-    let snapshot = context.history.snapshot();
-    let days = merged_days(context);
-    let activity = context.shell.activity_records();
-
+    let visuals = usage_visuals(context);
+    let row_left = SPACE_4.min(width);
+    let row_right = (width - SPACE_4).max(row_left);
     let make_rows = |count: usize, start_y: f32| -> Vec<D2D_RECT_F> {
         (0..count)
             .map(|index| {
                 let top = start_y + index as f32 * ROW_HEIGHT;
-                rect(
-                    SPACE_3,
-                    top,
-                    (width - SPACE_3).max(SPACE_3),
-                    top + ROW_HEIGHT - 2.0,
-                )
+                rect(row_left, top, row_right, top + ROW_HEIGHT)
             })
             .collect()
     };
 
-    let timeline_card = rect(0.0, y, width, y + timeline_height(rows.timeline.len()));
-    let timeline_summary = rect(SPACE_3, y + 62.0, (width - SPACE_3).max(SPACE_3), y + 86.0);
-    let timeline_rows = make_rows(rows.timeline.len(), y + 94.0);
+    let timeline_top = y;
+    let timeline_summary = rect(row_left, timeline_top + 40.0, row_right, timeline_top + 62.0);
+    let mut body_y = timeline_top + 68.0;
+    let mut timeline_apps_label = None;
+    let mut timeline_sessions_label = None;
+    let mut timeline_day_app_rows = Vec::new();
+    let mut timeline_rows = Vec::new();
+    let timeline_message;
+    if visuals.day_apps.is_empty() && visuals.timeline_sessions.is_empty() {
+        timeline_message = Some(rect(row_left, body_y, row_right, body_y + 28.0));
+        body_y += 28.0;
+    } else {
+        timeline_message = None;
+        if !visuals.day_apps.is_empty() {
+            timeline_apps_label = Some(rect(row_left, body_y, row_right, body_y + 16.0));
+            body_y += 18.0;
+            timeline_day_app_rows = (0..visuals.day_apps.len())
+                .map(|index| {
+                    let top = body_y + index as f32 * DAY_APP_ROW_HEIGHT;
+                    rect(row_left, top, row_right, top + DAY_APP_ROW_HEIGHT)
+                })
+                .collect();
+            body_y += visuals.day_apps.len() as f32 * DAY_APP_ROW_HEIGHT + SPACE_1;
+        }
+        if !visuals.timeline_sessions.is_empty() {
+            timeline_sessions_label = Some(rect(row_left, body_y, row_right, body_y + 16.0));
+            body_y += 18.0;
+            timeline_rows = make_rows(visuals.timeline_sessions.len(), body_y);
+            body_y += visuals.timeline_sessions.len() as f32 * ROW_HEIGHT;
+        }
+    }
+    let timeline_card = rect(0.0, timeline_top, width, body_y + SPACE_3);
+    debug_assert!((timeline_card.bottom - timeline_top - timeline_height_for(visuals.day_apps.len(), visuals.timeline_sessions.len())).abs() < 0.01);
     y = timeline_card.bottom + SECTION_GAP;
 
-    let apps_card = rect(0.0, y, width, y + section_height(rows.apps.len()));
-    let app_rows = make_rows(rows.apps.len().max(1), y + 66.0);
+    let apps_card = rect(0.0, y, width, y + section_height(visuals.apps.len()));
+    let app_rows = make_rows(visuals.apps.len().max(1), y + 62.0);
     y = apps_card.bottom + SECTION_GAP;
 
-    let sessions_card = rect(0.0, y, width, y + section_height(rows.sessions.len()));
-    let session_rows = make_rows(rows.sessions.len().max(1), y + 66.0);
+    let sessions_card = rect(0.0, y, width, y + section_height(visuals.sessions.len()));
+    let session_rows = make_rows(visuals.sessions.len().max(1), y + 62.0);
     y = sessions_card.bottom + SECTION_GAP;
 
-    let battery_card = rect(0.0, y, width, y + section_height(rows.battery.len()));
-    let battery_rows = make_rows(rows.battery.len().max(1), y + 66.0);
+    let battery_card = rect(0.0, y, width, y + section_height(visuals.battery.len()));
+    let battery_rows = make_rows(visuals.battery.len().max(1), y + 62.0);
     y = battery_card.bottom + SECTION_GAP;
 
-    let comparison_card = rect(0.0, y, width, y + section_height(rows.comparison.len()));
-    let comparison_rows = make_rows(rows.comparison.len().max(1), y + 66.0);
+    let comparison_card = rect(0.0, y, width, y + section_height(visuals.comparison.len()));
+    let comparison_rows = make_rows(visuals.comparison.len().max(1), y + 62.0);
     y = comparison_card.bottom + SECTION_GAP;
 
-    let days_card = rect(0.0, y, width, y + section_height(days.len()));
-    let day_rows = make_rows(days.len().max(1), y + 66.0);
+    let days_card = rect(0.0, y, width, y + section_height(visuals.days.len()));
+    let day_rows = make_rows(visuals.days.len().max(1), y + 62.0);
     y = days_card.bottom + SECTION_GAP;
 
-    let metrics_card = rect(0.0, y, width, y + section_height(snapshot.metrics.len()));
-    let metrics_rows = make_rows(snapshot.metrics.len().max(1), y + 66.0);
+    let metrics_card = rect(0.0, y, width, y + section_height(visuals.metrics.len()));
+    let metrics_rows = make_rows(visuals.metrics.len().max(1), y + 62.0);
     y = metrics_card.bottom + SECTION_GAP;
 
-    let activity_card = rect(0.0, y, width, y + section_height(activity.len()));
-    let activity_rows = make_rows(activity.len().max(1), y + 66.0);
+    let activity_card = rect(0.0, y, width, y + section_height(visuals.activity.len()));
+    let activity_rows = make_rows(visuals.activity.len().max(1), y + 62.0);
     let content_height = activity_card.bottom + BOTTOM_PADDING;
 
     UsageHistoryLayout {
@@ -695,7 +983,11 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
         sort_direction,
         timeline_card,
         timeline_summary,
+        timeline_apps_label,
+        timeline_sessions_label,
+        timeline_day_app_rows,
         timeline_rows,
+        timeline_message,
         apps_card,
         app_rows,
         sessions_card,
@@ -822,7 +1114,7 @@ fn draw_summary_card(
         bounds.bottom - SPACE_2,
     );
     canvas.text_caption(
-        label,
+        &charts::fit_text(label, width(inner), TYPE_CAPTION),
         rect(inner.left, inner.top, inner.right, inner.top + 16.0),
         brush_ref(&canvas.brushes.muted),
     );
@@ -838,6 +1130,101 @@ fn draw_summary_card(
     );
 }
 
+fn draw_visual_row(canvas: &Canvas<'_>, bounds: D2D_RECT_F, row: &VisualRow) {
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let value_width = (width(bounds) * 0.30)
+        .clamp(64.0, 150.0)
+        .min(width(bounds));
+    let gap = SPACE_2;
+    let value_left = (bounds.right - value_width).max(bounds.left);
+    let label_right = (value_left - gap).max(bounds.left);
+    let top_line = rect(bounds.left, bounds.top + 2.0, bounds.right, (bounds.top + 18.0).min(bounds.bottom));
+    let label_bounds = rect(bounds.left, top_line.top, label_right, top_line.bottom);
+    let value_bounds = rect(value_left, top_line.top, bounds.right, top_line.bottom);
+    let _ = canvas.text(
+        &charts::fit_text(&row.label, width(label_bounds), TYPE_SMALL),
+        label_bounds,
+        TYPE_SMALL,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        TextAlign::Leading,
+        true,
+        brush_ref(&canvas.brushes.ink),
+    );
+    let _ = canvas.text(
+        &charts::fit_text(&row.value, width(value_bounds), TYPE_SMALL),
+        value_bounds,
+        TYPE_SMALL,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        TextAlign::Trailing,
+        true,
+        brush_ref(&canvas.brushes.muted),
+    );
+    let detail_top;
+    if let Some(fraction) = row.fraction {
+        let track_top = bounds.top + 21.0;
+        let track_bottom = (track_top + 7.0).min(bounds.bottom);
+        let track = rect(bounds.left, track_top, bounds.right, track_bottom);
+        canvas.fill_round(track, RADIUS_SMALL, brush_ref(&canvas.brushes.track));
+        let fraction = normalized_fraction(fraction);
+        if fraction > 0.0 && width(track) > 0.0 {
+            let fill = rect(
+                track.left,
+                track.top,
+                track.left + width(track) * fraction,
+                track.bottom,
+            );
+            canvas.fill_round(fill, RADIUS_SMALL, brush_ref(&canvas.brushes.accent));
+        }
+        detail_top = track_bottom + 2.0;
+    } else {
+        detail_top = bounds.top + 21.0;
+    }
+    let detail_bounds = rect(
+        bounds.left,
+        detail_top,
+        bounds.right,
+        (bounds.bottom - 2.0).max(detail_top),
+    );
+    if height(detail_bounds) > 0.0 && !row.detail.is_empty() {
+        canvas.text_caption(
+            &charts::fit_text(&row.detail, width(detail_bounds), TYPE_CAPTION),
+            detail_bounds,
+            brush_ref(&canvas.brushes.muted),
+        );
+    }
+    canvas.line(
+        bounds.left,
+        bounds.bottom - 1.0,
+        bounds.right,
+        bounds.bottom - 1.0,
+        1.0,
+        brush_ref(&canvas.brushes.border),
+    );
+}
+
+fn draw_summary_columns(canvas: &Canvas<'_>, bounds: D2D_RECT_F, items: &[String]) {
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    for (index, (column, item)) in summary_column_rects(bounds, items.len())
+        .iter()
+        .zip(items.iter())
+        .enumerate()
+    {
+        canvas.text_caption(
+            &charts::fit_text(item, width(*column), TYPE_CAPTION),
+            *column,
+            brush_ref(if index == 0 {
+                &canvas.brushes.ink
+            } else {
+                &canvas.brushes.muted
+            }),
+        );
+    }
+}
+
 fn draw_section_card(
     canvas: &Canvas<'_>,
     context: &PageContext<'_>,
@@ -846,7 +1233,7 @@ fn draw_section_card(
     title: &str,
     subtitle: &str,
     empty: &str,
-    lines: &[String],
+    lines: &[VisualRow],
 ) {
     let card = screen_rect(context.viewport, card_world, context.scroll_offset);
     if width(card) <= 0.0 || height(card) <= 0.0 {
@@ -854,17 +1241,17 @@ fn draw_section_card(
     }
     canvas.card(card);
     let title_bounds = rect(
-        card.left + SPACE_3,
+        card.left + SPACE_4,
         card.top + 14.0,
-        card.right - SPACE_3,
+        card.right - SPACE_4,
         card.top + 38.0,
     );
     draw_card_title(canvas, Icon::Activity, title_bounds, title);
     let subtitle_bounds = rect(
-        card.left + SPACE_3,
+        card.left + SPACE_4,
         card.top + 40.0,
-        card.right - SPACE_3,
-        card.top + 58.0,
+        card.right - SPACE_4,
+        card.top + 56.0,
     );
     canvas.text_caption(
         &charts::fit_text(subtitle, width(subtitle_bounds), TYPE_CAPTION),
@@ -886,43 +1273,10 @@ fn draw_section_card(
     }
     for (row_world, line) in rows.iter().zip(lines.iter()) {
         let row = screen_rect(context.viewport, *row_world, context.scroll_offset);
-        if row.bottom <= card.top || row.top >= card.bottom {
+        if row.bottom <= card.top + 58.0 || row.top >= card.bottom {
             continue;
         }
-        let clipped = rect(
-            row.left,
-            row.top.max(card.top + 60.0),
-            row.right,
-            row.bottom.min(card.bottom - SPACE_2),
-        );
-        if width(clipped) <= 0.0 || height(clipped) <= 0.0 {
-            continue;
-        }
-        let max_chars = ((width(clipped) / (TYPE_SMALL * 0.56)).floor() as usize).max(4);
-        let wrapped = charts::wrap_lines(line, max_chars, 2);
-        for (index, text) in wrapped.iter().enumerate() {
-            let top = clipped.top + index as f32 * 18.0;
-            if top + 16.0 > clipped.bottom {
-                break;
-            }
-            canvas.text_small(
-                &charts::fit_text(text, width(clipped), TYPE_SMALL),
-                rect(
-                    clipped.left,
-                    top,
-                    clipped.right,
-                    (top + 16.0).min(clipped.bottom),
-                ),
-                brush_ref(&canvas.brushes.ink),
-            );
-        }
-        let rule = rect(
-            clipped.left,
-            clipped.bottom - 4.0,
-            clipped.right,
-            clipped.bottom - 3.0,
-        );
-        canvas.fill_rect(rule, brush_ref(&canvas.brushes.border));
+        draw_visual_row(canvas, row, line);
     }
 }
 
@@ -930,7 +1284,7 @@ fn draw_calendar_card(
     canvas: &Canvas<'_>,
     context: &PageContext<'_>,
     measured: &UsageHistoryLayout,
-    archive: &norlith_core::usage::UsageStore,
+    archive: &UsageStore,
     calendar: &UsageCalendarState,
 ) {
     let card = screen_rect(
@@ -946,9 +1300,9 @@ fn draw_calendar_card(
         context.viewport,
         rect(
             SPACE_4,
-            measured.calendar_card.top + 12.0,
+            measured.calendar_card.top + 10.0,
             measured.calendar_card.right - SPACE_4,
-            measured.calendar_card.top + 38.0,
+            measured.calendar_card.top + 34.0,
         ),
         context.scroll_offset,
     );
@@ -958,9 +1312,13 @@ fn draw_calendar_card(
         measured.month_label,
         context.scroll_offset,
     );
-    canvas.text_small(
-        &calendar.month_label(),
+    let _ = canvas.text(
+        &charts::fit_text(&calendar.month_label(), width(label_bounds), TYPE_SMALL),
         label_bounds,
+        TYPE_SMALL,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        TextAlign::Leading,
+        true,
         brush_ref(&canvas.brushes.ink),
     );
     let nav = [
@@ -1000,9 +1358,13 @@ fn draw_calendar_card(
     for (column, label) in WEEKDAY_LABELS.iter().enumerate() {
         let left = weeks.left + width(weeks) * column as f32 / CALENDAR_COLUMNS as f32;
         let right = weeks.left + width(weeks) * (column + 1) as f32 / CALENDAR_COLUMNS as f32;
-        canvas.text_caption_centered(
+        let _ = canvas.text(
             label,
             rect(left, weeks.top, right, weeks.bottom),
+            TYPE_CAPTION,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Center,
+            true,
             brush_ref(&canvas.brushes.muted),
         );
     }
@@ -1019,18 +1381,24 @@ fn draw_calendar_card(
         let hovered = context.hover == Some(Action::Command(PageCommand::SelectUsageDate { day }));
         if selected {
             canvas.fill_round(bounds, RADIUS_SMALL, brush_ref(&canvas.brushes.accent_soft));
+            canvas.stroke_round(bounds, RADIUS_SMALL, brush_ref(&canvas.brushes.accent), 1.0);
         } else if hovered {
             canvas.fill_round(bounds, RADIUS_SMALL, brush_ref(&canvas.brushes.card_hover));
         }
         let date = civil_date_from_day(day);
-        canvas.text_caption_centered(
+        let date_bounds = rect(
+            bounds.left,
+            bounds.top,
+            bounds.right,
+            (bounds.top + 20.0).min(bounds.bottom),
+        );
+        let _ = canvas.text(
             &date.day.to_string(),
-            rect(
-                bounds.left,
-                bounds.top + 3.0,
-                bounds.right,
-                bounds.top + 20.0,
-            ),
+            date_bounds,
+            TYPE_CAPTION,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            TextAlign::Center,
+            true,
             brush_ref(if selected || summary.has_data {
                 &canvas.brushes.ink
             } else {
@@ -1038,13 +1406,11 @@ fn draw_calendar_card(
             }),
         );
         if summary.has_data {
-            let dot = rect(
-                bounds.left + width(bounds) * 0.5 - 2.0,
-                bounds.bottom - 9.0,
-                bounds.left + width(bounds) * 0.5 + 2.0,
-                bounds.bottom - 5.0,
+            canvas.fill_round(
+                calendar_dot_bounds(bounds),
+                2.0,
+                brush_ref(&canvas.brushes.accent),
             );
-            canvas.fill_round(dot, 2.0, brush_ref(&canvas.brushes.accent));
         }
     }
     let day_bounds = screen_rect(
@@ -1053,30 +1419,8 @@ fn draw_calendar_card(
         context.scroll_offset,
     );
     let day = archive.calendar_day(calendar.selected_day);
-    let date = civil_date_from_day(calendar.selected_day);
-    let line = if day.has_data {
-        format!(
-            "{:04}-{:02}-{:02}  |  {} foreground  |  {} opens  |  {} apps  |  {} battery sessions  |  {} metric samples",
-            date.year,
-            date.month,
-            date.day,
-            format_duration_ms(day.foreground_ms),
-            day.observed_activations,
-            day.app_count,
-            day.battery_sessions,
-            day.metric_samples
-        )
-    } else {
-        format!(
-            "{:04}-{:02}-{:02}  |  No recorded app, battery or metric data on this day.",
-            date.year, date.month, date.day
-        )
-    };
-    canvas.text_small(
-        &charts::fit_text(&line, width(day_bounds), TYPE_SMALL),
-        day_bounds,
-        brush_ref(&canvas.brushes.ink),
-    );
+    let items = selected_day_summary_items(&calendar.selected_date_label(), &day);
+    draw_summary_columns(canvas, day_bounds, &items);
 }
 
 fn draw_toolbar_card(
@@ -1139,22 +1483,33 @@ fn draw_toolbar_card(
         let text_bounds = rect(
             search.left + SPACE_2,
             search.top,
-            search.right - SPACE_2,
+            (search.right - SPACE_2).max(search.left + SPACE_2),
             search.bottom,
         );
-        if query.is_empty() && !editing {
-            canvas.text_small(
-                "Search foreground apps and sessions",
-                text_bounds,
+        let (text, brush) = if query.is_empty() && !editing {
+            (
+                charts::fit_text(
+                    "Search foreground apps and sessions",
+                    width(text_bounds),
+                    TYPE_SMALL,
+                ),
                 brush_ref(&canvas.brushes.muted),
-            );
+            )
         } else {
-            canvas.text_small(
-                &charts::fit_text(&query, width(text_bounds), TYPE_SMALL),
-                text_bounds,
+            (
+                charts::fit_text(&query, width(text_bounds), TYPE_SMALL),
                 brush_ref(&canvas.brushes.ink),
-            );
-        }
+            )
+        };
+        let _ = canvas.text(
+            &text,
+            text_bounds,
+            TYPE_SMALL,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Leading,
+            true,
+            brush,
+        );
     }
     for (world, label, command, focus, kind) in [
         (
@@ -1247,8 +1602,9 @@ fn draw_timeline_card(
     canvas: &Canvas<'_>,
     context: &PageContext<'_>,
     measured: &UsageHistoryLayout,
-    subtitle: &str,
-    rows: &[String],
+    archive: &UsageStore,
+    calendar: &UsageCalendarState,
+    visuals: &UsageVisuals,
 ) {
     let card = screen_rect(
         context.viewport,
@@ -1263,164 +1619,65 @@ fn draw_timeline_card(
         context.viewport,
         rect(
             SPACE_4,
-            measured.timeline_card.top + 14.0,
+            measured.timeline_card.top + 12.0,
             measured.timeline_card.right - SPACE_4,
-            measured.timeline_card.top + 38.0,
+            measured.timeline_card.top + 36.0,
         ),
         context.scroll_offset,
     );
     draw_card_title(canvas, Icon::Clock, title_bounds, "Selected day timeline");
-    let subtitle_bounds = screen_rect(
+    let summary_bounds = screen_rect(
         context.viewport,
         measured.timeline_summary,
         context.scroll_offset,
     );
-    canvas.text_small(
-        &charts::fit_text(subtitle, width(subtitle_bounds), TYPE_SMALL),
-        subtitle_bounds,
-        brush_ref(&canvas.brushes.muted),
-    );
-    if rows.is_empty() {
+    let day = archive.calendar_day(calendar.selected_day);
+    let items = selected_day_summary_items(&calendar.selected_date_label(), &day);
+    draw_summary_columns(canvas, summary_bounds, &items);
+    if visuals.day_apps.is_empty() && visuals.timeline_sessions.is_empty() {
         let empty_bounds = measured
-            .timeline_rows
-            .first()
-            .copied()
-            .map(|row| screen_rect(context.viewport, row, context.scroll_offset))
+            .timeline_message
+            .map(|bounds| screen_rect(context.viewport, bounds, context.scroll_offset))
             .unwrap_or(card);
         canvas.text_small(
-            "No foreground sessions recorded for this day with the current search.",
-            rect(
-                empty_bounds.left,
-                empty_bounds.top,
-                empty_bounds.right,
-                empty_bounds.top + 24.0,
+            &charts::fit_text(
+                "No foreground sessions recorded for this day with the current search.",
+                width(empty_bounds),
+                TYPE_SMALL,
             ),
+            empty_bounds,
             brush_ref(&canvas.brushes.muted),
         );
         return;
     }
-    for (row_world, line) in measured.timeline_rows.iter().zip(rows.iter()) {
-        let row = screen_rect(context.viewport, *row_world, context.scroll_offset);
-        if row.bottom <= card.top || row.top >= card.bottom {
-            continue;
-        }
-        let clipped = rect(
-            row.left,
-            row.top.max(card.top + 90.0),
-            row.right,
-            row.bottom.min(card.bottom - SPACE_2),
-        );
-        if width(clipped) <= 0.0 || height(clipped) <= 0.0 {
-            continue;
-        }
-        let max_chars = ((width(clipped) / (TYPE_SMALL * 0.56)).floor() as usize).max(4);
-        let wrapped = charts::wrap_lines(line, max_chars, 2);
-        for (index, text) in wrapped.iter().enumerate() {
-            let top = clipped.top + index as f32 * 18.0;
-            if top + 16.0 > clipped.bottom {
-                break;
-            }
-            canvas.text_small(
-                &charts::fit_text(text, width(clipped), TYPE_SMALL),
-                rect(
-                    clipped.left,
-                    top,
-                    clipped.right,
-                    (top + 16.0).min(clipped.bottom),
-                ),
-                brush_ref(&canvas.brushes.ink),
-            );
-        }
+    if let Some(label) = measured.timeline_apps_label {
+        let bounds = screen_rect(context.viewport, label, context.scroll_offset);
+        canvas.text_caption("Apps on this day", bounds, brush_ref(&canvas.brushes.muted));
     }
-}
-
-fn metric_lines(context: &PageContext<'_>) -> Vec<String> {
-    let snapshot = context.history.snapshot();
-    snapshot
-        .metrics
-        .into_iter()
-        .map(|metric| {
-            let unit = if metric.unit.is_empty() {
-                ""
-            } else {
-                &metric.unit
-            };
-            let lifetime = metric.lifetime;
-            let average = if lifetime.count > 0 {
-                lifetime.sum / lifetime.count as f64
-            } else {
-                0.0
-            };
-            format!(
-                "{}  |  {} raw  |  {} buckets  |  avg {:.1}{} ({:.1}..{:.1})",
-                metric.metric,
-                metric.raw.len(),
-                metric.days.len(),
-                average,
-                if unit.is_empty() {
-                    String::new()
-                } else {
-                    format!(" {unit}")
-                },
-                lifetime.min,
-                lifetime.max
-            )
-        })
-        .collect()
-}
-
-fn day_lines(context: &PageContext<'_>) -> Vec<String> {
-    let archive_days: BTreeMap<i64, CalendarDaySummary> = usage_days(context)
-        .into_iter()
-        .map(|summary| (summary.day, summary))
-        .collect();
-    merged_days(context)
-        .into_iter()
-        .map(|(day, metrics, buckets)| {
-            let date = civil_date_from_day(day);
-            match archive_days.get(&day) {
-                Some(summary) => format!(
-                    "{:04}-{:02}-{:02}  |  {} foreground  |  {} opens  |  {} battery sessions  |  {} metric samples",
-                    date.year,
-                    date.month,
-                    date.day,
-                    format_duration_ms(summary.foreground_ms),
-                    summary.observed_activations,
-                    summary.battery_sessions,
-                    summary.metric_samples
-                ),
-                None => format!(
-                    "{:04}-{:02}-{:02}  |  {} metrics  |  {} rollup samples",
-                    date.year, date.month, date.day, metrics, buckets
-                ),
-            }
-        })
-        .collect()
-}
-
-fn activity_lines(records: &[ActivityRecord]) -> Vec<String> {
-    records
-        .iter()
-        .rev()
-        .map(|record| {
-            let status = if record.failed_count == 0 {
-                "ok"
-            } else {
-                "partial"
-            };
-            let delta_mb = (record.available_after_bytes as i128
-                - record.available_before_bytes as i128) as f64
-                / (1024.0 * 1024.0);
-            format!(
-                "{}  |  {}  |  {} ops ({} failed)  |  {:+.1} MiB",
-                local_timestamp_ms(record.started_at_ms),
-                status,
-                record.succeeded_count + record.failed_count,
-                record.failed_count,
-                delta_mb
-            )
-        })
-        .collect()
+    for (world, row) in measured.timeline_day_app_rows.iter().zip(visuals.day_apps.iter()) {
+        let bounds = screen_rect(context.viewport, *world, context.scroll_offset);
+        if bounds.bottom <= card.top || bounds.top >= card.bottom {
+            continue;
+        }
+        draw_bar_row(
+            canvas,
+            bounds,
+            &row.label,
+            &row.value,
+            row.fraction.unwrap_or(0.0),
+        );
+    }
+    if let Some(label) = measured.timeline_sessions_label {
+        let bounds = screen_rect(context.viewport, label, context.scroll_offset);
+        canvas.text_caption("Sessions", bounds, brush_ref(&canvas.brushes.muted));
+    }
+    for (world, row) in measured.timeline_rows.iter().zip(visuals.timeline_sessions.iter()) {
+        let bounds = screen_rect(context.viewport, *world, context.scroll_offset);
+        if bounds.bottom <= card.top + 60.0 || bounds.top >= card.bottom {
+            continue;
+        }
+        draw_visual_row(canvas, bounds, row);
+    }
 }
 
 pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
@@ -1428,11 +1685,11 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_page_heading(canvas, context);
     let snapshot = context.history.snapshot();
     let archive = context.shell.usage_archive();
-    let records = context.shell.activity_records();
     let days = merged_days(context);
     let raw_samples: usize = snapshot.metrics.iter().map(|metric| metric.raw.len()).sum();
     let summary = archive.period_summary(UsageRange::AllTime);
     let battery_summary = archive.battery_summary();
+    let visuals = usage_visuals(context);
 
     draw_summary_card(
         canvas,
@@ -1441,7 +1698,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         "Foreground apps",
         &foreground_apps(context).to_string(),
         &format!(
-            "{} tracked apps  |  {} foreground",
+            "{} tracked apps · {} foreground",
             archive.apps.len(),
             format_duration_ms(summary.foreground_ms)
         ),
@@ -1453,7 +1710,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         "Battery sessions",
         &battery_summary.total_sessions.to_string(),
         &format!(
-            "{} on battery  |  {} completed",
+            "{} on battery · {} completed",
             format_duration_ms(
                 battery_summary
                     .total_on_battery_seconds
@@ -1482,23 +1739,16 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let calendar = context.shell.usage_calendar();
     draw_calendar_card(canvas, context, &measured, &archive, &calendar);
     draw_toolbar_card(canvas, context, &measured);
-    let rows = usage_rows(context);
-    draw_timeline_card(
-        canvas,
-        context,
-        &measured,
-        &rows.timeline_subtitle,
-        &rows.timeline,
-    );
+    draw_timeline_card(canvas, context, &measured, &archive, &calendar, &visuals);
     draw_section_card(
         canvas,
         context,
         measured.apps_card,
         &measured.app_rows,
         "Foreground apps",
-        "Every matching tracked app, sorted by the selected column.",
+        "Foreground bars across every matching app, in the selected sort order.",
         "No foreground app usage matches the current search.",
-        &rows.apps,
+        &visuals.apps,
     );
     draw_section_card(
         canvas,
@@ -1506,9 +1756,9 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         measured.sessions_card,
         &measured.session_rows,
         "Foreground sessions",
-        "Every recorded session matching the search, sorted by the selected column.",
+        "Session bars match the search, sorted by the selected column.",
         "No foreground sessions match the current search.",
-        &rows.sessions,
+        &visuals.sessions,
     );
     draw_section_card(
         canvas,
@@ -1518,7 +1768,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         "Battery sessions",
         "Real charge, duration and rate readings; unavailable fields stay absent.",
         "No battery sessions have been recorded yet.",
-        &rows.battery,
+        &visuals.battery,
     );
     draw_section_card(
         canvas,
@@ -1528,20 +1778,18 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         "Recent comparison",
         "Latest recorded day against the previous day, using only recorded data.",
         "No recorded days to compare yet.",
-        &rows.comparison,
+        &visuals.comparison,
     );
-    let day_lines = day_lines(context);
     draw_section_card(
         canvas,
         context,
         measured.days_card,
         &measured.day_rows,
         "Recorded days",
-        "Days with any recorded app, battery or metric data.",
+        "Foreground bars per day; days without session data show rollup sample counts.",
         "No recorded day buckets yet.",
-        &day_lines,
+        &visuals.days,
     );
-    let metric_lines = metric_lines(context);
     draw_section_card(
         canvas,
         context,
@@ -1550,9 +1798,8 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         "Metric archive",
         "Every locally recorded metric family and lifetime span.",
         "No metric history has been recorded yet.",
-        &metric_lines,
+        &visuals.metrics,
     );
-    let activity = activity_lines(&records);
     draw_section_card(
         canvas,
         context,
@@ -1561,7 +1808,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         "Cleanup run log",
         "Actual cleanup runs, newest first.",
         "No cleanup runs recorded yet.",
-        &activity,
+        &visuals.activity,
     );
 
     PageOutput {
@@ -1575,11 +1822,56 @@ mod tests {
     use super::*;
     use norlith_core::usage::{month_index, UsageStore};
 
+    fn session(
+        id: u64,
+        app: &str,
+        start_ms: i64,
+        duration_ms: i64,
+        opens: u64,
+        cpu_ms: u64,
+        peak_bytes: u64,
+    ) -> AppForegroundSession {
+        AppForegroundSession {
+            id,
+            executable_key: app.to_lowercase(),
+            executable_path: String::new(),
+            display_name: app.to_string(),
+            start_ms,
+            end_ms: start_ms + duration_ms,
+            foreground_ms: duration_ms.max(0) as u64,
+            observed_activations: opens,
+            cpu_time_ms: cpu_ms,
+            peak_working_set_bytes: peak_bytes,
+            working_set_byte_ms: 0,
+        }
+    }
+
+    fn day_summary(day: i64, foreground_ms: u64) -> CalendarDaySummary {
+        CalendarDaySummary {
+            day,
+            year: 2026,
+            month: 12,
+            day_of_month: 21,
+            has_data: true,
+            foreground_ms,
+            observed_activations: 4,
+            cpu_time_ms: 1200,
+            working_set_byte_ms: 0,
+            peak_working_set_bytes: 1024,
+            app_count: 2,
+            battery_sessions: 1,
+            battery_charging_ms: 0,
+            battery_discharging_ms: 0,
+            metric_samples: 6,
+        }
+    }
+
     #[test]
     fn section_height_stays_positive_and_grows_with_rows() {
         assert!(section_height(0) > 76.0);
         assert!(section_height(3) > section_height(1));
-        assert!(timeline_height(2) > timeline_height(0));
+        assert!(timeline_height_for(2, 0) > timeline_height_for(0, 0));
+        assert!(timeline_height_for(0, 2) > timeline_height_for(0, 0));
         assert!(
             ROW_HEIGHT > TYPE_CAPTION && ROW_HEIGHT > TYPE_SMALL && SUMMARY_HEIGHT > TYPE_HEADING
         );
@@ -1592,6 +1884,111 @@ mod tests {
         assert_eq!(format_duration_ms(2_500), "2.5 s");
         assert_eq!(format_duration_ms(120_000), "2.0 min");
         assert_eq!(format_duration_ms(7_200_000), "2.0 h");
+    }
+
+    #[test]
+    fn bar_fraction_is_bounded_and_empty_max_is_zero() {
+        assert_eq!(bar_fraction_u64(0, 0), 0.0);
+        assert_eq!(bar_fraction_u64(5, 10), 0.5);
+        assert_eq!(bar_fraction_u64(20, 10), 1.0);
+        assert_eq!(normalized_fraction(f32::NAN), 0.0);
+        assert_eq!(normalized_fraction(2.0), 1.0);
+    }
+
+    #[test]
+    fn summary_columns_stay_inside_bounds_without_overlap() {
+        for width_value in [120.0_f32, 394.0, 720.0] {
+            let bounds = rect(16.0, 10.0, 16.0 + width_value, 36.0);
+            let columns = summary_column_rects(bounds, 6);
+            assert_eq!(columns.len(), 6);
+            for column in &columns {
+                assert!(column.left >= bounds.left - 0.001);
+                assert!(column.right <= bounds.right + 0.001);
+                assert!(column.right >= column.left);
+            }
+            for pair in columns.windows(2) {
+                assert!(pair[0].right <= pair[1].left + 0.001);
+            }
+        }
+    }
+
+    #[test]
+    fn export_buttons_stay_inside_narrow_and_wide_cards() {
+        for width_value in [140.0_f32, 240.0, 386.0, 472.0] {
+            let inner_left = 16.0;
+            let inner_right = inner_left + width_value;
+            let (csv, json) = export_button_bounds(inner_left, inner_right, 20.0, 28.0);
+            assert!(csv.left >= inner_left - 0.001);
+            assert!(csv.right <= inner_right + 0.001);
+            assert!(json.left >= inner_left - 0.001);
+            assert!(json.right <= inner_right + 0.001);
+            assert!(csv.right <= json.left + 0.001);
+            assert_eq!(csv.bottom - csv.top, 28.0);
+            assert_eq!(json.bottom - json.top, 28.0);
+        }
+    }
+
+    #[test]
+    fn selected_day_app_rows_aggregate_and_sort_by_duration() {
+        let sessions = vec![
+            session(1, "Editor", 1_000, 20_000, 2, 1_000, 500),
+            session(2, "Browser", 30_000, 40_000, 1, 2_000, 800),
+            session(3, "Editor", 80_000, 10_000, 3, 500, 600),
+        ];
+        let rows = selected_day_app_rows(&sessions);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].label, "Browser");
+        assert_eq!(rows[0].value, "40.0 s");
+        assert_eq!(rows[0].fraction, Some(1.0));
+        assert_eq!(rows[1].label, "Editor");
+        assert_eq!(rows[1].value, "30.0 s");
+        assert_eq!(rows[1].fraction, Some(0.75));
+        assert!(rows[1].detail.contains("5 opens"));
+        assert!(rows[1].detail.contains("cpu 1.5 s"));
+    }
+
+    #[test]
+    fn selected_day_summary_items_match_recorded_fields() {
+        let summary = day_summary(20_000, 3_600_000);
+        let items = selected_day_summary_items("2026-12-21", &summary);
+        assert_eq!(items.len(), 6);
+        assert_eq!(items[0], "2026-12-21");
+        assert_eq!(items[1], "1.0 h foreground");
+        assert_eq!(items[2], "4 opens");
+        assert_eq!(items[3], "2 apps");
+        assert_eq!(items[4], "1 battery");
+        assert_eq!(items[5], "6 samples");
+        let empty = selected_day_summary_items(
+            "2026-12-21",
+            &CalendarDaySummary {
+                has_data: false,
+                ..summary
+            },
+        );
+        assert_eq!(empty.len(), 2);
+        assert!(empty[1].contains("No recorded"));
+    }
+
+    #[test]
+    fn comparison_fraction_requires_a_finite_percent() {
+        let base = MetricDelta {
+            current: 5,
+            baseline: 4,
+            absolute_delta: 1,
+            percent_change: None,
+            percent_unavailable_reason: None,
+        };
+        assert_eq!(comparison_fraction(&base), None);
+        let with_percent = MetricDelta {
+            percent_change: Some(50.0),
+            ..base
+        };
+        assert_eq!(comparison_fraction(&with_percent), Some(0.5));
+        let negative = MetricDelta {
+            percent_change: Some(-120.0),
+            ..base
+        };
+        assert_eq!(comparison_fraction(&negative), Some(1.0));
     }
 
     #[test]
@@ -1636,6 +2033,13 @@ mod tests {
         );
         assert!(days.windows(2).all(|pair| pair[1] == pair[0] + 1));
         assert!(cells[41].bounds.bottom > cells[0].bounds.bottom);
+        for cell in &cells {
+            let dot = calendar_dot_bounds(cell.bounds);
+            assert!(dot.left >= cell.bounds.left - 0.001);
+            assert!(dot.right <= cell.bounds.right + 0.001);
+            assert!(dot.top >= cell.bounds.top - 0.001);
+            assert!(dot.bottom <= cell.bounds.bottom + 0.001);
+        }
     }
 
     #[test]

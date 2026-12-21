@@ -409,6 +409,160 @@ impl ChartMotion {
     }
 }
 
+/// Visible horizontal window inside a chart's full x domain.
+///
+/// `start` and `end` are fractions of the full time range (`0.0..=1.0`);
+/// [`ChartWindow::FULL`] is the unzoomed view. The window is stored per page
+/// and validated against the current series, so live appends keep the same
+/// relative slice and a right-anchored zoom (`end == 1.0`) stays on the newest
+/// data.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChartWindow {
+    pub start: f64,
+    pub end: f64,
+}
+
+impl ChartWindow {
+    /// Fully unzoomed view: the whole x domain.
+    pub const FULL: Self = Self {
+        start: 0.0,
+        end: 1.0,
+    };
+
+    /// Smallest visible fraction; zooming stops here so at least 6% of the
+    /// range stays visible and detail stays readable.
+    pub const MIN_SPAN: f64 = 0.06;
+
+    /// Wheel/button zoom step for one notch or key press.
+    pub const ZOOM_FACTOR: f64 = 0.8;
+
+    /// True when the window is valid and covers the whole range.
+    pub fn is_full(self) -> bool {
+        let window = self.normalized();
+        window.start <= 0.0 && window.end >= 1.0
+    }
+
+    /// True when both bounds are finite and ordered inside `0..=1`.
+    pub fn is_valid(self) -> bool {
+        self.start.is_finite()
+            && self.end.is_finite()
+            && self.start >= 0.0
+            && self.end <= 1.0
+            && self.start < self.end
+    }
+
+    /// Clamps a window into `0..=1`, falling back to [`ChartWindow::FULL`] for
+    /// non-finite or inverted input. Zoom span limits live in [`Self::zoom_at`].
+    pub fn normalized(self) -> Self {
+        if !self.start.is_finite() || !self.end.is_finite() || self.end <= self.start {
+            return Self::FULL;
+        }
+        let start = self.start.clamp(0.0, 1.0);
+        let end = self.end.clamp(0.0, 1.0);
+        if end <= start {
+            Self::FULL
+        } else {
+            Self { start, end }
+        }
+    }
+
+    /// Zooms by `factor` around `fraction_x` (`0..=1` across the plot), keeping
+    /// the point under the pointer fixed. The visible span is clamped between
+    /// [`Self::MIN_SPAN`] and the full range.
+    pub fn zoom_at(self, fraction_x: f64, factor: f64) -> Self {
+        let current = self.normalized();
+        let span = current.end - current.start;
+        let t = if fraction_x.is_finite() {
+            fraction_x.clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        let factor = if factor.is_finite() && factor > 0.0 {
+            factor
+        } else {
+            1.0
+        };
+        let next_span = (span * factor).clamp(Self::MIN_SPAN, 1.0);
+        if next_span >= 1.0 {
+            return Self::FULL;
+        }
+        let anchor = current.start + t * span;
+        let mut start = anchor - t * next_span;
+        let mut end = start + next_span;
+        if start < 0.0 {
+            start = 0.0;
+            end = next_span;
+        }
+        if end > 1.0 {
+            end = 1.0;
+            start = 1.0 - next_span;
+        }
+        Self {
+            start: start.clamp(0.0, 1.0),
+            end: end.clamp(0.0, 1.0),
+        }
+    }
+
+    /// One wheel or keyboard zoom step. `zoom_in` shrinks the window by
+    /// [`Self::ZOOM_FACTOR`]; zooming out expands it back toward full.
+    pub fn zoom_step(self, fraction_x: f64, zoom_in: bool) -> Self {
+        let factor = if zoom_in {
+            Self::ZOOM_FACTOR
+        } else {
+            1.0 / Self::ZOOM_FACTOR
+        };
+        self.zoom_at(fraction_x, factor)
+    }
+
+    /// Pans by `delta` in full-range fractions, preserving the visible span and
+    /// stopping at either end of the data.
+    pub fn pan(self, delta: f64) -> Self {
+        let current = self.normalized();
+        let span = current.end - current.start;
+        if span >= 1.0 || !delta.is_finite() || delta == 0.0 {
+            return current;
+        }
+        let start = (current.start + delta).clamp(0.0, 1.0 - span);
+        Self {
+            start,
+            end: start + span,
+        }
+    }
+
+    /// Pans by wheel notches in the existing scroll convention (positive
+    /// notches move later/right); one notch shifts 12% of the visible window.
+    pub fn pan_notches(self, notches: f64) -> Self {
+        let current = self.normalized();
+        let span = current.end - current.start;
+        self.pan(notches * span * 0.12)
+    }
+
+    /// Maps the window onto a full x domain, returning the visible subrange.
+    pub fn visible_domain(self, full: chart::Domain) -> chart::Domain {
+        let window = self.normalized();
+        if full.is_empty() || !full.is_valid() || window.is_full() {
+            return full;
+        }
+        let span = full.span();
+        if !span.is_finite() || span <= 0.0 {
+            return full;
+        }
+        chart::Domain::new(
+            full.min + span * window.start,
+            full.min + span * window.end,
+        )
+    }
+
+    /// Fraction of the plot under pointer `x` in `plot` bounds, clamped to
+    /// `0..=1`; an invalid plot falls back to the centre.
+    pub fn pointer_fraction(plot: chart::Rect, x: f64) -> f64 {
+        if !plot.width.is_finite() || plot.width <= 0.0 || !x.is_finite() {
+            return 0.5;
+        }
+        ((x - plot.x) / plot.width).clamp(0.0, 1.0)
+    }
+}
+
 /// Measured regions of one chart card.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChartLayout {
@@ -539,6 +693,64 @@ pub fn line_domains(series: &[Series]) -> LineDomains {
     let extent = chart::Domain::new(y_min, y_max);
     let y = chart::nice_domain(extent.padded(0.08), 4);
     LineDomains { x, y }
+}
+
+/// Finite samples whose timestamp falls inside the x domain, in input order.
+fn points_in_domain(points: &[SeriesPoint], x: chart::Domain) -> Vec<SeriesPoint> {
+    if x.is_empty() {
+        return Vec::new();
+    }
+    points
+        .iter()
+        .copied()
+        .filter(|point| point.value.is_finite() && x.contains(point.at as f64))
+        .collect()
+}
+
+/// Domains for line, area and dotted charts zoomed to `window`: the x domain
+/// is the visible subrange and the y domain is recomputed from the samples
+/// inside it so zoomed detail uses the full plot height. An empty visible
+/// subset keeps the zoomed x axis and the full y domain.
+pub fn line_domains_windowed(series: &[Series], window: ChartWindow) -> LineDomains {
+    let full = line_domains(series);
+    if window.is_full()
+        || full.x.is_empty()
+        || full.y.is_empty()
+        || full.x.is_degenerate()
+        || full.x.span() <= 0.0
+    {
+        return full;
+    }
+    let x = window.visible_domain(full.x);
+    if x.is_empty() || x.span() <= 0.0 {
+        return full;
+    }
+    let mut y_min = f64::INFINITY;
+    let mut y_max = f64::NEG_INFINITY;
+    let mut found = false;
+    for item in series {
+        if !series_drawable(item) {
+            continue;
+        }
+        for point in points_in_domain(&item.points, x) {
+            if point.value < y_min {
+                y_min = point.value;
+            }
+            if point.value > y_max {
+                y_max = point.value;
+            }
+            found = true;
+        }
+    }
+    if !found {
+        return LineDomains { x, y: full.y };
+    }
+    let extent = chart::Domain::new(y_min, y_max);
+    let y = chart::nice_domain(extent.padded(0.08), 4);
+    LineDomains {
+        x,
+        y: if y.is_empty() { full.y } else { y },
+    }
 }
 
 /// Scales finite samples into plot pixels, preserving order.
@@ -718,8 +930,54 @@ pub struct BarGeometry {
 
 /// Lays out grouped or stacked bars in `plot_bounds`.
 pub fn bar_geometry(input: &ChartInput<'_>, plot_bounds: D2D_RECT_F) -> BarGeometry {
-    let plot = pad_d2d(plot_bounds);
     let categories = bar_categories(input.series);
+    bar_geometry_for_categories(input, plot_bounds, categories)
+}
+
+/// Categories whose timestamps fall inside the visible x window. A full window
+/// keeps every category; zoomed bars draw and hit only visible categories.
+fn visible_bar_categories(categories: &[BarCategory], window: ChartWindow) -> Vec<BarCategory> {
+    if categories.len() < 2 || window.is_full() {
+        return categories.to_vec();
+    }
+    let Some(first) = categories.first() else {
+        return Vec::new();
+    };
+    let Some(last) = categories.last() else {
+        return Vec::new();
+    };
+    let full_x = chart::Domain::new(first.at as f64, last.at as f64);
+    let x = window.visible_domain(full_x);
+    if x.is_empty() || x.span() <= 0.0 {
+        return categories.to_vec();
+    }
+    categories
+        .iter()
+        .filter(|category| x.contains(category.at as f64))
+        .cloned()
+        .collect()
+}
+
+/// Bar layout zoomed to `window`: visible categories are re-spaced across the
+/// plot and the value domain is recomputed from them.
+pub fn bar_geometry_windowed(
+    input: &ChartInput<'_>,
+    plot_bounds: D2D_RECT_F,
+    window: ChartWindow,
+) -> BarGeometry {
+    if window.is_full() {
+        return bar_geometry(input, plot_bounds);
+    }
+    let categories = visible_bar_categories(&bar_categories(input.series), window);
+    bar_geometry_for_categories(input, plot_bounds, categories)
+}
+
+fn bar_geometry_for_categories(
+    input: &ChartInput<'_>,
+    plot_bounds: D2D_RECT_F,
+    categories: Vec<BarCategory>,
+) -> BarGeometry {
+    let plot = pad_d2d(plot_bounds);
     let domain = domain_for_categories(&categories);
     if plot.is_empty() || domain.is_empty() || categories.is_empty() {
         return BarGeometry {
@@ -819,9 +1077,53 @@ pub fn combo_domains(series: &[Series]) -> LineDomains {
 /// Bar layout for the leading series of a Combo chart, sharing the Combo value
 /// domain so bars and line series read against one scale.
 pub fn combo_bar_geometry(input: &ChartInput<'_>, plot_bounds: D2D_RECT_F) -> BarGeometry {
-    let plot = pad_d2d(plot_bounds);
     let categories = bar_categories(input.series);
     let domain = combo_domains(input.series).y;
+    combo_bar_geometry_for_categories(input, plot_bounds, categories, domain)
+}
+
+fn combo_visible_categories(
+    all: &[BarCategory],
+    full: LineDomains,
+    window: ChartWindow,
+) -> Vec<BarCategory> {
+    if all.len() < 2 || window.is_full() || full.x.is_empty() || full.x.span() <= 0.0 {
+        return all.to_vec();
+    }
+    let x_view = window.visible_domain(full.x);
+    if x_view.is_empty() || x_view.span() <= 0.0 {
+        return all.to_vec();
+    }
+    all.iter()
+        .filter(|category| x_view.contains(category.at as f64))
+        .cloned()
+        .collect()
+}
+
+/// Combo bar layout zoomed to `window`, using the same visible categories and
+/// value domain as [`combo_domains_windowed`].
+pub fn combo_bar_geometry_windowed(
+    input: &ChartInput<'_>,
+    plot_bounds: D2D_RECT_F,
+    window: ChartWindow,
+) -> BarGeometry {
+    if window.is_full() {
+        return combo_bar_geometry(input, plot_bounds);
+    }
+    let all = bar_categories(input.series);
+    let full = combo_domains(input.series);
+    let categories = combo_visible_categories(&all, full, window);
+    let domain = combo_domains_windowed(input.series, window).y;
+    combo_bar_geometry_for_categories(input, plot_bounds, categories, domain)
+}
+
+fn combo_bar_geometry_for_categories(
+    input: &ChartInput<'_>,
+    plot_bounds: D2D_RECT_F,
+    categories: Vec<BarCategory>,
+    domain: chart::Domain,
+) -> BarGeometry {
+    let plot = pad_d2d(plot_bounds);
     if plot.is_empty() || domain.is_empty() || categories.is_empty() || input.series.is_empty() {
         return BarGeometry {
             categories,
@@ -846,6 +1148,91 @@ pub fn combo_bar_geometry(input: &ChartInput<'_>, plot_bounds: D2D_RECT_F) -> Ba
         categories,
         domain,
         segments,
+    }
+}
+
+/// Combined domains for a Combo chart zoomed to `window`: visible categories
+/// stay centred on the line samples and the value domain is recomputed from
+/// the visible line points and bar values, still including the zero baseline.
+pub fn combo_domains_windowed(series: &[Series], window: ChartWindow) -> LineDomains {
+    let full = combo_domains(series);
+    if window.is_full()
+        || full.x.is_empty()
+        || full.y.is_empty()
+        || full.x.is_degenerate()
+        || full.x.span() <= 0.0
+    {
+        return full;
+    }
+    let base = line_domains(series);
+    let all_categories = bar_categories(series);
+    let x_view = window.visible_domain(full.x);
+    if x_view.is_empty() || x_view.span() <= 0.0 {
+        return full;
+    }
+    let visible_categories: Vec<BarCategory> =
+        combo_visible_categories(&all_categories, full, window);
+    let step = if all_categories.len() >= 2 && base.x.is_valid() && base.x.span() > 0.0 {
+        base.x.span() / (all_categories.len() - 1) as f64
+    } else {
+        0.0
+    };
+    let x = match (visible_categories.first(), visible_categories.last()) {
+        (Some(first), Some(last)) if step > 0.0 => {
+            let extended = chart::Domain::new(
+                first.at as f64 - step * 0.5,
+                last.at as f64 + step * 0.5,
+            );
+            if !extended.is_empty() && extended.span() > 0.0 {
+                extended
+            } else {
+                x_view
+            }
+        }
+        _ => x_view,
+    };
+    let mut y_min = f64::INFINITY;
+    let mut y_max = f64::NEG_INFINITY;
+    let mut found = false;
+    for item in series {
+        if !series_drawable(item) {
+            continue;
+        }
+        for point in &item.points {
+            if !point.value.is_finite() || !x_view.contains(point.at as f64) {
+                continue;
+            }
+            if point.value < y_min {
+                y_min = point.value;
+            }
+            if point.value > y_max {
+                y_max = point.value;
+            }
+            found = true;
+        }
+    }
+    for category in &visible_categories {
+        for value in category.values.iter().flatten() {
+            if !value.is_finite() {
+                continue;
+            }
+            if *value < y_min {
+                y_min = *value;
+            }
+            if *value > y_max {
+                y_max = *value;
+            }
+            found = true;
+        }
+    }
+    if !found {
+        return LineDomains { x, y: full.y };
+    }
+    let extent = chart::Domain::new(y_min.min(0.0), y_max.max(0.0));
+    let y = chart::nice_domain(extent.padded(0.06), 4);
+    LineDomains {
+        x,
+        y: if y.is_empty() { full.y } else { y },
     }
 }
 
@@ -972,6 +1359,23 @@ pub fn hit_test(
     cursor_x: f32,
     cursor_y: f32,
 ) -> Option<ChartHit> {
+    hit_test_windowed(
+        input,
+        plot_bounds,
+        cursor_x,
+        cursor_y,
+        ChartWindow::FULL,
+    )
+}
+
+/// Resolves the nearest sample or bar under a cursor in the zoomed view.
+pub fn hit_test_windowed(
+    input: &ChartInput<'_>,
+    plot_bounds: D2D_RECT_F,
+    cursor_x: f32,
+    cursor_y: f32,
+    window: ChartWindow,
+) -> Option<ChartHit> {
     let plot = pad_d2d(plot_bounds);
     if plot.is_empty() || !cursor_x.is_finite() || !cursor_y.is_finite() {
         return None;
@@ -981,20 +1385,56 @@ pub fn hit_test(
         return None;
     }
     if input.presentation.is_bar() {
-        return hit_bar(input, plot_bounds, cursor);
+        return hit_bar_windowed(input, plot_bounds, cursor, window);
     }
     match input.presentation {
         ChartPresentation::Line | ChartPresentation::Area | ChartPresentation::Dotted => {
-            hit_line(input, plot, cursor)
+            hit_line_windowed(input, plot, cursor, window)
         }
-        ChartPresentation::Combo => hit_combo(input, plot_bounds, plot, cursor),
+        ChartPresentation::Combo => hit_combo_windowed(input, plot_bounds, plot, cursor, window),
         _ => None,
     }
 }
 
-fn hit_line(input: &ChartInput<'_>, plot: chart::Rect, cursor: chart::Point) -> Option<ChartHit> {
-    let domains = line_domains(input.series);
+fn hit_line_windowed(
+    input: &ChartInput<'_>,
+    plot: chart::Rect,
+    cursor: chart::Point,
+    window: ChartWindow,
+) -> Option<ChartHit> {
+    let domains = line_domains_windowed(input.series, window);
     hit_line_with_domains(input, plot, cursor, domains, false)
+}
+
+/// Nearest finite sample inside the x domain, never one clipped outside the view.
+fn nearest_visible_x_index(
+    points: &[SeriesPoint],
+    x_domain: chart::Domain,
+    plot: chart::Rect,
+    cursor_x: f64,
+) -> Option<usize> {
+    if x_domain.is_empty() || !cursor_x.is_finite() {
+        return None;
+    }
+    let mut best: Option<(usize, f64)> = None;
+    for (index, sample) in points.iter().enumerate() {
+        if !sample.value.is_finite() || !x_domain.contains(sample.at as f64) {
+            continue;
+        }
+        let x = chart::scale_x(x_domain, plot, sample.at as f64);
+        let distance = (x - cursor_x).abs();
+        if !distance.is_finite() {
+            continue;
+        }
+        let replace = match best {
+            None => true,
+            Some((_, best_distance)) => distance < best_distance,
+        };
+        if replace {
+            best = Some((index, distance));
+        }
+    }
+    best.map(|(index, _)| index)
 }
 
 fn hit_line_with_domains(
@@ -1015,7 +1455,7 @@ fn hit_line_with_domains(
         if !series_drawable(series) {
             continue;
         }
-        let Some(point_index) = chart::nearest_x_index(&series.points, domains.x, plot, cursor.x)
+        let Some(point_index) = nearest_visible_x_index(&series.points, domains.x, plot, cursor.x)
         else {
             continue;
         };
@@ -1050,14 +1490,15 @@ fn hit_line_with_domains(
     })
 }
 
-fn hit_combo(
+fn hit_combo_windowed(
     input: &ChartInput<'_>,
     plot_bounds: D2D_RECT_F,
     plot: chart::Rect,
     cursor: chart::Point,
+    window: ChartWindow,
 ) -> Option<ChartHit> {
-    let geometry = combo_bar_geometry(input, plot_bounds);
-    let domains = combo_domains(input.series);
+    let geometry = combo_bar_geometry_windowed(input, plot_bounds, window);
+    let domains = combo_domains_windowed(input.series, window);
     if let Some(segment) = bar_hit(&geometry.segments, cursor) {
         let category = geometry.categories.get(segment.category)?;
         let at = category.at;
@@ -1090,12 +1531,13 @@ fn hit_combo(
     hit_line_with_domains(input, plot, cursor, domains, input.series.len() > 1)
 }
 
-fn hit_bar(
+fn hit_bar_windowed(
     input: &ChartInput<'_>,
     plot_bounds: D2D_RECT_F,
     cursor: chart::Point,
+    window: ChartWindow,
 ) -> Option<ChartHit> {
-    let geometry = bar_geometry(input, plot_bounds);
+    let geometry = bar_geometry_windowed(input, plot_bounds, window);
     let segment = bar_hit(&geometry.segments, cursor)?;
     let category = geometry.categories.get(segment.category)?;
     let at = category.at;
@@ -2340,13 +2782,14 @@ fn draw_line_body(
     layout: &ChartLayout,
     input: &ChartInput<'_>,
     motion: ChartMotion,
+    window: ChartWindow,
 ) {
     let plot_bounds = layout.plot;
     let plot = pad_d2d(plot_bounds);
     if plot.is_empty() {
         return;
     }
-    let domains = line_domains(input.series);
+    let domains = line_domains_windowed(input.series, window);
     if domains.x.is_empty() || domains.y.is_empty() {
         draw_empty_state(canvas, plot_bounds, empty_range_message(input.range));
         return;
@@ -2361,12 +2804,17 @@ fn draw_line_body(
     let max_points = (width(plot_bounds) as usize).clamp(2, 1024);
     let area_mode = matches!(input.presentation, ChartPresentation::Area);
     let dotted_mode = matches!(input.presentation, ChartPresentation::Dotted);
+    let zoomed = !window.is_full();
     for (series_index, series) in input.series.iter().enumerate() {
         if !series_drawable(series) {
             continue;
         }
         let color = input.series_color(series_index);
-        let sampled = chart::downsample_series(series, max_points);
+        let sampled = if zoomed {
+            chart::downsample(&points_in_domain(&series.points, domains.x), max_points)
+        } else {
+            chart::downsample_series(series, max_points)
+        };
         if sampled.is_empty() {
             continue;
         }
@@ -2470,8 +2918,9 @@ fn draw_bar_body(
     layout: &ChartLayout,
     input: &ChartInput<'_>,
     motion: ChartMotion,
+    window: ChartWindow,
 ) {
-    let geometry = bar_geometry(input, layout.plot);
+    let geometry = bar_geometry_windowed(input, layout.plot, window);
     if geometry.domain.is_empty() || geometry.segments.is_empty() {
         draw_empty_state(canvas, layout.plot, empty_range_message(input.range));
         return;
@@ -2509,13 +2958,14 @@ fn draw_combo_body(
     layout: &ChartLayout,
     input: &ChartInput<'_>,
     motion: ChartMotion,
+    window: ChartWindow,
 ) {
     let plot_bounds = layout.plot;
     let plot = pad_d2d(plot_bounds);
     if plot.is_empty() {
         return;
     }
-    let domains = combo_domains(input.series);
+    let domains = combo_domains_windowed(input.series, window);
     if domains.x.is_empty() || domains.y.is_empty() {
         draw_empty_state(canvas, plot_bounds, empty_range_message(input.range));
         return;
@@ -2527,7 +2977,7 @@ fn draw_combo_body(
         return;
     }
     let cutoff_x = plot.x + plot.width * reveal as f64;
-    let geometry = combo_bar_geometry(input, plot_bounds);
+    let geometry = combo_bar_geometry_windowed(input, plot_bounds, window);
     let baseline_y = chart::scale_y(domains.y, plot, 0.0);
     let band_width = if geometry.categories.is_empty() {
         0.0
@@ -2584,12 +3034,17 @@ fn draw_combo_body(
         return;
     }
     let max_points = (width(plot_bounds) as usize).clamp(2, 1024);
+    let zoomed = !window.is_full();
     for (series_index, series) in input.series.iter().enumerate().skip(1) {
         if !series_drawable(series) {
             continue;
         }
         let color = input.series_color(series_index);
-        let sampled = chart::downsample_series(series, max_points);
+        let sampled = if zoomed {
+            chart::downsample(&points_in_domain(&series.points, domains.x), max_points)
+        } else {
+            chart::downsample_series(series, max_points)
+        };
         if sampled.is_empty() {
             continue;
         }
@@ -3234,9 +3689,50 @@ const TOOLTIP_ROW_HEIGHT: f32 = 16.0;
 /// Radius of the colour swatch before each tooltip row, in DIPs.
 const TOOLTIP_SWATCH_RADIUS: f32 = 3.0;
 /// Widest the multi-series tooltip grows before labels are truncated.
-const TOOLTIP_MAX_WIDTH: f32 = 340.0;
+const TOOLTIP_MAX_WIDTH: f32 = 420.0;
 /// Narrowest the multi-series tooltip grows.
-const TOOLTIP_MIN_WIDTH: f32 = 120.0;
+const TOOLTIP_MIN_WIDTH: f32 = 140.0;
+/// Extra width given to each measured text column so real DirectWrite glyph
+/// advances never wrap or end in an ellipsis inside the column.
+const TOOLTIP_COLUMN_SLACK: f32 = 10.0;
+/// Horizontal gap between the label and value columns, in DIPs.
+const TOOLTIP_COLUMN_GAP: f32 = SPACE_3;
+
+/// Estimated width of one tooltip text column plus its slack.
+fn tooltip_text_width(value: &str, font_size: f32) -> f32 {
+    estimated_text_width(value, font_size) + TOOLTIP_COLUMN_SLACK
+}
+
+/// Width one entry row needs: swatch, gap, label, gap and full value column.
+fn tooltip_row_width(entry: &ChartHitEntry) -> f32 {
+    TOOLTIP_SWATCH_RADIUS * 2.0
+        + SPACE_2
+        + tooltip_text_width(&entry.label, TYPE_CAPTION)
+        + TOOLTIP_COLUMN_GAP
+        + tooltip_text_width(&entry.value_text, TYPE_CAPTION)
+}
+
+/// Label and value bounds for one tooltip row. The value column always gets
+/// its full measured width plus slack; only the remaining width goes to the
+/// label, so values stay on one line and labels truncate only when space is
+/// genuinely insufficient.
+fn tooltip_row_columns(
+    inner: D2D_RECT_F,
+    top: f32,
+    row_bottom: f32,
+    entry: &ChartHitEntry,
+) -> (D2D_RECT_F, D2D_RECT_F) {
+    let text_left = (inner.left + TOOLTIP_SWATCH_RADIUS * 2.0 + SPACE_2).min(inner.right);
+    let available = (inner.right - text_left).max(0.0);
+    let value_needed = tooltip_text_width(&entry.value_text, TYPE_CAPTION);
+    let value_width = value_needed.min(available);
+    let value_left = (inner.right - value_width).max(text_left);
+    let label_right = (value_left - TOOLTIP_COLUMN_GAP).max(text_left);
+    (
+        rect(text_left, top, label_right, row_bottom),
+        rect(value_left, top, inner.right, row_bottom),
+    )
+}
 
 /// Size of the multi-series tooltip: one shared time header plus one row per
 /// series.
@@ -3247,13 +3743,9 @@ const TOOLTIP_MIN_WIDTH: f32 = 120.0;
 /// Rows that do not fit are reported by [`tooltip_row_plan`] and drawn as a
 /// single "+N more" line instead of being clipped.
 pub fn hit_tooltip_size(hit: &ChartHit, bounds: D2D_RECT_F) -> (f32, f32) {
-    let header_width = estimated_text_width(&hit.time_text, TYPE_SMALL);
-    let mut row_width = 0.0_f32;
+    let mut content_width = tooltip_text_width(&hit.time_text, TYPE_SMALL);
     for entry in &hit.entries {
-        let label_width = estimated_text_width(&entry.label, TYPE_CAPTION);
-        let value_width = estimated_text_width(&entry.value_text, TYPE_CAPTION);
-        let row = TOOLTIP_SWATCH_RADIUS * 2.0 + SPACE_2 + label_width + SPACE_3 + value_width;
-        row_width = row_width.max(row);
+        content_width = content_width.max(tooltip_row_width(entry));
     }
     let bounds_width = width(bounds);
     let max_width = if bounds_width.is_finite() && bounds_width > 0.0 {
@@ -3264,7 +3756,6 @@ pub fn hit_tooltip_size(hit: &ChartHit, bounds: D2D_RECT_F) -> (f32, f32) {
         TOOLTIP_MAX_WIDTH
     };
     let min_width = TOOLTIP_MIN_WIDTH.min(max_width);
-    let content_width = header_width.max(row_width);
     let padded = content_width + SPACE_3 * 2.0;
     let width_value = padded.clamp(min_width, max_width);
     let rows = hit.entries.len().max(1) as f32;
@@ -3395,11 +3886,7 @@ fn draw_tooltip_entry_row(canvas: &Canvas<'_>, inner: D2D_RECT_F, top: f32, entr
             series_brush(canvas, entry.color),
         );
     }
-    let text_left = (dot_x + TOOLTIP_SWATCH_RADIUS + SPACE_2).min(inner.right);
-    let value_width =
-        estimated_text_width(&entry.value_text, TYPE_CAPTION).min((width(inner) * 0.5).max(0.0));
-    let value_left = (inner.right - value_width).max(text_left);
-    let label_right = (value_left - SPACE_1).max(text_left);
+    let (label_bounds, value_bounds) = tooltip_row_columns(inner, top, row_bottom, entry);
     let row_brush = if entry.is_missing() {
         brush_ref(&canvas.brushes.faint)
     } else {
@@ -3408,7 +3895,7 @@ fn draw_tooltip_entry_row(canvas: &Canvas<'_>, inner: D2D_RECT_F, top: f32, entr
     draw_text_fit(
         canvas,
         &entry.label,
-        rect(text_left, top, label_right, row_bottom),
+        label_bounds,
         TYPE_CAPTION,
         DWRITE_FONT_WEIGHT_NORMAL,
         TextAlign::Leading,
@@ -3418,7 +3905,7 @@ fn draw_tooltip_entry_row(canvas: &Canvas<'_>, inner: D2D_RECT_F, top: f32, entr
     draw_text_fit(
         canvas,
         &entry.value_text,
-        rect(value_left, top, inner.right, row_bottom),
+        value_bounds,
         TYPE_CAPTION,
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
         TextAlign::Trailing,
@@ -3536,7 +4023,7 @@ pub fn draw_chart_with_hover(
     hover: Option<&ChartHit>,
     hover_alpha: f32,
 ) {
-    draw_chart_with_hover_at(
+    draw_chart_with_hover_at_window(
         canvas,
         bounds,
         input,
@@ -3545,6 +4032,7 @@ pub fn draw_chart_with_hover(
         hover_alpha,
         None,
         None,
+        ChartWindow::FULL,
     );
 }
 
@@ -3561,6 +4049,34 @@ pub fn draw_chart_with_hover_at(
     mouse: Option<(f32, f32)>,
     donut_hover: Option<DonutHover<'_>>,
 ) {
+    draw_chart_with_hover_at_window(
+        canvas,
+        bounds,
+        input,
+        motion,
+        hover,
+        hover_alpha,
+        mouse,
+        donut_hover,
+        ChartWindow::FULL,
+    );
+}
+
+/// Same as [`draw_chart_with_hover_at`] with an explicit zoom window for the
+/// x-axis chart presentations; ring, donut and sparkline ignore the window.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_chart_with_hover_at_window(
+    canvas: &Canvas<'_>,
+    bounds: D2D_RECT_F,
+    input: &ChartInput<'_>,
+    motion: ChartMotion,
+    hover: Option<&ChartHit>,
+    hover_alpha: f32,
+    mouse: Option<(f32, f32)>,
+    donut_hover: Option<DonutHover<'_>>,
+    window: ChartWindow,
+) {
+    let window = window.normalized();
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return;
     }
@@ -3597,15 +4113,15 @@ pub fn draw_chart_with_hover_at(
     }
     match input.presentation {
         ChartPresentation::Line | ChartPresentation::Area | ChartPresentation::Dotted => {
-            draw_line_body(canvas, &layout, input, motion);
+            draw_line_body(canvas, &layout, input, motion, window);
         }
         ChartPresentation::Combo => {
-            draw_combo_body(canvas, &layout, input, motion);
+            draw_combo_body(canvas, &layout, input, motion, window);
         }
         ChartPresentation::Bars
         | ChartPresentation::GroupedBars
         | ChartPresentation::StackedBars => {
-            draw_bar_body(canvas, &layout, input, motion);
+            draw_bar_body(canvas, &layout, input, motion, window);
         }
         ChartPresentation::Ring => {
             let mut drawn = false;
@@ -4762,5 +5278,250 @@ mod tests {
             tooltip_lines(&hit),
             ("test.metric  20%".to_string(), "02:00".to_string())
         );
+    }
+
+    fn tooltip_entry(label: &str, value_text: &str, value: Option<f64>) -> ChartHitEntry {
+        ChartHitEntry {
+            series_index: 0,
+            label: label.to_string(),
+            value_text: value_text.to_string(),
+            value,
+            color: SeriesColor::Blue,
+            pixel: chart::Point::new(100.0, 50.0),
+            is_bar: false,
+        }
+    }
+
+    fn tooltip_hit(entries: Vec<ChartHitEntry>, time: &str) -> ChartHit {
+        let first = entries.first();
+        ChartHit {
+            series_index: 0,
+            point_index: Some(0),
+            sample: SeriesPoint {
+                at: 0,
+                value: first.and_then(|entry| entry.value).unwrap_or(0.0),
+            },
+            pixel: chart::Point::new(100.0, 50.0),
+            series_label: first.map(|entry| entry.label.clone()).unwrap_or_default(),
+            value_text: first
+                .map(|entry| entry.value_text.clone())
+                .unwrap_or_default(),
+            time_text: time.to_string(),
+            at: 0,
+            crosshair: chart::Point::new(100.0, 50.0),
+            entries,
+        }
+    }
+
+    #[test]
+    fn multi_tooltip_values_never_wrap_or_truncate_and_fit_chart_bounds() {
+        let entries = vec![
+            tooltip_entry("Total", "5.2%", Some(5.2)),
+            tooltip_entry("Committed", "407.3 MB", Some(407.3)),
+            tooltip_entry("Cached", "1.8 GB", Some(1.8)),
+            tooltip_entry(
+                "Very long series label that needs space",
+                "12.4%",
+                Some(12.4),
+            ),
+            tooltip_entry("Unavailable series", UNAVAILABLE_TEXT, None),
+        ];
+        let hit = tooltip_hit(entries, "18:41:41");
+        let bounds = rect(0.0, 0.0, 520.0, 260.0);
+        let size = hit_tooltip_size(&hit, bounds);
+        assert!(size.0 >= TOOLTIP_MIN_WIDTH && size.0 <= TOOLTIP_MAX_WIDTH);
+        assert!(size.0 >= 300.0, "wide tooltip grew only to {}", size.0);
+        let placed = place_tooltip(bounds, hit.pixel, size);
+        assert!(placed.left >= bounds.left - 0.01 && placed.right <= bounds.right + 0.01);
+        assert!(placed.top >= bounds.top - 0.01 && placed.bottom <= bounds.bottom + 0.01);
+        let inner = inset(placed, SPACE_3, SPACE_2);
+        let (shown, hidden) = tooltip_row_plan(hit.entries.len(), height(inner));
+        assert_eq!((shown, hidden), (hit.entries.len(), 0));
+        for entry in &hit.entries {
+            let (_label_bounds, value_bounds) =
+                tooltip_row_columns(inner, 0.0, TOOLTIP_ROW_HEIGHT, entry);
+            let needed = tooltip_text_width(&entry.value_text, TYPE_CAPTION);
+            assert!(
+                width(value_bounds) + 1e-4 >= needed,
+                "value column {} narrower than needed {} for {}",
+                width(value_bounds),
+                needed,
+                entry.value_text
+            );
+            assert_eq!(
+                fit_text(&entry.value_text, width(value_bounds), TYPE_CAPTION),
+                entry.value_text,
+                "value {} must not be fit_text-truncated",
+                entry.value_text
+            );
+            assert!(!entry.value_text.contains('\n'));
+        }
+        assert!(!fit_text(&UNAVAILABLE_TEXT, 30.0, TYPE_CAPTION).is_empty());
+
+        // Even a narrow chart keeps the value column full and truncates only
+        // the label; the placed tooltip stays inside its bounds.
+        for bounds_width in [170.0_f32, 120.0] {
+            let narrow = rect(0.0, 0.0, bounds_width, 260.0);
+            let narrow_size = hit_tooltip_size(&hit, narrow);
+            assert!(narrow_size.0 <= width(narrow));
+            let narrow_placed = place_tooltip(narrow, hit.pixel, narrow_size);
+            assert!(narrow_placed.left >= narrow.left - 0.01);
+            assert!(narrow_placed.right <= narrow.right + 0.01);
+            let narrow_inner = inset(narrow_placed, SPACE_3, SPACE_2);
+            for entry in &hit.entries {
+                let (label_bounds, value_bounds) = tooltip_row_columns(
+                    narrow_inner,
+                    0.0,
+                    TOOLTIP_ROW_HEIGHT,
+                    entry,
+                );
+                assert!(width(label_bounds) >= 0.0);
+                assert_eq!(
+                    fit_text(&entry.value_text, width(value_bounds), TYPE_CAPTION),
+                    entry.value_text,
+                    "value {} truncated at width {}",
+                    entry.value_text,
+                    bounds_width
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn chart_window_zoom_pan_clamps_and_limits_span() {
+        let full = ChartWindow::FULL;
+        assert!(full.is_full());
+        assert_eq!(full.zoom_step(0.5, false), full);
+
+        let zoomed = full.zoom_step(0.25, true);
+        close(zoomed.start, 0.05);
+        close(zoomed.end, 0.85);
+        let right = full.zoom_at(1.0, 0.5);
+        close(right.start, 0.5);
+        close(right.end, 1.0);
+        let left = right.zoom_at(0.0, 0.5);
+        close(left.start, 0.0);
+        close(left.end, 0.5);
+
+        let mut deep = full;
+        for _ in 0..100 {
+            deep = deep.zoom_step(0.5, true);
+        }
+        close(deep.end - deep.start, ChartWindow::MIN_SPAN);
+        assert!(deep.zoom_at(0.5, 1e9).is_full());
+        let wider = deep.zoom_step(0.5, false);
+        assert!(wider.end - wider.start > deep.end - deep.start);
+
+        let mid = full.zoom_at(0.5, 0.5);
+        let span = mid.end - mid.start;
+        let panned_right = mid.pan(10.0);
+        close(panned_right.end, 1.0);
+        close(panned_right.end - panned_right.start, span);
+        let panned_left = mid.pan(-10.0);
+        close(panned_left.start, 0.0);
+        close(panned_left.end - panned_left.start, span);
+        assert_eq!(ChartWindow::FULL.pan(5.0), ChartWindow::FULL);
+        assert!(!mid.pan_notches(0.0).is_full());
+        assert!(mid.pan_notches(1000.0).end <= 1.0);
+
+        assert_eq!(
+            ChartWindow {
+                start: f64::NAN,
+                end: 0.5
+            }
+            .normalized(),
+            ChartWindow::FULL
+        );
+        assert_eq!(
+            ChartWindow {
+                start: 0.8,
+                end: 0.2
+            }
+            .normalized(),
+            ChartWindow::FULL
+        );
+        assert_eq!(
+            ChartWindow {
+                start: -1.0,
+                end: 2.0
+            }
+            .normalized(),
+            ChartWindow::FULL
+        );
+        close(
+            ChartWindow::pointer_fraction(chart::Rect::new(10.0, 0.0, 100.0, 20.0), 35.0),
+            0.25,
+        );
+    }
+
+    #[test]
+    fn zoomed_domains_filter_series_and_bars_and_scale_visible_range() {
+        let data = [series(
+            Provenance::History,
+            &[(0, 10.0), (10, 20.0), (20, 30.0), (30, 40.0), (40, 50.0)],
+        )];
+        let window = ChartWindow {
+            start: 0.25,
+            end: 0.75,
+        };
+        let domains = line_domains_windowed(&data, window);
+        close(domains.x.min, 10.0);
+        close(domains.x.max, 30.0);
+        assert!(domains.y.min <= 20.0 && domains.y.max >= 30.0);
+        assert!(domains.y.max < 50.0);
+        let visible = points_in_domain(&data[0].points, domains.x);
+        assert_eq!(visible.len(), 3);
+        let plot = chart::Rect::new(0.0, 0.0, 100.0, 50.0);
+        let scaled = scaled_points(&visible, domains.x, domains.y, plot);
+        assert_eq!(scaled.len(), 3);
+        for point in &scaled {
+            assert!(point.x >= -1e-9 && point.x <= 100.0 + 1e-9);
+            assert!(point.y >= -1e-9 && point.y <= 50.0 + 1e-9);
+        }
+
+        let bounds = rect(0.0, 0.0, 240.0, 140.0);
+        let line_spec = input(&data, ChartPresentation::Line);
+        let hit_plot = pad_d2d(bounds);
+        let x = chart::scale_x(domains.x, hit_plot, 20.0) as f32;
+        let y = chart::scale_y(domains.y, hit_plot, 30.0) as f32;
+        let hit = hit_test_windowed(&line_spec, bounds, x, y, window).expect("zoomed line hit");
+        assert_eq!(hit.at, 20);
+        assert_eq!(hit.series_index, 0);
+
+        let bars = [series(
+            Provenance::History,
+            &[(0, 1.0), (10, 2.0), (20, 3.0), (30, 4.0), (40, 5.0)],
+        )];
+        let bar_spec = input(&bars, ChartPresentation::Bars);
+        let full_geometry = bar_geometry(&bar_spec, bounds);
+        assert_eq!(full_geometry.categories.len(), 5);
+        let zoomed_geometry = bar_geometry_windowed(&bar_spec, bounds, window);
+        assert_eq!(
+            zoomed_geometry
+                .categories
+                .iter()
+                .map(|category| category.at)
+                .collect::<Vec<_>>(),
+            vec![10, 20, 30]
+        );
+        assert!(zoomed_geometry.segments.iter().all(|segment| segment.category < 3));
+        assert!(zoomed_geometry.domain.max <= 4.0);
+        assert_eq!(
+            bar_geometry_windowed(&bar_spec, bounds, ChartWindow::FULL)
+                .categories
+                .len(),
+            5
+        );
+        let full_domains = line_domains_windowed(&data, ChartWindow::FULL);
+        assert_eq!(full_domains, line_domains(&data));
+
+        let combo_spec = input(&data, ChartPresentation::Combo);
+        let full_combo = combo_domains(&data);
+        let zoom_combo = combo_domains_windowed(&data, window);
+        assert!(zoom_combo.x.min > full_combo.x.min && zoom_combo.x.max < full_combo.x.max);
+        assert!(combo_bar_geometry_windowed(&combo_spec, bounds, window)
+            .categories
+            .len()
+            < bar_categories(&data).len());
     }
 }

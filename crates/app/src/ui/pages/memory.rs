@@ -12,8 +12,9 @@ use crate::ui::widgets::{rect, Canvas};
 use super::{
     chart_controls_layout, composition_layout, control_hits, draw_chart_card,
     draw_composition_card, draw_metric_card_entrance, draw_page_heading, draw_process_table,
-    grid_layout, metric_entry, page_header_layout, process_table_layout, screen_rect,
-    series_for_metric, tweened_entry_text, tweened_ratio_fraction, BarRowData, ChartControlsLayout,
+    grid_layout, metric_entry, page_header_layout, process_table_hits,
+    process_table_layout_with_actions, screen_rect, series_for_metric, tweened_entry_text,
+    tweened_ratio_fraction, visible_process_count, BarRowData, ChartControlsLayout,
     CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis,
     ProcessTableLayout, BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
     SUMMARY_CARD_MIN_WIDTH,
@@ -54,7 +55,7 @@ pub fn layout_for(width: f32, composition_rows: usize, process_count: usize) -> 
     y = chart.bottom + SECTION_GAP;
     let composition = composition_layout(width, y, composition_rows);
     y = composition.card.bottom + SECTION_GAP;
-    let processes = process_table_layout(width, y, process_count);
+    let processes = process_table_layout_with_actions(width, y, process_count);
     let content_height = processes.card.bottom + BOTTOM_PADDING;
     MemoryLayout {
         header,
@@ -155,18 +156,27 @@ pub fn layout(context: &PageContext<'_>) -> MemoryLayout {
     layout_for(
         context.content_width,
         composition_rows(context).len(),
-        context.telemetry.memory.top_processes.len(),
+        visible_process_count(context, &context.telemetry.memory.top_processes),
     )
 }
 
 /// Interactive regions returned by the Memory page.
 pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
-    control_hits(
+    let measured = layout(context);
+    let mut hits = control_hits(
         context.page,
         context.viewport,
         context.scroll_offset,
-        &layout(context).controls,
-    )
+        &measured.controls,
+    );
+    process_table_hits(
+        &mut hits,
+        context,
+        &measured.processes,
+        &context.telemetry.memory.top_processes,
+        ProcessEmphasis::Memory,
+    );
+    hits
 }
 
 /// Paints the Memory page and returns its content height and hit regions.
@@ -252,12 +262,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
 
     PageOutput {
         content_height: measured.content_height,
-        hits: control_hits(
-            context.page,
-            context.viewport,
-            context.scroll_offset,
-            &measured.controls,
-        ),
+        hits: hit_regions(context),
     }
 }
 

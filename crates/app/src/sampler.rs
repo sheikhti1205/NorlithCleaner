@@ -27,6 +27,9 @@ use windows::Win32::System::WindowsProgramming::{
 };
 
 use crate::rail_paint::{CardMetric, CardRow};
+use norlith_platform::npu::{
+    luid_parts_to_u64, read_dxcore_discrete_classifications, read_npu_devices, NpuDeviceFacts,
+};
 
 use self::telemetry::{
     CoreSample, CpuSnapshot, DriveKind, DriveSample, GpuAdapterSample, GpuEngineSample,
@@ -116,6 +119,18 @@ struct NetworkCounterBaseline {
     sent_total: u64,
 }
 
+/// Cached static NPU facts from Plug and Play and DXCore.
+///
+/// Enumerating SetupAPI and DXCore is relatively expensive, so the sampler
+/// reads it once per observed set of live neural-engine LUIDs and retries when
+/// enumeration reported an error or the LUID set changed.
+#[derive(Default)]
+struct NpuFactsCache {
+    devices: Vec<NpuDeviceFacts>,
+    observed_luids: Vec<u64>,
+    loaded: bool,
+}
+
 /// CPU, GPU, memory and disk share, each 0..=1, in the rail's order.
 pub struct Sampler {
     last_idle: u64,
@@ -138,6 +153,7 @@ pub struct Sampler {
     process_id: PdhCounter,
     network_sample_at: Option<Instant>,
     network_baselines: HashMap<u64, NetworkCounterBaseline>,
+    npu_facts: NpuFactsCache,
 }
 
 struct CpuRefresh {
@@ -195,6 +211,7 @@ impl Sampler {
             process_id: 0,
             network_sample_at: None,
             network_baselines: HashMap::new(),
+            npu_facts: NpuFactsCache::default(),
         };
         if let Some((idle, kernel, user)) = cpu_times() {
             sampler.last_idle = idle;
@@ -224,6 +241,18 @@ impl Sampler {
         }
         sampler.prime_network();
         sampler
+    }
+
+    fn refresh_npu_facts(&mut self, observed_luids: &[u64]) {
+        let needs_refresh = !self.npu_facts.loaded
+            || self.npu_facts.observed_luids != observed_luids
+            || self.npu_facts.devices.iter().any(|device| device.error.is_some());
+        if !needs_refresh {
+            return;
+        }
+        self.npu_facts.devices = read_npu_devices();
+        self.npu_facts.observed_luids = observed_luids.to_vec();
+        self.npu_facts.loaded = true;
     }
 
     fn prime_network(&mut self) {
@@ -562,11 +591,18 @@ impl Sampler {
         let gpu_entries = self.read_named_entries(self.gpu, PDH_FMT_DOUBLE);
         let dedicated_entries = self.read_named_entries(self.gpu_adapter_dedicated, PDH_FMT_DOUBLE);
         let shared_entries = self.read_named_entries(self.gpu_adapter_shared, PDH_FMT_DOUBLE);
-        let gpu = self.gpu_snapshot(&pid_names, gpu_entries.as_deref());
-        let npu = npu_snapshot_from_entries(
+        let gpu = self.gpu_snapshot(
+            &pid_names,
+            gpu_entries.as_deref(),
+            shared_entries.as_deref(),
+        );
+        let npu_luids = neural_luids_from_entries(gpu_entries.as_deref());
+        self.refresh_npu_facts(&npu_luids);
+        let npu = npu_snapshot_with_device_facts(
             gpu_entries.as_deref(),
             dedicated_entries.as_deref(),
             shared_entries.as_deref(),
+            &self.npu_facts.devices,
         );
         let storage = self.storage_snapshot();
         let network = self.network_snapshot();
@@ -602,7 +638,7 @@ impl Sampler {
             snapshot.error = Some("No CPU time has elapsed since the previous sample.".to_string());
         }
 
-        match self.cpu_cores() {
+        match self.cpu_cores(logical_processors) {
             Ok(cores) => snapshot.cores = Some(cores),
             Err(error) => snapshot.cores_error = Some(error),
         }
@@ -617,11 +653,11 @@ impl Sampler {
         snapshot
     }
 
-    fn cpu_cores(&self) -> Result<Vec<CoreSample>, String> {
+    fn cpu_cores(&self, logical_processors: u32) -> Result<Vec<CoreSample>, String> {
         let values = self
             .read_named_array(self.cpu_cores, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100)
             .ok_or_else(|| counter_reason(self.cpu_cores, "per-core CPU"))?;
-        let cores = cpu_cores_from_values(&values);
+        let cores = cpu_cores_from_values(&values, logical_processors);
         if cores.is_empty() {
             Err("No per-core CPU readings were returned.".to_string())
         } else {
@@ -669,10 +705,17 @@ impl Sampler {
         &self,
         pid_names: &HashMap<u32, String>,
         engine_entries: Option<&[NamedEntry]>,
+        shared_entries: Option<&[NamedEntry]>,
     ) -> GpuSnapshot {
+        let engine_shares = adapter_engine_max_shares(engine_entries);
         let mut snapshot = GpuSnapshot::default();
         match dxgi_adapters() {
-            Ok(adapters) => {
+            Ok(mut adapters) => {
+                for adapter in &mut adapters {
+                    adapter.shared_usage_bytes =
+                        adapter_shared_usage_from_entries(shared_entries, adapter.luid);
+                    adapter.max_engine_share = engine_shares.get(&adapter.luid).copied();
+                }
                 snapshot.adapter_name = adapters.first().map(|adapter| adapter.name.clone());
                 snapshot.adapters = Some(adapters);
             }
@@ -1164,20 +1207,33 @@ fn process_pid_names(cpu: &CpuSnapshot) -> HashMap<u32, String> {
     names
 }
 
-fn cpu_cores_from_values(values: &[(String, f64)]) -> Vec<CoreSample> {
-    let mut cores = Vec::new();
+fn cpu_cores_from_values(values: &[(String, f64)], logical_processors: u32) -> Vec<CoreSample> {
+    let mut readings: HashMap<u32, f64> = HashMap::new();
+    let mut highest_index: Option<u32> = None;
     for (name, value) in values {
         let Ok(index) = name.parse::<u32>() else {
             continue;
         };
-        if !value.is_finite() {
-            continue;
-        }
-        cores.push(CoreSample {
-            index,
-            share: (value.max(0.0) / 100.0).clamp(0.0, 1.0) as f32,
-        });
+        highest_index = Some(highest_index.map_or(index, |current| current.max(index)));
+        // Keep the slot even when this refresh returned a non-finite value; the
+        // reading becomes unavailable rather than dropping the core from the grid.
+        let reading = if value.is_finite() {
+            (value.max(0.0) / 100.0).clamp(0.0, 1.0) as f32
+        } else {
+            f32::NAN
+        };
+        readings.entry(index).or_insert(reading);
     }
+    let count = logical_processors.max(highest_index.map_or(0, |index| index.saturating_add(1)));
+    if count == 0 {
+        return Vec::new();
+    }
+    let mut cores: Vec<CoreSample> = (0..count)
+        .map(|index| CoreSample {
+            index,
+            share: readings.get(&index).copied().unwrap_or(f32::NAN),
+        })
+        .collect();
     cores.sort_by_key(|core| core.index);
     cores
 }
@@ -1392,8 +1448,131 @@ fn parse_gpu_engine(instance: &str) -> Option<GpuEngineKey> {
     })
 }
 
+fn adapter_shared_usage_from_entries(entries: Option<&[NamedEntry]>, luid: u64) -> Option<u64> {
+    let entries = entries?;
+    let mut found: Option<f64> = None;
+    for (name, value) in entries {
+        let Some(address) = parse_gpu_address(name) else {
+            continue;
+        };
+        if gpu_address_luid(&address) != luid {
+            continue;
+        }
+        let Some(value) = value.filter(|value| value.is_finite() && *value >= 0.0) else {
+            continue;
+        };
+        if found.is_some() {
+            return None;
+        }
+        found = Some(value);
+    }
+    found
+        .filter(|value| *value <= u64::MAX as f64)
+        .map(|value| value.round() as u64)
+}
+
+/// Per-adapter share of the busiest non-neural engine present in the live
+/// GPU Engine counter rows. Rows are summed per engine instance first so one
+/// engine shared by several processes is not double counted.
+fn adapter_engine_max_shares(entries: Option<&[NamedEntry]>) -> HashMap<u64, f32> {
+    let Some(entries) = entries else {
+        return HashMap::new();
+    };
+    let mut totals: HashMap<(u64, GpuEngineKey), f64> = HashMap::new();
+    for (name, value) in entries {
+        let Some(key) = parse_gpu_engine(name) else {
+            continue;
+        };
+        if key.engtype == "neural" {
+            continue;
+        }
+        let Some(value) = value.filter(|value| value.is_finite() && *value >= 0.0) else {
+            continue;
+        };
+        let luid = gpu_address_luid(&key.address);
+        *totals.entry((luid, key)).or_insert(0.0) += value;
+    }
+    let mut max_by_luid: HashMap<u64, f64> = HashMap::new();
+    for ((luid, _), total) in totals {
+        let share = (total / 100.0).clamp(0.0, 1.0);
+        let slot = max_by_luid.entry(luid).or_insert(0.0);
+        if share > *slot {
+            *slot = share;
+        }
+    }
+    max_by_luid
+        .into_iter()
+        .map(|(luid, share)| (luid, share as f32))
+        .collect()
+}
+
 fn is_neural_key(key: &str) -> bool {
     gpu_engine_type(key).map_or(false, |(kind, _)| kind == "neural")
+}
+
+fn gpu_address_luid(address: &GpuAddress) -> u64 {
+    luid_parts_to_u64(address.luid_low, address.luid_high as i32)
+}
+
+/// Unique live neural-engine LUIDs observed in the GPU Engine counter array.
+fn neural_luids_from_entries(engine: Option<&[NamedEntry]>) -> Vec<u64> {
+    let Some(engine) = engine else {
+        return Vec::new();
+    };
+    let mut luids = Vec::new();
+    for (name, _) in engine {
+        let Some(key) = parse_gpu_engine(name) else {
+            continue;
+        };
+        if key.engtype != "neural" {
+            continue;
+        }
+        let luid = gpu_address_luid(&key.address);
+        if !luids.contains(&luid) {
+            luids.push(luid);
+        }
+    }
+    luids.sort_unstable();
+    luids
+}
+
+fn luid_is_observed(device: &NpuDeviceFacts, observed_luids: &[u64]) -> bool {
+    device.luid.map_or(false, |luid| observed_luids.contains(&luid))
+}
+
+/// Chooses the OS-reported NPU entry that matches the live neural engine.
+///
+/// Matching order: the packed LUID of the busiest neural engine, then any
+/// observed neural-engine LUID, then the single reported NPU when no LUID
+/// matched (the common one-NPU case where a source omitted the LUID), and
+/// finally a single Plug and Play-only entry without a LUID. With several
+/// unmatched devices nothing is guessed.
+fn select_npu_device<'a>(
+    devices: &'a [NpuDeviceFacts],
+    busy_luid: Option<u64>,
+    observed_luids: &[u64],
+) -> Option<&'a NpuDeviceFacts> {
+    if devices.is_empty() {
+        return None;
+    }
+    if let Some(luid) = busy_luid {
+        if let Some(device) = devices.iter().find(|device| device.luid == Some(luid)) {
+            return Some(device);
+        }
+    }
+    for device in devices {
+        if luid_is_observed(device, observed_luids) {
+            return Some(device);
+        }
+    }
+    if devices.len() == 1 {
+        return Some(&devices[0]);
+    }
+    let mut without_luid = devices.iter().filter(|device| device.luid.is_none());
+    match (without_luid.next(), without_luid.next()) {
+        (Some(device), None) => Some(device),
+        _ => None,
+    }
 }
 
 fn npu_snapshot_from_entries(
@@ -1401,10 +1580,35 @@ fn npu_snapshot_from_entries(
     dedicated: Option<&[NamedEntry]>,
     shared: Option<&[NamedEntry]>,
 ) -> NpuSnapshot {
+    npu_snapshot_with_device_facts(engine, dedicated, shared, &[])
+}
+
+fn npu_snapshot_with_device_facts(
+    engine: Option<&[NamedEntry]>,
+    dedicated: Option<&[NamedEntry]>,
+    shared: Option<&[NamedEntry]>,
+    devices: &[NpuDeviceFacts],
+) -> NpuSnapshot {
     let Some(engine) = engine else {
+        if devices.is_empty() {
+            return NpuSnapshot {
+                present: false,
+                error: Some("The NPU performance counter could not be read.".to_string()),
+                ..NpuSnapshot::default()
+            };
+        }
+        let device = select_npu_device(devices, None, &[]).cloned();
         return NpuSnapshot {
-            present: false,
-            error: Some("The NPU performance counter could not be read.".to_string()),
+            present: true,
+            device,
+            error: Some("Live NPU counters unavailable; device details shown.".to_string()),
+            utilization_error: Some("The NPU performance counter could not be read.".to_string()),
+            dedicated_memory_error: Some(
+                "The NPU dedicated memory counter could not be read.".to_string(),
+            ),
+            shared_memory_error: Some(
+                "The NPU shared memory counter could not be read.".to_string(),
+            ),
             ..NpuSnapshot::default()
         };
     };
@@ -1431,19 +1635,34 @@ fn npu_snapshot_from_entries(
         }
     }
     if !present {
-        return NpuSnapshot::default();
+        if devices.is_empty() {
+            return NpuSnapshot::default();
+        }
+        let device = select_npu_device(devices, None, &[]).cloned();
+        return NpuSnapshot {
+            present: true,
+            device,
+            error: Some("Live NPU counters unavailable; device details shown.".to_string()),
+            utilization_error: Some("No live NPU utilization reading is available.".to_string()),
+            dedicated_memory_error: Some(
+                "No NPU address was detected for dedicated memory.".to_string(),
+            ),
+            shared_memory_error: Some("No NPU address was detected for shared memory.".to_string()),
+            ..NpuSnapshot::default()
+        };
     }
     // One engine reports one item per process. Sum valid contributions for the
     // same (LUID, physical adapter, engine number, type), then report the
     // busiest engine. This is not total chip occupancy across engines/devices.
-    let utilization_share = totals
-        .values()
-        .copied()
-        .fold(None::<f64>, |best, total| match best {
-            Some(current) if current >= total => Some(current),
-            _ => Some(total),
-        })
-        .map(|total| (total / 100.0).clamp(0.0, 1.0) as f32);
+    let mut busiest: Option<(&GpuEngineKey, f64)> = None;
+    for (key, total) in &totals {
+        match busiest {
+            Some((_, best)) if best >= *total => {}
+            _ => busiest = Some((key, *total)),
+        }
+    }
+    let utilization_share = busiest.map(|(_, total)| (total / 100.0).clamp(0.0, 1.0) as f32);
+    let busy_luid = busiest.map(|(key, _)| gpu_address_luid(&key.address));
     let utilization_error = if utilization_share.is_some() {
         None
     } else if invalid_rows {
@@ -1466,11 +1685,14 @@ fn npu_snapshot_from_entries(
     } else {
         None
     };
+    let observed_luids: Vec<u64> = addresses.iter().map(gpu_address_luid).collect();
+    let device = select_npu_device(devices, busy_luid, &observed_luids).cloned();
     NpuSnapshot {
         present: true,
         utilization_share,
         dedicated_memory_bytes,
         shared_memory_bytes,
+        device,
         error,
         utilization_error,
         dedicated_memory_error,
@@ -1766,13 +1988,43 @@ fn dxgi_adapters() -> Result<Vec<GpuAdapterSample>, String> {
         if name.trim().is_empty() {
             continue;
         }
+        let luid = luid_parts_to_u64(desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart);
+        let (vram_used_bytes, vram_budget_bytes) = match adapter.cast::<IDXGIAdapter3>() {
+            Ok(adapter3) => {
+                let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+                match unsafe {
+                    adapter3.QueryVideoMemoryInfo(
+                        0,
+                        DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
+                        &mut info,
+                    )
+                } {
+                    Ok(()) if info.Budget > 0 => {
+                        (Some(info.CurrentUsage), Some(info.Budget))
+                    }
+                    _ => (None, None),
+                }
+            }
+            Err(_) => (None, None),
+        };
         adapters.push(GpuAdapterSample {
             name,
             vendor_id: desc.VendorId,
             device_id: desc.DeviceId,
+            luid,
+            is_discrete: None,
             dedicated_video_memory_bytes: desc.DedicatedVideoMemory as u64,
             shared_system_memory_bytes: desc.SharedSystemMemory as u64,
+            vram_used_bytes,
+            vram_budget_bytes,
+            shared_usage_bytes: None,
+            max_engine_share: None,
         });
+    }
+    let luids: Vec<u64> = adapters.iter().map(|adapter| adapter.luid).collect();
+    let classifications = read_dxcore_discrete_classifications(&luids);
+    for (adapter, classification) in adapters.iter_mut().zip(classifications) {
+        adapter.is_discrete = classification;
     }
     if adapters.is_empty() {
         Err("Windows did not report a hardware graphics adapter.".to_string())
@@ -1907,12 +2159,15 @@ mod tests {
     use std::collections::HashMap;
 
     use super::{
-        base_process_name, busiest_engine_share, collect_named_values, cpu_cores_from_values,
-        drive_kind_from_raw, gpu_engine_type, gpu_instance_parts, gpu_samples_from_entries,
-        gpu_samples_from_values, npu_snapshot_from_entries, process_samples_from_values,
-        utf16_lossy_nul, DriveKind, PdhItem, PdhValue, DRIVE_CDROM, DRIVE_FIXED, DRIVE_RAMDISK,
-        DRIVE_REMOTE, DRIVE_REMOVABLE,
+        adapter_engine_max_shares, adapter_shared_usage_from_entries, base_process_name,
+        busiest_engine_share, collect_named_values, cpu_cores_from_values, drive_kind_from_raw,
+        gpu_engine_type, gpu_instance_parts, gpu_samples_from_entries, gpu_samples_from_values,
+        neural_luids_from_entries, npu_snapshot_from_entries, npu_snapshot_with_device_facts,
+        process_samples_from_values, select_npu_device, utf16_lossy_nul, DriveKind, PdhItem,
+        PdhValue, DRIVE_CDROM, DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOTE, DRIVE_REMOVABLE,
     };
+
+    use norlith_platform::npu::{luid_parts_to_u64, NpuDeviceFacts};
 
     /// One formatted GPU Engine record, built the way PDH hands it over: a name
     /// pointer plus a formatted value. The UTF-16 name buffer is returned with
@@ -1998,12 +2253,43 @@ mod tests {
             ("0".to_string(), 25.0),
             ("weird".to_string(), 10.0),
         ];
-        let cores = cpu_cores_from_values(&values);
+        let cores = cpu_cores_from_values(&values, 2);
         assert_eq!(cores.len(), 2);
         assert_eq!(cores[0].index, 0);
         assert!((cores[0].share - 0.25).abs() < 1e-6);
         assert_eq!(cores[1].index, 1);
         assert!((cores[1].share - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn missing_or_invalid_core_keeps_its_slot_and_index_order() {
+        // Core 1 is absent and core 2 returned a non-finite reading; logical
+        // processors still asks for four slots, so nothing shrinks or reflows.
+        let values = vec![
+            ("0".to_string(), 25.0),
+            ("2".to_string(), f64::NAN),
+            ("3".to_string(), 400.0),
+            ("_Total".to_string(), 50.0),
+        ];
+        let cores = cpu_cores_from_values(&values, 4);
+        assert_eq!(cores.len(), 4);
+        assert_eq!(
+            cores.iter().map(|core| core.index).collect::<Vec<_>>(),
+            vec![0, 1, 2, 3]
+        );
+        assert!((cores[0].share - 0.25).abs() < 1e-6);
+        assert!(cores[1].share.is_nan());
+        assert!(cores[2].share.is_nan());
+        assert!((cores[3].share - 1.0).abs() < 1e-6);
+
+        // A PDH list with more numeric instances than logical processors keeps
+        // every instance and still fills interior gaps.
+        let only_edge = vec![("2".to_string(), 50.0)];
+        let filled = cpu_cores_from_values(&only_edge, 0);
+        assert_eq!(filled.len(), 3);
+        assert!(filled[0].share.is_nan());
+        assert!(filled[1].share.is_nan());
+        assert!((filled[2].share - 0.5).abs() < 1e-6);
     }
 
     #[test]
@@ -2078,6 +2364,93 @@ mod tests {
         assert_eq!(gpu_engine_type("no-type-segment"), None);
         assert_eq!(gpu_instance_parts("pid_x_bad"), None);
         assert_eq!(gpu_instance_parts("pid_12_"), None);
+    }
+
+    #[test]
+    fn adapter_engine_shares_sum_engines_by_luid_and_skip_neural() {
+        let entries = vec![
+            (
+                "pid_1_luid_0x00000001_0x00001137_phys_0_eng_0_engtype_3d".to_string(),
+                Some(30.0),
+            ),
+            (
+                "pid_2_luid_0x00000001_0x00001137_phys_0_eng_0_engtype_3d".to_string(),
+                Some(20.0),
+            ),
+            (
+                "pid_1_luid_0x00000001_0x00001137_phys_0_eng_2_engtype_compute".to_string(),
+                Some(70.0),
+            ),
+            (
+                "pid_3_luid_0x00000002_0x00002237_phys_0_eng_0_engtype_3d".to_string(),
+                Some(10.0),
+            ),
+            (
+                "pid_3_luid_0x00000002_0x00002237_phys_0_eng_0_engtype_neural".to_string(),
+                Some(100.0),
+            ),
+            (
+                "pid_3_luid_0x00000003_0x00003337_phys_0_eng_0_engtype_neural".to_string(),
+                Some(100.0),
+            ),
+            (
+                "pid_4_luid_0x00000001_0x00001137_phys_0_eng_4_engtype_3d".to_string(),
+                None,
+            ),
+        ];
+        let shares = adapter_engine_max_shares(Some(&entries));
+        assert_eq!(shares.len(), 2);
+        let first = shares
+            .get(&luid_parts_to_u64(0x1137, 1))
+            .copied()
+            .expect("first adapter");
+        assert!((first - 0.7).abs() < 1e-6);
+        let second = shares
+            .get(&luid_parts_to_u64(0x2237, 2))
+            .copied()
+            .expect("second adapter");
+        assert!((second - 0.1).abs() < 1e-6);
+        assert!(adapter_engine_max_shares(None).is_empty());
+    }
+
+    #[test]
+    fn adapter_shared_usage_matches_luid_and_rejects_ambiguous_rows() {
+        let luid = luid_parts_to_u64(0x1137, 0);
+        let entries = vec![
+            (
+                "luid_0x00000000_0x00001137_phys_0".to_string(),
+                Some(2048.0),
+            ),
+            (
+                "luid_0x00000000_0x00002237_phys_0".to_string(),
+                Some(4096.0),
+            ),
+        ];
+        assert_eq!(
+            adapter_shared_usage_from_entries(Some(&entries), luid),
+            Some(2048)
+        );
+        assert_eq!(
+            adapter_shared_usage_from_entries(Some(&entries), luid_parts_to_u64(0x9999, 0)),
+            None
+        );
+        let invalid = vec![("luid_0x00000000_0x00001137_phys_0".to_string(), None)];
+        assert_eq!(adapter_shared_usage_from_entries(Some(&invalid), luid), None);
+        let duplicate = vec![
+            (
+                "luid_0x00000000_0x00001137_phys_0".to_string(),
+                Some(1024.0),
+            ),
+            (
+                "luid_0x00000000_0x00001137_phys_0".to_string(),
+                Some(1024.0),
+            ),
+        ];
+        assert_eq!(
+            adapter_shared_usage_from_entries(Some(&duplicate), luid),
+            None
+        );
+        assert_eq!(adapter_shared_usage_from_entries(None, luid), None);
     }
 
     #[test]
@@ -2285,6 +2658,100 @@ mod tests {
         );
         assert_eq!(negative.shared_memory_bytes, None);
         assert!(negative.shared_memory_error.is_some());
+    }
+
+    #[test]
+    fn npu_device_facts_match_live_neural_engine_by_packed_luid() {
+        let first = luid_parts_to_u64(0x0000_efeb, 0);
+        let second = luid_parts_to_u64(0x0000_eb14, 0);
+        let devices = vec![
+            NpuDeviceFacts {
+                luid: Some(first),
+                device_name: Some("First NPU".to_string()),
+                ..NpuDeviceFacts::default()
+            },
+            NpuDeviceFacts {
+                luid: Some(second),
+                device_name: Some("Second NPU".to_string()),
+                ..NpuDeviceFacts::default()
+            },
+        ];
+        let entries = vec![
+            (
+                "pid_4_luid_0x00000000_0x0000efeb_phys_0_eng_0_engtype_neural".to_string(),
+                Some(25.0),
+            ),
+            (
+                "pid_8_luid_0x00000000_0x0000eb14_phys_0_eng_0_engtype_neural".to_string(),
+                Some(70.0),
+            ),
+        ];
+        let mut expected_luids = vec![first, second];
+        expected_luids.sort_unstable();
+        assert_eq!(
+            neural_luids_from_entries(Some(entries.as_slice())),
+            expected_luids
+        );
+        let snapshot = npu_snapshot_with_device_facts(
+            Some(entries.as_slice()),
+            Some(&[]),
+            Some(&[]),
+            &devices,
+        );
+        assert!(snapshot.present);
+        assert_eq!(snapshot.error, None);
+        // The busiest engine's LUID selects its matching device.
+        assert_eq!(
+            snapshot.device.as_ref().and_then(|d| d.device_name.as_deref()),
+            Some("Second NPU")
+        );
+        // Another observed LUID still matches its own device when nothing is busy.
+        let observed_match = select_npu_device(&devices, None, &[first]);
+        assert_eq!(
+            observed_match.and_then(|device| device.device_name.as_deref()),
+            Some("First NPU")
+        );
+        // An unmatched live engine still resolves to a single reported NPU.
+        let single = vec![NpuDeviceFacts {
+            luid: Some(999),
+            device_name: Some("Only NPU".to_string()),
+            ..NpuDeviceFacts::default()
+        }];
+        let selected = select_npu_device(&single, Some(first), &[first]);
+        assert_eq!(
+            selected.and_then(|device| device.device_name.as_deref()),
+            Some("Only NPU")
+        );
+        // Several unmatched devices are never guessed between.
+        assert!(select_npu_device(&devices, Some(123), &[123]).is_none());
+    }
+
+    #[test]
+    fn pnp_only_npu_keeps_device_details_with_an_honest_error() {
+        let devices = vec![NpuDeviceFacts {
+            luid: None,
+            device_name: Some("Generic NPU".to_string()),
+            ..NpuDeviceFacts::default()
+        }];
+        let gpu_only = vec![(
+            "pid_1388_luid_0x00000000_0x0000eb14_phys_0_eng_0_engtype_3d".to_string(),
+            Some(40.0),
+        )];
+        let snapshot = npu_snapshot_with_device_facts(
+            Some(gpu_only.as_slice()),
+            Some(&[]),
+            Some(&[]),
+            &devices,
+        );
+        assert!(snapshot.present);
+        assert!(snapshot.utilization_share.is_none());
+        assert!(snapshot.dedicated_memory_bytes.is_none());
+        assert!(snapshot.shared_memory_bytes.is_none());
+        assert_eq!(
+            snapshot.device.as_ref().and_then(|d| d.device_name.as_deref()),
+            Some("Generic NPU")
+        );
+        assert!(snapshot.error.as_deref().unwrap_or_default().contains("device details"));
     }
 
     #[test]

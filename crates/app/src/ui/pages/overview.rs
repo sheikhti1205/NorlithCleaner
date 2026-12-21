@@ -13,10 +13,9 @@ use crate::ui::widgets::{brush_ref, height, inset, rect, width, Canvas};
 use super::{
     add_hit, alert_detail, alert_summary, chart_controls_layout, control_hits, draw_chart_card,
     draw_nav_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout,
-    metric_entry, ordered_processes, page_header_layout, process_action_buttons, process_columns,
-    process_entry_is_user_protected, process_row_text_bounds, process_table_layout_with_actions,
-    screen_rect, series_for_metric, Action, ChartControlsLayout, GridLayout, HitRegion,
-    PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING,
+    metric_entry, page_header_layout, process_table_hits, process_table_layout_with_actions,
+    screen_rect, series_for_metric, visible_process_count, Action, ChartControlsLayout, GridLayout,
+    HitRegion, PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING,
     CHART_CARD_HEIGHT, PAGE_HEADER_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
     SUMMARY_CARD_MIN_WIDTH,
 };
@@ -83,7 +82,7 @@ pub fn layout_for(width: f32, process_count: usize) -> OverviewLayout {
 pub fn layout(context: &PageContext<'_>) -> OverviewLayout {
     layout_for(
         context.content_width,
-        context.telemetry.cpu.top_processes.len(),
+        visible_process_count(context, &context.telemetry.cpu.top_processes),
     )
 }
 
@@ -195,53 +194,13 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
             );
         }
     }
-    let ordered = ordered_processes(context, &context.telemetry.cpu.top_processes)
-        .into_iter()
-        .cloned()
-        .collect::<Vec<_>>();
-    for (entry, row) in ordered.iter().zip(measured.processes.rows.iter()) {
-        let protected = process_entry_is_user_protected(context, entry);
-        for button in process_action_buttons(measured.processes.action_mode, *row, entry)
-            .into_iter()
-            .filter(|_| !protected)
-        {
-            add_hit(
-                &mut hits,
-                context,
-                button.bounds,
-                Action::Command(button.command),
-                None,
-            );
-        }
-        if let Some(pid) = entry.pid {
-            add_hit(
-                &mut hits,
-                context,
-                *row,
-                Action::Command(PageCommand::SelectProcess(pid)),
-                None,
-            );
-        }
-    }
-    let header_text = process_row_text_bounds(
-        measured.processes.action_mode,
-        measured.processes.column_header,
+    process_table_hits(
+        &mut hits,
+        context,
+        &measured.processes,
+        &context.telemetry.cpu.top_processes,
+        ProcessEmphasis::Cpu,
     );
-    let (header_name, header_pid, header_primary, header_secondary) = process_columns(header_text);
-    for (bounds, key) in [
-        (header_name, crate::state::ProcessSortKey::Name),
-        (header_pid, crate::state::ProcessSortKey::Pid),
-        (header_primary, crate::state::ProcessSortKey::Cpu),
-        (header_secondary, crate::state::ProcessSortKey::Memory),
-    ] {
-        add_hit(
-            &mut hits,
-            context,
-            bounds,
-            Action::Command(PageCommand::SortProcesses(key)),
-            None,
-        );
-    }
     hits
 }
 

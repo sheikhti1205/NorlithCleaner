@@ -97,16 +97,17 @@ pub enum Page {
     Cpu = 1,
     Memory = 2,
     Gpu = 3,
-    Npu = 4,
-    Storage = 5,
-    Battery = 6,
-    Network = 7,
-    Usage = 8,
-    Cleanup = 9,
-    Schedule = 10,
-    Activity = 11,
-    Settings = 12,
-    About = 13,
+    DiscreteGpu = 4,
+    Npu = 5,
+    Storage = 6,
+    Battery = 7,
+    Network = 8,
+    Usage = 9,
+    Cleanup = 10,
+    Schedule = 11,
+    Activity = 12,
+    Settings = 13,
+    About = 14,
 }
 
 impl Page {
@@ -116,6 +117,7 @@ impl Page {
         Page::Cpu,
         Page::Memory,
         Page::Gpu,
+        Page::DiscreteGpu,
         Page::Npu,
         Page::Storage,
         Page::Battery,
@@ -129,7 +131,7 @@ impl Page {
     ];
 
     /// Number of routes in the registry.
-    pub const COUNT: usize = 14;
+    pub const COUNT: usize = 15;
 
     pub fn from_u8(value: u8) -> Page {
         match value {
@@ -137,16 +139,17 @@ impl Page {
             1 => Page::Cpu,
             2 => Page::Memory,
             3 => Page::Gpu,
-            4 => Page::Npu,
-            5 => Page::Storage,
-            6 => Page::Battery,
-            7 => Page::Network,
-            8 => Page::Usage,
-            9 => Page::Cleanup,
-            10 => Page::Schedule,
-            11 => Page::Activity,
-            12 => Page::Settings,
-            13 => Page::About,
+            4 => Page::DiscreteGpu,
+            5 => Page::Npu,
+            6 => Page::Storage,
+            7 => Page::Battery,
+            8 => Page::Network,
+            9 => Page::Usage,
+            10 => Page::Cleanup,
+            11 => Page::Schedule,
+            12 => Page::Activity,
+            13 => Page::Settings,
+            14 => Page::About,
             _ => Page::Overview,
         }
     }
@@ -161,6 +164,7 @@ impl Page {
             Page::Cpu => "CPU",
             Page::Memory => "Memory",
             Page::Gpu => "GPU & devices",
+            Page::DiscreteGpu => "Discrete GPU",
             Page::Npu => "NPU",
             Page::Storage => "Storage",
             Page::Battery => "Battery",
@@ -180,6 +184,7 @@ impl Page {
             Page::Cpu => "Processor activity, per core and in total.",
             Page::Memory => "Physical and committed memory, with the load ramp.",
             Page::Gpu => "Graphics adapters and their memory use.",
+            Page::DiscreteGpu => "Dedicated graphics adapter and its live memory.",
             Page::Npu => "Neural processing unit activity and memory use.",
             Page::Storage => "Drive capacity and live read and write activity.",
             Page::Battery => "Power state, charge and estimated time remaining.",
@@ -387,6 +392,8 @@ pub enum PageCommand {
     },
     BeginUsageSearchEdit,
     ClearUsageSearch,
+    BeginProcessSearchEdit,
+    ClearProcessSearch,
     SetUsageSort(UsageSortKey),
     ToggleUsageSortDirection,
     SetTheme(AppTheme),
@@ -469,6 +476,8 @@ pub enum PageCommand {
     ToggleScheduleProtected(usize),
     ToggleSelectedSchedule,
     RemoveSelectedSchedule,
+    SaveScheduleDraft,
+    DiscardScheduleDraft,
     ToggleProtectedProcess(usize),
     ImportLegacy,
     CopyDiagnostics,
@@ -476,6 +485,18 @@ pub enum PageCommand {
     StopProcess(u32),
     RestartProcess(u32),
     RestartExplorer,
+}
+
+/// An unsaved Schedule editor draft held by the modal popup.
+///
+/// Opening Add or Edit only fills this draft; settings and Task Scheduler
+/// transitions happen once, when the draft is saved.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScheduleDraft {
+    pub schedule: CleanupSchedule,
+    /// Index of the saved schedule being edited, or `None` for a new schedule.
+    pub original_index: Option<usize>,
+    pub error: Option<String>,
 }
 
 /// Session-only dashboard state: sidebar, scroll offsets, search and the
@@ -493,9 +514,12 @@ pub struct UiSessionState {
     pub preview_data: bool,
     pub selected_schedule: usize,
     pub schedule_calendar: Option<CalendarState>,
+    pub schedule_draft: Option<ScheduleDraft>,
     pub usage_calendar: Option<UsageCalendarState>,
     pub usage_search_editing: bool,
     pub usage_search_query: String,
+    pub process_search_editing: bool,
+    pub process_search_queries: [String; Page::COUNT],
     pub usage_sort: UsageSort,
     pub schedule_name_editing: bool,
     pub schedule_name_draft: String,
@@ -520,9 +544,12 @@ impl Default for UiSessionState {
             preview_data: false,
             selected_schedule: 0,
             schedule_calendar: None,
+            schedule_draft: None,
             usage_calendar: None,
             usage_search_editing: false,
             usage_search_query: String::new(),
+            process_search_editing: false,
+            process_search_queries: std::array::from_fn(|_| String::new()),
             usage_sort: UsageSort::default(),
             schedule_name_editing: false,
             schedule_name_draft: String::new(),
@@ -1078,6 +1105,72 @@ impl Shell {
         self.ui.lock().unwrap().usage_search_query.clear();
     }
 
+    pub fn process_search_editing(&self) -> bool {
+        self.ui.lock().unwrap().process_search_editing
+    }
+
+    /// The per-page process table search query for `page`.
+    pub fn process_search_query(&self, page: Page) -> String {
+        self.ui
+            .lock()
+            .unwrap()
+            .process_search_queries
+            .get(page.index())
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn begin_process_search_edit(&self) -> bool {
+        let mut ui = self.ui.lock().unwrap();
+        ui.process_search_editing = true;
+        true
+    }
+
+    pub fn end_process_search_edit(&self) {
+        self.ui.lock().unwrap().process_search_editing = false;
+    }
+
+    pub fn append_process_search(&self, text: &str) {
+        let page = self.current_page();
+        let mut ui = self.ui.lock().unwrap();
+        if !ui.process_search_editing {
+            return;
+        }
+        let cleaned: String = text
+            .chars()
+            .filter(|character| !character.is_control())
+            .collect();
+        if cleaned.is_empty() {
+            return;
+        }
+        let Some(query) = ui.process_search_queries.get_mut(page.index()) else {
+            return;
+        };
+        if query.chars().count() < 80 {
+            query.push_str(&cleaned);
+            *query = query.chars().take(80).collect();
+        }
+    }
+
+    pub fn backspace_process_search(&self) {
+        let page = self.current_page();
+        let mut ui = self.ui.lock().unwrap();
+        if !ui.process_search_editing {
+            return;
+        }
+        if let Some(query) = ui.process_search_queries.get_mut(page.index()) {
+            query.pop();
+        }
+    }
+
+    pub fn clear_process_search(&self) {
+        let page = self.current_page();
+        let mut ui = self.ui.lock().unwrap();
+        if let Some(query) = ui.process_search_queries.get_mut(page.index()) {
+            query.clear();
+        }
+    }
+
     pub fn usage_sort(&self) -> UsageSort {
         self.ui.lock().unwrap().usage_sort
     }
@@ -1143,18 +1236,29 @@ impl Shell {
         self.ui.lock().unwrap().schedule_name_caret
     }
 
-    /// Starts editing the selected schedule name from its current value.
+    /// Starts editing the selected schedule or open draft name from its value.
     pub fn begin_schedule_name_edit(&self) -> bool {
         if self.schedule_name_editing() {
-            return self.selected_schedule().is_some();
+            return self.schedule_draft_open() || self.selected_schedule().is_some();
         }
-        let Some(schedule) = self.selected_schedule() else {
-            return false;
+        let draft_name = self
+            .ui
+            .lock()
+            .unwrap()
+            .schedule_draft
+            .as_ref()
+            .map(|draft| draft.schedule.name.clone());
+        let name = match draft_name {
+            Some(name) => name,
+            None => match self.selected_schedule() {
+                Some(schedule) => schedule.name,
+                None => return false,
+            },
         };
         let mut ui = self.ui.lock().unwrap();
         ui.schedule_name_editing = true;
-        ui.schedule_name_caret = schedule.name.len();
-        ui.schedule_name_draft = schedule.name;
+        ui.schedule_name_caret = name.len();
+        ui.schedule_name_draft = name;
         true
     }
 
@@ -1173,7 +1277,8 @@ impl Shell {
         ui.schedule_name_caret = 0;
     }
 
-    /// Saves the draft as the selected schedule name; keeps editing on rejection.
+    /// Saves the draft as the selected schedule name, or into the open popup
+    /// draft; keeps editing on rejection.
     pub fn commit_schedule_name_edit(&self) -> Result<(), String> {
         let draft = {
             let ui = self.ui.lock().unwrap();
@@ -1182,8 +1287,206 @@ impl Shell {
             }
             ui.schedule_name_draft.clone()
         };
+        if self.schedule_draft_open() {
+            let name: String = draft.chars().take(64).collect();
+            self.edit_schedule_draft(|schedule| schedule.name = name);
+            self.cancel_schedule_name_edit();
+            return Ok(());
+        }
         self.set_selected_schedule_name(&draft)?;
         self.cancel_schedule_name_edit();
+        Ok(())
+    }
+
+    /// Whether the Schedule editor popup currently holds an unsaved draft.
+    pub fn schedule_draft_open(&self) -> bool {
+        self.ui.lock().unwrap().schedule_draft.is_some()
+    }
+
+    /// A copy of the open Schedule editor draft, if any.
+    pub fn schedule_draft(&self) -> Option<ScheduleDraft> {
+        self.ui.lock().unwrap().schedule_draft.clone()
+    }
+
+    /// Opens the Add schedule modal draft without touching saved settings.
+    pub fn open_schedule_draft_new(&self) -> bool {
+        let current = self.settings.current();
+        let mut index = current.schedules.len() + 1;
+        let mut id = format!("schedule-{index}");
+        while current.schedules.iter().any(|schedule| schedule.id == id) {
+            index += 1;
+            id = format!("schedule-{index}");
+        }
+        let candidate = CleanupSchedule::new(
+            id,
+            format!("Cleanup schedule {index}"),
+            ScheduleTrigger::Interval { minutes: 60 },
+            current.operations.clone(),
+        );
+        self.cancel_schedule_name_edit();
+        let mut ui = self.ui.lock().unwrap();
+        ui.schedule_draft = Some(ScheduleDraft {
+            schedule: candidate,
+            original_index: None,
+            error: None,
+        });
+        true
+    }
+
+    /// Opens the Edit schedule modal with a copy of one saved schedule.
+    pub fn open_schedule_draft_existing(&self, index: usize) -> bool {
+        let Some(schedule) = self.settings.current().schedules.get(index).cloned() else {
+            return false;
+        };
+        self.cancel_schedule_name_edit();
+        let mut ui = self.ui.lock().unwrap();
+        ui.schedule_draft = Some(ScheduleDraft {
+            schedule,
+            original_index: Some(index),
+            error: None,
+        });
+        true
+    }
+
+    /// Discards the open schedule draft and any in-progress name edit.
+    pub fn cancel_schedule_draft(&self) {
+        let mut ui = self.ui.lock().unwrap();
+        ui.schedule_draft = None;
+        ui.schedule_name_editing = false;
+        ui.schedule_name_draft.clear();
+        ui.schedule_name_caret = 0;
+    }
+
+    fn edit_schedule_draft(&self, edit: impl FnOnce(&mut CleanupSchedule)) -> bool {
+        let mut ui = self.ui.lock().unwrap();
+        if let Some(draft) = ui.schedule_draft.as_mut() {
+            edit(&mut draft.schedule);
+            draft.error = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn set_schedule_draft_error(&self, message: String) {
+        let mut ui = self.ui.lock().unwrap();
+        if let Some(draft) = ui.schedule_draft.as_mut() {
+            draft.error = Some(message);
+        }
+    }
+
+    /// Validates and applies the open draft once, or keeps the draft open on
+    /// validation or persistence failure.
+    pub fn save_schedule_draft(&self) -> Result<(), String> {
+        let Some(draft) = self.schedule_draft() else {
+            return Ok(());
+        };
+        let mut candidate = draft.schedule;
+        if candidate.name.chars().count() > 64 {
+            candidate.name = candidate.name.chars().take(64).collect();
+        }
+        if let Err(error) = candidate.validate() {
+            let message = error.to_string();
+            self.set_schedule_draft_error(message.clone());
+            self.set_status(format!("Schedule not saved: {message}"));
+            return Err(message);
+        }
+        match draft.original_index {
+            Some(index) => self.commit_schedule_draft_update(index, candidate),
+            None => self.commit_schedule_draft_new(candidate),
+        }
+    }
+
+    fn commit_schedule_draft_update(
+        &self,
+        index: usize,
+        mut candidate: CleanupSchedule,
+    ) -> Result<(), String> {
+        let current = self.settings.current();
+        let Some(previous) = current.schedules.get(index).cloned() else {
+            let message = "That schedule no longer exists.".to_string();
+            self.set_schedule_draft_error(message.clone());
+            self.set_status(format!("Schedule not saved: {message}"));
+            return Err(message);
+        };
+        candidate.id = previous.id.clone();
+        candidate.last_run_ms = previous.last_run_ms;
+        if candidate == previous {
+            self.cancel_schedule_draft();
+            self.set_schedule_selection(index);
+            self.set_status("No schedule changes to save.");
+            return Ok(());
+        }
+        let mut schedules = current.schedules.clone();
+        schedules[index] = candidate.clone();
+        if let Err(message) = self.save_schedule_list(schedules) {
+            self.set_schedule_draft_error(message.clone());
+            self.set_status(format!("The schedule could not be saved: {message}"));
+            return Err(message);
+        }
+        if let Err(message) = self.apply_schedule_task_transition(Some(&previous), Some(&candidate)) {
+            let restore = self.save_schedule_list(current.schedules.clone());
+            let text = match restore {
+                Ok(()) => format!("Schedule could not be changed: {message}"),
+                Err(error) => format!(
+                    "Schedule could not be changed: {message} The previous state could not be restored: {error}"
+                ),
+            };
+            self.set_schedule_draft_error(text.clone());
+            self.set_status(text.clone());
+            return Err(text);
+        }
+        self.cancel_schedule_draft();
+        self.set_schedule_selection(index);
+        self.set_status("Schedule updated.");
+        Ok(())
+    }
+
+    fn commit_schedule_draft_new(&self, mut candidate: CleanupSchedule) -> Result<(), String> {
+        let current = self.settings.current();
+        candidate.last_run_ms = None;
+        let schedules = match crate::schedules::add_schedule(&current.schedules, candidate.clone()) {
+            Ok(schedules) => schedules,
+            Err(error) => {
+                let message = error.to_string();
+                self.set_schedule_draft_error(message.clone());
+                self.set_status(format!("Schedule not added: {message}"));
+                return Err(message);
+            }
+        };
+        match self.settings.change(|settings| CleanerSettings {
+            schedules,
+            ..settings.clone()
+        }) {
+            Ok(()) => {}
+            Err(error) => {
+                let message = error.to_string();
+                self.set_schedule_draft_error(message.clone());
+                self.set_status(format!("The schedule could not be saved: {message}"));
+                return Err(message);
+            }
+        }
+        self.rebuild_schedule_runtime();
+        if let Err(message) = self.apply_schedule_task_transition(None, Some(&candidate)) {
+            let restore = self.save_schedule_list(current.schedules.clone());
+            let text = match restore {
+                Ok(()) => format!("Schedule could not be added: {message}"),
+                Err(error) => format!(
+                    "Schedule could not be added: {message} The previous state could not be restored: {error}"
+                ),
+            };
+            self.set_schedule_draft_error(text.clone());
+            self.set_status(text.clone());
+            return Err(text);
+        }
+        self.cancel_schedule_draft();
+        let count = self.settings.current().schedules.len();
+        self.set_schedule_selection(count.saturating_sub(1));
+        self.set_status(if candidate.enabled {
+            "Schedule added and enabled."
+        } else {
+            "Schedule added (disabled by default)."
+        });
         Ok(())
     }
 
@@ -1785,15 +2088,18 @@ impl Shell {
     }
 
     pub fn set_selected_schedule_trigger(&self, kind: u8) {
-        let Some(index) = self.selected_schedule_index() else {
-            return;
-        };
         let trigger = match kind {
             1 => ScheduleTrigger::Interval { minutes: 60 },
             2 => ScheduleTrigger::LowMemory {
                 threshold_percent: 85.0,
             },
             _ => ScheduleTrigger::SignIn,
+        };
+        if self.edit_schedule_draft(|schedule| schedule.trigger = trigger) {
+            return;
+        }
+        let Some(index) = self.selected_schedule_index() else {
+            return;
         };
         let _ = self.edit_schedule_at(index, true, |schedule| {
             schedule.trigger = trigger;
@@ -1802,10 +2108,7 @@ impl Shell {
 
     /// Switches between the two primary schedule types: memory level and time.
     pub fn set_selected_schedule_kind(&self, memory_level: bool) {
-        let Some(index) = self.selected_schedule_index() else {
-            return;
-        };
-        let _ = self.edit_schedule_at(index, true, |schedule| {
+        let apply = |schedule: &mut CleanupSchedule| {
             schedule.trigger = if memory_level {
                 match schedule.trigger {
                     ScheduleTrigger::LowMemory { threshold_percent } => {
@@ -1822,14 +2125,19 @@ impl Shell {
                     ScheduleTrigger::LowMemory { .. } => ScheduleTrigger::Interval { minutes: 60 },
                 }
             };
-        });
-    }
-
-    pub fn adjust_selected_schedule_trigger_value(&self, delta: i32) {
+        };
+        if self.schedule_draft_open() {
+            self.edit_schedule_draft(apply);
+            return;
+        }
         let Some(index) = self.selected_schedule_index() else {
             return;
         };
-        let _ = self.edit_schedule_at(index, true, |schedule| {
+        let _ = self.edit_schedule_at(index, true, apply);
+    }
+
+    pub fn adjust_selected_schedule_trigger_value(&self, delta: i32) {
+        let apply = |schedule: &mut CleanupSchedule| {
             schedule.trigger = match schedule.trigger {
                 ScheduleTrigger::SignIn => ScheduleTrigger::SignIn,
                 ScheduleTrigger::Interval { minutes } => {
@@ -1845,27 +2153,37 @@ impl Shell {
                     }
                 }
             };
-        });
+        };
+        if self.schedule_draft_open() {
+            self.edit_schedule_draft(apply);
+            return;
+        }
+        let Some(index) = self.selected_schedule_index() else {
+            return;
+        };
+        let _ = self.edit_schedule_at(index, true, apply);
     }
 
     pub fn adjust_selected_schedule_cooldown(&self, delta: i32) {
+        let apply = |schedule: &mut CleanupSchedule| {
+            let next = (i64::from(schedule.cooldown_minutes) + i64::from(delta)).clamp(0, 1440);
+            schedule.cooldown_minutes = next as u32;
+        };
+        if self.schedule_draft_open() {
+            self.edit_schedule_draft(apply);
+            return;
+        }
         let Some(index) = self.selected_schedule_index() else {
             return;
         };
-        let _ = self.edit_schedule_at(index, false, |schedule| {
-            let next = (i64::from(schedule.cooldown_minutes) + i64::from(delta)).clamp(0, 1440);
-            schedule.cooldown_minutes = next as u32;
-        });
+        let _ = self.edit_schedule_at(index, false, apply);
     }
 
     pub fn toggle_selected_schedule_operation(&self, operation_index: usize) {
-        let Some(index) = self.selected_schedule_index() else {
-            return;
-        };
         let Some(operation) = MemoryOperation::ALL.get(operation_index).copied() else {
             return;
         };
-        let _ = self.edit_schedule_at(index, false, |schedule| {
+        let apply = |schedule: &mut CleanupSchedule| {
             if let Some(position) = schedule
                 .operations
                 .iter()
@@ -1877,18 +2195,23 @@ impl Shell {
                 let ordered = MemoryOperationCatalog::in_execution_order(&schedule.operations);
                 schedule.operations = ordered;
             }
-        });
-    }
-
-    pub fn toggle_selected_schedule_protected(&self, candidate_index: usize) {
+        };
+        if self.schedule_draft_open() {
+            self.edit_schedule_draft(apply);
+            return;
+        }
         let Some(index) = self.selected_schedule_index() else {
             return;
         };
+        let _ = self.edit_schedule_at(index, false, apply);
+    }
+
+    pub fn toggle_selected_schedule_protected(&self, candidate_index: usize) {
         let Some(name) = PROTECTED_PROCESS_CANDIDATES.get(candidate_index) else {
             return;
         };
         let name = name.to_string();
-        let _ = self.edit_schedule_at(index, false, |schedule| {
+        let apply = |schedule: &mut CleanupSchedule| {
             if let Some(position) = schedule
                 .protected_process_names
                 .iter()
@@ -1898,10 +2221,23 @@ impl Shell {
             } else {
                 schedule.protected_process_names.push(name.clone());
             }
-        });
+        };
+        if self.schedule_draft_open() {
+            self.edit_schedule_draft(apply);
+            return;
+        }
+        let Some(index) = self.selected_schedule_index() else {
+            return;
+        };
+        let _ = self.edit_schedule_at(index, false, apply);
     }
 
     pub fn set_schedule_name_at(&self, index: usize, name: &str) -> Result<(), String> {
+        if self.schedule_draft_open() {
+            let name: String = name.chars().take(64).collect();
+            self.edit_schedule_draft(|schedule| schedule.name = name);
+            return Ok(());
+        }
         let trimmed = name.trim();
         if trimmed.is_empty() {
             let message = "Enter a name for this schedule.".to_string();
@@ -1915,6 +2251,11 @@ impl Shell {
     }
 
     pub fn set_selected_schedule_name(&self, name: &str) -> Result<(), String> {
+        if self.schedule_draft_open() {
+            let name: String = name.chars().take(64).collect();
+            self.edit_schedule_draft(|schedule| schedule.name = name);
+            return Ok(());
+        }
         let Some(index) = self.selected_schedule_index() else {
             return Ok(());
         };
@@ -1922,6 +2263,9 @@ impl Shell {
     }
 
     pub fn toggle_selected_schedule(&self) -> Result<(), String> {
+        if self.edit_schedule_draft(|schedule| schedule.enabled = !schedule.enabled) {
+            return Ok(());
+        }
         let Some(index) = self.selected_schedule_index() else {
             let message = "Add a schedule first.".to_string();
             self.set_status(message.clone());
@@ -2207,6 +2551,10 @@ impl Shell {
                 self.begin_usage_search_edit();
             }
             PageCommand::ClearUsageSearch => self.clear_usage_search(),
+            PageCommand::BeginProcessSearchEdit => {
+                self.begin_process_search_edit();
+            }
+            PageCommand::ClearProcessSearch => self.clear_process_search(),
             PageCommand::SetUsageSort(key) => self.set_usage_sort(key),
             PageCommand::ToggleUsageSortDirection => self.toggle_usage_sort_direction(),
             PageCommand::Export { range, json } => {
@@ -2287,7 +2635,7 @@ impl Shell {
             } => self.adjust_quiet_window(start, delta_minutes),
             PageCommand::OpenSchedule => {}
             PageCommand::AddSchedule => {
-                let _ = self.add_default_schedule();
+                let _ = self.open_schedule_draft_new();
             }
             PageCommand::ToggleSchedule(index) => {
                 let _ = self.toggle_schedule_at(index);
@@ -2298,7 +2646,9 @@ impl Shell {
             PageCommand::CycleScheduleTrigger(index) => {
                 let _ = self.cycle_schedule_trigger(index);
             }
-            PageCommand::EditSchedule(_) => {}
+            PageCommand::EditSchedule(index) => {
+                let _ = self.open_schedule_draft_existing(index);
+            }
             PageCommand::SelectSchedule(delta) => self.select_schedule_relative(delta),
             PageCommand::PreviousScheduleMonth => {
                 self.update_schedule_calendar(|state| state.navigate_month(-1))
@@ -2340,6 +2690,12 @@ impl Shell {
             }
             PageCommand::RemoveSelectedSchedule => {
                 let _ = self.remove_selected_schedule();
+            }
+            PageCommand::SaveScheduleDraft => {
+                let _ = self.save_schedule_draft();
+            }
+            PageCommand::DiscardScheduleDraft => {
+                self.cancel_schedule_draft();
             }
             PageCommand::ToggleProtectedProcess(index) => {
                 if let Some(name) = PROTECTED_PROCESS_CANDIDATES.get(index) {
@@ -3453,6 +3809,9 @@ mod tests {
         assert!(!ui.motion_reduced);
         assert_eq!(ui.theme, AppTheme::System);
         assert!(!ui.preview_data);
+        assert!(!ui.process_search_editing);
+        assert_eq!(ui.process_search_queries.len(), Page::COUNT);
+        assert!(ui.process_search_queries.iter().all(String::is_empty));
     }
 
     #[test]
@@ -3496,5 +3855,262 @@ mod tests {
         let lifetime = build_export_rows(&[], &history, Range::Lifetime, 1_700_200_000_000);
         assert!(!lifetime.is_empty());
         assert!(lifetime.iter().all(|row| row.provenance == "History"));
+    }
+
+    struct DraftStoreState {
+        current: std::sync::Mutex<norlith_core::settings::CleanerSettings>,
+        saves: std::sync::atomic::AtomicUsize,
+    }
+
+    struct DraftStoreHandle(std::sync::Arc<DraftStoreState>);
+
+    impl norlith_core::settings::SettingsStore for DraftStoreHandle {
+        fn load(&self) -> norlith_core::settings::SettingsLoadResult {
+            norlith_core::settings::SettingsLoadResult {
+                settings: self.0.current.lock().unwrap().clone(),
+                warning: None,
+            }
+        }
+
+        fn save(
+            &self,
+            settings: &norlith_core::settings::CleanerSettings,
+        ) -> Result<(), norlith_core::settings::SettingsStoreError> {
+            *self.0.current.lock().unwrap() = settings.clone();
+            self.0
+                .saves
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    struct DraftSnapshots;
+
+    impl norlith_core::memory::MemorySnapshotProvider for DraftSnapshots {
+        fn get_snapshot(
+            &self,
+        ) -> Result<
+            norlith_core::memory::MemorySnapshot,
+            norlith_core::memory::MemorySnapshotUnavailable,
+        > {
+            Err(norlith_core::memory::MemorySnapshotUnavailable::new(
+                1,
+                "draft test",
+            ))
+        }
+    }
+
+    struct DraftExecutor;
+
+    impl norlith_core::operations::MemoryOperationExecutor for DraftExecutor {
+        fn execute(
+            &self,
+            operation: norlith_core::operations::MemoryOperation,
+        ) -> norlith_core::operations::OperationOutcome {
+            norlith_core::operations::OperationOutcome::failure(
+                operation,
+                1,
+                "draft test",
+            )
+        }
+    }
+
+    fn draft_schedule() -> CleanupSchedule {
+        CleanupSchedule::new(
+            "schedule-1",
+            "Nightly",
+            ScheduleTrigger::Interval { minutes: 60 },
+            vec![MemoryOperation::LowPriorityStandbyList],
+        )
+    }
+
+    fn draft_shell(
+        schedules: Vec<CleanupSchedule>,
+    ) -> (std::sync::Arc<Shell>, std::sync::Arc<DraftStoreState>) {
+        let settings = norlith_core::settings::CleanerSettings {
+            schedules,
+            ..norlith_core::settings::CleanerSettings::default_settings()
+        };
+        let state = std::sync::Arc::new(DraftStoreState {
+            current: std::sync::Mutex::new(settings),
+            saves: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let shell = Shell::with_capabilities(Capabilities {
+            settings_path: std::env::temp_dir()
+                .join("norlith-draft-test")
+                .join("settings.json"),
+            store: Box::new(DraftStoreHandle(std::sync::Arc::clone(&state))),
+            snapshots: std::sync::Arc::new(DraftSnapshots),
+            executor: std::sync::Arc::new(DraftExecutor),
+            auto_start: AutoStart::Unavailable("draft test".to_string()),
+            import_preview: None,
+            cleanup_refusal: None,
+            import_refusal: Some("draft test".to_string()),
+        });
+        (shell, state)
+    }
+
+    #[test]
+    fn new_schedule_draft_edits_discard_without_touching_settings() {
+        let (shell, state) = draft_shell(Vec::new());
+        let before = shell.current_settings();
+        assert!(shell.open_schedule_draft_new());
+        let draft = shell.schedule_draft().expect("new draft");
+        assert_eq!(draft.original_index, None);
+        assert!(!draft.schedule.enabled);
+        assert_eq!(shell.current_settings(), before);
+        assert_eq!(
+            state
+                .saves
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+
+        shell.apply_page_command(PageCommand::AdjustScheduleCooldown(5));
+        shell.apply_page_command(PageCommand::SetSelectedScheduleTrigger(0));
+        shell.apply_page_command(PageCommand::ToggleSelectedSchedule);
+        let changed = shell.schedule_draft().expect("draft still open");
+        assert_eq!(changed.schedule.cooldown_minutes, 5);
+        assert_eq!(changed.schedule.trigger, ScheduleTrigger::SignIn);
+        assert!(changed.schedule.enabled);
+        assert_eq!(shell.current_settings(), before);
+        assert_eq!(
+            state
+                .saves
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+
+        assert!(shell.begin_schedule_name_edit());
+        shell.set_schedule_name_draft("Discarded".to_string(), "Discarded".len());
+        assert_eq!(shell.commit_schedule_name_edit(), Ok(()));
+        assert_eq!(
+            shell
+                .schedule_draft()
+                .expect("draft open")
+                .schedule
+                .name,
+            "Discarded"
+        );
+        assert_eq!(shell.current_settings(), before);
+
+        shell.cancel_schedule_draft();
+        assert!(shell.schedule_draft().is_none());
+        assert!(!shell.schedule_name_editing());
+        assert_eq!(shell.current_settings(), before);
+        assert!(shell.current_settings().schedules.is_empty());
+        assert_eq!(
+            state
+                .saves
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+    }
+
+    #[test]
+    fn existing_schedule_draft_discard_and_save_apply_exactly_once() {
+        let original = draft_schedule();
+        let (shell, state) = draft_shell(vec![original.clone()]);
+        assert!(shell.open_schedule_draft_existing(0));
+        let draft = shell.schedule_draft().expect("edit draft");
+        assert_eq!(draft.original_index, Some(0));
+        assert_eq!(draft.schedule, original);
+
+        assert!(shell.begin_schedule_name_edit());
+        shell.set_schedule_name_draft("Renamed draft".to_string(), "Renamed draft".len());
+        assert_eq!(shell.commit_schedule_name_edit(), Ok(()));
+        shell.apply_page_command(PageCommand::AdjustScheduleCooldown(10));
+        let changed = shell.schedule_draft().expect("draft open");
+        assert_eq!(changed.schedule.name, "Renamed draft");
+        assert_eq!(changed.schedule.cooldown_minutes, 10);
+        assert_eq!(shell.current_settings().schedules[0], original);
+        assert_eq!(
+            state
+                .saves
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+
+        shell.cancel_schedule_draft();
+        assert!(shell.schedule_draft().is_none());
+        assert_eq!(shell.current_settings().schedules[0], original);
+        assert_eq!(
+            state
+                .saves
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+
+        assert!(shell.open_schedule_draft_existing(0));
+        shell.apply_page_command(PageCommand::AdjustScheduleCooldown(10));
+        shell.save_schedule_draft().expect("draft saves");
+        assert!(shell.schedule_draft().is_none());
+        let saved = shell.current_settings().schedules[0].clone();
+        assert_eq!(saved.id, original.id);
+        assert_eq!(saved.name, original.name);
+        assert_eq!(saved.cooldown_minutes, original.cooldown_minutes + 10);
+        assert!(!saved.enabled);
+        assert_eq!(
+            state
+                .saves
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+    }
+
+    #[test]
+    fn schedule_draft_validation_failure_keeps_draft_and_new_save_adds_once() {
+        let (shell, state) = draft_shell(Vec::new());
+        let before = shell.current_settings();
+        assert!(shell.open_schedule_draft_new());
+        assert!(shell.begin_schedule_name_edit());
+        shell.set_schedule_name_draft(String::new(), 0);
+        assert_eq!(shell.commit_schedule_name_edit(), Ok(()));
+        let error = shell.save_schedule_draft().expect_err("empty name rejected");
+        assert!(error.contains("name"));
+        let kept = shell.schedule_draft().expect("draft stays open");
+        assert!(kept.error.is_some());
+        assert_eq!(shell.current_settings(), before);
+        assert_eq!(
+            state
+                .saves
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+
+        let _ = shell.set_selected_schedule_name("Valid draft");
+        let draft = shell.schedule_draft().expect("draft open");
+        if draft.schedule.operations.is_empty() {
+            let index = MemoryOperation::ALL
+                .iter()
+                .position(|operation| {
+                    *operation == MemoryOperation::LowPriorityStandbyList
+                })
+                .expect("standby operation");
+            shell.apply_page_command(PageCommand::ToggleScheduleOperation(index));
+        }
+        shell.save_schedule_draft().expect("valid draft saves");
+        assert!(shell.schedule_draft().is_none());
+        let settings = shell.current_settings();
+        assert_eq!(settings.schedules.len(), 1);
+        let added = &settings.schedules[0];
+        assert_eq!(added.name, "Valid draft");
+        assert!(!added.enabled);
+        assert_eq!(
+            state
+                .saves
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+
+        assert!(shell.open_schedule_draft_new());
+        shell.cancel_schedule_draft();
+        assert_eq!(shell.current_settings().schedules.len(), 1);
+        assert_eq!(
+            state
+                .saves
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
     }
 }

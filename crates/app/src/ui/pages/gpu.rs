@@ -13,11 +13,11 @@ use crate::ui::widgets::{rect, Canvas};
 use super::{
     chart_controls_layout, composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
     draw_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
-    page_header_layout, process_table_layout, screen_rect, series_for_metric, tweened_entry_text,
-    tweened_percent_fraction, unavailable_message, BarListRow, ChartControlsLayout,
-    CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis,
-    ProcessTableLayout, BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
-    SUMMARY_CARD_MIN_WIDTH,
+    page_header_layout, process_table_hits, process_table_layout_with_actions, screen_rect,
+    series_for_metric, tweened_entry_text, tweened_percent_fraction, unavailable_message,
+    visible_process_count, BarListRow, ChartControlsLayout, CompositionLayout, GridLayout,
+    HitRegion, PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING,
+    CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -67,7 +67,7 @@ pub fn layout_for(
     y = engines.card.bottom + SECTION_GAP;
     let devices = composition_layout(width, y, adapter_count);
     y = devices.card.bottom + SECTION_GAP;
-    let processes = process_table_layout(width, y, process_count);
+    let processes = process_table_layout_with_actions(width, y, process_count);
     let content_height = processes.card.bottom + BOTTOM_PADDING;
     GpuLayout {
         header,
@@ -150,18 +150,27 @@ pub fn layout(context: &PageContext<'_>) -> GpuLayout {
         context.content_width,
         context.telemetry.gpu.engines.len(),
         context.telemetry.gpu.adapters.len(),
-        context.telemetry.gpu.top_processes.len(),
+        visible_process_count(context, &context.telemetry.gpu.top_processes),
     )
 }
 
 /// Interactive regions returned by the GPU & devices page.
 pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
-    control_hits(
+    let measured = layout(context);
+    let mut hits = control_hits(
         context.page,
         context.viewport,
         context.scroll_offset,
-        &layout(context).controls,
-    )
+        &measured.controls,
+    );
+    process_table_hits(
+        &mut hits,
+        context,
+        &measured.processes,
+        &context.telemetry.gpu.top_processes,
+        ProcessEmphasis::Gpu,
+    );
+    hits
 }
 
 /// Paints the GPU & devices page and returns its content height and hits.
@@ -267,12 +276,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
 
     PageOutput {
         content_height: measured.content_height,
-        hits: control_hits(
-            context.page,
-            context.viewport,
-            context.scroll_offset,
-            &measured.controls,
-        ),
+        hits: hit_regions(context),
     }
 }
 

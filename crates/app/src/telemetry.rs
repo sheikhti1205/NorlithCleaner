@@ -14,6 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use norlith_core::estimate::{BatteryEstimate, BatteryEstimator, BatterySample};
 use norlith_core::metrics::{MetricId, MetricUnit, MetricValue, Provenance, Series};
 use norlith_core::preview::PreviewSpec;
+use norlith_platform::npu::NpuDeviceFacts;
 use norlith_platform::power::PowerSnapshot;
 
 use super::Sampler;
@@ -117,6 +118,9 @@ pub struct CpuSnapshot {
 }
 
 /// One logical core's utilization share, 0..=1.
+///
+/// A non-finite `share` means this refresh could not read that core; the core
+/// keeps its slot and index and renders an honest unavailable reading.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct CoreSample {
     pub index: u32,
@@ -200,8 +204,20 @@ pub struct GpuAdapterSample {
     pub name: String,
     pub vendor_id: u32,
     pub device_id: u32,
+    /// Runtime adapter LUID packed as high 32 bits followed by low 32 bits.
+    pub luid: u64,
+    /// DXCore classification: `Some(true)` discrete hardware, `Some(false)`
+    /// integrated hardware, `None` when Windows did not answer.
+    pub is_discrete: Option<bool>,
     pub dedicated_video_memory_bytes: u64,
     pub shared_system_memory_bytes: u64,
+    /// Live local video-memory usage and budget for this adapter from DXGI.
+    pub vram_used_bytes: Option<u64>,
+    pub vram_budget_bytes: Option<u64>,
+    /// Live shared GPU-adapter memory usage for this adapter's LUID.
+    pub shared_usage_bytes: Option<u64>,
+    /// Busiest non-neural engine utilization for this adapter, 0..=1.
+    pub max_engine_share: Option<f32>,
 }
 
 /// One GPU engine aggregated across processes, share 0..=1.
@@ -323,6 +339,9 @@ pub struct NpuSnapshot {
     pub utilization_share: Option<f32>,
     pub dedicated_memory_bytes: Option<u64>,
     pub shared_memory_bytes: Option<u64>,
+    /// Generic OS-reported device facts for the matched NPU from Plug and Play
+    /// and DXCore. Kept even when live performance counters are unavailable.
+    pub device: Option<NpuDeviceFacts>,
     pub error: Option<String>,
     pub utilization_error: Option<String>,
     pub dedicated_memory_error: Option<String>,
@@ -702,11 +721,58 @@ pub struct GpuAdapterReading {
     pub name: String,
     pub vendor_id: u32,
     pub device_id: u32,
+    pub luid: u64,
+    pub is_discrete: Option<bool>,
     pub dedicated_video_memory_bytes: u64,
     pub shared_system_memory_bytes: u64,
+    pub vram_used_bytes: Option<u64>,
+    pub vram_budget_bytes: Option<u64>,
+    pub shared_usage_bytes: Option<u64>,
+    pub max_engine_share: Option<f32>,
 }
 
-/// NPU live utilization and memory, when Windows exposes a neural engine.
+/// Discrete graphics adapters classified by Windows alone.
+///
+/// Adapters whose classification is integrated or unknown are absent, and the
+/// list keeps DXGI enumeration order so the first entry is the sidebar page's
+/// primary adapter.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DiscreteGpuSection {
+    pub adapters: Vec<GpuAdapterReading>,
+}
+
+impl DiscreteGpuSection {
+    pub fn present(&self) -> bool {
+        !self.adapters.is_empty()
+    }
+
+    pub fn primary(&self) -> Option<&GpuAdapterReading> {
+        self.adapters.first()
+    }
+
+    /// Runtime adapter name for the primary discrete adapter, falling back to
+    /// the generic label only when Windows reported an empty name.
+    pub fn primary_name(&self) -> Option<&str> {
+        self.adapters.first().map(|adapter| {
+            let name = adapter.name.trim();
+            if name.is_empty() {
+                "Discrete GPU"
+            } else {
+                name
+            }
+        })
+    }
+}
+
+/// One OS-reported NPU device fact shown as a label and value row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NpuDetailRow {
+    pub label: &'static str,
+    pub value: String,
+}
+
+/// NPU live utilization and memory, when Windows exposes a neural engine or
+/// Plug and Play reports an NPU device.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NpuSection {
     pub present: bool,
@@ -714,6 +780,12 @@ pub struct NpuSection {
     pub utilization: MetricEntry,
     pub dedicated_memory: MetricEntry,
     pub shared_memory: MetricEntry,
+    /// DXCore-reported dedicated memory capacity, only when Windows reported it.
+    pub dedicated_capacity_bytes: Option<u64>,
+    /// DXCore-reported shared system memory capacity, only when Windows reported it.
+    pub shared_capacity_bytes: Option<u64>,
+    /// OS-reported device facts in display order; missing fields are omitted.
+    pub device_details: Vec<NpuDetailRow>,
     pub unavailable_reason: Option<String>,
 }
 
@@ -806,6 +878,8 @@ pub struct TelemetryBundle {
     pub cpu: CpuSection,
     pub memory: MemorySection,
     pub gpu: GpuSection,
+    /// Only DXCore-classified discrete adapters, separate from the GPU summary.
+    pub discrete_gpu: DiscreteGpuSection,
     pub npu: NpuSection,
     pub storage: StorageSection,
     pub network: NetworkSection,
@@ -981,6 +1055,7 @@ pub fn assemble(
     let cpu = build_cpu(snapshot, &factory, &process_readings, &processes_reason);
     let memory = build_memory(snapshot, &factory, &process_readings, &processes_reason);
     let gpu = build_gpu(snapshot, &factory, &process_readings);
+    let discrete_gpu = build_discrete_gpu(&gpu);
     let npu = build_npu(&snapshot.npu, &factory);
     let storage = build_storage(snapshot, &factory);
     let network = build_network(snapshot, &factory);
@@ -1004,6 +1079,7 @@ pub fn assemble(
         cpu,
         memory,
         gpu,
+        discrete_gpu,
         npu,
         storage,
         network,
@@ -1062,13 +1138,27 @@ fn build_cpu(
         Some(items) if !items.is_empty() => {
             let mut list: Vec<CoreReading> = items
                 .iter()
-                .map(|core| CoreReading {
-                    index: core.index,
-                    utilization: factory.live(
-                        ids::CPU_CORE,
-                        share_percent(core.share),
-                        MetricUnit::Percent,
-                    ),
+                .map(|core| {
+                    let utilization = if core.share.is_finite() {
+                        factory.live(
+                            ids::CPU_CORE,
+                            share_percent(core.share.clamp(0.0, 1.0)),
+                            MetricUnit::Percent,
+                        )
+                    } else {
+                        factory.unavailable(
+                            ids::CPU_CORE,
+                            MetricUnit::Percent,
+                            format!(
+                                "Core {} could not be read in this refresh.",
+                                core.index
+                            ),
+                        )
+                    };
+                    CoreReading {
+                        index: core.index,
+                        utilization,
+                    }
                 })
                 .collect();
             list.sort_by_key(|core| core.index);
@@ -1087,9 +1177,10 @@ fn build_cpu(
     };
 
     let max_core = match &snapshot.cpu.cores {
-        Some(items) if !items.is_empty() => {
+        Some(items) if items.iter().any(|core| core.share.is_finite()) => {
             let max = items
                 .iter()
+                .filter(|core| core.share.is_finite())
                 .map(|core| core.share.clamp(0.0, 1.0))
                 .fold(0.0_f32, f32::max);
             factory.live(ids::CPU_CORE_MAX, share_percent(max), MetricUnit::Percent)
@@ -1339,8 +1430,14 @@ fn build_gpu(
                     name: adapter.name.clone(),
                     vendor_id: adapter.vendor_id,
                     device_id: adapter.device_id,
+                    luid: adapter.luid,
+                    is_discrete: adapter.is_discrete,
                     dedicated_video_memory_bytes: adapter.dedicated_video_memory_bytes,
                     shared_system_memory_bytes: adapter.shared_system_memory_bytes,
+                    vram_used_bytes: adapter.vram_used_bytes,
+                    vram_budget_bytes: adapter.vram_budget_bytes,
+                    shared_usage_bytes: adapter.shared_usage_bytes,
+                    max_engine_share: adapter.max_engine_share,
                 })
                 .collect(),
             None,
@@ -1462,8 +1559,22 @@ fn build_gpu(
     }
 }
 
+/// Keeps only adapters DXCore explicitly classified as discrete hardware.
+fn build_discrete_gpu(gpu: &GpuSection) -> DiscreteGpuSection {
+    DiscreteGpuSection {
+        adapters: gpu
+            .adapters
+            .iter()
+            .filter(|adapter| adapter.is_discrete == Some(true))
+            .cloned()
+            .collect(),
+    }
+}
+
 fn build_npu(snapshot: &NpuSnapshot, factory: &EntryFactory) -> NpuSection {
-    if !snapshot.present {
+    let device = snapshot.device.as_ref();
+    let present = snapshot.present || device.is_some();
+    if !present {
         let reason = snapshot
             .error
             .clone()
@@ -1488,10 +1599,17 @@ fn build_npu(snapshot: &NpuSnapshot, factory: &EntryFactory) -> NpuSection {
                 MetricUnit::Bytes,
                 reason.clone(),
             ),
+            dedicated_capacity_bytes: None,
+            shared_capacity_bytes: None,
+            device_details: Vec::new(),
             unavailable_reason: Some(reason),
         };
     }
 
+    let name = npu_device_name(device);
+    let dedicated_capacity_bytes = device.and_then(npu_dedicated_capacity_bytes);
+    let shared_capacity_bytes = device.and_then(|device| device.shared_system_memory_bytes);
+    let device_details = npu_device_detail_rows(device);
     let utilization = match snapshot.utilization_share {
         Some(share) => factory.live(
             ids::NPU_UTILIZATION,
@@ -1534,6 +1652,22 @@ fn build_npu(snapshot: &NpuSnapshot, factory: &EntryFactory) -> NpuSection {
         || shared_memory.is_available();
     let memory_reason = if dedicated_memory.is_available() && shared_memory.is_available() {
         None
+    } else if dedicated_memory.is_available() {
+        Some(
+            snapshot
+                .shared_memory_error
+                .clone()
+                .or_else(|| snapshot.error.clone())
+                .unwrap_or_else(|| "No NPU memory readings are available.".to_string()),
+        )
+    } else if shared_memory.is_available() {
+        Some(
+            snapshot
+                .dedicated_memory_error
+                .clone()
+                .or_else(|| snapshot.error.clone())
+                .unwrap_or_else(|| "No NPU memory readings are available.".to_string()),
+        )
     } else {
         Some(
             snapshot
@@ -1544,22 +1678,76 @@ fn build_npu(snapshot: &NpuSnapshot, factory: &EntryFactory) -> NpuSection {
                 .unwrap_or_else(|| "No NPU memory readings are available.".to_string()),
         )
     };
+    let unavailable_reason = if any_available {
+        memory_reason
+    } else {
+        let reason = snapshot
+            .error
+            .clone()
+            .or_else(|| snapshot.utilization_error.clone())
+            .or_else(|| snapshot.dedicated_memory_error.clone())
+            .or_else(|| snapshot.shared_memory_error.clone());
+        Some(reason.unwrap_or_else(|| "No NPU readings are available.".to_string()))
+    };
     NpuSection {
         present: true,
-        name: "NPU".to_string(),
+        name,
         utilization,
         dedicated_memory,
         shared_memory,
-        unavailable_reason: if any_available {
-            memory_reason
-        } else {
-            Some(
-                snapshot
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| "No NPU readings are available.".to_string()),
-            )
-        },
+        dedicated_capacity_bytes,
+        shared_capacity_bytes,
+        device_details,
+        unavailable_reason,
+    }
+}
+
+/// Device name reported by Windows, falling back to the generic "NPU" label.
+fn npu_device_name(device: Option<&NpuDeviceFacts>) -> String {
+    device
+        .and_then(|device| device.device_name.as_deref())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| "NPU".to_string())
+}
+
+/// Dedicated capacity summed from the DXCore dedicated adapter and dedicated
+/// system memory categories when either was reported. `None` when neither is
+/// available, so callers never invent a capacity.
+fn npu_dedicated_capacity_bytes(device: &NpuDeviceFacts) -> Option<u64> {
+    match (
+        device.dedicated_adapter_memory_bytes,
+        device.dedicated_system_memory_bytes,
+    ) {
+        (None, None) => None,
+        (adapter, system) => Some(adapter.unwrap_or(0).saturating_add(system.unwrap_or(0))),
+    }
+}
+
+/// One row per OS-reported device fact that has a usable value; absent fields
+/// are omitted rather than rendered as placeholders.
+fn npu_device_detail_rows(device: Option<&NpuDeviceFacts>) -> Vec<NpuDetailRow> {
+    let Some(device) = device else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    push_npu_detail_row(&mut rows, "Device", device.device_name.as_deref());
+    push_npu_detail_row(&mut rows, "Driver version", device.driver_version.as_deref());
+    push_npu_detail_row(&mut rows, "Driver date", device.driver_date.as_deref());
+    push_npu_detail_row(&mut rows, "Provider", device.driver_provider.as_deref());
+    push_npu_detail_row(&mut rows, "Location", device.location.as_deref());
+    push_npu_detail_row(&mut rows, "Hardware ID", device.hardware_id.as_deref());
+    push_npu_detail_row(&mut rows, "Instance ID", device.instance_id.as_deref());
+    rows
+}
+
+fn push_npu_detail_row(rows: &mut Vec<NpuDetailRow>, label: &'static str, value: Option<&str>) {
+    if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
+        rows.push(NpuDetailRow {
+            label,
+            value: value.to_string(),
+        });
     }
 }
 
@@ -2621,6 +2809,7 @@ fn build_pages(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use norlith_core::metrics::UNAVAILABLE_TEXT;
 
     fn sample_snapshot(captured_at: i64) -> MachineSnapshot {
         MachineSnapshot {
@@ -2673,10 +2862,16 @@ mod tests {
                 adapter_error: None,
                 adapters: Some(vec![GpuAdapterSample {
                     name: "Test Adapter".to_string(),
-                    vendor_id: 0x8086,
-                    device_id: 0x7d55,
+                    vendor_id: 0x1234,
+                    device_id: 0x5678,
+                    luid: 0x0000_0001_0000_0002,
+                    is_discrete: Some(true),
                     dedicated_video_memory_bytes: 1024,
                     shared_system_memory_bytes: 2048,
+                    vram_used_bytes: Some(256),
+                    vram_budget_bytes: Some(512),
+                    shared_usage_bytes: Some(128),
+                    max_engine_share: Some(0.4),
                 }]),
                 adapters_error: None,
                 vram_share: Some(0.5),
@@ -2819,6 +3014,134 @@ mod tests {
     }
 
     #[test]
+    fn npu_device_details_and_capacities_come_from_os_facts_only() {
+        use norlith_platform::npu::NpuDeviceFacts;
+
+        let mut snapshot = sample_snapshot(100);
+        snapshot.npu.device = Some(NpuDeviceFacts {
+            device_name: Some("Generic Neural Device".to_string()),
+            driver_version: Some("1.2.3.4".to_string()),
+            driver_provider: Some("Provider".to_string()),
+            dedicated_adapter_memory_bytes: Some(1024),
+            dedicated_system_memory_bytes: Some(2048),
+            shared_system_memory_bytes: Some(1_000_000),
+            ..NpuDeviceFacts::default()
+        });
+        let bundle = TelemetryCollector::new().update(snapshot, 100);
+        assert_eq!(bundle.npu.name, "Generic Neural Device");
+        assert_eq!(bundle.npu.dedicated_capacity_bytes, Some(3072));
+        assert_eq!(bundle.npu.shared_capacity_bytes, Some(1_000_000));
+        let mut labels: Vec<&str> = Vec::new();
+        for row in &bundle.npu.device_details {
+            labels.push(row.label);
+        }
+        assert_eq!(labels, vec!["Device", "Driver version", "Provider"]);
+        for omitted in ["Driver date", "Location", "Hardware ID", "Instance ID"] {
+            let mut present = false;
+            for row in &bundle.npu.device_details {
+                if row.label == omitted {
+                    present = true;
+                }
+            }
+            assert!(!present, "{omitted} should be omitted when absent");
+        }
+    }
+
+    #[test]
+    fn npu_device_without_dxcore_facts_keeps_details_without_invented_capacity() {
+        use norlith_platform::npu::NpuDeviceFacts;
+
+        let mut snapshot = sample_snapshot(100);
+        snapshot.npu = NpuSnapshot {
+            device: Some(NpuDeviceFacts {
+                hardware_id: Some("PCI\\VEN_1234&DEV_5678".to_string()),
+                dedicated_adapter_memory_bytes: Some(512),
+                ..NpuDeviceFacts::default()
+            }),
+            error: Some("Live counters are unavailable.".to_string()),
+            utilization_error: Some("Live counters are unavailable.".to_string()),
+            ..NpuSnapshot::default()
+        };
+        let bundle = TelemetryCollector::new().update(snapshot, 100);
+        assert!(bundle.npu.present);
+        assert_eq!(bundle.npu.name, "NPU");
+        assert_eq!(bundle.npu.dedicated_capacity_bytes, Some(512));
+        assert_eq!(bundle.npu.shared_capacity_bytes, None);
+        assert_eq!(bundle.npu.device_details.len(), 1);
+        assert_eq!(bundle.npu.device_details[0].label, "Hardware ID");
+        assert_eq!(bundle.npu.device_details[0].value, "PCI\\VEN_1234&DEV_5678");
+        assert!(!bundle.npu.utilization.is_available());
+        assert!(!bundle.npu.dedicated_memory.is_available());
+        assert!(!bundle.npu.shared_memory.is_available());
+        let reason = bundle.npu.unavailable_reason.as_deref();
+        assert_eq!(reason, Some("Live counters are unavailable."));
+    }
+
+    #[test]
+    fn discrete_gpu_section_keeps_only_classified_discrete_adapters_in_order() {
+        let mut snapshot = sample_snapshot(100);
+        let base = snapshot.gpu.adapters.as_ref().unwrap()[0].clone();
+        let mut integrated = base.clone();
+        integrated.name = "Integrated Test Adapter".to_string();
+        integrated.is_discrete = Some(false);
+        integrated.luid = 3;
+        let mut unknown = base.clone();
+        unknown.name = "Unknown Test Adapter".to_string();
+        unknown.is_discrete = None;
+        unknown.luid = 4;
+        let mut second_discrete = base.clone();
+        second_discrete.name = "Second Test Adapter".to_string();
+        second_discrete.luid = 5;
+        snapshot.gpu.adapters = Some(vec![
+            base,
+            integrated,
+            unknown,
+            second_discrete,
+        ]);
+        let bundle = TelemetryCollector::new().update(snapshot, 100);
+        assert!(bundle.discrete_gpu.present());
+        let names: Vec<&str> = bundle
+            .discrete_gpu
+            .adapters
+            .iter()
+            .map(|adapter| adapter.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["Test Adapter", "Second Test Adapter"]);
+        assert_eq!(bundle.discrete_gpu.primary_name(), Some("Test Adapter"));
+        let primary = bundle.discrete_gpu.primary().expect("primary adapter");
+        assert_eq!(primary.luid, 0x0000_0001_0000_0002);
+        assert_eq!(primary.is_discrete, Some(true));
+        assert_eq!(primary.vram_used_bytes, Some(256));
+        assert_eq!(primary.vram_budget_bytes, Some(512));
+        assert_eq!(primary.shared_usage_bytes, Some(128));
+        assert_eq!(primary.max_engine_share, Some(0.4));
+    }
+
+    #[test]
+    fn discrete_gpu_section_hides_unknown_and_integrated_and_falls_back_for_empty_name() {
+        let mut snapshot = sample_snapshot(100);
+        let base = snapshot.gpu.adapters.as_ref().unwrap()[0].clone();
+        let mut unknown = base.clone();
+        unknown.name = "Unknown Test Adapter".to_string();
+        unknown.is_discrete = None;
+        let mut integrated = base.clone();
+        integrated.name = "Integrated Test Adapter".to_string();
+        integrated.is_discrete = Some(false);
+        snapshot.gpu.adapters = Some(vec![unknown, integrated]);
+        let bundle = TelemetryCollector::new().update(snapshot, 100);
+        assert!(!bundle.discrete_gpu.present());
+        assert_eq!(bundle.discrete_gpu.primary_name(), None);
+
+        let mut snapshot = sample_snapshot(100);
+        let mut unnamed = snapshot.gpu.adapters.as_ref().unwrap()[0].clone();
+        unnamed.name = "   ".to_string();
+        snapshot.gpu.adapters = Some(vec![unnamed]);
+        let bundle = TelemetryCollector::new().update(snapshot, 100);
+        assert!(bundle.discrete_gpu.present());
+        assert_eq!(bundle.discrete_gpu.primary_name(), Some("Discrete GPU"));
+    }
+
+    #[test]
     fn battery_health_reports_worn_capacity_below_full_health() {
         assert!((battery_health_percent(42_000.0, 60_000.0) - 70.0).abs() < 1e-4);
         assert_eq!(battery_health_percent(66_000.0, 60_000.0), 100.0);
@@ -2916,6 +3239,43 @@ mod tests {
         assert_eq!(cores[0].utilization.value.value, 25.0);
         assert_eq!(cores[1].index, 1);
         assert_eq!(cores[1].utilization.value.value, 50.0);
+        assert_eq!(bundle.cpu.max_core.value.value, 50.0);
+    }
+
+    #[test]
+    fn invalid_core_reading_keeps_its_slot_and_is_unavailable() {
+        let mut snapshot = sample_snapshot(100);
+        snapshot.cpu.logical_processors = 3;
+        snapshot.cpu.cores = Some(vec![
+            CoreSample {
+                index: 2,
+                share: 0.25,
+            },
+            CoreSample {
+                index: 0,
+                share: 0.5,
+            },
+            CoreSample {
+                index: 1,
+                share: f32::NAN,
+            },
+        ]);
+        let mut collector = TelemetryCollector::new();
+        let bundle = collector.update(snapshot, 100);
+
+        let cores = &bundle.cpu.cores;
+        assert_eq!(cores.len(), 3);
+        assert_eq!(
+            cores.iter().map(|core| core.index).collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+        assert_eq!(cores[0].utilization.provenance(), Provenance::Live);
+        assert_eq!(cores[0].utilization.value.value, 50.0);
+        assert_eq!(cores[1].utilization.provenance(), Provenance::Unavailable);
+        assert_eq!(cores[1].utilization.value.display_value(), UNAVAILABLE_TEXT);
+        assert!(cores[1].utilization.reason().is_some());
+        assert_eq!(cores[2].utilization.provenance(), Provenance::Live);
+        assert_eq!(cores[2].utilization.value.value, 25.0);
         assert_eq!(bundle.cpu.max_core.value.value, 50.0);
     }
 

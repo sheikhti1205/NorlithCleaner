@@ -35,7 +35,7 @@ use crate::ui::widgets::{
 };
 
 /// Number of routes in the registry, equal to the `Page` variant count.
-pub const PAGE_COUNT: usize = 14;
+pub const PAGE_COUNT: usize = 15;
 
 /// Sidebar grouping from the dashboard plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +96,13 @@ pub const PAGE_REGISTRY: [PageEntry; PAGE_COUNT] = [
         label: "GPU & devices",
         short: "GPU",
         focus: FocusId::new("nav-gpu"),
+    },
+    PageEntry {
+        page: Page::DiscreteGpu,
+        group: PageGroup::Monitor,
+        label: "Discrete GPU",
+        short: "dGPU",
+        focus: FocusId::new("nav-discrete-gpu"),
     },
     PageEntry {
         page: Page::Npu,
@@ -174,6 +181,102 @@ pub fn page_entry(page: Page) -> &'static PageEntry {
     &PAGE_REGISTRY[page.index()]
 }
 
+/// Sidebar visibility and runtime label context.
+///
+/// The discrete GPU route is only shown when Windows classified a discrete
+/// adapter. When it is shown, its label is the runtime adapter name; the
+/// generic page label is used only when that name is empty.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct SidebarPages {
+    discrete_label: Option<String>,
+}
+
+impl SidebarPages {
+    /// Every static page visible, including the generic discrete route.
+    pub fn all_pages() -> Self {
+        Self::with_discrete_name(Page::DiscreteGpu.title())
+    }
+
+    /// No discrete route; the original sidebar layout is kept unchanged.
+    pub fn without_discrete_gpu() -> Self {
+        Self {
+            discrete_label: None,
+        }
+    }
+
+    /// Shows the discrete route labelled with a runtime adapter name.
+    pub fn with_discrete_name(name: &str) -> Self {
+        let trimmed = name.trim();
+        let label = if trimmed.is_empty() {
+            Page::DiscreteGpu.title()
+        } else {
+            trimmed
+        };
+        Self {
+            discrete_label: Some(label.to_string()),
+        }
+    }
+
+    /// `None` hides the discrete route; `Some(name)` shows it.
+    pub fn from_discrete_name(name: Option<&str>) -> Self {
+        match name {
+            Some(name) => Self::with_discrete_name(name),
+            None => Self::without_discrete_gpu(),
+        }
+    }
+
+    pub fn shows(&self, page: Page) -> bool {
+        page != Page::DiscreteGpu || self.discrete_label.is_some()
+    }
+
+    /// Sidebar and header label for a page: runtime adapter name for the
+    /// discrete route, the normal page title otherwise.
+    pub fn label_for(&self, page: Page) -> &str {
+        if page == Page::DiscreteGpu {
+            self.discrete_label
+                .as_deref()
+                .unwrap_or_else(|| Page::DiscreteGpu.title())
+        } else {
+            page.title()
+        }
+    }
+
+    pub fn visible_entries(&self) -> impl Iterator<Item = &'static PageEntry> + '_ {
+        Page::ALL
+            .into_iter()
+            .filter(move |page| self.shows(*page))
+            .map(page_entry)
+    }
+
+    pub fn visible_count(&self) -> usize {
+        self.visible_entries().count()
+    }
+
+    pub fn visible_index(&self, page: Page) -> Option<usize> {
+        self.visible_entries()
+            .position(|entry| entry.page == page)
+    }
+
+    pub fn visible_at(&self, index: usize) -> Option<&'static PageEntry> {
+        self.visible_entries().nth(index)
+    }
+}
+
+/// Resolves a requested page to a visible route: a hidden discrete page falls
+/// back to the GPU & devices page.
+pub fn resolve_visible_page(page: Page, pages: &SidebarPages) -> Page {
+    if pages.shows(page) {
+        page
+    } else {
+        Page::Gpu
+    }
+}
+
+/// Fits a sidebar row's label to the width available for text.
+pub fn fitted_sidebar_label(pages: &SidebarPages, page: Page, available_width: f32) -> String {
+    charts::fit_text(pages.label_for(page), available_width, TYPE_BODY)
+}
+
 /// Which paint dispatch a route currently uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageRoute {
@@ -190,6 +293,7 @@ pub fn page_route(page: Page) -> PageRoute {
         Page::Cpu
         | Page::Memory
         | Page::Gpu
+        | Page::DiscreteGpu
         | Page::Npu
         | Page::Storage
         | Page::Battery
@@ -200,15 +304,20 @@ pub fn page_route(page: Page) -> PageRoute {
     }
 }
 
-/// Focus order of the persistent shell chrome.
-pub fn shell_focus_order() -> Vec<FocusId> {
-    let mut order = Vec::with_capacity(PAGE_COUNT + 2);
+/// Focus order of the persistent shell chrome for the visible pages.
+pub fn shell_focus_order_for(sidebar: &SidebarPages) -> Vec<FocusId> {
+    let mut order = Vec::with_capacity(sidebar.visible_count() + 2);
     order.push(FocusId::new("sidebar-brand"));
-    for entry in PAGE_REGISTRY.iter() {
+    for entry in sidebar.visible_entries() {
         order.push(entry.focus);
     }
     order.push(FocusId::new("topbar-search"));
     order
+}
+
+/// Focus order of the shell with every static page visible.
+pub fn shell_focus_order() -> Vec<FocusId> {
+    shell_focus_order_for(&SidebarPages::all_pages())
 }
 
 /// Measured shell geometry for a client size and sidebar state.
@@ -352,11 +461,25 @@ fn mix_rect(from: D2D_RECT_F, to: D2D_RECT_F, t: f32) -> D2D_RECT_F {
 
 /// Computes sidebar row rectangles from the same shell layout painting uses.
 pub fn sidebar_geometry(layout: &ShellLayout) -> SidebarGeometry {
-    sidebar_geometry_scrolled(layout, 0.0)
+    sidebar_geometry_for(layout, &SidebarPages::all_pages())
+}
+
+/// Computes sidebar row rectangles for the visible pages.
+pub fn sidebar_geometry_for(layout: &ShellLayout, pages: &SidebarPages) -> SidebarGeometry {
+    sidebar_geometry_scrolled_for(layout, 0.0, pages)
 }
 
 /// Computes sidebar row rectangles at a scroll offset below the brand header.
 pub fn sidebar_geometry_scrolled(layout: &ShellLayout, scroll: f32) -> SidebarGeometry {
+    sidebar_geometry_scrolled_for(layout, scroll, &SidebarPages::all_pages())
+}
+
+/// Computes sidebar row rectangles for the visible pages at a scroll offset.
+pub fn sidebar_geometry_scrolled_for(
+    layout: &ShellLayout,
+    scroll: f32,
+    pages: &SidebarPages,
+) -> SidebarGeometry {
     let scroll = if scroll.is_finite() {
         scroll.max(0.0)
     } else {
@@ -373,7 +496,7 @@ pub fn sidebar_geometry_scrolled(layout: &ShellLayout, scroll: f32) -> SidebarGe
         .min((layout.sidebar.right - brand.left - SPACE_2).max(0.0));
     let collapsed_right = (layout.sidebar.right - collapsed_left).max(collapsed_left);
     let mut collapsed_y = brand.bottom + SPACE_3 - scroll;
-    for entry in PAGE_REGISTRY.iter() {
+    for entry in pages.visible_entries() {
         let item = rect(
             collapsed_left,
             collapsed_y,
@@ -391,12 +514,15 @@ pub fn sidebar_geometry_scrolled(layout: &ShellLayout, scroll: f32) -> SidebarGe
     let mut y = brand.bottom + SPACE_3 + SPACE_1 - scroll;
     let mut current_group: Option<PageGroup> = None;
     let mut header_index = 0usize;
-    for entry in PAGE_REGISTRY.iter() {
+    for entry in pages.visible_entries() {
         if current_group != Some(entry.group) {
             if current_group.is_some() {
                 y += SPACE_2;
             }
-            headers[header_index] = rect(header_left, y, header_right, y + SIDEBAR_HEADER_HEIGHT);
+            if header_index < headers.len() {
+                headers[header_index] =
+                    rect(header_left, y, header_right, y + SIDEBAR_HEADER_HEIGHT);
+            }
             header_index += 1;
             y += SIDEBAR_HEADER_HEIGHT + SPACE_1;
             current_group = Some(entry.group);
@@ -432,7 +558,12 @@ pub fn sidebar_geometry_scrolled(layout: &ShellLayout, scroll: f32) -> SidebarGe
 
 /// Largest useful vertical scroll of the sidebar list at this size.
 pub fn sidebar_max_scroll(layout: &ShellLayout) -> f32 {
-    let geometry = sidebar_geometry(layout);
+    sidebar_max_scroll_for(layout, &SidebarPages::all_pages())
+}
+
+/// Largest useful vertical scroll of the visible sidebar list.
+pub fn sidebar_max_scroll_for(layout: &ShellLayout, pages: &SidebarPages) -> f32 {
+    let geometry = sidebar_geometry_for(layout, pages);
     let bottom = geometry
         .items
         .iter()
@@ -444,17 +575,32 @@ pub fn sidebar_max_scroll(layout: &ShellLayout) -> f32 {
 
 /// Returns the sidebar page under a point at the current scroll offset.
 pub fn sidebar_hit_scrolled(layout: &ShellLayout, x: f32, y: f32, scroll: f32) -> Option<Page> {
+    sidebar_hit_scrolled_for(layout, x, y, scroll, &SidebarPages::all_pages())
+}
+
+/// Returns the visible sidebar page under a point at the current scroll offset.
+pub fn sidebar_hit_scrolled_for(
+    layout: &ShellLayout,
+    x: f32,
+    y: f32,
+    scroll: f32,
+    pages: &SidebarPages,
+) -> Option<Page> {
     let list_top = layout.brand_button.bottom + SPACE_2;
     let list_bottom = layout.height;
     if !contains(layout.sidebar, x, y) || y < list_top {
         return None;
     }
-    let geometry = sidebar_geometry_scrolled(layout, scroll);
-    PAGE_REGISTRY
-        .iter()
+    let geometry = sidebar_geometry_scrolled_for(layout, scroll, pages);
+    pages
+        .visible_entries()
         .find(|entry| {
             let item = geometry.items[entry.page.index()];
-            item.top >= list_top && item.bottom <= list_bottom && contains(item, x, y)
+            width(item) > 0.0
+                && height(item) > 0.0
+                && item.top >= list_top
+                && item.bottom <= list_bottom
+                && contains(item, x, y)
         })
         .map(|entry| entry.page)
 }
@@ -642,6 +788,8 @@ impl ScrollContainer {
 /// Visual state the shell needs while painting one frame.
 pub struct ShellFrame<'a> {
     pub page: Page,
+    /// Visible sidebar routes and its dynamic discrete adapter label.
+    pub sidebar_pages: &'a SidebarPages,
     pub search_open: bool,
     pub search_query: &'a str,
     pub hovered_page: Option<Page>,
@@ -665,9 +813,10 @@ pub struct ShellFrame<'a> {
 }
 
 impl<'a> ShellFrame<'a> {
-    pub fn for_page(page: Page, scroll: ScrollContainer) -> Self {
+    pub fn for_page(page: Page, scroll: ScrollContainer, sidebar_pages: &'a SidebarPages) -> Self {
         Self {
             page,
+            sidebar_pages,
             search_open: false,
             search_query: "",
             hovered_page: None,
@@ -748,7 +897,8 @@ fn paint_sidebar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> R
             canvas.fill_rect(divider, brush_ref(&canvas.brushes.border));
         }
 
-        let geometry = sidebar_geometry_scrolled(layout, frame.sidebar_scroll);
+        let geometry =
+            sidebar_geometry_scrolled_for(layout, frame.sidebar_scroll, frame.sidebar_pages);
         let list_top = layout.brand_button.bottom + SPACE_2;
         let list_bottom = layout.height;
         let label_alpha = sidebar_label_alpha(layout.sidebar_expansion);
@@ -758,19 +908,30 @@ fn paint_sidebar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> R
             0.0
         };
         paint_brand(canvas, layout, frame, label_alpha)?;
-        let active_pos = frame.sidebar_active.unwrap_or(frame.page.index() as f32);
-        let active_pos = if active_pos.is_finite() {
-            active_pos.clamp(0.0, (PAGE_COUNT - 1) as f32)
+        let visible_count = frame.sidebar_pages.visible_count();
+        let fallback_pos = frame
+            .sidebar_pages
+            .visible_index(frame.page)
+            .unwrap_or(0) as f32;
+        let active_pos = frame.sidebar_active.unwrap_or(fallback_pos);
+        let active_pos = if active_pos.is_finite() && visible_count > 0 {
+            active_pos.clamp(0.0, (visible_count - 1) as f32)
         } else {
-            frame.page.index() as f32
+            0.0
         };
         let active_low = active_pos.floor() as usize;
-        let active_high = (active_low + 1).min(PAGE_COUNT - 1);
-        let active_rect = mix_rect(
-            geometry.items[active_low],
-            geometry.items[active_high],
-            active_pos - active_low as f32,
-        );
+        let active_high = (active_low + 1).min(visible_count.saturating_sub(1));
+        let active_rect = match (
+            frame.sidebar_pages.visible_at(active_low),
+            frame.sidebar_pages.visible_at(active_high),
+        ) {
+            (Some(low), Some(high)) => mix_rect(
+                geometry.items[low.page.index()],
+                geometry.items[high.page.index()],
+                active_pos - active_low as f32,
+            ),
+            _ => rect(0.0, 0.0, 0.0, 0.0),
+        };
         let active_bar = rect(
             active_rect.left,
             active_rect.top + SPACE_2,
@@ -808,7 +969,7 @@ fn paint_sidebar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> R
             }
         }
 
-        for entry in PAGE_REGISTRY.iter() {
+        for entry in frame.sidebar_pages.visible_entries() {
             let bounds = geometry.items[entry.page.index()];
             if bounds.top < list_top
                 || bounds.bottom > list_bottom
@@ -866,8 +1027,13 @@ fn paint_sidebar(canvas: &Canvas, layout: &ShellLayout, frame: &ShellFrame) -> R
                     bounds.bottom,
                 );
                 if width(label_bounds) > 4.0 {
+                    let label = fitted_sidebar_label(
+                        frame.sidebar_pages,
+                        entry.page,
+                        width(label_bounds),
+                    );
                     canvas.text_alpha(
-                        entry.label,
+                        &label,
                         label_bounds,
                         TYPE_BODY,
                         if selected {
@@ -1227,7 +1393,7 @@ pub fn paint_search_overlay(
             let group_width = (width(bounds) * 0.3).clamp(48.0, 120.0);
             let title_right = (bounds.right - group_width - SPACE_2).max(bounds.left + SPACE_2);
             canvas.text(
-                item.title,
+                search::display_title(item, frame.sidebar_pages),
                 rect(
                     bounds.left + SPACE_3,
                     bounds.top,
@@ -1462,7 +1628,7 @@ mod tests {
             .iter()
             .filter(|entry| entry.group == PageGroup::App)
             .count();
-        assert_eq!((monitor, maintain, app), (9, 3, 2));
+        assert_eq!((monitor, maintain, app), (10, 3, 2));
     }
 
     #[test]
@@ -1560,6 +1726,146 @@ mod tests {
                 assert!(!brand_hit(&layout, layout.width, layout.height));
             }
         }
+    }
+
+    #[test]
+    fn hidden_discrete_page_keeps_the_sidebar_layout_and_focus_order_unchanged() {
+        let hidden = SidebarPages::without_discrete_gpu();
+        let all = SidebarPages::all_pages();
+        assert!(!hidden.shows(Page::DiscreteGpu));
+        assert!(all.shows(Page::DiscreteGpu));
+        assert_eq!(hidden.label_for(Page::Npu), "NPU");
+        assert_eq!(hidden.label_for(Page::DiscreteGpu), "Discrete GPU");
+
+        for (surface_width, surface_height) in [
+            (MIN_CLIENT_WIDTH_DIP, MIN_CLIENT_HEIGHT_DIP),
+            (760.0, 620.0),
+        ] {
+            for collapsed in [false, true] {
+                let layout = shell_layout(surface_width, surface_height, collapsed);
+                let hidden_geometry = sidebar_geometry_for(&layout, &hidden);
+                let all_geometry = sidebar_geometry_for(&layout, &all);
+                let hidden_discrete = hidden_geometry.items[Page::DiscreteGpu.index()];
+                assert_eq!(width(hidden_discrete), 0.0);
+                assert_eq!(height(hidden_discrete), 0.0);
+                assert_eq!(
+                    hidden_geometry.items[Page::Gpu.index()],
+                    all_geometry.items[Page::Gpu.index()]
+                );
+                let hidden_npu = hidden_geometry.items[Page::Npu.index()];
+                let all_npu = all_geometry.items[Page::Npu.index()];
+                assert!(width(hidden_npu) > 0.0 && height(hidden_npu) > 0.0);
+                assert!(hidden_npu.top < all_npu.top);
+                let mut previous_bottom = hidden_geometry.brand.bottom;
+                for entry in hidden.visible_entries() {
+                    let item = hidden_geometry.items[entry.page.index()];
+                    assert!(item.top >= previous_bottom);
+                    assert!(item.left >= layout.sidebar.left);
+                    assert!(item.right <= layout.sidebar.right);
+                    previous_bottom = item.bottom;
+                }
+                let hidden_scroll = sidebar_max_scroll_for(&layout, &hidden);
+                let all_scroll = sidebar_max_scroll_for(&layout, &all);
+                assert!(hidden_scroll < all_scroll);
+
+                let hit = sidebar_hit_scrolled_for(
+                    &layout,
+                    hidden_npu.left + 4.0,
+                    hidden_npu.top + 4.0,
+                    0.0,
+                    &hidden,
+                );
+                assert_eq!(hit, Some(Page::Npu));
+            }
+        }
+
+        let hidden_order = shell_focus_order_for(&hidden);
+        let all_order = shell_focus_order_for(&all);
+        let discrete_focus = page_entry(Page::DiscreteGpu).focus;
+        assert!(!hidden_order.contains(&discrete_focus));
+        assert_eq!(hidden_order.len(), all_order.len() - 1);
+        assert_eq!(all_order.len(), PAGE_COUNT + 2);
+        assert!(all_order.contains(&discrete_focus));
+        let gpu_pos = all_order
+            .iter()
+            .position(|focus| *focus == page_entry(Page::Gpu).focus)
+            .expect("gpu focus");
+        let discrete_pos = all_order
+            .iter()
+            .position(|focus| *focus == discrete_focus)
+            .expect("discrete focus");
+        let npu_pos = all_order
+            .iter()
+            .position(|focus| *focus == page_entry(Page::Npu).focus)
+            .expect("npu focus");
+        assert_eq!(discrete_pos, gpu_pos + 1);
+        assert_eq!(npu_pos, discrete_pos + 1);
+    }
+
+    #[test]
+    fn visible_discrete_page_uses_runtime_name_and_keeps_rows_separate() {
+        let runtime_name = "Runtime Test Adapter";
+        let pages = SidebarPages::from_discrete_name(Some(runtime_name));
+        assert!(pages.shows(Page::DiscreteGpu));
+        assert_eq!(pages.label_for(Page::DiscreteGpu), runtime_name);
+        assert_eq!(
+            pages.label_for(Page::Overview),
+            page_entry(Page::Overview).label
+        );
+        assert_eq!(
+            SidebarPages::from_discrete_name(Some("   ")).label_for(Page::DiscreteGpu),
+            "Discrete GPU"
+        );
+        assert_eq!(
+            SidebarPages::from_discrete_name(None).shows(Page::DiscreteGpu),
+            false
+        );
+        assert_eq!(
+            resolve_visible_page(Page::DiscreteGpu, &SidebarPages::without_discrete_gpu()),
+            Page::Gpu
+        );
+        assert_eq!(resolve_visible_page(Page::DiscreteGpu, &pages), Page::DiscreteGpu);
+        assert_eq!(
+            icons::for_page(Page::DiscreteGpu),
+            icons::for_page(Page::Gpu)
+        );
+
+        let layout = shell_layout(760.0, 620.0, false);
+        let geometry = sidebar_geometry_for(&layout, &pages);
+        let gpu = geometry.items[Page::Gpu.index()];
+        let discrete = geometry.items[Page::DiscreteGpu.index()];
+        let npu = geometry.items[Page::Npu.index()];
+        assert!(width(discrete) > 0.0 && height(discrete) == 36.0);
+        assert!(discrete.top >= gpu.bottom);
+        assert!(npu.top >= discrete.bottom);
+        assert_eq!(gpu.right, discrete.right);
+        assert_eq!(
+            sidebar_hit_scrolled_for(
+                &layout,
+                discrete.left + 4.0,
+                discrete.top + 4.0,
+                0.0,
+                &pages,
+            ),
+            Some(Page::DiscreteGpu)
+        );
+        let focused = shell_focus_order_for(&pages);
+        assert!(focused.contains(&page_entry(Page::DiscreteGpu).focus));
+        let collapsed = shell_layout(760.0, 620.0, true);
+        let collapsed_geometry = sidebar_geometry_for(&collapsed, &pages);
+        let collapsed_item = collapsed_geometry.items[Page::DiscreteGpu.index()];
+        assert!(collapsed_item.left >= collapsed.sidebar.left);
+        assert!(collapsed_item.right <= collapsed.sidebar.right);
+
+        let short = fitted_sidebar_label(&pages, Page::DiscreteGpu, 220.0);
+        assert_eq!(short, runtime_name);
+        let long_name =
+            "A Very Long Generic Test Graphics Adapter Name That Must Fit The Sidebar Row";
+        let long_pages = SidebarPages::from_discrete_name(Some(long_name));
+        let fitted = fitted_sidebar_label(&long_pages, Page::DiscreteGpu, 90.0);
+        assert!(!fitted.is_empty());
+        assert!(fitted.ends_with('.'));
+        assert!(fitted.chars().count() < long_name.chars().count());
     }
 
     #[test]
@@ -1707,7 +2013,8 @@ mod tests {
         scroll.scroll_by(10_000.0);
         assert_eq!(scroll.offset, content - height(viewport));
         assert!(scroll.scrollbar(layout.scrollbar_track).is_some());
-        let mut frame = ShellFrame::for_page(Page::Cpu, scroll);
+        let sidebar = SidebarPages::without_discrete_gpu();
+        let mut frame = ShellFrame::for_page(Page::Cpu, scroll, &sidebar);
         frame.search_open = true;
         frame.search_query = "cpu";
         assert!(frame.search_results.is_empty());

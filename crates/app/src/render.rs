@@ -245,15 +245,17 @@ pub fn capture_page_with_options(
     let query = shell.search_query();
     let search_open = shell.search_open();
     let search_index = SearchIndex::build(shell.diagnostic, shell.import_preview.is_some());
-    let search_results = if search_open {
-        search_index.filter(&query)
-    } else {
-        Vec::new()
-    };
     let telemetry = telemetry.unwrap_or_else(|| {
         crate::sampler::telemetry::TelemetryCollector::new()
             .collect(&mut crate::sampler::Sampler::new())
     });
+    let sidebar_pages =
+        ui::SidebarPages::from_discrete_name(telemetry.discrete_gpu.primary_name());
+    let search_results = if search_open {
+        search_index.filter_for(&query, &sidebar_pages)
+    } else {
+        Vec::new()
+    };
     let history = HistoryStore::new_in_memory();
     let view = view.unwrap_or_default();
     let (motion, now_ms) = match motion_override {
@@ -317,7 +319,7 @@ pub fn capture_page_with_options(
     if scroll.offset != stored_offset && !override_scroll {
         shell.set_scroll_offset(page, scroll.offset);
     }
-    let mut frame = ShellFrame::for_page(page, scroll);
+    let mut frame = ShellFrame::for_page(page, scroll, &sidebar_pages);
     frame.search_open = search_open;
     frame.search_query = query.as_str();
     frame.search_results = search_results.as_slice();

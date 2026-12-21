@@ -169,6 +169,7 @@ fn draw_page(
         Page::Cpu
         | Page::Memory
         | Page::Gpu
+        | Page::DiscreteGpu
         | Page::Npu
         | Page::Storage
         | Page::Battery
@@ -1185,6 +1186,7 @@ pub fn hit(shell: &Shell, width: f32, x: f32, y: f32) -> Option<Action> {
         Page::Cpu
         | Page::Memory
         | Page::Gpu
+        | Page::DiscreteGpu
         | Page::Npu
         | Page::Storage
         | Page::Battery

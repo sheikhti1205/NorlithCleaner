@@ -12,6 +12,7 @@ pub mod activity;
 pub mod battery;
 pub mod cleanup;
 pub mod cpu;
+pub mod discrete_gpu;
 pub mod gpu;
 pub mod memory;
 pub mod network;
@@ -30,6 +31,7 @@ use norlith_core::preview::PreviewSpec;
 use norlith_core::rail::{RailMetric, RailVisualStyle};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
+use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_NORMAL;
 
 use crate::alerts::{AlertSeverity, AlertStatus};
 use crate::history_store::HistoryStore;
@@ -37,7 +39,7 @@ use crate::sampler::telemetry::{
     CoreReading, MetricEntry, ProcessActionMask, ProcessReading, TelemetryBundle,
 };
 use crate::state::{Page, PageCommand, ProcessSort, ProcessSortKey, Shell};
-use crate::ui::charts::{self, ChartInput, ChartMotion, ChartPresentation, SeriesColor};
+use crate::ui::charts::{self, ChartInput, ChartMotion, ChartPresentation, ChartWindow, SeriesColor};
 use crate::ui::focus::FocusId;
 use crate::ui::icons::{self, Icon};
 use crate::ui::motion::{self, MotionState};
@@ -47,7 +49,7 @@ use crate::ui::tokens::{
 };
 use crate::ui::widgets::{
     brush_ref, clamp01, contains, height, inset, rect, segment_rect, width, ButtonKind,
-    ButtonVisual, Canvas, ChipTone,
+    ButtonVisual, Canvas, ChipTone, TextAlign,
 };
 use crate::ui::{self, ShellLayout};
 
@@ -69,14 +71,30 @@ pub const CHART_CARD_HEIGHT: f32 = 278.0;
 /// Process table measurements.
 pub const PROCESS_ROW_HEIGHT: f32 = 34.0;
 pub const PROCESS_EMPTY_HEIGHT: f32 = 44.0;
-/// Compact process action button height in DIPs.
-pub const PROCESS_ACTION_BUTTON_HEIGHT: f32 = 24.0;
-/// Trailing action column reserved in wide Overview process tables.
-pub const PROCESS_ACTION_COLUMN_WIDTH: f32 = 168.0;
+/// Compact square process action icon button size in DIPs.
+pub const PROCESS_ACTION_BUTTON_SIZE: f32 = 26.0;
+/// Gap between process action icon buttons in DIPs.
+pub const PROCESS_ACTION_BUTTON_GAP: f32 = 4.0;
+/// Every process row shows Stop, Restart and Restart Explorer.
+pub const PROCESS_ACTION_COUNT: usize = 3;
+/// Trailing action column reserved in inline process tables.
+pub const PROCESS_ACTION_COLUMN_WIDTH: f32 = PROCESS_ACTION_BUTTON_SIZE * PROCESS_ACTION_COUNT as f32
+    + PROCESS_ACTION_BUTTON_GAP * (PROCESS_ACTION_COUNT as f32 - 1.0);
 /// Row height used when process actions stack below the row text.
-pub const PROCESS_ACTION_STACKED_ROW_HEIGHT: f32 = 58.0;
-/// Inner table width below which Overview process actions stack.
+pub const PROCESS_ACTION_STACKED_ROW_HEIGHT: f32 = 62.0;
+/// Inner table width below which process actions stack.
 pub const PROCESS_ACTION_INLINE_MIN_WIDTH: f32 = 470.0;
+/// Height of the inline process table search field.
+pub const PROCESS_SEARCH_HEIGHT: f32 = 26.0;
+/// Inner table width at or above which the search field sits beside the title.
+pub const PROCESS_SEARCH_INLINE_MIN_WIDTH: f32 = 360.0;
+/// Bounds for the process search field width.
+pub const PROCESS_SEARCH_FIELD_MIN_WIDTH: f32 = 110.0;
+pub const PROCESS_SEARCH_FIELD_MAX_WIDTH: f32 = 200.0;
+/// Width of the compact Clear action beside the process search field.
+pub const PROCESS_SEARCH_CLEAR_WIDTH: f32 = 60.0;
+/// Width kept free for the card title beside the inline search field.
+pub const PROCESS_SEARCH_TITLE_MIN_WIDTH: f32 = 110.0;
 
 /// Per-core card measurements.
 pub const CORE_CARD_HEIGHT: f32 = 78.0;
@@ -107,9 +125,14 @@ impl Default for ChartSelection {
 }
 
 /// Session state for page controls, owned by the host but pure enough for tests.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PageViewState {
     selections: [ChartSelection; Page::COUNT],
+    /// Per-page chart zoom window. `None` is the full unzoomed range. Windows
+    /// are fractional so live appends keep the same relative slice and a
+    /// right-anchored zoom stays on the newest data; they reset on page, range
+    /// or presentation changes and when history is cleared.
+    zoom: [Option<ChartWindow>; Page::COUNT],
 }
 
 /// Pages whose chart has genuine multiple series and therefore opens on Combo.
@@ -132,7 +155,7 @@ const NON_COMPOSITION_PRESENTATIONS: [ChartPresentation; 6] = [
 
 /// Pages whose chart has disjoint parts of a whole; only those offer Petals.
 pub fn page_supports_composition(page: Page) -> bool {
-    matches!(page, Page::Memory)
+    matches!(page, Page::Memory | Page::Cpu)
 }
 
 /// Presentation buttons and keyboard cycling offered on one page. Petals is
@@ -164,6 +187,7 @@ impl Default for PageViewState {
             selections: std::array::from_fn(|index| {
                 PageViewState::default_selection(Page::from_u8(index as u8))
             }),
+            zoom: [None; Page::COUNT],
         }
     }
 }
@@ -186,7 +210,12 @@ impl PageViewState {
 
     pub fn set_range(&mut self, page: Page, range: Range) {
         if let Some(selection) = self.selections.get_mut(page.index()) {
-            selection.range = range;
+            if selection.range != range {
+                selection.range = range;
+                if let Some(window) = self.zoom.get_mut(page.index()) {
+                    *window = None;
+                }
+            }
         }
     }
 
@@ -197,8 +226,68 @@ impl PageViewState {
             return;
         }
         if let Some(selection) = self.selections.get_mut(page.index()) {
-            selection.presentation = presentation;
+            if selection.presentation != presentation {
+                selection.presentation = presentation;
+                if let Some(window) = self.zoom.get_mut(page.index()) {
+                    *window = None;
+                }
+            }
         }
+    }
+
+    /// Active zoom window for one page; the unzoomed range when none is set.
+    pub fn zoom(&self, page: Page) -> ChartWindow {
+        self.zoom
+            .get(page.index())
+            .and_then(|window| *window)
+            .unwrap_or(ChartWindow::FULL)
+            .normalized()
+    }
+
+    /// Replaces one page's zoom window; the full range clears it.
+    pub fn set_zoom(&mut self, page: Page, window: ChartWindow) {
+        if let Some(slot) = self.zoom.get_mut(page.index()) {
+            let window = window.normalized();
+            *slot = if window.is_full() { None } else { Some(window) };
+        }
+    }
+
+    /// Clears one page's zoom window; returns whether anything changed.
+    pub fn reset_zoom(&mut self, page: Page) -> bool {
+        match self.zoom.get_mut(page.index()) {
+            Some(slot) if slot.is_some() => {
+                *slot = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Clears every page's zoom window.
+    pub fn reset_all_zooms(&mut self) {
+        self.zoom = [None; Page::COUNT];
+    }
+
+    /// Zooms one page around `fraction_x`; returns whether the window changed.
+    pub fn zoom_chart(&mut self, page: Page, fraction_x: f64, zoom_in: bool) -> bool {
+        let current = self.zoom(page);
+        let next = current.zoom_step(fraction_x, zoom_in);
+        if next == current {
+            return false;
+        }
+        self.set_zoom(page, next);
+        true
+    }
+
+    /// Pans one page by wheel notches; returns whether the window changed.
+    pub fn pan_chart(&mut self, page: Page, notches: f64) -> bool {
+        let current = self.zoom(page);
+        let next = current.pan_notches(notches);
+        if next == current {
+            return false;
+        }
+        self.set_zoom(page, next);
+        true
     }
 }
 
@@ -261,6 +350,7 @@ pub fn surface(page: Page) -> PageSurface {
         | Page::Cpu
         | Page::Memory
         | Page::Gpu
+        | Page::DiscreteGpu
         | Page::Npu
         | Page::Storage
         | Page::Battery
@@ -285,7 +375,7 @@ pub struct SearchEntry {
     pub action: Action,
 }
 
-pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 18] = [
+pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 19] = [
     SearchEntry {
         title: "Overview",
         subtitle: "Live system summary",
@@ -313,6 +403,13 @@ pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 18] = [
         group: "Pages",
         keywords: "gpu graphics adapter engines vram video memory devices processes",
         action: Action::Navigate(Page::Gpu),
+    },
+    SearchEntry {
+        title: "Discrete GPU",
+        subtitle: "Dedicated graphics adapter and live memory",
+        group: "Pages",
+        keywords: "discrete gpu dedicated graphics adapter video memory vram",
+        action: Action::Navigate(Page::DiscreteGpu),
     },
     SearchEntry {
         title: "NPU",
@@ -440,7 +537,7 @@ pub struct FocusEntry {
     pub label: &'static str,
 }
 
-pub const OVERVIEW_FOCUS: [FocusEntry; 2] = [
+pub const OVERVIEW_FOCUS: [FocusEntry; 4] = [
     FocusEntry {
         focus: FocusId::new("page-overview-range"),
         page: Page::Overview,
@@ -453,9 +550,21 @@ pub const OVERVIEW_FOCUS: [FocusEntry; 2] = [
         control: PageControl::Presentation,
         label: "Overview chart presentation",
     },
+    FocusEntry {
+        focus: FocusId::new("page-overview-process-search"),
+        page: Page::Overview,
+        control: PageControl::Command(PageCommand::BeginProcessSearchEdit),
+        label: "Search top processes",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-overview-process-search-clear"),
+        page: Page::Overview,
+        control: PageControl::Command(PageCommand::ClearProcessSearch),
+        label: "Clear process search",
+    },
 ];
 
-pub const CPU_FOCUS: [FocusEntry; 2] = [
+pub const CPU_FOCUS: [FocusEntry; 4] = [
     FocusEntry {
         focus: FocusId::new("page-cpu-range"),
         page: Page::Cpu,
@@ -468,9 +577,21 @@ pub const CPU_FOCUS: [FocusEntry; 2] = [
         control: PageControl::Presentation,
         label: "CPU chart presentation",
     },
+    FocusEntry {
+        focus: FocusId::new("page-cpu-process-search"),
+        page: Page::Cpu,
+        control: PageControl::Command(PageCommand::BeginProcessSearchEdit),
+        label: "Search top processes",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-cpu-process-search-clear"),
+        page: Page::Cpu,
+        control: PageControl::Command(PageCommand::ClearProcessSearch),
+        label: "Clear process search",
+    },
 ];
 
-pub const MEMORY_FOCUS: [FocusEntry; 2] = [
+pub const MEMORY_FOCUS: [FocusEntry; 4] = [
     FocusEntry {
         focus: FocusId::new("page-memory-range"),
         page: Page::Memory,
@@ -483,9 +604,21 @@ pub const MEMORY_FOCUS: [FocusEntry; 2] = [
         control: PageControl::Presentation,
         label: "Memory chart presentation",
     },
+    FocusEntry {
+        focus: FocusId::new("page-memory-process-search"),
+        page: Page::Memory,
+        control: PageControl::Command(PageCommand::BeginProcessSearchEdit),
+        label: "Search top processes",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-memory-process-search-clear"),
+        page: Page::Memory,
+        control: PageControl::Command(PageCommand::ClearProcessSearch),
+        label: "Clear process search",
+    },
 ];
 
-pub const GPU_FOCUS: [FocusEntry; 2] = [
+pub const GPU_FOCUS: [FocusEntry; 4] = [
     FocusEntry {
         focus: FocusId::new("page-gpu-range"),
         page: Page::Gpu,
@@ -497,6 +630,18 @@ pub const GPU_FOCUS: [FocusEntry; 2] = [
         page: Page::Gpu,
         control: PageControl::Presentation,
         label: "GPU chart presentation",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-gpu-process-search"),
+        page: Page::Gpu,
+        control: PageControl::Command(PageCommand::BeginProcessSearchEdit),
+        label: "Search top processes",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-gpu-process-search-clear"),
+        page: Page::Gpu,
+        control: PageControl::Command(PageCommand::ClearProcessSearch),
+        label: "Clear process search",
     },
 ];
 
@@ -1309,7 +1454,7 @@ pub const SETTINGS_FOCUS: [FocusEntry; 82] = [
 
 pub const NO_FOCUS: [FocusEntry; 0] = [];
 
-pub const SCHEDULE_FOCUS: [FocusEntry; 28] = [
+pub const SCHEDULE_FOCUS: [FocusEntry; 4] = [
     FocusEntry {
         focus: FocusId::new("page-schedule-calendar-prev"),
         page: Page::Schedule,
@@ -1329,157 +1474,12 @@ pub const SCHEDULE_FOCUS: [FocusEntry; 28] = [
         label: "Today in schedule calendar",
     },
     FocusEntry {
-        focus: FocusId::new("page-schedule-prev"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::SelectSchedule(-1)),
-        label: "Previous schedule",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-next"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::SelectSchedule(1)),
-        label: "Next schedule",
-    },
-    FocusEntry {
         focus: FocusId::new("page-schedule-add"),
         page: Page::Schedule,
         control: PageControl::Command(PageCommand::AddSchedule),
         label: "Add schedule",
     },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-remove"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::RemoveSelectedSchedule),
-        label: "Remove schedule",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-enabled"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::ToggleSelectedSchedule),
-        label: "Schedule enabled",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-name"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::BeginScheduleNameEdit),
-        label: "Schedule name",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-kind-memory"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::SetScheduleTriggerKind(true)),
-        label: "Memory-level trigger",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-kind-time"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::SetScheduleTriggerKind(false)),
-        label: "Time-based trigger",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-time-sign-in"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::SetSelectedScheduleTrigger(0)),
-        label: "At sign-in trigger",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-time-interval"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::SetSelectedScheduleTrigger(1)),
-        label: "Every interval trigger",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-value-minus"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::AdjustScheduleTriggerValue(-5)),
-        label: "Lower schedule trigger value",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-value-plus"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::AdjustScheduleTriggerValue(5)),
-        label: "Raise schedule trigger value",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-cooldown-minus"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::AdjustScheduleCooldown(-5)),
-        label: "Lower schedule cooldown",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-cooldown-plus"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::AdjustScheduleCooldown(5)),
-        label: "Raise schedule cooldown",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-operation-0"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::ToggleScheduleOperation(0)),
-        label: "Schedule operation 1",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-operation-1"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::ToggleScheduleOperation(1)),
-        label: "Schedule operation 2",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-operation-2"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::ToggleScheduleOperation(2)),
-        label: "Schedule operation 3",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-operation-3"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::ToggleScheduleOperation(3)),
-        label: "Schedule operation 4",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-operation-4"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::ToggleScheduleOperation(4)),
-        label: "Schedule operation 5",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-operation-5"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::ToggleScheduleOperation(5)),
-        label: "Schedule operation 6",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-operation-6"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::ToggleScheduleOperation(6)),
-        label: "Schedule operation 7",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-operation-7"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::ToggleScheduleOperation(7)),
-        label: "Schedule operation 8",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-protected-0"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::ToggleScheduleProtected(0)),
-        label: "Protect explorer.exe in this schedule",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-protected-1"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::ToggleScheduleProtected(1)),
-        label: "Protect csrss.exe in this schedule",
-    },
-    FocusEntry {
-        focus: FocusId::new("page-schedule-protected-2"),
-        page: Page::Schedule,
-        control: PageControl::Command(PageCommand::ToggleScheduleProtected(2)),
-        label: "Protect dwm.exe in this schedule",
-    },
 ];
-
 pub const USAGE_FOCUS: [FocusEntry; 13] = [
     FocusEntry {
         focus: FocusId::new("page-usage-prev-month"),
@@ -1574,6 +1574,7 @@ pub fn focus_entries(page: Page) -> &'static [FocusEntry] {
         Page::Cpu => &CPU_FOCUS[..],
         Page::Memory => &MEMORY_FOCUS[..],
         Page::Gpu => &GPU_FOCUS[..],
+        Page::DiscreteGpu => &[],
         Page::Npu => &NPU_FOCUS[..],
         Page::Storage => &STORAGE_FOCUS[..],
         Page::Battery => &BATTERY_FOCUS[..],
@@ -1600,6 +1601,28 @@ pub fn focus_entry(page: Page, focus: FocusId) -> Option<&'static FocusEntry> {
     focus_entries(page)
         .iter()
         .find(|entry| entry.focus == focus)
+}
+
+/// Focus id of a page's process search field, when the page has one.
+pub fn process_search_focus_id(page: Page) -> Option<FocusId> {
+    match page {
+        Page::Overview => Some(FocusId::new("page-overview-process-search")),
+        Page::Cpu => Some(FocusId::new("page-cpu-process-search")),
+        Page::Memory => Some(FocusId::new("page-memory-process-search")),
+        Page::Gpu => Some(FocusId::new("page-gpu-process-search")),
+        _ => None,
+    }
+}
+
+/// Focus id of a page's process search Clear action, when the page has one.
+pub fn process_search_clear_focus_id(page: Page) -> Option<FocusId> {
+    match page {
+        Page::Overview => Some(FocusId::new("page-overview-process-search-clear")),
+        Page::Cpu => Some(FocusId::new("page-cpu-process-search-clear")),
+        Page::Memory => Some(FocusId::new("page-memory-process-search-clear")),
+        Page::Gpu => Some(FocusId::new("page-gpu-process-search-clear")),
+        _ => None,
+    }
 }
 
 /// Focus id of a page's range control, when present.
@@ -1685,6 +1708,11 @@ impl PageContext<'_> {
 
     pub fn presentation(&self) -> ChartPresentation {
         self.view.presentation(self.page)
+    }
+
+    /// Active zoom window for this page's chart.
+    pub fn zoom(&self) -> ChartWindow {
+        self.view.zoom(self.page)
     }
 
     pub fn hovered_range(&self) -> Option<Range> {
@@ -1776,11 +1804,16 @@ pub fn draw_page_heading(canvas: &Canvas<'_>, context: &PageContext<'_>) {
         title.right,
         title.bottom,
     );
-    canvas.text_display(
-        context.page.title(),
-        title_bounds,
-        brush_ref(&canvas.brushes.ink),
-    );
+    let title_text = if context.page == Page::DiscreteGpu {
+        context
+            .telemetry
+            .discrete_gpu
+            .primary_name()
+            .unwrap_or_else(|| Page::DiscreteGpu.title())
+    } else {
+        context.page.title()
+    };
+    canvas.text_display(title_text, title_bounds, brush_ref(&canvas.brushes.ink));
     let subtitle = screen_rect(
         context.viewport,
         rect(0.0, 42.0, width, 70.0),
@@ -2038,11 +2071,12 @@ pub fn draw_chart_card(
         raw_bounds.bottom + rise,
     );
     let motion = ChartMotion::from_state(context.motion, context.now_ms, input.presentation);
+    let window = context.zoom();
     let hover = context.mouse.and_then(|(x, y)| {
         let show_legend = input.series.len() > 1 && input.presentation.uses_legend();
         let show_axes = input.presentation.uses_axes();
         let layout = charts::chart_layout(chart_bounds, show_legend, show_axes);
-        charts::hit_test(input, layout.plot, x, y)
+        charts::hit_test_windowed(input, layout.plot, x, y, window)
     });
     let key = presentation_focus_id(context.page)
         .map(FocusId::as_str)
@@ -2062,7 +2096,7 @@ pub fn draw_chart_card(
             key,
         });
     let _ = crate::host::paint_with_alpha(canvas.target, chart_bounds, progress, || {
-        charts::draw_chart_with_hover_at(
+        charts::draw_chart_with_hover_at_window(
             canvas,
             chart_bounds,
             input,
@@ -2071,9 +2105,26 @@ pub fn draw_chart_card(
             hover_alpha,
             context.mouse,
             donut_hover,
+            window,
         );
         Ok(())
     });
+}
+
+/// Content-space bounds of the active page's main chart card, for host wheel,
+/// keyboard and double-click zoom gestures. Pages without a chart return `None`.
+pub fn main_chart_bounds(context: &PageContext<'_>) -> Option<D2D_RECT_F> {
+    match context.page {
+        Page::Overview => Some(overview::layout(context).chart),
+        Page::Cpu => Some(cpu::layout(context).chart),
+        Page::Memory => Some(memory::layout(context).chart),
+        Page::Gpu => Some(gpu::layout(context).chart),
+        Page::Npu => Some(npu::layout(context).chart),
+        Page::Storage => Some(storage::layout(context).chart),
+        Page::Battery => Some(battery::layout(context).chart),
+        Page::Network => Some(network::layout(context).chart),
+        _ => None,
+    }
 }
 
 /// Compact label and tone for the alert status card.
@@ -2834,6 +2885,8 @@ pub struct BarListRow {
 pub struct ProcessTableLayout {
     pub card: D2D_RECT_F,
     pub title: D2D_RECT_F,
+    pub search_field: D2D_RECT_F,
+    pub clear_search: D2D_RECT_F,
     pub column_header: D2D_RECT_F,
     pub rows: Vec<D2D_RECT_F>,
     pub message: Option<D2D_RECT_F>,
@@ -2849,12 +2902,15 @@ pub enum ProcessActionMode {
     Stacked,
 }
 
-/// One process row action button in content-space bounds.
+/// One process row action icon button in content-space bounds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ProcessActionButton {
     pub bounds: D2D_RECT_F,
-    pub command: PageCommand,
+    /// The command the button requests; `None` when no PID exists (grouped rows).
+    pub command: Option<PageCommand>,
     pub label: &'static str,
+    pub icon: Icon,
+    pub enabled: bool,
 }
 
 /// Measures a display-only process table card for `rows` entries.
@@ -2862,7 +2918,7 @@ pub fn process_table_layout(width: f32, y: f32, rows: usize) -> ProcessTableLayo
     process_table_layout_for(width, y, rows, false)
 }
 
-/// Measures an Overview process table that offers compact row actions.
+/// Measures a process table that offers compact row actions and search.
 pub fn process_table_layout_with_actions(width: f32, y: f32, rows: usize) -> ProcessTableLayout {
     process_table_layout_for(width, y, rows, true)
 }
@@ -2885,8 +2941,72 @@ fn process_table_layout_for(width: f32, y: f32, rows: usize, actions: bool) -> P
         PROCESS_ROW_HEIGHT
     };
     let title_top = y + SPACE_4;
-    let title = rect(inner_left, title_top, inner_right, title_top + 22.0);
-    let column_top = title.bottom + SPACE_1;
+    let search_inline = inner_width >= PROCESS_SEARCH_INLINE_MIN_WIDTH;
+    let (title, search_field, clear_search, header_top) = if search_inline {
+        let clear_width = PROCESS_SEARCH_CLEAR_WIDTH.min(inner_width).max(0.0);
+        let gap = SPACE_1;
+        let max_field = (inner_width
+            - PROCESS_SEARCH_TITLE_MIN_WIDTH
+            - SPACE_2
+            - gap
+            - clear_width)
+            .max(0.0);
+        let field_width = (inner_width * 0.34)
+            .clamp(PROCESS_SEARCH_FIELD_MIN_WIDTH, PROCESS_SEARCH_FIELD_MAX_WIDTH)
+            .min(max_field);
+        let group_width = field_width + gap + clear_width;
+        let group_left = (inner_right - group_width).max(inner_left);
+        let search_field = rect(
+            group_left,
+            title_top,
+            group_left + field_width,
+            title_top + PROCESS_SEARCH_HEIGHT,
+        );
+        let clear_search = rect(
+            (search_field.right + gap).min(inner_right),
+            title_top,
+            inner_right,
+            title_top + PROCESS_SEARCH_HEIGHT,
+        );
+        let title = rect(
+            inner_left,
+            title_top,
+            (search_field.left - SPACE_2).max(inner_left),
+            title_top + 22.0,
+        );
+        (
+            title,
+            search_field,
+            clear_search,
+            title_top + PROCESS_SEARCH_HEIGHT,
+        )
+    } else {
+        let title_bottom = title_top + 22.0;
+        let title = rect(inner_left, title_top, inner_right, title_bottom);
+        let search_top = title_bottom + SPACE_2;
+        let gap = SPACE_1;
+        let clear_width = PROCESS_SEARCH_CLEAR_WIDTH.min(inner_width).max(0.0);
+        let field_width = (inner_width - gap - clear_width).max(0.0);
+        let search_field = rect(
+            inner_left,
+            search_top,
+            inner_left + field_width,
+            search_top + PROCESS_SEARCH_HEIGHT,
+        );
+        let clear_search = rect(
+            (search_field.right + gap).min(inner_right),
+            search_top,
+            inner_right,
+            search_top + PROCESS_SEARCH_HEIGHT,
+        );
+        (
+            title,
+            search_field,
+            clear_search,
+            search_top + PROCESS_SEARCH_HEIGHT,
+        )
+    };
+    let column_top = header_top + SPACE_2;
     let column_header = rect(inner_left, column_top, inner_right, column_top + 20.0);
     let body_top = column_header.bottom + SPACE_1;
     let mut row_rects = Vec::with_capacity(rows);
@@ -2912,6 +3032,8 @@ fn process_table_layout_for(width: f32, y: f32, rows: usize, actions: bool) -> P
     ProcessTableLayout {
         card,
         title,
+        search_field,
+        clear_search,
         column_header,
         rows: row_rects,
         message,
@@ -2938,12 +3060,8 @@ pub fn process_row_text_bounds(
     )
 }
 
-fn action_button_width(label: &str) -> f32 {
-    (label.chars().count() as f32 * 8.6 + 24.0).clamp(56.0, PROCESS_ACTION_COLUMN_WIDTH)
-}
-
 /// Whether a process row is on the user's protected list. The host enforces
-/// this again before every action; the UI hides its controls for that row.
+/// this again before every action; the UI mutes and disables that row's actions.
 pub fn process_entry_is_user_protected(context: &PageContext<'_>, entry: &ProcessReading) -> bool {
     let settings = context.shell.current_settings();
     let file_name = entry.identity.as_ref().and_then(|identity| {
@@ -2959,68 +3077,260 @@ pub fn process_entry_is_user_protected(context: &PageContext<'_>, entry: &Proces
     })
 }
 
-/// Compact action buttons for a unique-PID process row; grouped rows get none.
+/// The three compact action icon buttons for one process row. Every row,
+/// including grouped and user-protected rows, shows all three; only actions
+/// the fail-closed mask allows (and a unique PID) are enabled. Disabled
+/// buttons stay visible but muted and carry no hit region.
 pub fn process_action_buttons(
     action_mode: ProcessActionMode,
     row_bounds: D2D_RECT_F,
     entry: &ProcessReading,
+    user_protected: bool,
 ) -> Vec<ProcessActionButton> {
     if action_mode == ProcessActionMode::DisplayOnly {
         return Vec::new();
     }
-    let Some(pid) = entry.pid else {
-        return Vec::new();
-    };
-    let specs: Vec<(&'static str, PageCommand)> = if entry.actions.restart_explorer {
-        vec![("Restart Explorer", PageCommand::RestartExplorer)]
-    } else {
-        let mut specs = Vec::with_capacity(2);
-        if entry.actions.stop {
-            specs.push(("Stop", PageCommand::StopProcess(pid)));
-        }
-        if entry.actions.restart {
-            specs.push(("Restart", PageCommand::RestartProcess(pid)));
-        }
-        specs
-    };
-    if specs.is_empty() {
-        return Vec::new();
-    }
-    let gap = SPACE_1;
-    let mut widths = [0.0_f32; 2];
-    let mut natural_total = 0.0_f32;
-    for (index, (label, _)) in specs.iter().enumerate() {
-        let button_width = action_button_width(label);
-        widths[index] = button_width;
-        natural_total += button_width;
-    }
-    natural_total += gap * specs.len().saturating_sub(1) as f32;
+    let pid = entry.pid;
+    let row_allowed = pid.is_some() && !user_protected;
+    let specs: [(&'static str, Icon, Option<PageCommand>, bool); PROCESS_ACTION_COUNT] = [
+        (
+            "Stop",
+            Icon::Stop,
+            pid.map(PageCommand::StopProcess),
+            entry.actions.stop,
+        ),
+        (
+            "Restart",
+            Icon::Restart,
+            pid.map(PageCommand::RestartProcess),
+            entry.actions.restart,
+        ),
+        (
+            "Restart Explorer",
+            Icon::RestartExplorer,
+            Some(PageCommand::RestartExplorer),
+            entry.actions.restart_explorer,
+        ),
+    ];
+    let gap = PROCESS_ACTION_BUTTON_GAP;
     let available = width(row_bounds).max(0.0);
-    let scale = if natural_total > available && natural_total > 0.0 {
-        (available / natural_total).max(0.0)
-    } else {
-        1.0
-    };
-    let total_width = natural_total * scale;
-    let left = (row_bounds.right - total_width).max(row_bounds.left);
+    let max_size = ((available - gap * (specs.len() as f32 - 1.0)) / specs.len() as f32).max(0.0);
+    let size = PROCESS_ACTION_BUTTON_SIZE
+        .min(max_size)
+        .min(height(row_bounds).max(0.0));
+    let total = size * specs.len() as f32 + gap * (specs.len() as f32 - 1.0);
+    let left = (row_bounds.right - total).max(row_bounds.left);
     let desired_top = match action_mode {
-        ProcessActionMode::Stacked => row_bounds.bottom - SPACE_1 - PROCESS_ACTION_BUTTON_HEIGHT,
-        _ => row_bounds.top + (height(row_bounds) - PROCESS_ACTION_BUTTON_HEIGHT) * 0.5,
+        ProcessActionMode::Stacked => row_bounds.bottom - SPACE_1 - size,
+        _ => row_bounds.top + (height(row_bounds) - size) * 0.5,
     };
-    let top = desired_top.clamp(row_bounds.top, row_bounds.bottom);
-    let bottom = (top + PROCESS_ACTION_BUTTON_HEIGHT).min(row_bounds.bottom);
+    let top = desired_top
+        .clamp(row_bounds.top, (row_bounds.bottom - size).max(row_bounds.top))
+        .min(row_bounds.bottom);
+    let bottom = (top + size).min(row_bounds.bottom);
     let mut buttons = Vec::with_capacity(specs.len());
     let mut cursor = left;
-    for (index, (label, command)) in specs.iter().enumerate() {
-        let button_width = widths[index] * scale;
+    for (index, (label, icon, command, allowed)) in specs.into_iter().enumerate() {
+        let button_left = cursor.min(row_bounds.right);
+        let button_right = (cursor + size).min(row_bounds.right);
         buttons.push(ProcessActionButton {
-            bounds: rect(cursor, top, cursor + button_width, bottom),
-            command: *command,
-            label: *label,
+            bounds: rect(button_left, top, button_right, bottom),
+            command,
+            label,
+            icon,
+            enabled: row_allowed && allowed && command.is_some(),
         });
-        cursor += button_width + gap * scale;
+        cursor += size + if index + 1 < PROCESS_ACTION_COUNT { gap } else { 0.0 };
     }
     buttons
+}
+
+/// Whether a process row matches a process-table search query. Blank queries
+/// match everything; otherwise the trimmed query is compared case-insensitively
+/// against the process name, its PID text and the executable path when present.
+pub fn process_matches_search(entry: &ProcessReading, query: &str) -> bool {
+    let query = query.trim();
+    if query.is_empty() {
+        return true;
+    }
+    let needle = query.to_lowercase();
+    if entry.name.to_lowercase().contains(&needle) {
+        return true;
+    }
+    if entry
+        .pid
+        .is_some_and(|pid| pid.to_string().contains(&needle))
+    {
+        return true;
+    }
+    if entry
+        .identity
+        .as_ref()
+        .is_some_and(|identity| identity.executable_path.to_lowercase().contains(&needle))
+    {
+        return true;
+    }
+    false
+}
+
+/// Rows left after applying the current page's process search query.
+pub fn visible_process_count(context: &PageContext<'_>, entries: &[ProcessReading]) -> usize {
+    let query = context.shell.process_search_query(context.page);
+    entries
+        .iter()
+        .filter(|entry| process_matches_search(entry, &query))
+        .count()
+}
+
+/// Row bounds that select a process without overlapping its action icons.
+pub fn process_row_select_bounds(
+    action_mode: ProcessActionMode,
+    row_bounds: D2D_RECT_F,
+    buttons: &[ProcessActionButton],
+) -> D2D_RECT_F {
+    let text = process_row_text_bounds(action_mode, row_bounds);
+    if action_mode == ProcessActionMode::Stacked {
+        if let Some(button_top) = buttons
+            .iter()
+            .map(|button| button.bounds.top)
+            .fold(None, |lowest: Option<f32>, top| {
+                Some(lowest.map_or(top, |current| current.min(top)))
+            })
+        {
+            let bottom = (button_top - SPACE_1).clamp(text.top, text.bottom);
+            return rect(text.left, text.top, text.right, bottom);
+        }
+    }
+    text
+}
+
+/// Whether the pointer is over a row and not over one of its enabled action
+/// icon buttons. Hovering an enabled button leaves it to the button feedback.
+pub fn process_row_hovered(
+    row_screen: D2D_RECT_F,
+    viewport: D2D_RECT_F,
+    mouse: Option<(f32, f32)>,
+    enabled_action_screens: &[D2D_RECT_F],
+) -> bool {
+    mouse.is_some_and(|(x, y)| {
+        contains(viewport, x, y)
+            && contains(row_screen, x, y)
+            && !enabled_action_screens
+                .iter()
+                .any(|bounds| contains(*bounds, x, y))
+    })
+}
+
+/// Primary and secondary process sort keys for one page emphasis.
+pub fn process_sort_keys(emphasis: ProcessEmphasis) -> (ProcessSortKey, ProcessSortKey) {
+    match emphasis {
+        ProcessEmphasis::Cpu => (ProcessSortKey::Cpu, ProcessSortKey::Memory),
+        ProcessEmphasis::Memory => (ProcessSortKey::Memory, ProcessSortKey::Cpu),
+        ProcessEmphasis::Gpu => (ProcessSortKey::Gpu, ProcessSortKey::Cpu),
+    }
+}
+
+/// Adds the shared process table search, sort header, row selection and
+/// enabled action hit regions for the current page.
+pub fn process_table_hits(
+    hits: &mut Vec<HitRegion>,
+    context: &PageContext<'_>,
+    layout: &ProcessTableLayout,
+    entries: &[ProcessReading],
+    emphasis: ProcessEmphasis,
+) {
+    add_hit(
+        hits,
+        context,
+        layout.search_field,
+        Action::Command(PageCommand::BeginProcessSearchEdit),
+        process_search_focus_id(context.page),
+    );
+    add_hit(
+        hits,
+        context,
+        layout.clear_search,
+        Action::Command(PageCommand::ClearProcessSearch),
+        process_search_clear_focus_id(context.page),
+    );
+    let ordered = ordered_processes(context, entries);
+    for (entry, row) in ordered.iter().zip(layout.rows.iter()) {
+        let protected = process_entry_is_user_protected(context, entry);
+        let buttons = process_action_buttons(layout.action_mode, *row, entry, protected);
+        for button in buttons.iter().filter(|button| button.enabled) {
+            if let Some(command) = button.command {
+                add_hit(
+                    hits,
+                    context,
+                    button.bounds,
+                    Action::Command(command),
+                    None,
+                );
+            }
+        }
+        if let Some(pid) = entry.pid {
+            add_hit(
+                hits,
+                context,
+                process_row_select_bounds(layout.action_mode, *row, &buttons),
+                Action::Command(PageCommand::SelectProcess(pid)),
+                None,
+            );
+        }
+    }
+    let header_text = process_row_text_bounds(layout.action_mode, layout.column_header);
+    let (header_name, header_pid, header_primary, header_secondary) = process_columns(header_text);
+    let (primary_key, secondary_key) = process_sort_keys(emphasis);
+    for (bounds, key) in [
+        (header_name, ProcessSortKey::Name),
+        (header_pid, ProcessSortKey::Pid),
+        (header_primary, primary_key),
+        (header_secondary, secondary_key),
+    ] {
+        add_hit(
+            hits,
+            context,
+            bounds,
+            Action::Command(PageCommand::SortProcesses(key)),
+            None,
+        );
+    }
+}
+
+fn compare_processes(
+    left: &ProcessReading,
+    right: &ProcessReading,
+    sort: ProcessSort,
+) -> std::cmp::Ordering {
+    let ordering = match sort.key {
+        ProcessSortKey::Cpu => numeric_order(left.cpu.value.value, right.cpu.value.value),
+        ProcessSortKey::Memory => {
+            numeric_order(left.working_set.value.value, right.working_set.value.value)
+        }
+        ProcessSortKey::Gpu => numeric_order(left.gpu.value.value, right.gpu.value.value),
+        ProcessSortKey::Pid => match (left.pid, right.pid) {
+            (Some(a), Some(b)) => a.cmp(&b),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        },
+        ProcessSortKey::Name => left
+            .name
+            .to_ascii_lowercase()
+            .cmp(&right.name.to_ascii_lowercase()),
+    };
+    let ordering = if sort.descending {
+        ordering.reverse()
+    } else {
+        ordering
+    };
+    ordering
+        .then_with(|| {
+            left.name
+                .to_ascii_lowercase()
+                .cmp(&right.name.to_ascii_lowercase())
+        })
+        .then_with(|| left.pid.cmp(&right.pid))
 }
 
 /// Sorts process readings by a real column with a stable name/PID tie-break.
@@ -3029,37 +3339,7 @@ pub fn sorted_processes<'a>(
     sort: ProcessSort,
 ) -> Vec<&'a ProcessReading> {
     let mut list: Vec<&ProcessReading> = entries.iter().collect();
-    list.sort_by(|left, right| {
-        let ordering = match sort.key {
-            ProcessSortKey::Cpu => numeric_order(left.cpu.value.value, right.cpu.value.value),
-            ProcessSortKey::Memory => {
-                numeric_order(left.working_set.value.value, right.working_set.value.value)
-            }
-            ProcessSortKey::Gpu => numeric_order(left.gpu.value.value, right.gpu.value.value),
-            ProcessSortKey::Pid => match (left.pid, right.pid) {
-                (Some(a), Some(b)) => a.cmp(&b),
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
-                (None, None) => std::cmp::Ordering::Equal,
-            },
-            ProcessSortKey::Name => left
-                .name
-                .to_ascii_lowercase()
-                .cmp(&right.name.to_ascii_lowercase()),
-        };
-        let ordering = if sort.descending {
-            ordering.reverse()
-        } else {
-            ordering
-        };
-        ordering
-            .then_with(|| {
-                left.name
-                    .to_ascii_lowercase()
-                    .cmp(&right.name.to_ascii_lowercase())
-            })
-            .then_with(|| left.pid.cmp(&right.pid))
-    });
+    list.sort_by(|left, right| compare_processes(left, right, sort));
     list
 }
 
@@ -3076,13 +3356,20 @@ fn numeric_order(left: f64, right: f64) -> std::cmp::Ordering {
     }
 }
 
-/// Applies the chosen sort while keeping hovered/selected row positions pinned
-/// by the shell's snapshot order until the interaction ends.
+/// Applies the page's process search filter and chosen sort while keeping
+/// hovered/selected row positions pinned by the shell's snapshot order until
+/// the interaction ends.
 pub fn ordered_processes<'a>(
     context: &PageContext<'_>,
     entries: &'a [ProcessReading],
 ) -> Vec<&'a ProcessReading> {
-    let sorted = sorted_processes(entries, context.shell.process_sort());
+    let query = context.shell.process_search_query(context.page);
+    let sort = context.shell.process_sort();
+    let mut sorted: Vec<&ProcessReading> = entries
+        .iter()
+        .filter(|entry| process_matches_search(entry, &query))
+        .collect();
+    sorted.sort_by(|left, right| compare_processes(left, right, sort));
     let Some(order) = context.shell.process_order_snapshot() else {
         return sorted;
     };
@@ -3097,7 +3384,7 @@ pub fn ordered_processes<'a>(
             .enumerate()
             .find(|(position, entry)| !used[*position] && entry.pid == Some(*pid))
         {
-            placed[index] = Some(entry);
+            placed[index] = Some(*entry);
             used[position] = true;
         }
     }
@@ -3249,6 +3536,81 @@ fn draw_process_table_body(
         title_bounds,
         &charts::fit_text(title, (width(title_bounds) - 26.0).max(0.0), TYPE_SECTION),
     );
+    let query = context.shell.process_search_query(context.page);
+    let editing = context.shell.process_search_editing();
+    let search_bounds = screen_rect(
+        context.viewport,
+        layout.search_field,
+        context.scroll_offset,
+    );
+    if width(search_bounds) > 0.0 && height(search_bounds) > 0.0 {
+        canvas.fill_round(
+            search_bounds,
+            RADIUS_CONTROL,
+            brush_ref(if editing {
+                &canvas.brushes.card_hover
+            } else {
+                &canvas.brushes.card_alt
+            }),
+        );
+        canvas.stroke_round(
+            search_bounds,
+            RADIUS_CONTROL,
+            brush_ref(if editing {
+                &canvas.brushes.accent
+            } else {
+                &canvas.brushes.border
+            }),
+            1.0,
+        );
+        if process_search_focus_id(context.page).map_or(false, |id| Some(id) == context.focused)
+        {
+            canvas.focus_ring(search_bounds, RADIUS_CONTROL);
+        }
+        let text_bounds = rect(
+            search_bounds.left + SPACE_2,
+            search_bounds.top,
+            (search_bounds.right - SPACE_2).max(search_bounds.left + SPACE_2),
+            search_bounds.bottom,
+        );
+        let (text, brush) = if query.is_empty() && !editing {
+            (
+                charts::fit_text("Search by name or PID", width(text_bounds), TYPE_SMALL),
+                brush_ref(&canvas.brushes.muted),
+            )
+        } else {
+            (
+                charts::fit_text(&query, width(text_bounds), TYPE_SMALL),
+                brush_ref(&canvas.brushes.ink),
+            )
+        };
+        let _ = canvas.text(
+            &text,
+            text_bounds,
+            TYPE_SMALL,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Leading,
+            true,
+            brush,
+        );
+    }
+    let clear_bounds = screen_rect(
+        context.viewport,
+        layout.clear_search,
+        context.scroll_offset,
+    );
+    if width(clear_bounds) > 0.0 && height(clear_bounds) > 0.0 {
+        paint_button_feedback(
+            canvas,
+            context,
+            clear_bounds,
+            "Clear",
+            ButtonKind::Secondary,
+            Action::Command(PageCommand::ClearProcessSearch),
+            process_search_clear_focus_id(context.page),
+            true,
+        );
+    }
     let header_bounds = screen_rect(
         context.viewport,
         layout.column_header,
@@ -3267,16 +3629,7 @@ fn draw_process_table_body(
         ProcessEmphasis::Gpu => "CPU",
     };
     let sort = context.shell.process_sort();
-    let primary_key = match emphasis {
-        ProcessEmphasis::Cpu => ProcessSortKey::Cpu,
-        ProcessEmphasis::Memory => ProcessSortKey::Memory,
-        ProcessEmphasis::Gpu => ProcessSortKey::Gpu,
-    };
-    let secondary_key = match emphasis {
-        ProcessEmphasis::Cpu => ProcessSortKey::Memory,
-        ProcessEmphasis::Memory => ProcessSortKey::Cpu,
-        ProcessEmphasis::Gpu => ProcessSortKey::Cpu,
-    };
+    let (primary_key, secondary_key) = process_sort_keys(emphasis);
     let header = |label: &str, key: ProcessSortKey| {
         let arrow = if sort.key == key {
             if sort.descending {
@@ -3321,8 +3674,10 @@ fn draw_process_table_body(
             .message
             .map(|bounds| screen_rect(context.viewport, bounds, context.scroll_offset))
             .unwrap_or(header_bounds);
+        let search_active = !query.trim().is_empty();
         let message = match unavailable_reason {
             Some(reason) if !reason.trim().is_empty() => format!("Unavailable: {reason}"),
+            _ if search_active => "No matching processes.".to_string(),
             _ => "No process readings.".to_string(),
         };
         let inner = inset(message_bounds, SPACE_3, SPACE_2);
@@ -3331,8 +3686,21 @@ fn draw_process_table_body(
     }
     for (entry, row) in entries.iter().zip(layout.rows.iter()) {
         let row_bounds = screen_rect(context.viewport, *row, context.scroll_offset);
-        if let Some(pid) = entry.pid {
-            let selected = context
+        let protected = process_entry_is_user_protected(context, entry);
+        let buttons = process_action_buttons(layout.action_mode, *row, entry, protected);
+        let enabled_action_screens: Vec<D2D_RECT_F> = buttons
+            .iter()
+            .filter(|button| button.enabled)
+            .map(|button| screen_rect(context.viewport, button.bounds, context.scroll_offset))
+            .collect();
+        let hovered = process_row_hovered(
+            row_bounds,
+            context.viewport,
+            context.mouse,
+            &enabled_action_screens,
+        );
+        let selected = entry.pid.is_some_and(|pid| {
+            context
                 .shell
                 .selected_process_identity()
                 .is_some_and(|selected| {
@@ -3347,20 +3715,33 @@ fn draw_process_table_body(
                             .as_ref()
                             .map(|identity| identity.executable_path.as_str()),
                     )
-                });
-            if selected {
-                canvas.fill_round(
-                    row_bounds,
-                    RADIUS_CONTROL,
-                    brush_ref(&canvas.brushes.card_hover),
-                );
-                canvas.stroke_round(
-                    row_bounds,
-                    RADIUS_CONTROL,
-                    brush_ref(&canvas.brushes.accent),
-                    1.0,
-                );
-            }
+                })
+        });
+        if hovered && !selected {
+            canvas.fill_round(
+                row_bounds,
+                RADIUS_CONTROL,
+                brush_ref(&canvas.brushes.card_hover),
+            );
+            canvas.stroke_round(
+                row_bounds,
+                RADIUS_CONTROL,
+                brush_ref(&canvas.brushes.border_strong),
+                1.0,
+            );
+        }
+        if selected {
+            canvas.fill_round(
+                row_bounds,
+                RADIUS_CONTROL,
+                brush_ref(&canvas.brushes.card_hover),
+            );
+            canvas.stroke_round(
+                row_bounds,
+                RADIUS_CONTROL,
+                brush_ref(&canvas.brushes.accent),
+                1.0,
+            );
         }
         let text_row = process_row_text_bounds(layout.action_mode, *row);
         let text_bounds = screen_rect(context.viewport, text_row, context.scroll_offset);
@@ -3423,26 +3804,25 @@ fn draw_process_table_body(
             line(secondary_bounds),
             brush_ref(&canvas.brushes.muted),
         );
-        let protected = process_entry_is_user_protected(context, entry);
-        for button in process_action_buttons(layout.action_mode, *row, entry)
-            .into_iter()
-            .filter(|_| !protected)
-        {
+        for button in buttons {
             let bounds = screen_rect(context.viewport, button.bounds, context.scroll_offset);
-            let action = Action::Command(button.command);
+            if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+                continue;
+            }
+            let command = button.command.unwrap_or(PageCommand::RestartExplorer);
             let kind = match button.command {
-                PageCommand::StopProcess(_) => ButtonKind::Danger,
+                Some(PageCommand::StopProcess(_)) => ButtonKind::Danger,
                 _ => ButtonKind::Secondary,
             };
-            paint_button_feedback(
+            paint_icon_button_feedback(
                 canvas,
                 context,
                 bounds,
-                button.label,
+                button.icon,
                 kind,
-                action,
+                Action::Command(command),
                 None,
-                true,
+                button.enabled,
             );
         }
         let separator_y = row_bounds.bottom.max(row_bounds.top);
@@ -4065,6 +4445,7 @@ pub fn draw(canvas: &Canvas<'_>, layout: &ShellLayout, context: &PageContext<'_>
         Page::Cpu => cpu::draw(canvas, context),
         Page::Memory => memory::draw(canvas, context),
         Page::Gpu => gpu::draw(canvas, context),
+        Page::DiscreteGpu => discrete_gpu::draw(canvas, context),
         Page::Npu => npu::draw(canvas, context),
         Page::Storage => storage::draw(canvas, context),
         Page::Battery => battery::draw(canvas, context),
@@ -4089,6 +4470,7 @@ pub fn content_height(context: &PageContext<'_>) -> f32 {
         Page::Cpu => cpu::layout(context).content_height,
         Page::Memory => memory::layout(context).content_height,
         Page::Gpu => gpu::layout(context).content_height,
+        Page::DiscreteGpu => discrete_gpu::layout(context).content_height,
         Page::Npu => npu::layout(context).content_height,
         Page::Storage => storage::layout(context).content_height,
         Page::Battery => battery::layout(context).content_height,
@@ -4109,6 +4491,7 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Page::Cpu => cpu::hit_regions(context),
         Page::Memory => memory::hit_regions(context),
         Page::Gpu => gpu::hit_regions(context),
+        Page::DiscreteGpu => discrete_gpu::hit_regions(context),
         Page::Npu => npu::hit_regions(context),
         Page::Storage => storage::hit_regions(context),
         Page::Battery => battery::hit_regions(context),
@@ -4297,6 +4680,101 @@ mod tests {
         }
     }
 
+    fn process_reading_masked(
+        pid: Option<u32>,
+        name: &str,
+        stop: bool,
+        restart: bool,
+        restart_explorer: bool,
+        executable_path: Option<&str>,
+    ) -> ProcessReading {
+        let mut entry = process_reading(pid, name);
+        entry.actions = ProcessActionMask {
+            stop,
+            restart,
+            restart_explorer,
+        };
+        entry.identity = executable_path.map(|path| crate::sampler::telemetry::ProcessIdentity {
+            pid: pid.unwrap_or(0),
+            creation_time_100ns: 1000,
+            executable_path: path.to_string(),
+        });
+        entry
+    }
+
+    struct ProcessFixture {
+        shell: std::sync::Arc<crate::state::Shell>,
+        telemetry: crate::sampler::telemetry::TelemetryBundle,
+        history: HistoryStore,
+        tokens: Tokens,
+        layout: ShellLayout,
+        view: PageViewState,
+        motion: MotionState,
+    }
+
+    impl ProcessFixture {
+        fn new(processes: Vec<ProcessReading>, page: Page) -> Self {
+            let shell = layout_shell();
+            shell.navigate(page);
+            let mut telemetry = layout_telemetry();
+            match page {
+                Page::Overview | Page::Cpu => telemetry.cpu.top_processes = processes,
+                Page::Memory => telemetry.memory.top_processes = processes,
+                Page::Gpu => telemetry.gpu.top_processes = processes,
+                _ => {}
+            }
+            let tokens = crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
+            let view = PageViewState::default();
+            let mut motion = MotionState::new(true);
+            motion.snap_all(0);
+            let layout = crate::ui::shell_layout(1280.0, 1600.0, false);
+            Self {
+                shell,
+                telemetry,
+                history: HistoryStore::new_in_memory(),
+                tokens,
+                layout,
+                view,
+                motion,
+            }
+        }
+
+        fn entries(&self, page: Page) -> &[ProcessReading] {
+            match page {
+                Page::Overview | Page::Cpu => &self.telemetry.cpu.top_processes,
+                Page::Memory => &self.telemetry.memory.top_processes,
+                Page::Gpu => &self.telemetry.gpu.top_processes,
+                _ => &[],
+            }
+        }
+
+        fn context(&self, page: Page, scroll_offset: f32) -> PageContext<'_> {
+            let viewport = crate::ui::content_viewport(&self.layout);
+            PageContext {
+                page,
+                shell: &self.shell,
+                telemetry: &self.telemetry,
+                previous_telemetry: None,
+                value_tween: 1.0,
+                history: &self.history,
+                tokens: &self.tokens,
+                layout: &self.layout,
+                viewport,
+                viewport_width: width(viewport),
+                viewport_height: height(viewport),
+                content_width: page_content_width(viewport),
+                scroll_offset,
+                motion: &self.motion,
+                now_ms: 0,
+                hover: None,
+                mouse: None,
+                pressed_action: None,
+                focused: None,
+                view: &self.view,
+            }
+        }
+    }
+
     #[test]
     fn grid_layout_wraps_cards_without_overlap_and_reports_height() {
         let grid = grid_layout(
@@ -4343,13 +4821,57 @@ mod tests {
     #[test]
     fn petals_are_only_offered_on_composition_pages() {
         assert!(presentations_for_page(Page::Memory).contains(&ChartPresentation::Donut));
-        assert!(!presentations_for_page(Page::Cpu).contains(&ChartPresentation::Donut));
+        assert!(presentations_for_page(Page::Cpu).contains(&ChartPresentation::Donut));
         assert!(!presentations_for_page(Page::Overview).contains(&ChartPresentation::Donut));
         let mut state = PageViewState::default();
+        state.set_presentation(Page::Overview, ChartPresentation::Donut);
+        assert_ne!(state.presentation(Page::Overview), ChartPresentation::Donut);
         state.set_presentation(Page::Cpu, ChartPresentation::Donut);
-        assert_ne!(state.presentation(Page::Cpu), ChartPresentation::Donut);
+        assert_eq!(state.presentation(Page::Cpu), ChartPresentation::Donut);
         state.set_presentation(Page::Memory, ChartPresentation::Donut);
         assert_eq!(state.presentation(Page::Memory), ChartPresentation::Donut);
+    }
+
+    #[test]
+    fn zoom_state_clamps_pans_and_resets_on_selection_or_page_changes() {
+        let mut state = PageViewState::default();
+        assert!(state.zoom(Page::Overview).is_full());
+        assert!(state.zoom_chart(Page::Overview, 0.5, true));
+        let zoomed = state.zoom(Page::Overview);
+        assert!(zoomed.start < zoomed.end);
+        assert!(zoomed.end - zoomed.start < 1.0);
+        // Panning stays inside the full range and keeps the visible span.
+        assert!(state.pan_chart(Page::Overview, 100.0));
+        let panned = state.zoom(Page::Overview);
+        assert!(panned.end <= 1.0 + 1e-9);
+        assert!(panned.start >= -1e-9);
+        assert!((panned.end - panned.start - (zoomed.end - zoomed.start)).abs() < 1e-9);
+        assert!(state.pan_chart(Page::Overview, -100.0));
+        // Other pages keep their own zoom.
+        assert!(state.zoom(Page::Cpu).is_full());
+        // Range and presentation changes reset the affected page.
+        state.set_range(Page::Overview, Range::Day);
+        assert!(state.zoom(Page::Overview).is_full());
+        assert!(state.zoom_chart(Page::Overview, 0.5, true));
+        state.set_presentation(Page::Overview, ChartPresentation::Area);
+        assert!(state.zoom(Page::Overview).is_full());
+        assert!(state.zoom_chart(Page::Overview, 0.5, true));
+        assert!(state.reset_zoom(Page::Overview));
+        assert!(state.zoom(Page::Overview).is_full());
+        assert!(!state.reset_zoom(Page::Overview));
+        // Maximum zoom keeps the minimum readable span.
+        for _ in 0..64 {
+            state.zoom_chart(Page::Cpu, 0.5, true);
+        }
+        let deepest = state.zoom(Page::Cpu);
+        assert!(
+            (deepest.end - deepest.start - ChartWindow::MIN_SPAN).abs() < 1e-9,
+            "span {} should stop at {}",
+            deepest.end - deepest.start,
+            ChartWindow::MIN_SPAN
+        );
+        state.reset_all_zooms();
+        assert!(state.zoom(Page::Cpu).is_full());
     }
 
     #[test]
@@ -4428,15 +4950,24 @@ mod tests {
 
     #[test]
     fn focus_metadata_lists_controls_for_every_rich_page() {
-        for page in [
-            Page::Overview,
-            Page::Cpu,
-            Page::Memory,
-            Page::Gpu,
-            Page::Npu,
-            Page::Storage,
-            Page::Battery,
-        ] {
+        let state = PageViewState::default();
+        for page in [Page::Overview, Page::Cpu, Page::Memory, Page::Gpu] {
+            assert_eq!(focus_order(page).len(), 4);
+            assert!(range_focus_id(page).is_some());
+            assert!(presentation_focus_id(page).is_some());
+            let search = process_search_focus_id(page).expect("process search focus");
+            assert_eq!(
+                focus_action(page, search, &state),
+                Some(Action::Command(PageCommand::BeginProcessSearchEdit))
+            );
+            let clear = process_search_clear_focus_id(page).expect("process clear focus");
+            assert_eq!(
+                focus_action(page, clear, &state),
+                Some(Action::Command(PageCommand::ClearProcessSearch))
+            );
+            assert_eq!(surface(page), PageSurface::Rich);
+        }
+        for page in [Page::Npu, Page::Storage, Page::Battery] {
             assert_eq!(focus_order(page).len(), 2);
             assert!(range_focus_id(page).is_some());
             assert!(presentation_focus_id(page).is_some());
@@ -4446,10 +4977,11 @@ mod tests {
             (Page::Network, 2),
             (Page::Usage, 13),
             (Page::Cleanup, 10),
-            (Page::Schedule, 28),
+            (Page::Schedule, 4),
             (Page::Activity, 5),
             (Page::Settings, 82),
             (Page::About, 0),
+            (Page::DiscreteGpu, 0),
         ] {
             assert_eq!(focus_order(page).len(), len);
             assert_eq!(surface(page), PageSurface::Rich);
@@ -4460,6 +4992,7 @@ mod tests {
             Page::Cpu,
             Page::Memory,
             Page::Gpu,
+            Page::DiscreteGpu,
             Page::Npu,
             Page::Storage,
             Page::Battery,
@@ -4708,39 +5241,74 @@ mod tests {
     }
 
     #[test]
-    fn process_action_buttons_cover_unique_rows_only_and_keep_bounds() {
+    fn process_action_icons_show_three_buttons_for_every_row_and_keep_bounds() {
         let wide = process_table_layout_with_actions(640.0, 50.0, 2);
         assert_eq!(wide.action_mode, ProcessActionMode::Inline);
         assert!(wide.rows[0].bottom <= wide.card.bottom);
         let row = wide.rows[0];
+        let labels = ["Stop", "Restart", "Restart Explorer"];
+        let icons = [Icon::Stop, Icon::Restart, Icon::RestartExplorer];
+
         let grouped = process_reading(None, "explorer.exe");
-        assert!(process_action_buttons(wide.action_mode, row, &grouped).is_empty());
-        let grouped_normal = process_reading(None, "sample.exe");
-        assert!(process_action_buttons(wide.action_mode, row, &grouped_normal).is_empty());
+        let grouped_buttons = process_action_buttons(wide.action_mode, row, &grouped, false);
+        assert_eq!(grouped_buttons.len(), 3);
+        for (index, button) in grouped_buttons.iter().enumerate() {
+            assert_eq!(button.label, labels[index]);
+            assert_eq!(button.icon, icons[index]);
+            assert!(!button.enabled);
+        }
 
         let normal = process_reading(Some(101), "sample.exe");
-        let buttons = process_action_buttons(wide.action_mode, row, &normal);
-        assert_eq!(buttons.len(), 2);
+        let buttons = process_action_buttons(wide.action_mode, row, &normal, false);
+        assert_eq!(buttons.len(), 3);
         assert_eq!(buttons[0].label, "Stop");
-        assert_eq!(buttons[0].command, PageCommand::StopProcess(101));
+        assert_eq!(buttons[0].command, Some(PageCommand::StopProcess(101)));
         assert_eq!(buttons[1].label, "Restart");
-        assert_eq!(buttons[1].command, PageCommand::RestartProcess(101));
-        assert!(buttons[0].bounds.right <= buttons[1].bounds.left);
+        assert_eq!(buttons[1].command, Some(PageCommand::RestartProcess(101)));
+        assert_eq!(buttons[2].label, "Restart Explorer");
+        assert_eq!(buttons[2].command, Some(PageCommand::RestartExplorer));
+        assert!(buttons[0].enabled);
+        assert!(buttons[1].enabled);
+        assert!(!buttons[2].enabled);
         let text = process_row_text_bounds(wide.action_mode, row);
         assert!(text.right <= buttons[0].bounds.left + 1e-3);
-        for button in &buttons {
+        let select = process_row_select_bounds(wide.action_mode, row, &buttons);
+        assert!(select.right <= buttons[0].bounds.left + 1e-3);
+        for (button, icon) in buttons.iter().zip(icons) {
+            assert_eq!(button.icon, icon);
             assert!(button.bounds.left >= row.left - 1e-3);
             assert!(button.bounds.right <= row.right + 1e-3);
             assert!(button.bounds.top >= row.top - 1e-3);
             assert!(button.bounds.bottom <= row.bottom + 1e-3);
+            close(width(button.bounds), height(button.bounds));
+            assert!(width(button.bounds) >= PROCESS_ACTION_BUTTON_SIZE - 1e-3);
+        }
+        for pair in buttons.windows(2) {
+            assert!(pair[0].bounds.right <= pair[1].bounds.left + 1e-3);
         }
 
         let explorer = process_reading(Some(202), "EXPLORER.EXE");
-        let explorer_buttons = process_action_buttons(wide.action_mode, row, &explorer);
-        assert_eq!(explorer_buttons.len(), 1);
-        assert_eq!(explorer_buttons[0].label, "Restart Explorer");
-        assert_eq!(explorer_buttons[0].command, PageCommand::RestartExplorer);
-        assert!(explorer_buttons[0].bounds.right <= row.right + 1e-3);
+        let explorer_buttons = process_action_buttons(wide.action_mode, row, &explorer, false);
+        assert_eq!(explorer_buttons.len(), 3);
+        assert!(!explorer_buttons[0].enabled);
+        assert!(!explorer_buttons[1].enabled);
+        assert!(explorer_buttons[2].enabled);
+        assert_eq!(explorer_buttons[2].command, Some(PageCommand::RestartExplorer));
+        assert!(explorer_buttons[2].bounds.right <= row.right + 1e-3);
+
+        let allowed = process_reading_masked(Some(303), "game.exe", true, true, true, None);
+        let protected_buttons = process_action_buttons(wide.action_mode, row, &allowed, true);
+        assert_eq!(protected_buttons.len(), 3);
+        assert!(protected_buttons.iter().all(|button| !button.enabled));
+        let open_buttons = process_action_buttons(wide.action_mode, row, &allowed, false);
+        assert_eq!(open_buttons.len(), 3);
+        assert!(open_buttons.iter().all(|button| button.enabled));
+        assert_eq!(open_buttons[0].command, Some(PageCommand::StopProcess(303)));
+        assert_eq!(open_buttons[1].command, Some(PageCommand::RestartProcess(303)));
+        assert_eq!(open_buttons[2].command, Some(PageCommand::RestartExplorer));
+        for pair in open_buttons.windows(2) {
+            assert!(pair[0].bounds.right <= pair[1].bounds.left + 1e-3);
+        }
     }
 
     #[test]
@@ -4759,15 +5327,310 @@ mod tests {
             process_reading(Some(303), "sample.exe"),
             process_reading(Some(404), "explorer.exe"),
         ] {
-            for button in process_action_buttons(narrow.action_mode, narrow.rows[0], &entry) {
+            let buttons = process_action_buttons(narrow.action_mode, narrow.rows[0], &entry, false);
+            assert_eq!(buttons.len(), 3);
+            for pair in buttons.windows(2) {
+                assert!(pair[0].bounds.right <= pair[1].bounds.left + 1e-3);
+            }
+            let select = process_row_select_bounds(narrow.action_mode, narrow.rows[0], &buttons);
+            assert!(select.bottom <= buttons[0].bounds.top + 1e-3);
+            for button in &buttons {
                 assert!(button.bounds.left >= narrow.rows[0].left - 1e-3);
                 assert!(button.bounds.right <= narrow.rows[0].right + 1e-3);
                 assert!(button.bounds.top >= narrow.rows[0].top - 1e-3);
                 assert!(button.bounds.bottom <= narrow.rows[0].bottom + 1e-3);
+                assert!(button.bounds.top >= narrow.rows[0].top + 27.0 - 1e-3);
+                assert!(width(button.bounds) >= 24.0);
             }
         }
         let sample = process_reading(Some(303), "sample.exe");
-        assert!(process_action_buttons(display.action_mode, display.rows[0], &sample).is_empty());
+        assert!(process_action_buttons(display.action_mode, display.rows[0], &sample, false).is_empty());
+    }
+
+    #[test]
+    fn process_search_filters_name_pid_and_identity_case_insensitively() {
+        let sample = process_reading_masked(
+            Some(101),
+            "Sample.EXE",
+            true,
+            true,
+            false,
+            Some("C:\\Tools\\Sample.exe"),
+        );
+        let explorer = process_reading(Some(202), "explorer.exe");
+        let grouped = process_reading(None, "svchost.exe");
+        let notes = process_reading_masked(Some(303), "notes.exe", true, true, false, None);
+        assert!(process_matches_search(&sample, "sample"));
+        assert!(process_matches_search(&sample, "101"));
+        assert!(process_matches_search(&sample, "tools"));
+        assert!(process_matches_search(&sample, "  "));
+        assert!(process_matches_search(&grouped, "SVCHOST"));
+        assert!(!process_matches_search(&explorer, "svchost"));
+
+        let entries = vec![sample, explorer, grouped, notes];
+        let fixture = ProcessFixture::new(entries, Page::Overview);
+        fixture.shell.clear_selected_process();
+        let tile = fixture.context(Page::Overview, 0.0);
+        let entries = fixture.entries(Page::Overview);
+        assert_eq!(visible_process_count(&tile, entries), 4);
+
+        fixture
+            .shell
+            .apply_page_command(PageCommand::BeginProcessSearchEdit);
+        fixture.shell.append_process_search("EXPLORER");
+        assert_eq!(
+            fixture.shell.process_search_query(Page::Overview),
+            "EXPLORER"
+        );
+        assert_eq!(visible_process_count(&tile, entries), 1);
+        let ordered = ordered_processes(&tile, entries);
+        assert_eq!(ordered.len(), 1);
+        assert_eq!(ordered[0].pid, Some(202));
+        fixture.shell.backspace_process_search();
+        assert_eq!(fixture.shell.process_search_query(Page::Overview), "EXPLORE");
+
+        fixture.shell.clear_process_search();
+        fixture.shell.append_process_search("303");
+        assert_eq!(visible_process_count(&tile, entries), 1);
+        assert_eq!(ordered_processes(&tile, entries)[0].pid, Some(303));
+        fixture.shell.clear_process_search();
+        fixture.shell.append_process_search("tools");
+        assert_eq!(visible_process_count(&tile, entries), 1);
+        assert_eq!(ordered_processes(&tile, entries)[0].pid, Some(101));
+
+        fixture.shell.clear_process_search();
+        fixture.shell.end_process_search_edit();
+        fixture.shell.append_process_search("ignored");
+        assert!(fixture.shell.process_search_query(Page::Overview).is_empty());
+        assert_eq!(visible_process_count(&tile, entries), 4);
+
+        fixture.shell.navigate(Page::Cpu);
+        fixture.shell.begin_process_search_edit();
+        fixture.shell.append_process_search("101");
+        assert_eq!(fixture.shell.process_search_query(Page::Cpu), "101");
+        assert!(fixture.shell.process_search_query(Page::Overview).is_empty());
+        fixture
+            .shell
+            .apply_page_command(PageCommand::ClearProcessSearch);
+        assert!(fixture.shell.process_search_query(Page::Cpu).is_empty());
+    }
+
+    #[test]
+    fn process_search_field_fits_at_760_window_and_narrow_widths() {
+        let window_layout = crate::ui::shell_layout(760.0, 620.0, false);
+        let viewport = crate::ui::content_viewport(&window_layout);
+        let content_760 = page_content_width(viewport);
+        for (layout_width, inline) in [
+            (content_760, true),
+            (392.0, true),
+            (220.3125, false),
+            (140.0, false),
+        ] {
+            let layout = process_table_layout_with_actions(layout_width, 50.0, 2);
+            let card = layout.card;
+            for bounds in [layout.search_field, layout.clear_search] {
+                assert!(bounds.left >= card.left - 1e-3);
+                assert!(bounds.right <= card.right + 1e-3);
+                assert!(bounds.top >= card.top - 1e-3);
+                assert!(bounds.bottom <= layout.column_header.top + 1e-3);
+                assert!(width(bounds) > 0.0 && height(bounds) > 0.0);
+            }
+            assert!(layout.search_field.right <= layout.clear_search.left + 1e-3);
+            assert!(layout.search_field.bottom <= layout.column_header.top + 1e-3);
+            assert!(layout.column_header.bottom <= layout.rows[0].top + 1e-3);
+            if inline {
+                assert!(layout.title.right <= layout.search_field.left + 1e-3);
+                assert!(width(layout.search_field) >= PROCESS_SEARCH_FIELD_MIN_WIDTH - 1e-3);
+            } else {
+                assert!(layout.title.bottom <= layout.search_field.top + 1e-3);
+            }
+            assert!(
+                layout.title.right <= layout.search_field.left + 1e-3
+                    || layout.title.bottom <= layout.search_field.top + 1e-3
+            );
+        }
+        let layout = process_table_layout_with_actions(content_760, 50.0, 2);
+        assert!(width(layout.title) >= PROCESS_SEARCH_TITLE_MIN_WIDTH - 1e-3);
+        assert!(layout.search_field.right < layout.card.right);
+    }
+
+    #[test]
+    fn process_search_filters_rows_hits_and_page_height_across_process_pages() {
+        let processes = vec![
+            process_reading_masked(Some(101), "sample.exe", true, true, false, None),
+            process_reading(Some(202), "explorer.exe"),
+            process_reading(None, "svchost.exe"),
+        ];
+        for page in [Page::Overview, Page::Cpu, Page::Memory, Page::Gpu] {
+            let fixture = ProcessFixture::new(processes.clone(), page);
+            fixture.shell.clear_selected_process();
+            let tile = fixture.context(page, 0.0);
+            let entries = fixture.entries(page);
+            let rows_for = |context: &PageContext<'_>| match page {
+                Page::Overview => overview::layout(context).processes.rows.len(),
+                Page::Cpu => cpu::layout(context).processes.rows.len(),
+                Page::Memory => memory::layout(context).processes.rows.len(),
+                Page::Gpu => gpu::layout(context).processes.rows.len(),
+                _ => 0,
+            };
+            assert_eq!(rows_for(&tile), 3, "{page:?}");
+            let full_height = content_height(&tile);
+            let full_hits = hit_regions(&tile);
+            assert!(
+                full_hits.iter().any(|hit| matches!(
+                    hit.action,
+                    Action::Command(PageCommand::BeginProcessSearchEdit)
+                )),
+                "{page:?}"
+            );
+            assert_eq!(
+                full_hits
+                    .iter()
+                    .filter(|hit| hit.focus == process_search_focus_id(page))
+                    .count(),
+                1,
+                "{page:?}"
+            );
+            assert!(full_hits.iter().any(|hit| matches!(
+                hit.action,
+                Action::Command(PageCommand::StopProcess(101))
+            )));
+
+            fixture
+                .shell
+                .apply_page_command(PageCommand::BeginProcessSearchEdit);
+            fixture.shell.append_process_search("explorer");
+            assert_eq!(rows_for(&tile), 1, "{page:?}");
+            let filtered_height = content_height(&tile);
+            assert!(filtered_height < full_height, "{page:?}");
+            let ordered = ordered_processes(&tile, entries);
+            assert_eq!(ordered.len(), 1, "{page:?}");
+            assert_eq!(ordered[0].pid, Some(202));
+            let filtered_hits = hit_regions(&tile);
+            assert!(
+                filtered_hits.iter().any(|hit| matches!(
+                    hit.action,
+                    Action::Command(PageCommand::ClearProcessSearch)
+                )),
+                "{page:?}"
+            );
+            assert!(!filtered_hits.iter().any(|hit| matches!(
+                hit.action,
+                Action::Command(PageCommand::StopProcess(101))
+                    | Action::Command(PageCommand::RestartProcess(101))
+                    | Action::Command(PageCommand::SelectProcess(101))
+            )));
+            assert!(filtered_hits.iter().any(|hit| matches!(
+                hit.action,
+                Action::Command(PageCommand::RestartExplorer)
+            )));
+
+            fixture.shell.clear_process_search();
+            fixture.shell.append_process_search("zzz");
+            assert_eq!(rows_for(&tile), 0, "{page:?}");
+            let empty_hits = hit_regions(&tile);
+            assert!(!empty_hits.iter().any(|hit| matches!(
+                hit.action,
+                Action::Command(
+                    PageCommand::StopProcess(_)
+                        | PageCommand::RestartProcess(_)
+                        | PageCommand::RestartExplorer
+                        | PageCommand::SelectProcess(_)
+                )
+            )));
+
+            fixture
+                .shell
+                .apply_page_command(PageCommand::ClearProcessSearch);
+            assert_eq!(rows_for(&tile), 3, "{page:?}");
+            assert_eq!(content_height(&tile), full_height, "{page:?}");
+        }
+    }
+
+    #[test]
+    fn process_action_hits_skip_disabled_and_protected_actions() {
+        let fixture = ProcessFixture::new(
+            vec![
+                process_reading(Some(101), "sample.exe"),
+                process_reading(Some(202), "explorer.exe"),
+            ],
+            Page::Cpu,
+        );
+        fixture.shell.clear_selected_process();
+        let tile = fixture.context(Page::Cpu, 0.0);
+        let commands: Vec<PageCommand> = hit_regions(&tile)
+            .into_iter()
+            .filter_map(|hit| match hit.action {
+                Action::Command(command) => Some(command),
+                _ => None,
+            })
+            .collect();
+        assert!(commands.contains(&PageCommand::StopProcess(101)));
+        assert!(commands.contains(&PageCommand::RestartProcess(101)));
+        assert!(!commands.contains(&PageCommand::StopProcess(202)));
+        assert!(!commands.contains(&PageCommand::RestartProcess(202)));
+        assert!(commands.contains(&PageCommand::RestartExplorer));
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|command| matches!(command, PageCommand::RestartExplorer))
+                .count(),
+            1
+        );
+
+        let measured = cpu::layout(&tile);
+        let ordered = ordered_processes(&tile, fixture.entries(Page::Cpu));
+        let (explorer_entry, explorer_row) = ordered
+            .iter()
+            .zip(measured.processes.rows.iter())
+            .find_map(|(entry, row)| (entry.pid == Some(202)).then(|| (*entry, *row)))
+            .expect("explorer row");
+        let buttons = process_action_buttons(
+            measured.processes.action_mode,
+            explorer_row,
+            explorer_entry,
+            false,
+        );
+        let disabled_stop = screen_rect(tile.viewport, buttons[0].bounds, tile.scroll_offset);
+        let center = (
+            (disabled_stop.left + disabled_stop.right) * 0.5,
+            (disabled_stop.top + disabled_stop.bottom) * 0.5,
+        );
+        assert!(!matches!(
+            hit_test(&tile, center.0, center.1),
+            Some(Action::Command(
+                PageCommand::StopProcess(_)
+                    | PageCommand::RestartProcess(_)
+                    | PageCommand::RestartExplorer
+            ))
+        ));
+
+        fixture.shell.toggle_protected_process_name("sample.exe");
+        let protected_commands: Vec<PageCommand> = hit_regions(&tile)
+            .into_iter()
+            .filter_map(|hit| match hit.action {
+                Action::Command(command) => Some(command),
+                _ => None,
+            })
+            .collect();
+        assert!(!protected_commands.contains(&PageCommand::StopProcess(101)));
+        assert!(!protected_commands.contains(&PageCommand::RestartProcess(101)));
+        assert!(protected_commands.contains(&PageCommand::RestartExplorer));
+        assert!(protected_commands.contains(&PageCommand::SelectProcess(101)));
+    }
+
+    #[test]
+    fn process_row_hover_flags_row_and_yields_to_enabled_action_buttons() {
+        let row = rect(10.0, 20.0, 210.0, 54.0);
+        let viewport = rect(0.0, 0.0, 400.0, 300.0);
+        let action = rect(160.0, 24.0, 186.0, 50.0);
+        assert!(!process_row_hovered(row, viewport, None, &[action]));
+        assert!(!process_row_hovered(row, viewport, Some((5.0, 5.0)), &[action]));
+        assert!(process_row_hovered(row, viewport, Some((40.0, 30.0)), &[action]));
+        assert!(!process_row_hovered(row, viewport, Some((170.0, 30.0)), &[action]));
+        assert!(process_row_hovered(row, viewport, Some((170.0, 30.0)), &[]));
+        let clipped = rect(0.0, 0.0, 100.0, 40.0);
+        assert!(!process_row_hovered(row, clipped, Some((150.0, 30.0)), &[]));
     }
 
     #[test]
@@ -5095,7 +5958,7 @@ mod tests {
                         );
                     }
                 }
-                if !matches!(page, Page::About | Page::Usage) {
+                if !matches!(page, Page::About | Page::Usage | Page::DiscreteGpu) {
                     assert!(
                         !seen_focus.is_empty(),
                         "{page:?} exposes no visible focusable hit regions across its scroll range"
