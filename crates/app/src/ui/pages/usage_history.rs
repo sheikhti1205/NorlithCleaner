@@ -27,7 +27,7 @@ use crate::ui::tokens::{
 };
 use crate::ui::widgets::{brush_ref, height, rect, width, ButtonKind, Canvas, TextAlign};
 
-use super::data_chart::{self, DataChartMode, DataChartSection, VisualRow};
+use super::data_chart::{self, ChartValueFormat, DataChartMode, DataChartSection, VisualRow};
 use super::{
     add_hit, draw_card_title, draw_page_heading, page_header_layout, paint_button_feedback,
     screen_rect, Action, HitRegion, PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
@@ -44,6 +44,10 @@ const WEEKDAY_LABELS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sa
 const TOP_ITEMS: usize = data_chart::TOP_ITEMS;
 const MORE_LINE_HEIGHT: f32 = data_chart::MORE_LINE_HEIGHT;
 const APPS_CHART_EMPTY: &str = "No foreground app usage matches the current search.";
+const METRIC_SAMPLES_LABEL: &str = "Metric raw samples";
+const METRIC_SAMPLES_DETAIL: &str = "Kept by local metric history";
+const RECORDED_DAYS_LABEL: &str = "Recorded days";
+const RECORDED_DAYS_DETAIL: &str = "Usage or metric day buckets";
 
 const PREVIOUS_MONTH_FOCUS: FocusId = FocusId::new("page-usage-prev-month");
 const NEXT_MONTH_FOCUS: FocusId = FocusId::new("page-usage-next-month");
@@ -121,7 +125,6 @@ pub struct UsageCalendarCell {
 #[derive(Clone, Debug, PartialEq)]
 struct AppChartEntry {
     label: String,
-    slice_label: String,
     duration_ms: u64,
     row: VisualRow,
 }
@@ -246,12 +249,12 @@ fn section_card_layout(
     selector_h: f32,
 ) -> SectionCardLayout {
     let width = width.max(0.0);
-    let selector = rect(
-        inner_left,
-        y + 62.0,
-        inner_right,
-        y + 62.0 + selector_h.max(0.0),
-    );
+    let selector_height = if row_count == 0 {
+        0.0
+    } else {
+        selector_h.max(0.0)
+    };
+    let selector = rect(inner_left, y + 62.0, inner_right, y + 62.0 + selector_height);
     let body_top = selector.bottom + 6.0;
     let body = rect(
         inner_left,
@@ -469,6 +472,17 @@ fn filtered_sessions(
     sessions
 }
 
+fn foreground_apps_detail(
+    foreground_apps: usize,
+    tracked_apps: usize,
+    foreground_ms: u64,
+) -> String {
+    format!(
+        "{foreground_apps} of {tracked_apps} tracked · {} all-time",
+        format_duration_ms(foreground_ms)
+    )
+}
+
 fn format_duration_ms(ms: u64) -> String {
     if ms >= 3_600_000 {
         format!("{:.1} h", ms as f64 / 3_600_000.0)
@@ -544,7 +558,6 @@ fn top_app_chart(apps: &[AppUsageSummary], limit: usize) -> AppChartData {
     for app in sorted.iter().take(shown) {
         entries.push(AppChartEntry {
             label: app.display_name.clone(),
-            slice_label: app.display_name.clone(),
             duration_ms: app.foreground_ms,
             row: VisualRow {
                 label: app.display_name.clone(),
@@ -580,7 +593,6 @@ fn top_app_chart(apps: &[AppUsageSummary], limit: usize) -> AppChartData {
         let label = format!("Other apps ({})", others.len());
         entries.push(AppChartEntry {
             label: label.clone(),
-            slice_label: label.clone(),
             duration_ms: duration,
             row: VisualRow {
                 label,
@@ -857,7 +869,10 @@ fn metric_visual_rows_from(mut metrics: Vec<MetricSnapshot>) -> (Vec<VisualRow>,
             }
         })
         .collect();
-    let max_average = averages.iter().cloned().fold(0.0_f64, f64::max);
+    let max_average = averages
+        .iter()
+        .map(|average| average.abs())
+        .fold(0.0_f64, f64::max);
     let rows = metrics
         .into_iter()
         .zip(averages.into_iter())
@@ -869,19 +884,24 @@ fn metric_visual_rows_from(mut metrics: Vec<MetricSnapshot>) -> (Vec<VisualRow>,
             } else {
                 format!("avg {average:.1} {unit}")
             };
+            let share = if max_average > 0.0 {
+                (average.abs() / max_average).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
             VisualRow {
                 label: metric.metric,
                 value,
                 detail: format!(
-                    "{} raw · {} buckets · {:.1}..{:.1}",
+                    "{:.0}% of top avg · {} raw · {} buckets · {:.1}..{:.1}",
+                    share * 100.0,
                     metric.raw.len(),
                     metric.days.len(),
                     lifetime.min,
                     lifetime.max
                 ),
-                fraction: (max_average > 0.0)
-                    .then(|| (average.abs() / max_average).clamp(0.0, 1.0) as f32),
-                amount: Some(average.abs()),
+                fraction: (max_average > 0.0).then_some(share as f32),
+                amount: Some(share * 100.0),
             }
         })
         .collect();
@@ -893,7 +913,7 @@ fn metric_visual_rows(context: &PageContext<'_>) -> (Vec<VisualRow>, usize) {
     metric_visual_rows_from(snapshot.metrics)
 }
 
-fn activity_visual_rows(records: &[ActivityRecord]) -> (Vec<VisualRow>, usize) {
+pub(super) fn activity_visual_rows(records: &[ActivityRecord]) -> (Vec<VisualRow>, usize) {
     let ordered: Vec<&ActivityRecord> = records.iter().rev().collect();
     let max_delta = ordered
         .iter()
@@ -907,12 +927,11 @@ fn activity_visual_rows(records: &[ActivityRecord]) -> (Vec<VisualRow>, usize) {
             } else {
                 "partial"
             };
-            let delta_bytes = record.available_change_bytes() as i128;
-            let delta_mb = delta_bytes as f64 / (1024.0 * 1024.0);
-            let magnitude = delta_bytes.unsigned_abs() as f64;
+            let change = record.available_change_bytes();
+            let magnitude = (change as i128).unsigned_abs() as f64;
             VisualRow {
                 label: format!("{} · {status}", local_timestamp_ms(record.started_at_ms)),
-                value: format!("{delta_mb:+.1} MiB"),
+                value: MemoryDisplay::format_signed_bytes(change),
                 detail: format!(
                     "{} ops · {} failed",
                     record.succeeded_count + record.failed_count,
@@ -1655,7 +1674,7 @@ fn draw_section_card(
     more_text: &str,
     section: DataChartSection,
     mode: DataChartMode,
-    unit: MetricUnit,
+    format: ChartValueFormat,
 ) {
     let card = screen_rect(context.viewport, card_world, context.scroll_offset);
     if width(card) <= 0.0 || height(card) <= 0.0 {
@@ -1683,8 +1702,9 @@ fn draw_section_card(
     let selector = screen_rect(context.viewport, selector_world, context.scroll_offset);
     data_chart::draw_mode_selector(canvas, context, section, selector);
     data_chart::draw_section_body(
-        canvas, context, section, body_world, rows, lines, mode, unit, empty,
+        canvas, context, section, body_world, rows, lines, mode, format, empty,
     );
+    data_chart::draw_mode_tooltip(canvas, context, section, selector);
     if let Some(world) = more_bounds {
         if !more_text.is_empty() {
             let bounds = screen_rect(context.viewport, world, context.scroll_offset);
@@ -1729,7 +1749,7 @@ fn draw_apps_chart_card(
         "",
         DataChartSection::UsageTopApps,
         mode,
-        MetricUnit::Seconds,
+        ChartValueFormat::Unit(MetricUnit::Seconds),
     );
 }
 
@@ -2136,7 +2156,7 @@ fn draw_timeline_card(
             &measured.timeline_day_app_rows,
             &visuals.day_apps,
             mode,
-            MetricUnit::Seconds,
+            ChartValueFormat::Unit(MetricUnit::Seconds),
             "",
         );
     }
@@ -2173,7 +2193,7 @@ fn draw_timeline_card(
             &measured.timeline_rows,
             &visuals.timeline_sessions,
             mode,
-            MetricUnit::Seconds,
+            ChartValueFormat::Unit(MetricUnit::Seconds),
             "",
         );
     }
@@ -2189,6 +2209,21 @@ fn draw_timeline_card(
             );
         }
     }
+    for (section, selector) in [
+        (
+            DataChartSection::UsageTimelineApps,
+            measured.timeline_apps_selector,
+        ),
+        (
+            DataChartSection::UsageTimelineSessions,
+            measured.timeline_sessions_selector,
+        ),
+    ] {
+        if let Some(selector) = selector {
+            let bounds = screen_rect(context.viewport, selector, context.scroll_offset);
+            data_chart::draw_mode_tooltip(canvas, context, section, bounds);
+        }
+    }
 }
 
 pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
@@ -2202,16 +2237,17 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let battery_summary = archive.battery_summary();
     let visuals = usage_visuals(context);
 
+    let foreground_app_count = foreground_apps(context);
     draw_summary_card(
         canvas,
         context,
         measured.summary[0],
         "Foreground apps",
-        &foreground_apps(context).to_string(),
-        &format!(
-            "{} tracked apps · {} foreground",
+        &foreground_app_count.to_string(),
+        &foreground_apps_detail(
+            foreground_app_count,
             archive.apps.len(),
-            format_duration_ms(summary.foreground_ms)
+            summary.foreground_ms,
         ),
     );
     draw_summary_card(
@@ -2234,17 +2270,17 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         canvas,
         context,
         measured.summary[2],
-        "Stored raw samples",
+        METRIC_SAMPLES_LABEL,
         &raw_samples.to_string(),
-        "Kept by local metric history",
+        METRIC_SAMPLES_DETAIL,
     );
     draw_summary_card(
         canvas,
         context,
         measured.summary[3],
-        "Recorded days",
+        RECORDED_DAYS_LABEL,
         &days.len().to_string(),
-        "UTC day buckets with data",
+        RECORDED_DAYS_DETAIL,
     );
 
     let calendar = context.shell.usage_calendar();
@@ -2270,7 +2306,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         context
             .shell
             .data_chart_mode(DataChartSection::UsageSessions),
-        MetricUnit::Seconds,
+        ChartValueFormat::Unit(MetricUnit::Seconds),
     );
     let battery_more_text =
         more_summary(visuals.battery_more, "battery sessions").unwrap_or_default();
@@ -2291,7 +2327,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         context
             .shell
             .data_chart_mode(DataChartSection::UsageBattery),
-        MetricUnit::Seconds,
+        ChartValueFormat::Unit(MetricUnit::Seconds),
     );
     draw_section_card(
         canvas,
@@ -2310,7 +2346,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         context
             .shell
             .data_chart_mode(DataChartSection::UsageComparison),
-        MetricUnit::Percent,
+        ChartValueFormat::Unit(MetricUnit::Percent),
     );
     let days_more_text = more_summary(visuals.days_more, "days").unwrap_or_default();
     draw_section_card(
@@ -2328,7 +2364,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         &days_more_text,
         DataChartSection::UsageDays,
         context.shell.data_chart_mode(DataChartSection::UsageDays),
-        MetricUnit::Seconds,
+        ChartValueFormat::Unit(MetricUnit::Seconds),
     );
     let metrics_more_text = more_summary(visuals.metrics_more, "metrics").unwrap_or_default();
     draw_section_card(
@@ -2339,7 +2375,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         measured.metrics_body,
         &measured.metrics_rows,
         "Metric archive",
-        "Five most recently updated metric families; older families are counted below.",
+        "Five newest metric families; list keeps true units, charts plot share of top average.",
         "No metric history has been recorded yet.",
         &visuals.metrics,
         measured.metrics_more,
@@ -2348,7 +2384,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         context
             .shell
             .data_chart_mode(DataChartSection::UsageMetrics),
-        MetricUnit::Count,
+        ChartValueFormat::Unit(MetricUnit::Percent),
     );
     let activity_more_text =
         more_summary(visuals.activity_more, "cleanup runs").unwrap_or_default();
@@ -2369,7 +2405,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         context
             .shell
             .data_chart_mode(DataChartSection::UsageActivity),
-        MetricUnit::Bytes,
+        ChartValueFormat::BinaryBytes,
     );
 
     PageOutput {
@@ -2479,6 +2515,28 @@ mod tests {
         }
     }
 
+    fn metric_snapshot_with(
+        name: &str,
+        unit: &str,
+        latest_at: i64,
+        values: &[f64],
+    ) -> MetricSnapshot {
+        let mut lifetime = RollupAggregate::EMPTY;
+        for value in values {
+            lifetime.push(*value);
+        }
+        MetricSnapshot {
+            metric: name.to_string(),
+            unit: unit.to_string(),
+            latest_at: Some(latest_at),
+            raw: Vec::new(),
+            minutes: Vec::new(),
+            hours: Vec::new(),
+            days: Vec::new(),
+            lifetime,
+        }
+    }
+
     fn day_summary(day: i64, foreground_ms: u64) -> CalendarDaySummary {
         CalendarDaySummary {
             day,
@@ -2504,7 +2562,7 @@ mod tests {
         assert!(data_chart::body_height(DataChartMode::Bars, 0) > 50.0);
         assert_eq!(
             data_chart::body_height(DataChartMode::Bars, 3),
-            data_chart::body_height(DataChartMode::Bars, 1)
+            3.0 * data_chart::VISUAL_ROW_HEIGHT
         );
         assert!(
             data_chart::body_height(DataChartMode::Bars, 5)
@@ -2513,7 +2571,7 @@ mod tests {
         assert!(data_chart::body_height(DataChartMode::Line, 5) >= data_chart::CHART_BODY_HEIGHT);
         assert_eq!(
             data_chart::body_height(DataChartMode::List, 2),
-            data_chart::CHART_BODY_HEIGHT
+            2.0 * data_chart::VISUAL_ROW_HEIGHT
         );
         assert_eq!(
             data_chart::body_height(DataChartMode::List, 5),
@@ -2957,8 +3015,8 @@ mod tests {
         let (rows, hidden) = activity_visual_rows(&records);
         assert_eq!(rows.len(), 5);
         assert_eq!(hidden, 2);
-        assert_eq!(rows[0].value, "+7.0 MiB");
-        assert_eq!(rows[4].value, "+3.0 MiB");
+        assert_eq!(rows[0].value, "+7 MB");
+        assert_eq!(rows[4].value, "+3 MB");
         let (empty, empty_hidden) = activity_visual_rows(&[]);
         assert!(empty.is_empty());
         assert_eq!(empty_hidden, 0);
@@ -2993,13 +3051,12 @@ mod tests {
                     .flat_map(|row| row.segments.iter().copied())
                     .collect();
                 assert_eq!(segments.len(), data_chart::DATA_CHART_MODES.len());
-                for (mode, segment) in &segments {
+                for (_mode, segment) in &segments {
                     assert!(segment.left >= layout.selector.left - 0.001);
                     assert!(segment.right <= layout.selector.right + 0.001);
                     assert!(segment.top >= layout.selector.top - 0.001);
                     assert!(segment.bottom <= layout.selector.bottom + 0.001);
                     assert!(segment.right > segment.left);
-                    assert!(*mode == DataChartMode::List || mode.label().len() <= 6);
                 }
                 for (index, first) in segments.iter().enumerate() {
                     for second in segments.iter().skip(index + 1) {
@@ -3025,8 +3082,47 @@ mod tests {
             }
         }
         let empty = apps_chart_layout(760.0, 0.0, 0, DataChartMode::Bars);
-        assert_eq!(empty.rows.len(), 1);
-        assert!(empty.rows[0].bottom > empty.rows[0].top);
+        assert!(empty.rows.is_empty());
+        assert_eq!(height(empty.selector), 0.0);
+        assert!(data_chart::selector_rows(empty.selector).is_empty());
+        assert!(height(empty.body) > 0.0);
+        assert!(empty.card.bottom > empty.body.bottom);
+        let non_empty = apps_chart_layout(760.0, 0.0, 3, DataChartMode::Bars);
+        assert_eq!(non_empty.rows.len(), 3);
+        assert!(height(non_empty.selector) > 0.0);
+    }
+
+    #[test]
+    fn empty_sections_hide_their_selector_and_keep_card_height() {
+        for mode in data_chart::DATA_CHART_MODES {
+            let layout = section_card_layout(
+                720.0,
+                40.0,
+                SPACE_4,
+                720.0 - SPACE_4,
+                0,
+                mode,
+                0,
+                data_chart::selector_height(720.0 - 2.0 * SPACE_4),
+            );
+            assert_eq!(height(layout.selector), 0.0);
+            assert!(data_chart::selector_rows(layout.selector).is_empty());
+            assert!(layout.rows.is_empty());
+            assert!(height(layout.body) > 0.0);
+            assert!(layout.card.bottom > layout.body.bottom);
+        }
+        let non_empty = section_card_layout(
+            720.0,
+            40.0,
+            SPACE_4,
+            720.0 - SPACE_4,
+            3,
+            DataChartMode::Bars,
+            0,
+            data_chart::selector_height(720.0 - 2.0 * SPACE_4),
+        );
+        assert!(height(non_empty.selector) > 0.0);
+        assert_eq!(non_empty.rows.len(), 3);
     }
 
     #[test]
@@ -3066,47 +3162,66 @@ mod tests {
     }
 
     #[test]
-    fn numeric_rows_carry_truthful_amounts_for_all_render_modes() {
-        let rows = vec![
-            VisualRow::new("A", "10.0 s", "1 open", Some(1.0), Some(10.0)),
-            VisualRow::new("B", "0.0 s", "0 opens", Some(0.0), Some(0.0)),
-            VisualRow::new("C", "unavailable", "no reading", None, None),
-            VisualRow::new("Other apps (2)", "5.0 s", "2 apps", Some(0.5), Some(5.0)),
-        ];
-        assert_eq!(
-            data_chart::numeric_amounts(&rows),
-            vec![Some(10.0), Some(0.0), None, Some(5.0)]
-        );
-        assert_eq!(data_chart::petal_values(&rows), vec![(0, 10.0), (3, 5.0)]);
-        let negative = VisualRow::new("Delta", "-5%", "signed detail", Some(0.5), Some(-5.0));
-        assert_eq!(negative.amount, Some(5.0));
-        assert_eq!(negative.value, "-5%");
-        let series = data_chart::series_for_rows(&rows, MetricUnit::Seconds);
-        assert_eq!(series.points.len(), 3);
-        assert_eq!(series.points[0].at, 0);
-        assert_eq!(series.points[1].at, 1);
-        assert_eq!(series.points[2].at, 3);
-        let mut detail = String::new();
-        detail.push_str(&format!("{:.1}", 10.0));
-        assert!(!detail.is_empty());
-        assert_eq!(
-            selected_day_app_rows(&[
-                session(1, "A", 0, 10_000, 1, 100, 10),
-                session(2, "B", 20_000, 5_000, 1, 100, 10),
-            ])[0]
-                .amount,
-            Some(10.0)
-        );
+    fn row_outputs_stay_truthful_for_list_bars_and_plot_modes() {
+        let day_rows = selected_day_app_rows(&[
+            session(1, "A", 0, 10_000, 1, 100, 10),
+            session(2, "B", 20_000, 5_000, 1, 100, 10),
+        ]);
+        assert_eq!(day_rows[0].value, "10.0 s");
+        assert_eq!(day_rows[0].amount, Some(10.0));
+        assert_eq!(day_rows[1].value, "5.0 s");
+        assert_eq!(day_rows[1].amount, Some(5.0));
+        assert_eq!(day_rows[1].fraction, Some(0.5));
+        assert!(day_rows[0].detail.contains("1 opens"));
+
+        let records = vec![activity_record(1_000, 7)];
+        let (cleanup_rows, cleanup_hidden) = activity_visual_rows(&records);
+        assert_eq!(cleanup_hidden, 0);
+        assert_eq!(cleanup_rows[0].value, "+7 MB");
+        assert_eq!(cleanup_rows[0].amount, Some(7.0 * 1024.0 * 1024.0));
+        assert_eq!(cleanup_rows[0].fraction, Some(1.0));
+        assert!(cleanup_rows[0].detail.contains("1 ops"));
         assert!(comparison_visual_rows(&UsageStore::new(1)).is_empty());
+    }
+
+    #[test]
+    fn metric_rows_plot_mixed_units_as_share_of_top_average() {
+        let metrics = vec![
+            metric_snapshot_with("cpu.total", "%", 4, &[40.0, 60.0]),
+            metric_snapshot_with("memory.used", "bytes", 3, &[8_000_000_000.0]),
+            metric_snapshot_with("clock.hertz", "Hz", 2, &[2_000_000_000.0]),
+            metric_snapshot_with("temp.board", "C", 1, &[0.5]),
+        ];
+        let (rows, hidden) = metric_visual_rows_from(metrics);
+        assert_eq!(hidden, 0);
+        assert_eq!(rows[0].label, "cpu.total");
+        assert_eq!(rows[0].value, "avg 50.0 %");
+        assert_eq!(rows[1].value, "avg 8000000000.0 bytes");
+        assert_eq!(rows[2].value, "avg 2000000000.0 Hz");
+        assert_eq!(rows[3].value, "avg 0.5 C");
+        assert_eq!(rows[1].amount, Some(100.0));
+        let cpu_share = 50.0 / 8_000_000_000.0 * 100.0;
+        assert!((rows[0].amount.unwrap() - cpu_share).abs() < 1e-12);
+        let hertz_share = 2_000_000_000.0 / 8_000_000_000.0 * 100.0;
+        assert!((rows[2].amount.unwrap() - hertz_share).abs() < 1e-9);
+        assert!(rows.iter().all(|row| row.amount.unwrap() <= 100.0));
+        assert!(rows.iter().any(|row| row.amount.unwrap() < 0.001));
+        assert_ne!(rows[1].amount, Some(8_000_000_000.0));
+        assert!(rows[0].detail.contains("of top avg"));
+        for row in &rows {
+            assert!(row.fraction.unwrap() <= 1.0);
+        }
+    }
+
+    #[test]
+    fn summary_copy_makes_total_scope_explicit() {
         assert_eq!(
-            comparison_fraction(&MetricDelta {
-                current: 1,
-                baseline: 1,
-                absolute_delta: 0,
-                percent_change: Some(0.0),
-                percent_unavailable_reason: None,
-            }),
-            Some(0.0)
+            foreground_apps_detail(1, 2, 10_000),
+            "1 of 2 tracked · 10.0 s all-time"
         );
+        assert_eq!(METRIC_SAMPLES_LABEL, "Metric raw samples");
+        assert_eq!(METRIC_SAMPLES_DETAIL, "Kept by local metric history");
+        assert_eq!(RECORDED_DAYS_LABEL, "Recorded days");
+        assert_eq!(RECORDED_DAYS_DETAIL, "Usage or metric day buckets");
     }
 }

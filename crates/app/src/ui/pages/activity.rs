@@ -1,5 +1,6 @@
 //! Activity page: recorded cleanup runs, schedule builder and local export.
 
+use norlith_core::memory::MemoryDisplay;
 use norlith_core::metrics::{MetricUnit, Range};
 use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
@@ -14,7 +15,7 @@ use crate::ui::widgets::{
     brush_ref, height, rect, segment_rect, width, ButtonKind, Canvas, ChipTone,
 };
 
-use super::data_chart::{self, DataChartMode, DataChartSection, VisualRow};
+use super::data_chart::{self, ChartValueFormat, DataChartMode, DataChartSection, VisualRow};
 use super::{
     add_hit, clip_rect, command_hit, draw_card_title, draw_command_button_icon, draw_message,
     draw_page_heading, page_header_layout, paint_button_feedback_icon, screen_rect,
@@ -47,7 +48,6 @@ pub struct ActivityLayout {
     pub record_rows: Vec<D2D_RECT_F>,
     pub history_more: Option<D2D_RECT_F>,
     pub history_message: Option<D2D_RECT_F>,
-    pub history_mode: DataChartMode,
     pub export_card: D2D_RECT_F,
     pub export_title: D2D_RECT_F,
     pub export_subtitle: D2D_RECT_F,
@@ -110,7 +110,7 @@ fn activity_record_rows(records: &[ActivityRecord]) -> (Vec<VisualRow>, usize) {
                     record.source.label(),
                     format_time_ms(record.finished_at_ms)
                 ),
-                signed_bytes(change),
+                MemoryDisplay::format_signed_bytes(change),
                 record_summary(record),
                 (max_delta > 0.0).then(|| (magnitude / max_delta).clamp(0.0, 1.0) as f32),
                 Some(magnitude),
@@ -171,10 +171,16 @@ pub fn layout_for_modes(
     } else {
         None
     };
-    let history_selector = rect(inner_left, body_top, inner_right, body_top + selector_h);
-    let history_body_top = history_selector.bottom + 6.0;
     let shown_records = record_count.min(TOP_ITEMS);
     let hidden_records = record_count.saturating_sub(shown_records);
+    let history_selector_h = if record_count == 0 { 0.0 } else { selector_h };
+    let history_selector = rect(
+        inner_left,
+        body_top,
+        inner_right,
+        body_top + history_selector_h,
+    );
+    let history_body_top = history_selector.bottom + 6.0;
     let history_body = rect(
         inner_left,
         history_body_top,
@@ -285,15 +291,16 @@ pub fn layout_for_modes(
         );
         (add, add.bottom + SPACE_3)
     };
+    let shown_schedules = schedule_count.min(TOP_ITEMS);
+    let hidden_schedules = schedule_count.saturating_sub(shown_schedules);
+    let schedules_selector_h = if schedule_count == 0 { 0.0 } else { selector_h };
     let schedules_selector = rect(
         inner_left,
         controls_top,
         inner_right,
-        controls_top + selector_h,
+        controls_top + schedules_selector_h,
     );
     let schedules_body_top = schedules_selector.bottom + 6.0;
-    let shown_schedules = schedule_count.min(TOP_ITEMS);
-    let hidden_schedules = schedule_count.saturating_sub(shown_schedules);
     let schedule_rows_height = if schedule_mode == DataChartMode::List {
         shown_schedules as f32 * SCHEDULE_ROW_HEIGHT
     } else {
@@ -351,7 +358,6 @@ pub fn layout_for_modes(
         record_rows,
         history_more,
         history_message,
-        history_mode: record_mode,
         export_card,
         export_title,
         export_subtitle,
@@ -572,20 +578,6 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
     hits
 }
 
-fn signed_bytes(change: i64) -> String {
-    if change >= 0 {
-        format!(
-            "+{}",
-            norlith_core::memory::MemoryDisplay::format_bytes(change as u64)
-        )
-    } else {
-        format!(
-            "-{}",
-            norlith_core::memory::MemoryDisplay::format_bytes(change.unsigned_abs())
-        )
-    }
-}
-
 fn format_time_ms(ms: u64) -> String {
     crate::clock::local_timestamp_ms(ms)
 }
@@ -618,7 +610,7 @@ fn record_summary(record: &ActivityRecord) -> String {
         "{} of {} operations succeeded | available memory {} | {} ms",
         record.succeeded_count,
         total,
-        signed_bytes(record.available_change_bytes()),
+        MemoryDisplay::format_signed_bytes(record.available_change_bytes()),
         record.elapsed_ms
     )
 }
@@ -686,8 +678,14 @@ fn draw_history(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activit
         &layout.record_rows,
         &rows,
         mode,
-        MetricUnit::Bytes,
+        ChartValueFormat::BinaryBytes,
         "No cleanup runs recorded yet. Run a cleanup or enable a schedule.",
+    );
+    data_chart::draw_mode_tooltip(
+        canvas,
+        context,
+        DataChartSection::ActivityCleanupRuns,
+        selector,
     );
     if let Some(world) = layout.history_more {
         let bounds = screen_rect(context.viewport, world, context.scroll_offset);
@@ -863,10 +861,16 @@ fn draw_schedules(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activ
                 &layout.schedule_rows,
                 &[],
                 mode,
-                MetricUnit::Count,
+                ChartValueFormat::Unit(MetricUnit::Count),
                 "No schedules yet. Add a schedule to configure a disabled cleanup schedule.",
             );
         }
+        data_chart::draw_mode_tooltip(
+            canvas,
+            context,
+            DataChartSection::ActivitySchedules,
+            selector,
+        );
         return;
     }
     if mode != DataChartMode::List {
@@ -879,7 +883,7 @@ fn draw_schedules(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activ
             &layout.schedule_rows,
             &rows,
             mode,
-            MetricUnit::Count,
+            ChartValueFormat::Unit(MetricUnit::Count),
             "No schedules yet. Add a schedule to configure a disabled cleanup schedule.",
         );
         if let Some(world) = layout.schedules_more {
@@ -895,6 +899,12 @@ fn draw_schedules(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activ
                 }
             }
         }
+        data_chart::draw_mode_tooltip(
+            canvas,
+            context,
+            DataChartSection::ActivitySchedules,
+            selector,
+        );
         return;
     }
     for (index, schedule) in schedules.iter().take(TOP_ITEMS).enumerate() {
@@ -1060,6 +1070,12 @@ fn draw_schedules(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activ
             }
         }
     }
+    data_chart::draw_mode_tooltip(
+        canvas,
+        context,
+        DataChartSection::ActivitySchedules,
+        selector,
+    );
 }
 
 /// Paints the Activity page and returns its content height and hit regions.
@@ -1141,6 +1157,10 @@ mod tests {
         assert!(layout.history_message.is_some());
         assert!(layout.export_note.is_some());
         assert!(layout.schedule_message.is_some());
+        assert_eq!(height(layout.history_selector), 0.0);
+        assert_eq!(height(layout.schedules_selector), 0.0);
+        assert!(data_chart::selector_rows(layout.history_selector).is_empty());
+        assert!(data_chart::selector_rows(layout.schedules_selector).is_empty());
         assert_eq!(layout.export_buttons.len(), 3);
         assert!(layout.export_buttons[0].bottom < layout.export_buttons[1].top);
         assert!(layout.export_buttons[1].bottom < layout.export_buttons[2].top);
@@ -1280,6 +1300,36 @@ mod tests {
                 assert!(layout.content_height > layout.schedules_card.bottom);
             }
         }
+    }
+
+    #[test]
+    fn cleanup_memory_units_match_across_activity_and_usage_pages() {
+        let records = vec![
+            activity_record(1_000, 7),
+            ActivityRecord {
+                started_at_ms: 2_000,
+                finished_at_ms: 2_100,
+                elapsed_ms: 100,
+                available_before_bytes: 10 * 1024 * 1024,
+                available_after_bytes: 3 * 1024 * 1024,
+                succeeded_count: 1,
+                failed_count: 0,
+                source: crate::activity_store::ActivitySource::Manual,
+                rows: Vec::new(),
+            },
+        ];
+        let (activity_rows, _) = activity_record_rows(&records);
+        let (usage_rows, _) = super::super::usage_history::activity_visual_rows(&records);
+        assert_eq!(activity_rows.len(), 2);
+        assert_eq!(usage_rows.len(), 2);
+        for (activity_row, usage_row) in activity_rows.iter().zip(usage_rows.iter()) {
+            assert_eq!(activity_row.value, usage_row.value);
+        }
+        assert_eq!(activity_rows[0].value, "-7 MB");
+        assert_eq!(activity_rows[1].value, "+7 MB");
+        let format = data_chart::ChartValueFormat::BinaryBytes;
+        assert_eq!(format.format_value(7.0 * 1024.0 * 1024.0), "7 MB");
+        assert_eq!(format.format_value(-2.0 * 1024.0 * 1024.0), "-2 MB");
     }
 
     #[test]

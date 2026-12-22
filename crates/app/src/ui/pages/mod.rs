@@ -2505,7 +2505,7 @@ pub fn paint_button_feedback_icon(
         Easing::Decelerate,
     );
     if visual == ButtonVisual::Disabled {
-        canvas.button(bounds, label, kind, visual);
+        canvas.button_icon(bounds, icon, label, kind, visual);
         return;
     }
     let blend_to = if visual == ButtonVisual::Focused {

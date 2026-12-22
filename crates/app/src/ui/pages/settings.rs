@@ -43,6 +43,15 @@ const THEMES: [AppTheme; 4] = [
 
 const THEME_LABELS: [&str; 4] = ["Light", "Dark", "AMOLED", "System"];
 const ICON_PACK_LABELS: [&str; 3] = ["Lucide", "Tabler", "Classic"];
+const ICON_PACK_CAPTION: &str =
+    "Lucide and Tabler are open-source line sets; Classic is the original hand-drawn set.";
+const ICON_PACK_CAPTION_HEIGHT: f32 = 30.0;
+const ICON_PACK_CAPTION_LINE_HEIGHT: f32 = 14.0;
+const ICON_PACK_PREVIEWS: [(Icon, IconPack); 3] = [
+    (Icon::Palette, IconPack::Lucide),
+    (Icon::Palette, IconPack::Tabler),
+    (Icon::Palette, IconPack::Classic),
+];
 const EDGE_LABELS: [&str; 2] = ["Left", "Right"];
 const PROTECTED_LABELS: [&str; 3] = [
     "Protect explorer.exe",
@@ -277,6 +286,7 @@ pub struct SettingsLayout {
     pub appearance_subtitle: D2D_RECT_F,
     pub theme_row: SegmentRowLayout,
     pub icon_pack_row: SegmentRowLayout,
+    pub icon_pack_caption: D2D_RECT_F,
     pub dark_style_row: SegmentRowLayout,
     pub start_row: ToggleRowLayout,
     pub tray_row: ToggleRowLayout,
@@ -626,7 +636,13 @@ fn layout_with(width: f32) -> SettingsLayout {
     let theme_row = segment_row(row_y, inner_left, inner_right);
     row_y += SEGMENT_ROW_HEIGHT;
     let icon_pack_row = segment_row(row_y, inner_left, inner_right);
-    row_y += SEGMENT_ROW_HEIGHT;
+    let icon_pack_caption = rect(
+        inner_left,
+        row_y + SEGMENT_ROW_HEIGHT,
+        inner_right,
+        row_y + SEGMENT_ROW_HEIGHT + ICON_PACK_CAPTION_HEIGHT,
+    );
+    row_y += SEGMENT_ROW_HEIGHT + ICON_PACK_CAPTION_HEIGHT + SPACE_1;
     let dark_style_row = segment_row(row_y, inner_left, inner_right);
     row_y += SEGMENT_ROW_HEIGHT;
     let start_row = toggle_row(row_y, inner_left, inner_right);
@@ -851,6 +867,7 @@ fn layout_with(width: f32) -> SettingsLayout {
         appearance_subtitle,
         theme_row,
         icon_pack_row,
+        icon_pack_caption,
         dark_style_row,
         start_row,
         tray_row,
@@ -1507,6 +1524,62 @@ fn draw_segmented_row(
     canvas.segmented(control_bounds, labels, selected, Some(pill), hovered);
     if context.focused == Some(focus) {
         canvas.focus_ring(control_bounds, RADIUS_CONTROL);
+    }
+}
+
+fn draw_icon_pack_row(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    row: &SegmentRowLayout,
+    caption: D2D_RECT_F,
+    labels: &[&str],
+    previews: &[(Icon, IconPack)],
+    selected: usize,
+    hovered: Option<usize>,
+    focus: FocusId,
+) {
+    let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
+    canvas.text_small("App icons", label_bounds, brush_ref(&canvas.brushes.muted));
+    let control_bounds = screen_rect(context.viewport, row.control, context.scroll_offset);
+    let key = focus.as_str();
+    let pill = context
+        .motion
+        .control_spring(key, selected as f32, context.now_ms);
+    canvas.segmented_with_icon_previews(
+        control_bounds,
+        labels,
+        previews,
+        selected,
+        Some(pill),
+        hovered,
+    );
+    if context.focused == Some(focus) {
+        canvas.focus_ring(control_bounds, RADIUS_CONTROL);
+    }
+    let caption_bounds = screen_rect(context.viewport, caption, context.scroll_offset);
+    if width(caption_bounds) <= 0.0 || height(caption_bounds) <= 0.0 {
+        return;
+    }
+    let max_chars = ((width(caption_bounds) / (TYPE_CAPTION * 0.55)).floor() as usize).max(1);
+    for (index, line) in charts::wrap_lines(ICON_PACK_CAPTION, max_chars, 2)
+        .iter()
+        .enumerate()
+    {
+        let top = caption_bounds.top + index as f32 * ICON_PACK_CAPTION_LINE_HEIGHT;
+        let line_bounds = rect(
+            caption_bounds.left,
+            top,
+            caption_bounds.right,
+            (top + ICON_PACK_CAPTION_LINE_HEIGHT).min(caption_bounds.bottom),
+        );
+        if height(line_bounds) <= 0.0 {
+            break;
+        }
+        canvas.text_caption(
+            &charts::fit_text(line, width(line_bounds), TYPE_CAPTION),
+            line_bounds,
+            brush_ref(&canvas.brushes.muted),
+        );
     }
 }
 
@@ -2238,12 +2311,13 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             let hovered_icon_pack = IconPack::ALL.iter().position(|pack| {
                 context.hover == Some(Action::Command(PageCommand::SetIconPack(*pack)))
             });
-            draw_segmented_row(
+            draw_icon_pack_row(
                 canvas,
                 context,
                 &measured.icon_pack_row,
-                "App icons",
+                measured.icon_pack_caption,
                 &ICON_PACK_LABELS,
+                &ICON_PACK_PREVIEWS,
                 icon_pack_index(settings.icon_pack),
                 hovered_icon_pack,
                 ICON_PACK_FOCUS,
@@ -3053,6 +3127,43 @@ mod tests {
             }
             assert!(layout.rail_theme_row.label.bottom <= chips[0].top);
         }
+    }
+
+    #[test]
+    fn icon_pack_row_previews_and_caption_fit_at_min_and_review_widths() {
+        for page_width in [680.0_f32, 760.0, 480.0, 474.0, 460.0, 300.0] {
+            let layout = layout_for(page_width);
+            let inner_left = SPACE_4.min(page_width);
+            let inner_right = (page_width - SPACE_4).max(inner_left);
+            let control = layout.icon_pack_row.control;
+            let caption = layout.icon_pack_caption;
+            assert!(layout.icon_pack_row.label.bottom <= control.top);
+            assert!(control.left >= inner_left - 1e-3);
+            assert!(control.right <= inner_right + 1e-3);
+            assert!(caption.top >= control.bottom + 1.0);
+            assert!(caption.bottom <= layout.dark_style_row.label.top - 1.0);
+            assert!(caption.bottom <= layout.appearance_card.bottom);
+            assert!(layout.appearance_card.bottom <= layout.rail_card.top);
+            assert!(caption.left >= inner_left - 1e-3);
+            assert!(caption.right <= inner_right + 1e-3);
+            for index in 0..IconPack::ALL.len() {
+                let slot = segment_rect(control, index, IconPack::ALL.len()).unwrap();
+                assert!(
+                    width(slot) >= 72.0,
+                    "width {page_width} icon pack slot {index} is too narrow for preview + label"
+                );
+                assert!(height(slot) >= 24.0);
+            }
+        }
+        assert_eq!(ICON_PACK_PREVIEWS.len(), IconPack::ALL.len());
+        for (index, pack) in IconPack::ALL.iter().copied().enumerate() {
+            assert_eq!(ICON_PACK_PREVIEWS[index].1, pack);
+        }
+        assert!(ICON_PACK_CAPTION.contains("Lucide"));
+        assert!(ICON_PACK_CAPTION.contains("Tabler"));
+        assert!(ICON_PACK_CAPTION.contains("Classic"));
+        assert!(ICON_PACK_CAPTION.contains("original"));
+        assert!(ICON_PACK_CAPTION.contains("hand-drawn"));
     }
 
     #[test]

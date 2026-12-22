@@ -3,7 +3,9 @@
 //! from the same full set of modes, and renders honest List/Bars/Line/Area/
 //! Dotted/Petals/Spark/Combo views over the section's real rows.
 
-use norlith_core::metrics::{MetricId, MetricUnit, Provenance, Series, SeriesPoint};
+use norlith_core::chart::Point;
+use norlith_core::memory::MemoryDisplay;
+use norlith_core::metrics::MetricUnit;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
@@ -168,6 +170,20 @@ impl DataChartMode {
         }
     }
 
+    /// Short help text shown when a selector segment is hovered.
+    pub fn description(self) -> &'static str {
+        match self {
+            DataChartMode::List => "Readable rows with label, value and detail; no plotted axis.",
+            DataChartMode::Bars => "Horizontal bars sized by each row's share of the largest value.",
+            DataChartMode::Line => "Connected line plot of each row's numeric value.",
+            DataChartMode::Area => "Line plot with the area under the line filled.",
+            DataChartMode::Dotted => "Dashed trend line with point markers.",
+            DataChartMode::Petals => "Radial wedges sized by value, like a donut of each row's share.",
+            DataChartMode::Spark => "Compact trend sparkline without axis labels.",
+            DataChartMode::Combo => "Bars with a trend line drawn over them.",
+        }
+    }
+
     pub fn next(self) -> DataChartMode {
         let index = DATA_CHART_MODES
             .iter()
@@ -175,22 +191,31 @@ impl DataChartMode {
             .unwrap_or(0);
         DATA_CHART_MODES[(index + 1) % DATA_CHART_MODES.len()]
     }
+}
 
-    /// Whether the mode draws rows instead of a plotted chart body.
-    pub const fn uses_rows(self) -> bool {
-        matches!(self, DataChartMode::List | DataChartMode::Bars)
-    }
+/// How a chart section formats its values and axis ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChartValueFormat {
+    Unit(MetricUnit),
+    /// Binary memory sizes using the app-wide `MemoryDisplay` labels.
+    BinaryBytes,
+}
 
-    /// Shared chart presentation backing this mode, when the mode plots.
-    pub const fn chart_presentation(self) -> Option<ChartPresentation> {
+impl ChartValueFormat {
+    pub fn format_value(self, value: f64) -> String {
         match self {
-            DataChartMode::List | DataChartMode::Bars => None,
-            DataChartMode::Line => Some(ChartPresentation::Line),
-            DataChartMode::Area => Some(ChartPresentation::Area),
-            DataChartMode::Dotted => Some(ChartPresentation::Dotted),
-            DataChartMode::Petals => Some(ChartPresentation::Donut),
-            DataChartMode::Spark => Some(ChartPresentation::Sparkline),
-            DataChartMode::Combo => Some(ChartPresentation::Combo),
+            ChartValueFormat::Unit(unit) => unit.format_value(value),
+            ChartValueFormat::BinaryBytes => {
+                if !value.is_finite() {
+                    return MetricUnit::Text.format_value(value);
+                }
+                let text = MemoryDisplay::format_bytes(value.abs().round() as u64);
+                if value < 0.0 {
+                    format!("-{text}")
+                } else {
+                    text
+                }
+            }
         }
     }
 }
@@ -335,11 +360,11 @@ pub fn draw_mode_selector(
         canvas.fill_round(row.bounds, RADIUS_CONTROL, brush_ref(&canvas.brushes.track));
         for (mode, segment) in row.segments {
             if mode == selected {
-                canvas.fill_round(segment, RADIUS_SMALL, brush_ref(&canvas.brushes.card));
+                canvas.fill_round(segment, RADIUS_SMALL, brush_ref(&canvas.brushes.accent_soft));
                 canvas.stroke_round(
                     segment,
                     RADIUS_SMALL,
-                    brush_ref(&canvas.brushes.border),
+                    brush_ref(&canvas.brushes.accent),
                     1.0,
                 );
             } else if hovered == Some(mode) {
@@ -365,6 +390,39 @@ pub fn draw_mode_selector(
     }
 }
 
+/// Tooltip area and anchor for the hovered mode segment.
+fn mode_tooltip_placement(segment: D2D_RECT_F, viewport: D2D_RECT_F) -> (D2D_RECT_F, Point) {
+    let anchor = Point::new(
+        (segment.left + width(segment) * 0.5) as f64,
+        (segment.top + height(segment) * 0.5) as f64,
+    );
+    (viewport, anchor)
+}
+
+/// Paints the help tooltip for a hovered selector segment, above the chart body.
+pub fn draw_mode_tooltip(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    section: DataChartSection,
+    bounds: D2D_RECT_F,
+) {
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let Some(mode) = hovered_mode(context, section) else {
+        return;
+    };
+    let Some(segment) = selector_rows(bounds)
+        .into_iter()
+        .flat_map(|row| row.segments)
+        .find_map(|(segment_mode, segment)| (segment_mode == mode).then_some(segment))
+    else {
+        return;
+    };
+    let (area, anchor) = mode_tooltip_placement(segment, context.viewport);
+    charts::draw_tooltip(canvas, area, anchor, mode.label(), mode.description());
+}
+
 /// Adds hit regions for every selector segment in one section.
 pub fn selector_hits(
     hits: &mut Vec<HitRegion>,
@@ -388,20 +446,23 @@ pub fn selector_hits(
     }
 }
 
-/// Height of a section body for the chosen mode and row count. Chart modes
-/// reserve at least `CHART_BODY_HEIGHT`, and taller row sets keep enough room
-/// for every row rect so layout never produces inverted bounds.
-pub fn body_height(_mode: DataChartMode, row_count: usize) -> f32 {
+/// Height of a section body for the chosen mode and row count. List and Bars
+/// fit one row per entry, plotted chart modes reserve at least
+/// `CHART_BODY_HEIGHT`, and empty sections reserve a compact state height.
+pub fn body_height(mode: DataChartMode, row_count: usize) -> f32 {
     if row_count == 0 {
         56.0
+    } else if matches!(mode, DataChartMode::List | DataChartMode::Bars) {
+        row_count as f32 * VISUAL_ROW_HEIGHT
     } else {
         (row_count as f32 * VISUAL_ROW_HEIGHT).max(CHART_BODY_HEIGHT)
     }
 }
 
-/// Row rects inside a section body, spaced at VISUAL_ROW_HEIGHT.
+/// Row rects inside a section body, spaced at VISUAL_ROW_HEIGHT. Zero rows
+/// produce no row rects.
 pub fn body_rows(bounds: D2D_RECT_F, row_count: usize) -> Vec<D2D_RECT_F> {
-    (0..row_count.max(1))
+    (0..row_count)
         .map(|index| {
             let top = bounds.top + index as f32 * VISUAL_ROW_HEIGHT;
             rect(
@@ -526,8 +587,25 @@ pub fn draw_visual_row(
     );
 }
 
-fn format_amount(value: f64, unit: MetricUnit) -> String {
-    unit.format_value(value)
+fn format_amount(value: f64, format: ChartValueFormat) -> String {
+    format.format_value(value)
+}
+
+fn hovered_plot_index(
+    plot: D2D_RECT_F,
+    count: usize,
+    mouse: Option<(f32, f32)>,
+) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let (mouse_x, mouse_y) = mouse?;
+    if mouse_x < plot.left || mouse_x > plot.right || mouse_y < plot.top || mouse_y > plot.bottom {
+        return None;
+    }
+    let slot = width(plot) / count as f32;
+    let relative = ((mouse_x - plot.left) / slot.max(0.001)).floor() as isize;
+    Some(relative.clamp(0, count as isize - 1) as usize)
 }
 
 fn draw_plot_chart(
@@ -535,7 +613,7 @@ fn draw_plot_chart(
     bounds: D2D_RECT_F,
     rows: &[VisualRow],
     mode: DataChartMode,
-    unit: MetricUnit,
+    format: ChartValueFormat,
     mouse: Option<(f32, f32)>,
 ) {
     let amounts = numeric_amounts(rows);
@@ -586,7 +664,7 @@ fn draw_plot_chart(
                 brush_ref(&canvas.brushes.border),
             );
             let label = charts::fit_text(
-                &format_amount(scale * fraction, unit),
+                &format_amount(scale * fraction, format),
                 (y_axis_width - 4.0).max(0.0),
                 TYPE_CAPTION,
             );
@@ -750,64 +828,74 @@ fn draw_plot_chart(
     }
 
     // Hover highlight and compact tooltip.
-    if let Some((mouse_x, mouse_y)) = mouse {
-        if mouse_x >= plot.left && mouse_x <= plot.right && mouse_y >= bounds.top {
-            let relative = ((mouse_x - plot.left) / slot.max(0.001)).floor() as isize;
-            let index = relative.clamp(0, count as isize - 1) as usize;
-            let center = x_center(index);
-            canvas.line(
-                center,
-                plot.top,
-                center,
-                plot.bottom,
+    if let Some(index) = hovered_plot_index(plot, count, mouse) {
+        let center = x_center(index);
+        canvas.line(
+            center,
+            plot.top,
+            center,
+            plot.bottom,
+            1.0,
+            brush_ref(&canvas.brushes.accent),
+        );
+        if let Some(y) = point_y(index) {
+            canvas.fill_circle(center, y, 3.5, brush_ref(&canvas.brushes.accent));
+        }
+        let row = &rows[index];
+        let tooltip_width = (width(bounds) * 0.5).clamp(120.0, 220.0).min(width(bounds));
+        let tooltip = rect(
+            bounds.left + 4.0,
+            bounds.top + 4.0,
+            (bounds.left + 4.0 + tooltip_width).min(bounds.right),
+            (bounds.top + 46.0).min(bounds.bottom),
+        );
+        if width(tooltip) > 0.0 && height(tooltip) > 0.0 {
+            canvas.fill_round(tooltip, RADIUS_SMALL, brush_ref(&canvas.brushes.card_alt));
+            canvas.stroke_round(
+                tooltip,
+                RADIUS_SMALL,
+                brush_ref(&canvas.brushes.border),
                 1.0,
-                brush_ref(&canvas.brushes.accent),
             );
-            if let Some(y) = point_y(index) {
-                canvas.fill_circle(center, y, 3.5, brush_ref(&canvas.brushes.accent));
-            }
-            let row = &rows[index];
-            let tooltip_width = (width(bounds) * 0.5).clamp(120.0, 220.0).min(width(bounds));
-            let tooltip = rect(
-                bounds.left + 4.0,
-                bounds.top + 4.0,
-                (bounds.left + 4.0 + tooltip_width).min(bounds.right),
-                (bounds.top + 46.0).min(bounds.bottom),
+            let inner = rect(
+                tooltip.left + SPACE_2,
+                tooltip.top + 2.0,
+                (tooltip.right - SPACE_2).max(tooltip.left + SPACE_2),
+                tooltip.bottom - 2.0,
             );
-            if width(tooltip) > 0.0 && height(tooltip) > 0.0 {
-                canvas.fill_round(tooltip, RADIUS_SMALL, brush_ref(&canvas.brushes.card_alt));
-                canvas.stroke_round(
-                    tooltip,
-                    RADIUS_SMALL,
-                    brush_ref(&canvas.brushes.border),
-                    1.0,
-                );
-                let inner = rect(
-                    tooltip.left + SPACE_2,
-                    tooltip.top + 2.0,
-                    (tooltip.right - SPACE_2).max(tooltip.left + SPACE_2),
-                    tooltip.bottom - 2.0,
-                );
-                let line_one = rect(
-                    inner.left,
-                    inner.top,
-                    inner.right,
-                    (inner.top + 18.0).min(inner.bottom),
-                );
-                let line_two = rect(
-                    inner.left,
-                    (inner.top + 20.0).min(inner.bottom),
-                    inner.right,
-                    inner.bottom,
-                );
-                let title = format!("{}  {}", row.label, row.value);
-                let title = charts::fit_text(&title, width(line_one), TYPE_CAPTION);
-                canvas.text_caption(&title, line_one, brush_ref(&canvas.brushes.ink));
-                let detail = charts::fit_text(&row.detail, width(line_two), TYPE_CAPTION);
-                canvas.text_caption(&detail, line_two, brush_ref(&canvas.brushes.muted));
-            }
+            let line_one = rect(
+                inner.left,
+                inner.top,
+                inner.right,
+                (inner.top + 18.0).min(inner.bottom),
+            );
+            let line_two = rect(
+                inner.left,
+                (inner.top + 20.0).min(inner.bottom),
+                inner.right,
+                inner.bottom,
+            );
+            let title = format!("{}  {}", row.label, row.value);
+            let title = charts::fit_text(&title, width(line_one), TYPE_CAPTION);
+            canvas.text_caption(&title, line_one, brush_ref(&canvas.brushes.ink));
+            let detail = charts::fit_text(&row.detail, width(line_two), TYPE_CAPTION);
+            canvas.text_caption(&detail, line_two, brush_ref(&canvas.brushes.muted));
         }
     }
+}
+
+fn draw_empty_message(canvas: &Canvas<'_>, bounds: D2D_RECT_F, message: &str) {
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let label = charts::fit_text(message, width(bounds), TYPE_SMALL);
+    canvas.text_centered(
+        &label,
+        bounds,
+        TYPE_SMALL,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        brush_ref(&canvas.brushes.faint),
+    );
 }
 
 /// Draws a section body in the active mode: List/Bars rows, Petals donut, or
@@ -821,7 +909,7 @@ pub fn draw_section_body(
     row_worlds: &[D2D_RECT_F],
     rows: &[VisualRow],
     mode: DataChartMode,
-    unit: MetricUnit,
+    format: ChartValueFormat,
     empty_message: &str,
 ) {
     let body = screen_rect(context.viewport, body_world, context.scroll_offset);
@@ -829,7 +917,7 @@ pub fn draw_section_body(
         return;
     }
     if rows.is_empty() {
-        charts::draw_empty_state(canvas, body, empty_message);
+        draw_empty_message(canvas, body, empty_message);
         return;
     }
     match mode {
@@ -865,7 +953,7 @@ pub fn draw_section_body(
                 canvas,
                 body,
                 &slices,
-                unit,
+                |value| format.format_value(value),
                 motion.reveal,
                 context.mouse,
                 Some(DonutHover {
@@ -875,23 +963,8 @@ pub fn draw_section_body(
                 }),
             );
         }
-        _ => draw_plot_chart(canvas, body, rows, mode, unit, context.mouse),
+        _ => draw_plot_chart(canvas, body, rows, mode, format, context.mouse),
     }
-}
-
-/// Series helper kept public for tests and any future shared chart renderer.
-pub fn series_for_rows(rows: &[VisualRow], unit: MetricUnit) -> Series {
-    let points = numeric_amounts(rows)
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, amount)| {
-            amount.map(|value| SeriesPoint {
-                at: index as i64,
-                value,
-            })
-        })
-        .collect();
-    Series::new(MetricId("data_chart"), unit, Provenance::History, points)
 }
 
 #[cfg(test)]
@@ -975,23 +1048,63 @@ mod tests {
             labels,
             vec!["List", "Bars", "Line", "Area", "Dotted", "Petals", "Spark", "Combo"]
         );
-        assert!(DataChartMode::List.uses_rows());
-        assert!(DataChartMode::Bars.uses_rows());
-        assert!(!DataChartMode::Line.uses_rows());
-        assert_eq!(
-            DataChartMode::Petals.chart_presentation(),
-            Some(ChartPresentation::Donut)
-        );
-        assert_eq!(
-            DataChartMode::Spark.chart_presentation(),
-            Some(ChartPresentation::Sparkline)
-        );
-        assert_eq!(
-            DataChartMode::Combo.chart_presentation(),
-            Some(ChartPresentation::Combo)
-        );
         assert_eq!(DataChartMode::List.next(), DataChartMode::Bars);
         assert_eq!(DataChartMode::Combo.next(), DataChartMode::List);
+    }
+
+    #[test]
+    fn mode_help_text_explains_every_presentation_and_fits_a_tooltip() {
+        let mut seen: Vec<&str> = Vec::new();
+        for mode in DATA_CHART_MODES {
+            let description = mode.description();
+            assert!(!description.is_empty(), "missing help text for {mode:?}");
+            assert!(
+                !seen.contains(&description),
+                "duplicate help text for {mode:?}"
+            );
+            seen.push(description);
+            let (width, height) = charts::tooltip_size(mode.label(), description);
+            assert!(width > 0.0 && width <= 360.0);
+            assert!(height > 0.0 && height <= 200.0);
+        }
+        assert!(DataChartMode::List.description().contains("rows"));
+        assert!(DataChartMode::Bars.description().contains("bars"));
+        assert!(DataChartMode::Line.description().contains("line"));
+        assert!(DataChartMode::Area.description().contains("area"));
+        assert!(DataChartMode::Dotted.description().contains("Dashed"));
+        assert!(DataChartMode::Petals.description().contains("wedges"));
+        assert!(DataChartMode::Spark.description().contains("sparkline"));
+        assert!(DataChartMode::Combo.description().contains("trend line"));
+    }
+
+    #[test]
+    fn mode_help_tooltip_stays_inside_the_viewport() {
+        let viewport = bounds(0.0, 0.0, 320.0, 600.0);
+        let selector = bounds(16.0, 80.0, 304.0, 80.0 + selector_height(288.0));
+        let segments: Vec<(DataChartMode, D2D_RECT_F)> = selector_rows(selector)
+            .into_iter()
+            .flat_map(|row| row.segments)
+            .collect();
+        assert!(!segments.is_empty());
+        for (mode, segment) in segments {
+            let (area, anchor) = mode_tooltip_placement(segment, viewport);
+            let size = charts::tooltip_size(mode.label(), mode.description());
+            let placed = charts::place_tooltip(area, anchor, size);
+            assert!(placed.left >= viewport.left - 0.001);
+            assert!(placed.top >= viewport.top - 0.001);
+            assert!(placed.right <= viewport.right + 0.001);
+            assert!(placed.bottom <= viewport.bottom + 0.001);
+            assert!(placed.right > placed.left && placed.bottom > placed.top);
+        }
+    }
+
+    #[test]
+    fn selected_mode_pill_stands_out_in_light_dark_and_amoled() {
+        use crate::ui::tokens::{amoled, contrast_ratio, dark, light};
+        for tokens in [light(), dark(), amoled()] {
+            assert!(contrast_ratio(tokens.accent, tokens.accent_soft) >= 3.0);
+            assert_ne!(tokens.accent_soft, tokens.track);
+        }
     }
 
     #[test]
@@ -1009,10 +1122,59 @@ mod tests {
         assert_eq!(petal_values(&rows), vec![(0, 4.0), (1, 2.0)]);
         assert_eq!(rows[1].value, "-2");
         assert_eq!(rows[1].amount, Some(2.0));
-        let series = series_for_rows(&rows, MetricUnit::Count);
-        assert_eq!(series.points.len(), 2);
-        assert_eq!(series.points[0].value, 4.0);
-        assert_eq!(series.points[1].value, 2.0);
-        assert_eq!(series.provenance, Provenance::History);
+    }
+
+    #[test]
+    fn hover_only_triggers_inside_the_plot_body() {
+        let plot = bounds(10.0, 20.0, 110.0, 120.0);
+        assert_eq!(
+            hovered_plot_index(plot, 4, Some((60.0, 70.0))),
+            Some(2)
+        );
+        assert_eq!(hovered_plot_index(plot, 4, Some((12.0, 20.0))), Some(0));
+        assert_eq!(hovered_plot_index(plot, 4, Some((60.0, 121.0))), None);
+        assert_eq!(hovered_plot_index(plot, 4, Some((60.0, 19.0))), None);
+        assert_eq!(hovered_plot_index(plot, 4, Some((9.0, 70.0))), None);
+        assert_eq!(hovered_plot_index(plot, 4, Some((111.0, 70.0))), None);
+        assert_eq!(hovered_plot_index(plot, 0, Some((60.0, 70.0))), None);
+        assert_eq!(hovered_plot_index(plot, 4, None), None);
+    }
+
+    #[test]
+    fn body_height_uses_chart_floor_only_for_plotted_modes_and_body_rows_stay_empty() {
+        assert_eq!(body_height(DataChartMode::List, 3), 3.0 * VISUAL_ROW_HEIGHT);
+        assert_eq!(body_height(DataChartMode::Bars, 3), 3.0 * VISUAL_ROW_HEIGHT);
+        assert_eq!(
+            body_height(DataChartMode::Line, 1),
+            CHART_BODY_HEIGHT.max(VISUAL_ROW_HEIGHT)
+        );
+        assert_eq!(body_height(DataChartMode::Petals, 0), 56.0);
+        let zero_rows = body_rows(bounds(0.0, 0.0, 100.0, 190.0), 0);
+        assert!(zero_rows.is_empty());
+        assert_eq!(
+            body_rows(bounds(0.0, 0.0, 100.0, 190.0), 2).len(),
+            2
+        );
+    }
+
+    #[test]
+    fn chart_value_format_keeps_binary_bytes_and_unit_rules() {
+        let mebibyte = 1024.0 * 1024.0;
+        assert_eq!(
+            ChartValueFormat::BinaryBytes.format_value(7.0 * mebibyte),
+            "7 MB"
+        );
+        assert_eq!(
+            ChartValueFormat::BinaryBytes.format_value(-2.0 * mebibyte),
+            "-2 MB"
+        );
+        assert_eq!(
+            ChartValueFormat::Unit(MetricUnit::Percent).format_value(50.0),
+            "50%"
+        );
+        assert_eq!(
+            ChartValueFormat::BinaryBytes.format_value(f64::NAN),
+            MetricUnit::Text.format_value(f64::NAN)
+        );
     }
 }

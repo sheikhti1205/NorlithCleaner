@@ -77,6 +77,15 @@ impl MemoryDisplay {
         format!("{} GB", one_decimal(bytes as f64 / GIGABYTE as f64))
     }
 
+    /// Formats a signed byte change with an explicit leading sign.
+    pub fn format_signed_bytes(change: i64) -> String {
+        if change >= 0 {
+            format!("+{}", Self::format_bytes(change as u64))
+        } else {
+            format!("-{}", Self::format_bytes(change.unsigned_abs()))
+        }
+    }
+
     /// Returns `part` as a percentage of `total`, clamped at 100. Zero total gives zero.
     pub fn percent_of(part: u64, total: u64) -> f64 {
         if total == 0 {
@@ -151,6 +160,14 @@ mod tests {
     fn format_bytes_rounds_to_one_decimal() {
         let bytes = (31.8 * 1024.0 * 1024.0 * 1024.0) as u64;
         assert_eq!(MemoryDisplay::format_bytes(bytes), "31.8 GB");
+    }
+
+    #[test]
+    fn format_signed_bytes_uses_the_same_binary_labels_as_format_bytes() {
+        assert_eq!(MemoryDisplay::format_signed_bytes(0), "+0 B");
+        assert_eq!(MemoryDisplay::format_signed_bytes(7 * MEGABYTE as i64), "+7 MB");
+        assert_eq!(MemoryDisplay::format_signed_bytes(-(7 * MEGABYTE as i64)), "-7 MB");
+        assert_eq!(MemoryDisplay::format_signed_bytes(-1536), "-1.5 KB");
     }
 
     #[test]

@@ -369,9 +369,19 @@ would look as though nothing had been run since the last time it was shown.
 The interface icons are drawn from bundled vector geometry rather than a glyph font or
 network download. Lucide is the default style, Tabler is the second bundled open-source set,
 and Classic keeps the original hand-built icons; the style is chosen in Settings and stored
-as `iconPack`. The Lucide and Tabler tables are generated from official Iconify SVG data,
-their licenses are recorded in `NOTICE`, and a test checks every generated point is finite
-and normalized. Chart range, presentation and zoom state are stored per page (and per Usage
+as `iconPack`. The Lucide and Tabler tables are generated from official Iconify SVG data by
+the in-repo generator `tools/gen_icons.mjs`, which embeds the icon-name-to-Lucide/Tabler slug
+mapping and fetches `https://api.iconify.design/lucide.json?icons=...` and
+`https://api.iconify.design/tabler.json?icons=...`; run it from the repository root with
+Node.js 18 or newer after `npm install --no-save svgpath`, and it writes
+`crates/app/src/ui/icon_data.rs`. No upstream icon-set version is pinned: the Iconify
+collection metadata observed on 2026-12-22 reported Lucide 2,199 icons (lastModified
+1797578063) and Tabler 7,009 icons (lastModified 1797674089), and regeneration uses whatever
+the API returns at that time. The generated module keeps a module-level
+`clippy::approx_constant` allow because coordinates such as 0.785 and 0.707 are icon geometry
+rather than mathematical constants. Their licenses are recorded in `NOTICE`, and tests check
+the generated tables match the named constants in enum order and every point is finite and
+normalized. Chart range, presentation and zoom state are stored per page (and per Usage
 and Activity section) in the same settings file so returning to a page or restarting the app
 keeps the view until it is changed or reset; invalid stored values fall back silently.
 

@@ -123,7 +123,20 @@ pub fn for_page(page: Page) -> Icon {
 /// Draws `icon` inside `bounds` with a consistent stroke weight using the
 /// icon style currently active on the canvas.
 pub fn draw(canvas: &Canvas<'_>, icon: Icon, bounds: D2D_RECT_F, brush: &ID2D1Brush, stroke: f32) {
-    match canvas.icon_pack() {
+    draw_pack(canvas, canvas.icon_pack(), icon, bounds, brush, stroke);
+}
+
+/// Draws `icon` in one explicit icon pack, independent of the canvas's active
+/// style, so Settings can preview several packs side by side.
+pub fn draw_pack(
+    canvas: &Canvas<'_>,
+    pack: IconPack,
+    icon: Icon,
+    bounds: D2D_RECT_F,
+    brush: &ID2D1Brush,
+    stroke: f32,
+) {
+    match pack {
         IconPack::Lucide => draw_bundled(canvas, &icon_data::LUCIDE, icon, bounds, brush, stroke),
         IconPack::Tabler => draw_bundled(canvas, &icon_data::TABLER, icon, bounds, brush, stroke),
         IconPack::Classic => draw_classic(canvas, icon, bounds, brush, stroke),
@@ -538,6 +551,67 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn icon_table_order_matches_each_named_table_constant() {
+        // Exhaustive match: adding an Icon variant without wiring its named
+        // Lucide/Tabler constants fails to compile before this test even runs.
+        fn named(icon: Icon) -> (&'static [IconPath], &'static [IconPath]) {
+            use icon_data as d;
+            match icon {
+                Icon::Overview => (d::LUCIDE_OVERVIEW, d::TABLER_OVERVIEW),
+                Icon::Cpu => (d::LUCIDE_CPU, d::TABLER_CPU),
+                Icon::Memory => (d::LUCIDE_MEMORY, d::TABLER_MEMORY),
+                Icon::Gpu => (d::LUCIDE_GPU, d::TABLER_GPU),
+                Icon::Npu => (d::LUCIDE_NPU, d::TABLER_NPU),
+                Icon::Storage => (d::LUCIDE_STORAGE, d::TABLER_STORAGE),
+                Icon::Battery => (d::LUCIDE_BATTERY, d::TABLER_BATTERY),
+                Icon::Cleanup => (d::LUCIDE_CLEANUP, d::TABLER_CLEANUP),
+                Icon::Activity => (d::LUCIDE_ACTIVITY, d::TABLER_ACTIVITY),
+                Icon::Settings => (d::LUCIDE_SETTINGS, d::TABLER_SETTINGS),
+                Icon::Search => (d::LUCIDE_SEARCH, d::TABLER_SEARCH),
+                Icon::Plus => (d::LUCIDE_PLUS, d::TABLER_PLUS),
+                Icon::Minus => (d::LUCIDE_MINUS, d::TABLER_MINUS),
+                Icon::Check => (d::LUCIDE_CHECK, d::TABLER_CHECK),
+                Icon::Cross => (d::LUCIDE_CROSS, d::TABLER_CROSS),
+                Icon::Alert => (d::LUCIDE_ALERT, d::TABLER_ALERT),
+                Icon::Bell => (d::LUCIDE_BELL, d::TABLER_BELL),
+                Icon::Clock => (d::LUCIDE_CLOCK, d::TABLER_CLOCK),
+                Icon::Play => (d::LUCIDE_PLAY, d::TABLER_PLAY),
+                Icon::Download => (d::LUCIDE_DOWNLOAD, d::TABLER_DOWNLOAD),
+                Icon::Upload => (d::LUCIDE_UPLOAD, d::TABLER_UPLOAD),
+                Icon::Copy => (d::LUCIDE_COPY, d::TABLER_COPY),
+                Icon::Trash => (d::LUCIDE_TRASH, d::TABLER_TRASH),
+                Icon::Calendar => (d::LUCIDE_CALENDAR, d::TABLER_CALENDAR),
+                Icon::Palette => (d::LUCIDE_PALETTE, d::TABLER_PALETTE),
+                Icon::Rail => (d::LUCIDE_RAIL, d::TABLER_RAIL),
+                Icon::Shield => (d::LUCIDE_SHIELD, d::TABLER_SHIELD),
+                Icon::Info => (d::LUCIDE_INFO, d::TABLER_INFO),
+                Icon::Music => (d::LUCIDE_MUSIC, d::TABLER_MUSIC),
+                Icon::Save => (d::LUCIDE_SAVE, d::TABLER_SAVE),
+                Icon::Sliders => (d::LUCIDE_SLIDERS, d::TABLER_SLIDERS),
+                Icon::ChevronLeft => (d::LUCIDE_CHEVRONLEFT, d::TABLER_CHEVRONLEFT),
+                Icon::ChevronRight => (d::LUCIDE_CHEVRONRIGHT, d::TABLER_CHEVRONRIGHT),
+                Icon::ArrowUp => (d::LUCIDE_ARROWUP, d::TABLER_ARROWUP),
+                Icon::ArrowDown => (d::LUCIDE_ARROWDOWN, d::TABLER_ARROWDOWN),
+                Icon::Brand => (d::LUCIDE_BRAND, d::TABLER_BRAND),
+                Icon::Stop => (d::LUCIDE_STOP, d::TABLER_STOP),
+                Icon::Restart => (d::LUCIDE_RESTART, d::TABLER_RESTART),
+                Icon::RestartExplorer => (d::LUCIDE_RESTARTEXPLORER, d::TABLER_RESTARTEXPLORER),
+            }
+        }
+        for icon in Icon::ALL {
+            let (lucide_named, tabler_named) = named(icon);
+            assert!(
+                std::ptr::eq(icon_data::LUCIDE[icon as usize], lucide_named),
+                "LUCIDE slot for {icon:?} changed"
+            );
+            assert!(
+                std::ptr::eq(icon_data::TABLER[icon as usize], tabler_named),
+                "TABLER slot for {icon:?} changed"
+            );
         }
     }
 }

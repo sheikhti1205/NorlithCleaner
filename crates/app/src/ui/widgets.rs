@@ -23,8 +23,9 @@ use norlith_core::settings::IconPack;
 
 use crate::ui::icons::{self, Icon};
 use crate::ui::tokens::{
-    mix_color, Tokens, RADIUS_CARD, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_SMALL, SPACE_2, SPACE_3,
-    TYPE_BODY, TYPE_CAPTION, TYPE_DISPLAY, TYPE_HEADING, TYPE_MICRO, TYPE_SECTION, TYPE_SMALL,
+    mix_color, Tokens, RADIUS_CARD, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2,
+    SPACE_3, TYPE_BODY, TYPE_CAPTION, TYPE_DISPLAY, TYPE_HEADING, TYPE_MICRO, TYPE_SECTION,
+    TYPE_SMALL,
 };
 
 /// Corner radius of the pill inside a segmented control, inset from its slot.
@@ -574,6 +575,19 @@ impl<'a> Canvas<'a> {
         self.paint_button(bounds, label, colors, visual == ButtonVisual::Focused);
     }
 
+    /// Draws a labelled button with a leading icon in one fixed visual state.
+    pub fn button_icon(
+        &self,
+        bounds: D2D_RECT_F,
+        icon: Icon,
+        label: &str,
+        kind: ButtonKind,
+        visual: ButtonVisual,
+    ) {
+        let colors = button_colors(self.tokens, kind, visual);
+        self.paint_button_icon(bounds, icon, label, colors, visual == ButtonVisual::Focused);
+    }
+
     /// Draws a button blending Rest→`hover_visual` by `hover` and then toward
     /// Pressed by `press`, with exact colour endpoints and focus ring state.
     pub fn button_feedback(
@@ -636,6 +650,17 @@ impl<'a> Canvas<'a> {
         focus_ring: bool,
     ) {
         let colors = self.feedback_colors(kind, hover_visual, hover, press);
+        self.paint_button_icon(bounds, icon, label, colors, focus_ring);
+    }
+
+    fn paint_button_icon(
+        &self,
+        bounds: D2D_RECT_F,
+        icon: Icon,
+        label: &str,
+        colors: ButtonColorSet,
+        focus_ring: bool,
+    ) {
         if let Some(fill) = colors.0 {
             if let Some(brush) = self.resolve_button_brush(fill) {
                 self.fill_round(bounds, RADIUS_CONTROL, brush.as_brush());
@@ -798,6 +823,33 @@ impl<'a> Canvas<'a> {
         pill_position: Option<f32>,
         hovered: Option<usize>,
     ) {
+        self.paint_segmented(bounds, labels, None, selected, pill_position, hovered);
+    }
+
+    /// A segmented control whose slots draw a small preview glyph before the
+    /// label. Each preview carries its own icon pack so one row can show every
+    /// selectable style side by side.
+    pub fn segmented_with_icon_previews(
+        &self,
+        bounds: D2D_RECT_F,
+        labels: &[&str],
+        previews: &[(Icon, IconPack)],
+        selected: usize,
+        pill_position: Option<f32>,
+        hovered: Option<usize>,
+    ) {
+        self.paint_segmented(bounds, labels, Some(previews), selected, pill_position, hovered);
+    }
+
+    fn paint_segmented(
+        &self,
+        bounds: D2D_RECT_F,
+        labels: &[&str],
+        previews: Option<&[(Icon, IconPack)]>,
+        selected: usize,
+        pill_position: Option<f32>,
+        hovered: Option<usize>,
+    ) {
         if labels.is_empty() {
             return;
         }
@@ -816,6 +868,21 @@ impl<'a> Canvas<'a> {
             } else {
                 brush_ref(&self.brushes.muted)
             };
+            if let Some((icon, pack)) = previews.and_then(|list| list.get(index)).copied() {
+                let icon_size = 14.0_f32.min(height(slot) * 0.5);
+                let (icon_bounds, label_bounds) = segment_preview_layout(slot, label, icon_size);
+                icons::draw_pack(self, pack, icon, icon_bounds, label_brush, 1.7);
+                let _ = self.text(
+                    label,
+                    label_bounds,
+                    TYPE_SMALL,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    TextAlign::Leading,
+                    true,
+                    label_brush,
+                );
+                continue;
+            }
             let label_bounds = inset(slot, SPACE_2, 0.0);
             self.text_centered(
                 label,
@@ -972,7 +1039,10 @@ pub fn button_colors(
     visual: ButtonVisual,
 ) -> (Option<D2D1_COLOR_F>, D2D1_COLOR_F, Option<D2D1_COLOR_F>) {
     if visual == ButtonVisual::Disabled {
-        return (Some(tokens.track), tokens.faint, Some(tokens.border));
+        // Keep the disabled surface recessed with a muted border, but use the
+        // stronger muted ink for label and icon so they stay readable in every
+        // theme while still reading clearly different from enabled controls.
+        return (Some(tokens.track), tokens.muted, Some(tokens.border));
     }
     match (kind, visual) {
         (ButtonKind::Primary, ButtonVisual::Pressed) => {
@@ -1046,6 +1116,36 @@ pub fn segment_rect(bounds: D2D_RECT_F, index: usize, count: usize) -> Option<D2
         left + slot
     };
     Some(rect(left, bounds.top, right, bounds.bottom))
+}
+
+/// Icon and label placement inside one segment slot, centred as one group and
+/// clamped so both bounds stay inside the slot even at narrow widths.
+fn segment_preview_layout(
+    slot: D2D_RECT_F,
+    label: &str,
+    icon_size: f32,
+) -> (D2D_RECT_F, D2D_RECT_F) {
+    let available = (width(slot) - SPACE_1 * 2.0).max(0.0);
+    let icon_size = icon_size.clamp(0.0, available);
+    let gap = if icon_size > 0.0 { SPACE_1 } else { 0.0 };
+    let max_text = (available - icon_size - gap).max(0.0);
+    let text_width = (label.chars().count() as f32 * TYPE_SMALL * 0.56).min(max_text);
+    let total = icon_size + gap + text_width;
+    let start = slot.left + (width(slot) - total) * 0.5;
+    let icon = rect(
+        start,
+        slot.top + (height(slot) - icon_size) * 0.5,
+        start + icon_size,
+        slot.top + (height(slot) + icon_size) * 0.5,
+    );
+    let label_left = icon.right + gap;
+    let label = rect(
+        label_left,
+        slot.top,
+        (label_left + text_width).min(slot.right - SPACE_1).max(label_left),
+        slot.bottom,
+    );
+    (icon, label)
 }
 
 /// The animated pill of a segmented control, positioned in fractional slots.
@@ -1303,5 +1403,56 @@ mod tests {
         close(scrollbar_offset_at(track, 1000.0, 400.0, 100.0), 300.0);
         close(scrollbar_offset_at(track, 1000.0, 400.0, -100.0), 0.0);
         assert_eq!(scrollbar_offset_at(track, 400.0, 400.0, 100.0), 0.0);
+    }
+
+    #[test]
+    fn disabled_button_colors_stay_readable_but_distinct_in_every_theme() {
+        use crate::ui::tokens::{amoled, contrast_ratio, dark, light};
+        let themes = [("light", light()), ("dark", dark()), ("amoled", amoled())];
+        for (name, tokens) in themes {
+            let (fill, content, stroke) =
+                button_colors(&tokens, ButtonKind::Secondary, ButtonVisual::Disabled);
+            let fill = fill.expect("disabled buttons have a surface fill");
+            assert!(
+                contrast_ratio(content, fill) >= 4.5,
+                "{name} disabled button label/icon contrast {:.2} is below 4.5",
+                contrast_ratio(content, fill)
+            );
+            assert!(stroke.is_some(), "{name} disabled button keeps a border");
+            for kind in [
+                ButtonKind::Primary,
+                ButtonKind::Secondary,
+                ButtonKind::Ghost,
+                ButtonKind::Danger,
+            ] {
+                let (_, rest_content, _) = button_colors(&tokens, kind, ButtonVisual::Rest);
+                let (_, disabled_content, _) =
+                    button_colors(&tokens, kind, ButtonVisual::Disabled);
+                assert_ne!(
+                    disabled_content, rest_content,
+                    "{name} {kind:?} disabled content must differ from enabled content"
+                );
+                assert!(
+                    contrast_ratio(rest_content, disabled_content) > 1.0,
+                    "{name} {kind:?} disabled content should be quieter than enabled content"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn segment_preview_icon_and_label_stay_inside_their_slot() {
+        let bounds = rect(0.0, 0.0, 300.0, 32.0);
+        for index in 0..3 {
+            let slot = segment_rect(bounds, index, 3).unwrap();
+            for label in ["Lucide", "Tabler", "Classic", "Very long segment label"] {
+                let (icon, text) = segment_preview_layout(slot, label, 14.0);
+                assert!(icon.left >= slot.left && icon.right <= slot.right);
+                assert!(text.left >= slot.left && text.right <= slot.right + 1e-3);
+                assert!(icon.right <= text.left + 1e-3);
+                assert!(height(icon) <= height(slot));
+                assert!(height(text) <= height(slot));
+            }
+        }
     }
 }

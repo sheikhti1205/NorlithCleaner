@@ -61,6 +61,8 @@ const POPUP_SAVE_WIDTH: f32 = 112.0;
 const POPUP_DISCARD_WIDTH: f32 = 112.0;
 const POPUP_FOOTER_NOTE_WIDTH: f32 = 64.0;
 const POPUP_FOOTER_NOTE_HEIGHT: f32 = 16.0;
+const POPUP_DISCLOSURE_GAP: f32 = SPACE_1;
+const POPUP_HELP_MAX_LINES: usize = 3;
 const POPUP_SEGMENT_WRAP_WIDTH: f32 = 224.0;
 const POPUP_ADJUST_INLINE_MIN_WIDTH: f32 = 244.0;
 const POPUP_LIST_SUBCOLUMN_MIN_WIDTH: f32 = 200.0;
@@ -345,6 +347,7 @@ pub struct SchedulePopupLayout {
     pub operation_rows: [ScheduleToggleRowLayout; 8],
     pub protected_label: D2D_RECT_F,
     pub protected_rows: [ScheduleToggleRowLayout; 3],
+    pub disclosure: Option<D2D_RECT_F>,
     pub footer_note: D2D_RECT_F,
     pub discard: D2D_RECT_F,
     pub save: D2D_RECT_F,
@@ -696,11 +699,51 @@ fn schedule_time_index(trigger: ScheduleTrigger) -> usize {
 fn schedule_trigger_help(trigger: ScheduleTrigger) -> String {
     match trigger {
         ScheduleTrigger::LowMemory { threshold_percent } => {
-            format!("Runs at {threshold_percent:.0}%+ memory.")
+            format!("Runs at {threshold_percent:.0}%+ memory while the app is running.")
         }
-        ScheduleTrigger::Interval { minutes } => format!("Runs every {minutes} min."),
-        ScheduleTrigger::SignIn => "Runs at sign-in.".to_string(),
+        ScheduleTrigger::Interval { minutes } => {
+            format!("Runs every {minutes} min while the app is running.")
+        }
+        ScheduleTrigger::SignIn => "Runs at sign-in while the app is running.".to_string(),
     }
+}
+
+fn popup_help_lines(text: &str, available_width: f32) -> Vec<String> {
+    if text.is_empty() || !available_width.is_finite() || available_width <= 0.0 {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        if current.is_empty() {
+            current.push_str(word);
+            continue;
+        }
+        let mut candidate = current.clone();
+        candidate.push(' ');
+        candidate.push_str(word);
+        if charts::fit_text(&candidate, available_width, TYPE_CAPTION) == candidate {
+            current = candidate;
+        } else if lines.len() + 1 >= POPUP_HELP_MAX_LINES {
+            current = candidate;
+        } else {
+            lines.push(current);
+            current = word.to_string();
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    lines
+}
+
+fn popup_help_height(trigger: ScheduleTrigger, available_width: f32) -> f32 {
+    let lines = popup_help_lines(&schedule_trigger_help(trigger), available_width).len();
+    lines.max(1) as f32 * POPUP_HELPER_HEIGHT
+}
+
+fn popup_disclosure_height(inner_width: f32) -> f32 {
+    wrapped_caption_height(SCHEDULE_DISCLOSURE, inner_width, 3)
 }
 
 fn schedule_validation_message(schedule: &CleanupSchedule, draft: Option<&str>) -> Option<String> {
@@ -1071,27 +1114,27 @@ impl PopupMetrics {
 
     fn dense() -> Self {
         Self {
-            pad_v: 6.0,
+            pad_v: 4.0,
             title_subtitle_gap: 2.0,
             header_content_gap: 6.0,
-            toggle_row_h: 22.0,
+            toggle_row_h: 20.0,
             toggle_w: 34.0,
             toggle_h: 18.0,
-            after_enabled: 6.0,
+            after_enabled: 4.0,
             label_h: POPUP_LABEL_HEIGHT,
             label_gap: 2.0,
             field_h: 28.0,
-            section_gap: 6.0,
+            section_gap: 4.0,
             segment_label_gap: 2.0,
             segment_control_h: 28.0,
             segment_control_wrap_h: 40.0,
-            segment_row_gap: 6.0,
+            segment_row_gap: 4.0,
             adjust_row_h: 26.0,
             adjust_stacked_gap: 2.0,
             adjust_button: 22.0,
             adjust_value_w: 44.0,
             adjust_gap: 6.0,
-            help_gap: 4.0,
+            help_gap: 2.0,
             list_row_h: 22.0,
             list_top_gap: 6.0,
             list_label_gap: 2.0,
@@ -1227,6 +1270,7 @@ fn popup_left_height(
     trigger: ScheduleTrigger,
     segment_control_h: f32,
     adjust_stacked: bool,
+    help_height: f32,
 ) -> f32 {
     let mut height = metrics.toggle_row_h + metrics.after_enabled;
     height += metrics.label_h
@@ -1250,7 +1294,7 @@ fn popup_left_height(
         };
         height += metrics.segment_row_gap + adjust_h;
     }
-    height += metrics.help_gap + POPUP_HELPER_HEIGHT;
+    height += metrics.help_gap + help_height;
     height
 }
 
@@ -1314,6 +1358,7 @@ fn popup_desired_height(
     trigger: ScheduleTrigger,
     density: PopupDensity,
     allow_subcols: bool,
+    include_disclosure: bool,
 ) -> f32 {
     let metrics = PopupMetrics::for_density(density);
     let grid = popup_grid(window_width);
@@ -1327,7 +1372,14 @@ fn popup_desired_height(
     let left_stacked = popup_adjust_stacked(left_width);
     let right_stacked = popup_adjust_stacked(right_width);
     let sub_cols = popup_list_sub_cols(right_width, allow_subcols);
-    let left_height = popup_left_height(&metrics, trigger, left_segment_h, left_stacked);
+    let left_help_height = popup_help_height(trigger, left_width);
+    let left_height = popup_left_height(
+        &metrics,
+        trigger,
+        left_segment_h,
+        left_stacked,
+        left_help_height,
+    );
     let right_height = popup_right_height(&metrics, right_stacked, sub_cols);
     let content_height = if grid.columns > 1 {
         left_height.max(right_height)
@@ -1337,11 +1389,17 @@ fn popup_desired_height(
     let (discard_width, save_width) = popup_footer_widths(grid.inner_width);
     let inline = popup_footer_inline(grid.inner_width, discard_width, save_width);
     let footer_height = popup_footer_height(&metrics, inline);
+    let disclosure_extra = if include_disclosure {
+        popup_disclosure_height(grid.inner_width) + POPUP_DISCLOSURE_GAP
+    } else {
+        0.0
+    };
     metrics.pad_v * 2.0
         + popup_header_height(&metrics)
         + metrics.header_content_gap
         + content_height
         + metrics.footer_gap
+        + disclosure_extra
         + footer_height
 }
 
@@ -1350,6 +1408,7 @@ fn popup_layout_with(
     trigger: ScheduleTrigger,
     density: PopupDensity,
     allow_subcols: bool,
+    include_disclosure: bool,
 ) -> SchedulePopupLayout {
     let metrics = PopupMetrics::for_density(density);
     let window_width = width(window).max(0.0);
@@ -1367,7 +1426,14 @@ fn popup_layout_with(
     let left_adjust_stacked = popup_adjust_stacked(left_width);
     let right_adjust_stacked = popup_adjust_stacked(right_width);
     let sub_cols = popup_list_sub_cols(right_width, allow_subcols);
-    let left_height = popup_left_height(&metrics, trigger, left_segment_h, left_adjust_stacked);
+    let left_help_height = popup_help_height(trigger, left_width);
+    let left_height = popup_left_height(
+        &metrics,
+        trigger,
+        left_segment_h,
+        left_adjust_stacked,
+        left_help_height,
+    );
     let right_height = popup_right_height(&metrics, right_adjust_stacked, sub_cols);
     let content_height = if grid.columns > 1 {
         left_height.max(right_height)
@@ -1378,11 +1444,22 @@ fn popup_layout_with(
     let footer_inline = popup_footer_inline(grid.inner_width, discard_width, save_width);
     let footer_height = popup_footer_height(&metrics, footer_inline);
     let header_height = popup_header_height(&metrics);
+    let disclosure_height = if include_disclosure {
+        popup_disclosure_height(grid.inner_width)
+    } else {
+        0.0
+    };
+    let disclosure_extra = if include_disclosure {
+        disclosure_height + POPUP_DISCLOSURE_GAP
+    } else {
+        0.0
+    };
     let desired_height = metrics.pad_v * 2.0
         + header_height
         + metrics.header_content_gap
         + content_height
         + metrics.footer_gap
+        + disclosure_extra
         + footer_height;
     let card_height = desired_height.min(available_height);
     let card_top = window.top + grid.margin + (available_height - card_height) / 2.0;
@@ -1482,7 +1559,8 @@ fn popup_layout_with(
         None
     };
     left_y += metrics.help_gap;
-    let help = rect(left, left_y, left_right, left_y + POPUP_HELPER_HEIGHT);
+    let help_height = popup_help_height(trigger, (left_right - left).max(0.0));
+    let help = rect(left, left_y, left_right, left_y + help_height);
     let left_bottom = help.bottom;
 
     let right_left = if grid.columns > 1 {
@@ -1562,10 +1640,19 @@ fn popup_layout_with(
     };
 
     let footer_top = content_bottom + metrics.footer_gap;
+    let disclosure = include_disclosure.then(|| {
+        rect(
+            inner_left,
+            footer_top,
+            inner_right,
+            footer_top + disclosure_height,
+        )
+    });
+    let actions_top = footer_top + disclosure_extra;
     let button_top = if footer_inline {
-        footer_top
+        actions_top
     } else {
-        footer_top + POPUP_FOOTER_NOTE_HEIGHT + metrics.footer_stack_gap
+        actions_top + POPUP_FOOTER_NOTE_HEIGHT + metrics.footer_stack_gap
     };
     let save = rect(
         (inner_right - save_width).max(inner_left),
@@ -1583,7 +1670,7 @@ fn popup_layout_with(
     );
     let footer_note = if footer_inline {
         let note_top =
-            footer_top + ((metrics.footer_button_h - POPUP_FOOTER_NOTE_HEIGHT).max(0.0) / 2.0);
+            actions_top + ((metrics.footer_button_h - POPUP_FOOTER_NOTE_HEIGHT).max(0.0) / 2.0);
         rect(
             inner_left,
             note_top,
@@ -1593,9 +1680,9 @@ fn popup_layout_with(
     } else {
         rect(
             inner_left,
-            footer_top,
+            actions_top,
             (inner_left + POPUP_FOOTER_NOTE_WIDTH).min(inner_right),
-            footer_top + POPUP_FOOTER_NOTE_HEIGHT,
+            actions_top + POPUP_FOOTER_NOTE_HEIGHT,
         )
     };
 
@@ -1618,6 +1705,7 @@ fn popup_layout_with(
         operation_rows,
         protected_label,
         protected_rows,
+        disclosure,
         footer_note,
         discard,
         save,
@@ -1640,12 +1728,12 @@ pub fn popup_layout(window: D2D_RECT_F, trigger: ScheduleTrigger) -> SchedulePop
         (PopupDensity::Dense, false),
         (PopupDensity::Dense, true),
     ] {
-        let desired = popup_desired_height(window_width, trigger, density, allow_subcols);
+        let desired = popup_desired_height(window_width, trigger, density, allow_subcols, true);
         if desired <= available_height + 0.001 {
-            return popup_layout_with(window, trigger, density, allow_subcols);
+            return popup_layout_with(window, trigger, density, allow_subcols, true);
         }
     }
-    popup_layout_with(window, trigger, PopupDensity::Dense, true)
+    popup_layout_with(window, trigger, PopupDensity::Dense, true, false)
 }
 
 /// Pointer hit testing for the schedule popup. Controls win over the card,
@@ -1941,6 +2029,14 @@ pub fn layout_for(
     let calendar_message;
     match calendar {
         Some(state) => {
+            let legend_height = wrapped_caption_height(CALENDAR_LEGEND, inner_width, 3);
+            calendar_legend = rect(
+                inner_left,
+                calendar_y,
+                inner_right,
+                calendar_y + legend_height,
+            );
+            calendar_y = calendar_legend.bottom + SPACE_2;
             let nav_height = 32.0_f32.min(inner_width);
             let prev_width = 32.0_f32.min(inner_width);
             calendar_prev = rect(
@@ -1993,14 +2089,6 @@ pub fn layout_for(
                 + CALENDAR_CELL_HEIGHT * CALENDAR_ROW_COUNT as f32
                 + CALENDAR_CELL_GAP * (CALENDAR_ROW_COUNT as f32 - 1.0)
                 + SPACE_2;
-            let legend_height = wrapped_caption_height(CALENDAR_LEGEND, inner_width, 3);
-            calendar_legend = rect(
-                inner_left,
-                calendar_y,
-                inner_right,
-                calendar_y + legend_height,
-            );
-            calendar_y = calendar_legend.bottom + SPACE_1;
             let note_height = wrapped_caption_height(CALENDAR_NAVIGATION_NOTE, inner_width, 3);
             let note = rect(
                 inner_left,
@@ -2267,6 +2355,29 @@ fn draw_wrapped_caption(canvas: &Canvas<'_>, bounds: D2D_RECT_F, text: &str, max
     }
 }
 
+fn draw_popup_help(canvas: &Canvas<'_>, bounds: D2D_RECT_F, text: &str) {
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    for (index, line) in popup_help_lines(text, width(bounds)).iter().enumerate() {
+        let top = bounds.top + index as f32 * POPUP_HELPER_HEIGHT;
+        if top >= bounds.bottom {
+            break;
+        }
+        let line_bounds = rect(
+            bounds.left,
+            top,
+            bounds.right,
+            (top + POPUP_HELPER_HEIGHT).min(bounds.bottom),
+        );
+        canvas.text_caption(
+            &charts::fit_text(line, width(line_bounds), TYPE_CAPTION),
+            line_bounds,
+            brush_ref(&canvas.brushes.muted),
+        );
+    }
+}
+
 fn draw_calendar_cell(
     canvas: &Canvas<'_>,
     context: &PageContext<'_>,
@@ -2373,6 +2484,14 @@ fn draw_calendar_card(
         context.scroll_offset,
     );
     draw_wrapped_caption(canvas, subtitle, CALENDAR_SUBTITLE, 3);
+    if width(measured.calendar_legend) > 0.0 {
+        let legend = screen_rect(
+            context.viewport,
+            measured.calendar_legend,
+            context.scroll_offset,
+        );
+        draw_wrapped_caption(canvas, legend, CALENDAR_LEGEND, 3);
+    }
     let Some(state) = calendar else {
         if let Some(message) = measured.calendar_message {
             draw_message(
@@ -2462,12 +2581,6 @@ fn draw_calendar_card(
             now_unix_ms,
         );
     }
-    let legend = screen_rect(
-        context.viewport,
-        measured.calendar_legend,
-        context.scroll_offset,
-    );
-    draw_wrapped_caption(canvas, legend, CALENDAR_LEGEND, 3);
     if let Some(note) = measured.calendar_note {
         let note = screen_rect(context.viewport, note, context.scroll_offset);
         draw_wrapped_caption(canvas, note, CALENDAR_NAVIGATION_NOTE, 3);
@@ -3151,15 +3264,8 @@ pub fn paint_popup(
             SCHEDULE_VALUE_PLUS_FOCUS,
         );
     }
-    canvas.text_caption(
-        &charts::fit_text(
-            &schedule_trigger_help(draft.schedule.trigger),
-            width(layout.help),
-            TYPE_CAPTION,
-        ),
-        layout.help,
-        brush_ref(&canvas.brushes.muted),
-    );
+    let help_text = schedule_trigger_help(draft.schedule.trigger);
+    draw_popup_help(canvas, layout.help, &help_text);
     draw_adjust_row(
         canvas,
         &popup_context,
@@ -3224,6 +3330,9 @@ pub fn paint_popup(
             SCHEDULE_PROTECTED_FOCUS[index],
             true,
         );
+    }
+    if let Some(disclosure) = layout.disclosure {
+        draw_wrapped_caption(canvas, disclosure, SCHEDULE_DISCLOSURE, 3);
     }
     if width(layout.footer_note) > 0.0 {
         canvas.text_caption(
@@ -3795,9 +3904,14 @@ mod tests {
                 assert!(cell.bounds.left >= inner_left - 0.001);
                 assert!(cell.bounds.right <= inner_right + 0.001);
                 assert!(cell.bounds.top >= layout.calendar_weekday_headers[0].bottom);
-                assert!(cell.bounds.bottom <= layout.calendar_legend.top + 0.001);
+                assert!(cell.bounds.top >= layout.calendar_legend.bottom - 0.001);
+                assert!(cell.bounds.bottom <= layout.calendar_note.unwrap().top + 0.001);
             }
-            assert!(layout.calendar_legend.bottom <= layout.calendar_note.unwrap().top);
+            assert!(layout.calendar_legend.top >= layout.calendar_card.top - 0.001);
+            assert!(layout.calendar_subtitle.bottom <= layout.calendar_legend.top + 0.001);
+            assert!(
+                layout.calendar_legend.bottom <= layout.calendar_weekday_headers[0].top + 0.001
+            );
             assert!(layout.calendar_note.unwrap().bottom < layout.calendar_card.bottom);
             for row in layout
                 .selected_rows
@@ -4012,6 +4126,9 @@ mod tests {
             ("discard".to_string(), layout.discard),
             ("save".to_string(), layout.save),
         ];
+        if let Some(disclosure) = layout.disclosure {
+            rects.push(("disclosure".to_string(), disclosure));
+        }
         if let Some(chip) = layout.draft_chip {
             rects.push(("draft chip".to_string(), chip));
         }
@@ -4185,6 +4302,30 @@ mod tests {
             layout.content_bottom <= layout.discard.top.min(layout.save.top) + 0.001,
             "{label}: content overlaps footer"
         );
+        if let Some(disclosure) = layout.disclosure {
+            assert!(
+                layout.content_bottom <= disclosure.top + 0.001,
+                "{label}: disclosure overlaps content"
+            );
+            let footer_top = layout.discard.top.min(layout.save.top).min(layout.footer_note.top);
+            assert!(
+                disclosure.bottom <= footer_top + 0.001,
+                "{label}: disclosure overlaps footer"
+            );
+            let lines = wrapped_caption_lines(SCHEDULE_DISCLOSURE, width(disclosure), 3);
+            assert_eq!(
+                lines.join(" "),
+                SCHEDULE_DISCLOSURE,
+                "{label}: disclosure text was clipped"
+            );
+            for line in &lines {
+                assert_eq!(
+                    charts::fit_text(line, width(disclosure), TYPE_CAPTION),
+                    *line,
+                    "{label}: disclosure line {line:?} did not fit"
+                );
+            }
+        }
         assert!(
             layout.discard.right <= layout.save.left + 0.001,
             "{label}: discard overlaps save"
@@ -4354,18 +4495,96 @@ mod tests {
             (680.0, 600.0),
             (608.0, 496.0),
             (506.0, 413.0),
+            (420.0, 620.0),
             (360.0, 480.0),
+            (320.0, 620.0),
             (320.0, 480.0),
         ] {
             for trigger in triggers {
                 let layout = popup_layout(rect(0.0, 0.0, window_width, window_height), trigger);
                 let help = schedule_trigger_help(trigger);
-                assert_eq!(
-                    charts::fit_text(&help, width(layout.help), TYPE_CAPTION),
-                    help,
-                    "{help:?} did not fit at {window_width}x{window_height}"
+                assert!(
+                    help.contains("while the app is running"),
+                    "{help:?} must state that the schedule runs only while the app is running"
                 );
+                let lines = popup_help_lines(&help, width(layout.help));
+                assert!(!lines.is_empty());
+                assert_eq!(
+                    lines.join(" "),
+                    help,
+                    "{help:?} was clipped at {window_width}x{window_height}"
+                );
+                let expected_help_height = lines.len() as f32 * POPUP_HELPER_HEIGHT;
+                assert!(
+                    (height(layout.help) - expected_help_height).abs() <= 0.001,
+                    "{help:?} help height must fit its wrapped lines at {window_width}x{window_height}"
+                );
+                for line in &lines {
+                    assert_eq!(
+                        charts::fit_text(line, width(layout.help), TYPE_CAPTION),
+                        *line,
+                        "{help:?} line {line:?} did not fit at {window_width}x{window_height}"
+                    );
+                }
             }
+        }
+    }
+
+    #[test]
+    fn popup_help_and_disclosure_state_that_monitoring_runs_only_while_running() {
+        let window = rect(0.0, 0.0, 760.0, 620.0);
+        for trigger in [
+            interval(60),
+            ScheduleTrigger::SignIn,
+            ScheduleTrigger::LowMemory {
+                threshold_percent: 85.0,
+            },
+        ] {
+            let layout = popup_layout(window, trigger);
+            let help = schedule_trigger_help(trigger);
+            assert!(help.contains("while the app is running"));
+            assert_eq!(popup_help_lines(&help, width(layout.help)).join(" "), help);
+            let disclosure = layout.disclosure.expect("disclosure at 760x620");
+            assert!(width(disclosure) > 0.0 && height(disclosure) > 0.0);
+            assert!(SCHEDULE_DISCLOSURE.contains("only while the cleaner is running"));
+            let lines = wrapped_caption_lines(SCHEDULE_DISCLOSURE, width(disclosure), 3);
+            assert_eq!(lines.join(" "), SCHEDULE_DISCLOSURE);
+            for line in &lines {
+                assert_eq!(charts::fit_text(line, width(disclosure), TYPE_CAPTION), *line);
+            }
+        }
+        let tight = popup_layout(rect(0.0, 0.0, 320.0, 480.0), interval(60));
+        assert!(tight.disclosure.is_none());
+        assert!(schedule_trigger_help(interval(60)).contains("while the app is running"));
+    }
+
+    #[test]
+    fn calendar_legend_sits_above_grid_and_is_visible_without_scrolling_at_760x620() {
+        let calendar = CalendarState::new(date(2026, 12, 20));
+        for collapsed in [false, true] {
+            let shell = crate::ui::shell_layout(760.0, 620.0, collapsed);
+            let viewport = crate::ui::content_viewport(&shell);
+            let content_width = crate::ui::pages::page_content_width(viewport);
+            let layout = layout_for(content_width, Some(&calendar), 0, 0, false, 0);
+            assert!(layout.calendar_subtitle.bottom <= layout.calendar_legend.top + 0.001);
+            assert!(
+                layout.calendar_legend.bottom <= layout.calendar_weekday_headers[0].top + 0.001
+            );
+            assert!(
+                layout.calendar_weekday_headers[0].bottom
+                    <= layout.calendar_cells[0].bounds.top + 0.001
+            );
+            assert!(
+                layout
+                    .calendar_cells
+                    .iter()
+                    .all(|cell| cell.bounds.top >= layout.calendar_legend.bottom - 0.001)
+            );
+            assert!(
+                layout.calendar_legend.top >= 0.0
+                    && layout.calendar_legend.bottom <= height(viewport) + 0.001,
+                "calendar legend must be visible without scrolling at 760x620"
+            );
         }
     }
 

@@ -45,9 +45,13 @@ with, sponsored by or endorsed by Microsoft.
 Bundled icon geometry
 
 The bundled Lucide (default) and Tabler icon styles are generated from the
-official Iconify SVG data for those open-source icon sets. The selectable
-Classic style is original to this project. Both bundled sets remain under their
-own licenses:
+official Iconify SVG data for those open-source icon sets. The in-repo generator
+`tools/gen_icons.mjs` holds the icon-name-to-slug mapping and fetches
+`https://api.iconify.design/lucide.json` and
+`https://api.iconify.design/tabler.json` to write
+`crates/app/src/ui/icon_data.rs`; no upstream icon-set version is pinned, so
+regeneration uses the data current at that time. The selectable Classic style is
+original to this project. Both bundled sets remain under their own licenses:
 
 Lucide icons (https://lucide.dev)
 

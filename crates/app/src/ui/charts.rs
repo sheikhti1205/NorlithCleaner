@@ -3200,7 +3200,7 @@ pub fn draw_donut_chart(
     canvas: &Canvas<'_>,
     bounds: D2D_RECT_F,
     slices: &[DonutSlice<'_>],
-    unit: MetricUnit,
+    format: impl Fn(f64) -> String,
     reveal: f32,
     mouse: Option<(f32, f32)>,
     hover: Option<DonutHover<'_>>,
@@ -3348,7 +3348,7 @@ pub fn draw_donut_chart(
                     slice.value,
                     max_value,
                 );
-                let value_text = unit.format_value(slice.value);
+                let value_text = format(slice.value);
                 let fit = petal_text_fit(
                     &value_text,
                     slice.label,
@@ -3444,7 +3444,7 @@ pub fn draw_donut_chart(
         );
         let text_left = (dot_x + 3.0 + SPACE_2).min(row.right);
         let text_bounds = rect(text_left, row.top, row.right, row.bottom);
-        let value = unit.format_value(slice.value);
+        let value = format(slice.value);
         let text = combined_legend_text(slice.label, Some(&value));
         if weight <= 0.001 {
             draw_text_fit(
@@ -4163,7 +4163,7 @@ pub fn draw_chart_with_hover_at_window(
                 canvas,
                 layout.plot,
                 &slices,
-                input.unit,
+                |value| input.unit.format_value(value),
                 motion.reveal,
                 mouse,
                 donut_hover,
