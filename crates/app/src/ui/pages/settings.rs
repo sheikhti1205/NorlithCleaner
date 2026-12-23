@@ -27,7 +27,8 @@ use crate::ui::tokens::{
     RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL,
 };
 use crate::ui::widgets::{
-    brush_ref, height, rect, segment_rect, solid, width, ButtonKind, Canvas, ChipTone, TextAlign,
+    brush_ref, dropdown_layout, height, rect, segment_rect, solid, width, ButtonKind, Canvas,
+    ChipTone, TextAlign,
 };
 
 use super::{
@@ -175,7 +176,6 @@ const SECTION_LABEL_HEIGHT: f32 = 28.0;
 const RAIL_SIZE_ROW_HEIGHT: f32 = 78.0;
 const RAIL_ITEM_ROW_HEIGHT: f32 = 42.0;
 const UPDATE_LATENCY_ROW_HEIGHT: f32 = 78.0;
-const UPDATE_LATENCY_OPTION_HEIGHT: f32 = 30.0;
 const BUTTON_HEIGHT: f32 = 36.0;
 const RAIL_PREVIEW_HEIGHT: f32 = 260.0;
 /// Number of rail theme chips in the picker; one per preset.
@@ -402,29 +402,13 @@ pub struct UpdateLatencyRowLayout {
     pub row: D2D_RECT_F,
     pub label: D2D_RECT_F,
     pub field: D2D_RECT_F,
-    pub options: [D2D_RECT_F; 5],
 }
 
 fn update_latency_row(y: f32, left: f32, right: f32) -> UpdateLatencyRowLayout {
     let row = rect(left, y, right, y + UPDATE_LATENCY_ROW_HEIGHT);
     let label = rect(left, y + 2.0, right, y + 26.0);
     let field = rect(left, y + 30.0, (left + 200.0).min(right), y + 64.0);
-    let mut options = [rect(0.0, 0.0, 0.0, 0.0); 5];
-    for (index, option) in options.iter_mut().enumerate() {
-        let top = y + 66.0 + index as f32 * UPDATE_LATENCY_OPTION_HEIGHT;
-        *option = rect(
-            field.left,
-            top,
-            field.right,
-            top + UPDATE_LATENCY_OPTION_HEIGHT,
-        );
-    }
-    UpdateLatencyRowLayout {
-        row,
-        label,
-        field,
-        options,
-    }
+    UpdateLatencyRowLayout { row, label, field }
 }
 
 fn latency_label(ms: u32) -> String {
@@ -1356,15 +1340,26 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Some(UPDATE_LATENCY_FOCUS),
     );
     if context.shell.update_latency_open() {
+        let field = screen_rect(
+            context.viewport,
+            measured.update_latency_row.field,
+            context.scroll_offset,
+        );
+        let layout = dropdown_layout(
+            field,
+            UPDATE_LATENCY_OPTIONS_MS.len(),
+            context.viewport,
+            0.0,
+        );
         for (index, option) in UPDATE_LATENCY_OPTIONS_MS.iter().copied().enumerate() {
-            if let Some(bounds) = measured.update_latency_row.options.get(index).copied() {
-                add_hit(
-                    &mut hits,
-                    context,
-                    bounds,
-                    Action::Command(PageCommand::SetUpdateLatency(option)),
-                    Some(UPDATE_LATENCY_FOCUS),
-                );
+            if let Some(bounds) = layout.options.get(index).copied() {
+                if let Some(clipped) = clip_rect(bounds, context.viewport) {
+                    hits.push(HitRegion {
+                        bounds: clipped,
+                        action: Action::Command(PageCommand::SetUpdateLatency(option)),
+                        focus: Some(UPDATE_LATENCY_FOCUS),
+                    });
+                }
             }
         }
     }
@@ -1884,56 +1879,8 @@ fn draw_update_latency_row(
     }
     let open = context.shell.update_latency_open();
     let hovered = context.hover == Some(Action::Command(PageCommand::ToggleUpdateLatencyMenu));
-    let fill = if open || hovered {
-        &canvas.brushes.card_hover
-    } else {
-        &canvas.brushes.card_alt
-    };
-    canvas.fill_round(field, RADIUS_CONTROL, brush_ref(fill));
-    canvas.stroke_round(
-        field,
-        RADIUS_CONTROL,
-        brush_ref(if open {
-            &canvas.brushes.accent
-        } else {
-            &canvas.brushes.border
-        }),
-        1.0,
-    );
-    let text_bounds = rect(
-        field.left + SPACE_2,
-        field.top,
-        (field.right - 24.0).max(field.left),
-        field.bottom,
-    );
-    canvas.text_small(
-        &latency_label(selected_ms),
-        text_bounds,
-        brush_ref(&canvas.brushes.ink),
-    );
-    let cx = (field.right - 14.0).max(field.left + 8.0);
-    let cy = field.top + height(field) * 0.5;
-    let chevron = if open { -1.0 } else { 1.0 };
-    let muted = brush_ref(&canvas.brushes.muted);
-    canvas.line(
-        cx - 4.0,
-        cy - 2.0 * chevron,
-        cx,
-        cy + 2.0 * chevron,
-        1.5,
-        muted,
-    );
-    canvas.line(
-        cx,
-        cy + 2.0 * chevron,
-        cx + 4.0,
-        cy - 2.0 * chevron,
-        1.5,
-        muted,
-    );
-    if context.focused == Some(UPDATE_LATENCY_FOCUS) {
-        canvas.focus_ring(field, RADIUS_CONTROL);
-    }
+    let focused = context.focused == Some(UPDATE_LATENCY_FOCUS);
+    canvas.dropdown_field(field, &latency_label(selected_ms), open, hovered, focused);
 }
 
 fn draw_update_latency_menu(
@@ -1945,40 +1892,31 @@ fn draw_update_latency_menu(
     if !context.shell.update_latency_open() {
         return;
     }
-    for (index, ms) in UPDATE_LATENCY_OPTIONS_MS.iter().copied().enumerate() {
-        let Some(bounds) = row.options.get(index).copied() else {
-            continue;
-        };
-        let bounds = screen_rect(context.viewport, bounds, context.scroll_offset);
-        if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
-            continue;
-        }
-        let hovered = context.hover == Some(Action::Command(PageCommand::SetUpdateLatency(ms)));
-        let fill = if hovered {
-            &canvas.brushes.card_hover
-        } else if ms == selected_ms {
-            &canvas.brushes.accent_soft
-        } else {
-            &canvas.brushes.card
-        };
-        canvas.fill_round(bounds, RADIUS_SMALL, brush_ref(fill));
-        canvas.stroke_round(bounds, RADIUS_SMALL, brush_ref(&canvas.brushes.border), 1.0);
-        let text_bounds = rect(
-            bounds.left + SPACE_2,
-            bounds.top,
-            bounds.right - SPACE_2,
-            bounds.bottom,
-        );
-        canvas.text_small(
-            &latency_label(ms),
-            text_bounds,
-            brush_ref(if ms == selected_ms {
-                &canvas.brushes.accent
-            } else {
-                &canvas.brushes.ink
-            }),
-        );
-    }
+    let field = screen_rect(context.viewport, row.field, context.scroll_offset);
+    let layout = dropdown_layout(
+        field,
+        UPDATE_LATENCY_OPTIONS_MS.len(),
+        context.viewport,
+        0.0,
+    );
+    let labels: Vec<String> = UPDATE_LATENCY_OPTIONS_MS
+        .iter()
+        .copied()
+        .map(latency_label)
+        .collect();
+    let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let hovered = UPDATE_LATENCY_OPTIONS_MS
+        .iter()
+        .position(|ms| context.hover == Some(Action::Command(PageCommand::SetUpdateLatency(*ms))));
+    let selected = latency_index(selected_ms);
+    canvas.dropdown_options(
+        &layout,
+        &label_refs,
+        Some(selected),
+        None,
+        hovered,
+        &[],
+    );
 }
 
 fn draw_rail_size_slider(

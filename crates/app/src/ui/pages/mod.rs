@@ -32,34 +32,38 @@ use norlith_core::motion::Easing;
 use norlith_core::preview::PreviewSpec;
 use norlith_core::rail::{RailMetric, RailVisualStyle};
 use norlith_core::settings::{
-    clamp_chart_height_dip, clamp_chart_live_window_seconds, ChartSelectionSetting,
-    ChartWindowSetting, CleanerSettings, CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP,
-    CHART_HEIGHT_MIN_DIP, CHART_HEIGHT_STEP_DIP, CHART_LIVE_WINDOW_DEFAULT_SECONDS,
-    CHART_LIVE_WINDOW_MAX_SECONDS, CHART_LIVE_WINDOW_MIN_SECONDS, CHART_PAGE_COUNT,
+    clamp_chart_height_dip, clamp_chart_live_window_seconds, ChartComboStyleSetting,
+    ChartSelectionSetting, ChartWindowSetting, CleanerSettings, ComboLayerStyle,
+    CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP, CHART_HEIGHT_MIN_DIP, CHART_HEIGHT_STEP_DIP,
+    CHART_LIVE_WINDOW_DEFAULT_SECONDS, CHART_LIVE_WINDOW_MAX_SECONDS,
+    CHART_LIVE_WINDOW_MIN_SECONDS, CHART_PAGE_COUNT,
 };
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
-use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_NORMAL;
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+};
 
 use crate::alerts::{AlertSeverity, AlertStatus};
 use crate::history_store::HistoryStore;
 use crate::sampler::telemetry::{
-    CoreReading, MetricEntry, ProcessActionMask, ProcessReading, TelemetryBundle,
+    ids, CoreReading, MetricEntry, ProcessActionMask, ProcessReading, TelemetryBundle,
 };
 use crate::state::{Page, PageCommand, ProcessSort, ProcessSortKey, Shell};
 use crate::ui::charts::{
-    self, ChartInput, ChartMotion, ChartPresentation, ChartWindow, SeriesColor,
+    self, ChartInput, ChartMotion, ChartPresentation, ChartWindow, ComboSeriesStyle, SeriesColor,
 };
 use crate::ui::focus::FocusId;
 use crate::ui::icons::{self, Icon};
 use crate::ui::motion::{self, MotionState};
 use crate::ui::tokens::{
-    Tokens, RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
-    TYPE_HEADING, TYPE_SECTION, TYPE_SMALL,
+    Tokens, RADIUS_CARD, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3,
+    SPACE_4, SPACE_6, TYPE_HEADING, TYPE_SECTION, TYPE_SMALL,
 };
 use crate::ui::widgets::{
-    brush_ref, clamp01, contains, height, inset, rect, segment_rect, width, ButtonKind,
-    ButtonVisual, Canvas, ChipTone, TextAlign,
+    brush_ref, clamp01, contains, dropdown_hit, dropdown_layout, height, inset, rect, width,
+    ButtonKind, ButtonVisual, Canvas, ChipTone, DropdownLayout, TextAlign,
+    DROPDOWN_OPTION_HEIGHT,
 };
 use crate::ui::{self, ShellLayout};
 
@@ -182,6 +186,393 @@ impl ChartViewport {
     }
 }
 
+/// Which chart selector field currently owns the transient option list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChartMenuKind {
+    Range,
+    Presentation,
+}
+
+/// Transient state of one open chart selector option list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChartMenuState {
+    pub page: Page,
+    pub kind: ChartMenuKind,
+    pub highlighted: usize,
+    pub scroll_start: usize,
+}
+
+/// What a pointer click did while a chart option list was open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChartMenuClick {
+    Option(usize),
+    Field,
+    Dismiss,
+}
+
+/// One editable row of the Customize Combo popup draft.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComboDraftRow {
+    pub metric: String,
+    pub label: String,
+    pub color: SeriesColor,
+    pub overlay: bool,
+    pub style: Option<ComboLayerStyle>,
+}
+
+/// Draft edits held by the Customize Combo popup until Apply or Cancel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComboCustomizeDraft {
+    pub page: Page,
+    pub rows: Vec<ComboDraftRow>,
+    pub previous_presentation: ChartPresentation,
+    pub active_row: Option<usize>,
+    pub layer_highlight: usize,
+    pub scroll_offset: f32,
+}
+
+/// Pointer hover target inside the Customize Combo popup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComboPopupHover {
+    Row(usize),
+    StyleOption(usize),
+    Reset,
+    Cancel,
+    Apply,
+}
+
+/// One series' stable metadata for the Combo customizer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ComboSeriesSpec {
+    pub metric: MetricId,
+    pub label: &'static str,
+    pub color: SeriesColor,
+}
+
+const OVERVIEW_COMBO_SERIES: [ComboSeriesSpec; 3] = [
+    ComboSeriesSpec { metric: ids::CPU_TOTAL, label: "Total", color: SeriesColor::Blue },
+    ComboSeriesSpec { metric: ids::CPU_KERNEL, label: "Kernel", color: SeriesColor::Mauve },
+    ComboSeriesSpec { metric: ids::CPU_USER, label: "User", color: SeriesColor::Teal },
+];
+const CPU_COMBO_SERIES: [ComboSeriesSpec; 3] = OVERVIEW_COMBO_SERIES;
+const MEMORY_COMBO_SERIES: [ComboSeriesSpec; 2] = [
+    ComboSeriesSpec { metric: ids::MEMORY_USED, label: "Used", color: SeriesColor::Blue },
+    ComboSeriesSpec { metric: ids::MEMORY_AVAILABLE, label: "Available", color: SeriesColor::Teal },
+];
+const GPU_COMBO_SERIES: [ComboSeriesSpec; 2] = [
+    ComboSeriesSpec { metric: ids::GPU_ENGINE_MAX, label: "Max engine", color: SeriesColor::Mauve },
+    ComboSeriesSpec { metric: ids::GPU_VRAM_SHARE, label: "VRAM share", color: SeriesColor::Blue },
+];
+const NPU_COMBO_SERIES: [ComboSeriesSpec; 1] = [ComboSeriesSpec {
+    metric: ids::NPU_UTILIZATION,
+    label: "NPU utilization",
+    color: SeriesColor::Teal,
+}];
+const STORAGE_COMBO_SERIES: [ComboSeriesSpec; 1] = [ComboSeriesSpec {
+    metric: ids::DISK_ACTIVITY,
+    label: "Disk",
+    color: SeriesColor::Teal,
+}];
+const BATTERY_COMBO_SERIES: [ComboSeriesSpec; 1] = [ComboSeriesSpec {
+    metric: ids::BATTERY_PERCENT,
+    label: "Charge",
+    color: SeriesColor::Mint,
+}];
+const NETWORK_COMBO_SERIES: [ComboSeriesSpec; 2] = [
+    ComboSeriesSpec { metric: ids::NETWORK_RECEIVE_RATE, label: "Receive", color: SeriesColor::Blue },
+    ComboSeriesSpec { metric: ids::NETWORK_SEND_RATE, label: "Send", color: SeriesColor::Teal },
+];
+
+/// Stable series metadata for one timeline page's Combo presentation.
+pub fn combo_series_for_page(page: Page) -> &'static [ComboSeriesSpec] {
+    match page {
+        Page::Overview => &OVERVIEW_COMBO_SERIES,
+        Page::Cpu => &CPU_COMBO_SERIES,
+        Page::Memory => &MEMORY_COMBO_SERIES,
+        Page::Gpu => &GPU_COMBO_SERIES,
+        Page::Npu => &NPU_COMBO_SERIES,
+        Page::Storage => &STORAGE_COMBO_SERIES,
+        Page::Battery => &BATTERY_COMBO_SERIES,
+        Page::Network => &NETWORK_COMBO_SERIES,
+        _ => &[],
+    }
+}
+
+/// Default Combo layer styles for one page, in series order.
+pub fn default_combo_styles_for_page(page: Page) -> Vec<ChartComboStyleSetting> {
+    let specs = combo_series_for_page(page);
+    specs
+        .iter()
+        .enumerate()
+        .map(|(index, spec)| {
+            let style = ComboSeriesStyle::default_for(index, specs.len());
+            ChartComboStyleSetting {
+                metric: spec.metric.as_str().to_string(),
+                style: style.style,
+                overlay: style.overlay,
+            }
+        })
+        .collect()
+}
+
+fn resolve_combo_styles(page: Page, styles: &[ChartComboStyleSetting]) -> Vec<ChartComboStyleSetting> {
+    let specs = combo_series_for_page(page);
+    let single = specs.len() == 1;
+    let mut resolved = default_combo_styles_for_page(page);
+    for (index, spec) in specs.iter().enumerate() {
+        let Some(saved) = styles
+            .iter()
+            .find(|item| item.metric.eq_ignore_ascii_case(spec.metric.as_str()))
+        else {
+            continue;
+        };
+        if single && saved.overlay == Some(saved.style) {
+            continue;
+        }
+        let overlay = if single { saved.overlay } else { None };
+        resolved[index] = ChartComboStyleSetting {
+            metric: spec.metric.as_str().to_string(),
+            style: saved.style,
+            overlay,
+        };
+    }
+    resolved
+}
+
+/// Formatted remembered Live duration for the range selector label.
+pub fn live_window_label(seconds: u32) -> String {
+    let seconds = clamp_chart_live_window_seconds(seconds);
+    if seconds % 3600 == 0 {
+        let hours = seconds / 3600;
+        if hours == 1 {
+            "1 hour".to_string()
+        } else {
+            format!("{hours} hours")
+        }
+    } else if seconds % 60 == 0 {
+        let minutes = seconds / 60;
+        if minutes == 1 {
+            "1 min".to_string()
+        } else {
+            format!("{minutes} min")
+        }
+    } else {
+        format!("{seconds} s")
+    }
+}
+
+/// Selector label for one range, including the saved Live duration.
+pub fn range_selector_label(range: Range, live_seconds: u32) -> String {
+    match range {
+        Range::Live => format!("Live · {}", live_window_label(live_seconds)),
+        Range::Day => "1D · 24 hours".to_string(),
+        Range::Week => "1W · 7 days".to_string(),
+        Range::Month => "1M · 30 days".to_string(),
+        Range::Lifetime => "All · 365 days".to_string(),
+    }
+}
+
+/// Toggles or opens the chart option list state.
+pub fn open_chart_menu_state(
+    current: Option<ChartMenuState>,
+    page: Page,
+    kind: ChartMenuKind,
+    highlighted: usize,
+) -> Option<ChartMenuState> {
+    if current.is_some_and(|menu| menu.page == page && menu.kind == kind) {
+        None
+    } else {
+        Some(ChartMenuState {
+            page,
+            kind,
+            highlighted,
+            scroll_start: 0,
+        })
+    }
+}
+
+/// Option count of one chart menu.
+pub fn chart_menu_len(page: Page, kind: ChartMenuKind) -> usize {
+    match kind {
+        ChartMenuKind::Range => Range::ALL.len(),
+        ChartMenuKind::Presentation => presentations_for_page(page).len(),
+    }
+}
+
+/// Initial highlighted option index for a newly opened menu.
+pub fn chart_menu_selected_index(
+    view: &PageViewState,
+    page: Page,
+    kind: ChartMenuKind,
+) -> usize {
+    match kind {
+        ChartMenuKind::Range => Range::ALL
+            .iter()
+            .position(|range| *range == view.range(page))
+            .unwrap_or(0),
+        ChartMenuKind::Presentation => presentations_for_page(page)
+            .iter()
+            .position(|presentation| *presentation == view.presentation(page))
+            .unwrap_or(0),
+    }
+}
+
+/// Moves a chart menu highlight with wrap-around.
+pub fn move_chart_menu_highlight(
+    mut menu: ChartMenuState,
+    delta: i32,
+) -> ChartMenuState {
+    let len = chart_menu_len(menu.page, menu.kind);
+    if len > 0 {
+        let index = menu.highlighted.min(len - 1) as i32;
+        menu.highlighted = (index + delta).rem_euclid(len as i32) as usize;
+    }
+    menu
+}
+
+/// Clamps a chart menu highlight into its option list.
+pub fn set_chart_menu_highlight(
+    mut menu: ChartMenuState,
+    index: usize,
+) -> ChartMenuState {
+    let len = chart_menu_len(menu.page, menu.kind);
+    if len > 0 {
+        menu.highlighted = index.min(len - 1);
+    }
+    menu
+}
+
+/// Pointer click routing while one chart option list is open.
+pub fn chart_menu_click(option: Option<usize>, field: bool) -> ChartMenuClick {
+    if let Some(index) = option {
+        ChartMenuClick::Option(index)
+    } else if field {
+        ChartMenuClick::Field
+    } else {
+        ChartMenuClick::Dismiss
+    }
+}
+
+/// Focus ids of the Customize Combo popup's footer buttons.
+pub const COMBO_RESET_FOCUS: FocusId = FocusId::new("page-combo-reset");
+pub const COMBO_CANCEL_FOCUS: FocusId = FocusId::new("page-combo-cancel");
+pub const COMBO_APPLY_FOCUS: FocusId = FocusId::new("page-combo-apply");
+const COMBO_ROW_FOCUS: [FocusId; 6] = [
+    FocusId::new("page-combo-row-0"),
+    FocusId::new("page-combo-row-1"),
+    FocusId::new("page-combo-row-2"),
+    FocusId::new("page-combo-row-3"),
+    FocusId::new("page-combo-row-4"),
+    FocusId::new("page-combo-row-5"),
+];
+
+pub fn combo_row_focus_id(index: usize) -> Option<FocusId> {
+    COMBO_ROW_FOCUS.get(index).copied()
+}
+
+pub fn combo_row_index_for_focus(id: &str) -> Option<usize> {
+    COMBO_ROW_FOCUS.iter().position(|focus| focus.as_str() == id)
+}
+
+pub fn combo_popup_focus_order(row_count: usize) -> Vec<FocusId> {
+    let mut order: Vec<FocusId> = (0..row_count.min(COMBO_ROW_FOCUS.len()))
+        .map(|index| COMBO_ROW_FOCUS[index])
+        .collect();
+    order.push(COMBO_RESET_FOCUS);
+    order.push(COMBO_CANCEL_FOCUS);
+    order.push(COMBO_APPLY_FOCUS);
+    order
+}
+
+pub fn combo_style_option_id(row: usize, option: usize) -> String {
+    format!("page-combo-row-{row}-style-{option}")
+}
+
+pub fn parse_combo_style_option_id(id: &str) -> Option<(usize, usize)> {
+    let rest = id.strip_prefix("page-combo-row-")?;
+    let (row, option) = rest.split_once("-style-")?;
+    Some((row.parse().ok()?, option.parse().ok()?))
+}
+
+pub fn combo_style_choice_label(choice: Option<ComboLayerStyle>) -> &'static str {
+    match choice {
+        Some(style) => style.label(),
+        None => "None",
+    }
+}
+
+pub fn page_route_slug(page: Page) -> &'static str {
+    match page {
+        Page::Overview => "overview",
+        Page::Cpu => "cpu",
+        Page::Memory => "memory",
+        Page::Gpu => "gpu",
+        Page::DiscreteGpu => "discrete-gpu",
+        Page::Npu => "npu",
+        Page::Storage => "storage",
+        Page::Battery => "battery",
+        Page::Network => "network",
+        Page::Usage => "usage",
+        Page::Cleanup => "cleanup",
+        Page::Schedule => "schedule",
+        Page::Activity => "activity",
+        Page::Settings => "settings",
+        Page::About => "about",
+    }
+}
+
+fn range_option_key(range: Range) -> &'static str {
+    match range {
+        Range::Live => "live",
+        Range::Day => "day",
+        Range::Week => "week",
+        Range::Month => "month",
+        Range::Lifetime => "lifetime",
+    }
+}
+
+fn presentation_option_key(presentation: ChartPresentation) -> &'static str {
+    match presentation {
+        ChartPresentation::Combo => "combo",
+        ChartPresentation::Line => "line",
+        ChartPresentation::Area => "area",
+        ChartPresentation::Bars => "bars",
+        ChartPresentation::Dotted => "dotted",
+        ChartPresentation::Sparkline => "spark",
+        ChartPresentation::Donut => "petals",
+        ChartPresentation::GroupedBars => "grouped",
+        ChartPresentation::StackedBars => "stacked",
+        ChartPresentation::Ring => "ring",
+    }
+}
+
+pub fn range_option_id(page: Page, range: Range) -> String {
+    format!("page-{}-range-{}", page_route_slug(page), range_option_key(range))
+}
+
+pub fn presentation_option_id(page: Page, presentation: ChartPresentation) -> String {
+    format!(
+        "page-{}-presentation-{}",
+        page_route_slug(page),
+        presentation_option_key(presentation)
+    )
+}
+
+pub fn chart_menu_action_for_id(page: Page, kind: ChartMenuKind, id: &str) -> Option<Action> {
+    match kind {
+        ChartMenuKind::Range => Range::ALL
+            .iter()
+            .copied()
+            .find(|range| range_option_id(page, *range) == id)
+            .map(|range| Action::SetRange(page, range)),
+        ChartMenuKind::Presentation => presentations_for_page(page)
+            .iter()
+            .copied()
+            .find(|presentation| presentation_option_id(page, *presentation) == id)
+            .map(|presentation| Action::SetPresentation(page, presentation)),
+    }
+}
+
 /// Session state for page controls, owned by the host but pure enough for tests.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PageViewState {
@@ -193,6 +584,8 @@ pub struct PageViewState {
     viewport: [ChartViewport; Page::COUNT],
     /// Per-page remembered Live window length in seconds.
     live_window_seconds: [u32; Page::COUNT],
+    /// Per-page Combo layer styles in series order, keyed by metric id.
+    combo_styles: [Vec<ChartComboStyleSetting>; Page::COUNT],
     /// Saved height of the main timeline chart card, in DIPs.
     chart_height_dip: u32,
 }
@@ -252,6 +645,9 @@ impl Default for PageViewState {
             zoom: [None; Page::COUNT],
             viewport: [ChartViewport::Following; Page::COUNT],
             live_window_seconds: [CHART_LIVE_WINDOW_DEFAULT_SECONDS; Page::COUNT],
+            combo_styles: std::array::from_fn(|index| {
+                default_combo_styles_for_page(Page::from_u8(index as u8))
+            }),
             chart_height_dip: CHART_HEIGHT_DEFAULT_DIP,
         }
     }
@@ -267,6 +663,9 @@ impl PageViewState {
             if let Some(seconds) = settings.chart_live_window_seconds.get(index) {
                 state.set_live_window_seconds(page, *seconds);
             }
+            if let Some(styles) = settings.chart_combo_styles.get(index) {
+                state.set_combo_styles(page, styles);
+            }
             if let Some(setting) = settings.chart_selections.get(index) {
                 state.set_range(page, setting.range);
                 if let Some(presentation) = setting
@@ -274,6 +673,11 @@ impl PageViewState {
                     .as_deref()
                     .and_then(ChartPresentation::from_label)
                 {
+                    let presentation = match presentation {
+                        ChartPresentation::GroupedBars
+                        | ChartPresentation::StackedBars => ChartPresentation::Bars,
+                        other => other,
+                    };
                     state.set_presentation(page, presentation);
                 }
             }
@@ -335,6 +739,17 @@ impl PageViewState {
                 .copied()
                 .map(clamp_chart_live_window_seconds)
                 .unwrap_or(CHART_LIVE_WINDOW_DEFAULT_SECONDS)
+        })
+    }
+
+    /// Per-page Combo layer styles ready to store, in page order.
+    pub fn chart_combo_styles(&self) -> [Vec<ChartComboStyleSetting>; CHART_PAGE_COUNT] {
+        std::array::from_fn(|index| {
+            let page = Page::from_u8(index as u8);
+            self.combo_styles
+                .get(index)
+                .map(|styles| resolve_combo_styles(page, styles))
+                .unwrap_or_else(|| default_combo_styles_for_page(page))
         })
     }
 }
@@ -415,6 +830,49 @@ impl PageViewState {
                 selection.presentation = presentation;
             }
         }
+    }
+
+    /// Current per-series Combo layer styles for one page, in series order.
+    pub fn combo_styles(&self, page: Page) -> &[ChartComboStyleSetting] {
+        self.combo_styles
+            .get(page.index())
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// Replaces one page's Combo layer styles after validation by metric id.
+    pub fn set_combo_styles(&mut self, page: Page, styles: &[ChartComboStyleSetting]) -> bool {
+        let resolved = resolve_combo_styles(page, styles);
+        if let Some(slot) = self.combo_styles.get_mut(page.index()) {
+            if *slot != resolved {
+                *slot = resolved;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Restores one page's default Combo layer styles.
+    pub fn reset_combo_styles(&mut self, page: Page) -> bool {
+        let defaults = default_combo_styles_for_page(page);
+        if let Some(slot) = self.combo_styles.get_mut(page.index()) {
+            if *slot != defaults {
+                *slot = defaults;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Combo layer styles as the chart renderer reads them for one page.
+    pub fn combo_layer_styles(&self, page: Page) -> Vec<ComboSeriesStyle> {
+        self.combo_styles(page)
+            .iter()
+            .map(|entry| ComboSeriesStyle {
+                style: entry.style,
+                overlay: entry.overlay,
+            })
+            .collect()
     }
 
     /// Absolute time viewport of one page's timeline chart.
@@ -686,6 +1144,774 @@ fn clamp_inspection_start(start: i64, duration: i64, bounds: HistoryWindow) -> i
     start.clamp(bounds.start, bounds.end.saturating_sub(duration))
 }
 
+fn combo_draft_rows(page: Page, styles: &[ChartComboStyleSetting]) -> Vec<ComboDraftRow> {
+    let specs = combo_series_for_page(page);
+    let single = specs.len() == 1;
+    let defaults = default_combo_styles_for_page(page);
+    let mut rows = Vec::new();
+    for (index, spec) in specs.iter().enumerate() {
+        let saved = styles
+            .iter()
+            .find(|item| item.metric.eq_ignore_ascii_case(spec.metric.as_str()));
+        let fallback = defaults.get(index);
+        let primary = saved
+            .map(|entry| entry.style)
+            .or_else(|| fallback.map(|entry| entry.style))
+            .unwrap_or(ComboLayerStyle::Bars);
+        let default_overlay = fallback.and_then(|entry| entry.overlay);
+        let overlay = saved
+            .map(|entry| {
+                if entry.overlay == Some(entry.style) {
+                    default_overlay
+                } else {
+                    entry.overlay
+                }
+            })
+            .unwrap_or(default_overlay)
+            .filter(|style| *style != primary);
+        if single {
+            rows.push(ComboDraftRow {
+                metric: spec.metric.as_str().to_string(),
+                label: format!("{} Primary", spec.label),
+                color: spec.color,
+                overlay: false,
+                style: Some(primary),
+            });
+            rows.push(ComboDraftRow {
+                metric: spec.metric.as_str().to_string(),
+                label: format!("{} Overlay", spec.label),
+                color: spec.color,
+                overlay: true,
+                style: overlay,
+            });
+        } else {
+            rows.push(ComboDraftRow {
+                metric: spec.metric.as_str().to_string(),
+                label: spec.label.to_string(),
+                color: spec.color,
+                overlay: false,
+                style: Some(primary),
+            });
+        }
+    }
+    rows
+}
+
+impl ComboCustomizeDraft {
+    pub fn new(
+        page: Page,
+        styles: &[ChartComboStyleSetting],
+        previous_presentation: ChartPresentation,
+    ) -> Option<Self> {
+        let rows = combo_draft_rows(page, styles);
+        if rows.is_empty() {
+            return None;
+        }
+        Some(Self {
+            page,
+            rows,
+            previous_presentation,
+            active_row: None,
+            layer_highlight: 0,
+            scroll_offset: 0.0,
+        })
+    }
+
+    pub fn is_single_series(&self) -> bool {
+        self.rows.len() == 2
+            && self.rows[0]
+                .metric
+                .eq_ignore_ascii_case(&self.rows[1].metric)
+            && !self.rows[0].overlay
+            && self.rows[1].overlay
+    }
+
+    pub fn row_choices(&self, row: usize) -> Vec<Option<ComboLayerStyle>> {
+        let Some(item) = self.rows.get(row) else {
+            return Vec::new();
+        };
+        if item.overlay {
+            let mut choices = vec![None];
+            choices.extend(ComboLayerStyle::ALL.iter().copied().map(Some));
+            choices
+        } else {
+            ComboLayerStyle::ALL.iter().copied().map(Some).collect()
+        }
+    }
+
+    pub fn choice_disabled(&self, row: usize, index: usize) -> bool {
+        let choices = self.row_choices(row);
+        let Some(choice) = choices.get(index).copied() else {
+            return true;
+        };
+        if !self.is_single_series() {
+            return false;
+        }
+        match row {
+            0 => self
+                .rows
+                .get(1)
+                .and_then(|item| item.style)
+                .is_some_and(|other| choice == Some(other)),
+            1 => self
+                .rows
+                .get(0)
+                .and_then(|item| item.style)
+                .is_some_and(|other| choice == Some(other)),
+            _ => false,
+        }
+    }
+
+    pub fn current_choice_index(&self, row: usize) -> usize {
+        let choices = self.row_choices(row);
+        let current = self.rows.get(row).and_then(|item| item.style);
+        choices
+            .iter()
+            .position(|choice| *choice == current)
+            .unwrap_or(0)
+    }
+
+    pub fn open_row(&mut self, row: usize) {
+        if row >= self.rows.len() {
+            return;
+        }
+        self.active_row = Some(row);
+        let choices = self.row_choices(row);
+        let mut index = self
+            .current_choice_index(row)
+            .min(choices.len().saturating_sub(1));
+        if self.choice_disabled(row, index) {
+            if let Some(enabled) = (0..choices.len())
+                .find(|candidate| !self.choice_disabled(row, *candidate))
+            {
+                index = enabled;
+            }
+        }
+        self.layer_highlight = index;
+    }
+
+    pub fn close_row_list(&mut self) {
+        self.active_row = None;
+        self.layer_highlight = 0;
+    }
+
+    pub fn move_layer_highlight(&mut self, delta: i32) {
+        let Some(row) = self.active_row else {
+            return;
+        };
+        let choices = self.row_choices(row);
+        if choices.is_empty() {
+            return;
+        }
+        let len = choices.len() as i32;
+        let mut index = self.layer_highlight.min(choices.len() - 1) as i32;
+        for _ in 0..choices.len() {
+            index = (index + delta).rem_euclid(len);
+            if !self.choice_disabled(row, index as usize) {
+                self.layer_highlight = index as usize;
+                return;
+            }
+        }
+    }
+
+    pub fn commit_choice(&mut self, row: usize, index: usize) -> bool {
+        let choices = self.row_choices(row);
+        let Some(choice) = choices.get(index).copied() else {
+            return false;
+        };
+        if self.choice_disabled(row, index) {
+            return false;
+        }
+        let Some(item) = self.rows.get_mut(row) else {
+            return false;
+        };
+        if item.overlay {
+            item.style = choice;
+        } else {
+            let Some(style) = choice else {
+                return false;
+            };
+            item.style = Some(style);
+        }
+        self.active_row = None;
+        self.layer_highlight = 0;
+        true
+    }
+
+    pub fn commit_layer_highlight(&mut self) -> bool {
+        let Some(row) = self.active_row else {
+            return false;
+        };
+        let index = self.layer_highlight;
+        self.commit_choice(row, index)
+    }
+
+    /// Closes the nested layer list first; false means the popup itself should cancel.
+    pub fn escape(&mut self) -> bool {
+        if self.active_row.is_some() {
+            self.close_row_list();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn reset_to_default(&mut self) {
+        self.rows = combo_draft_rows(self.page, &default_combo_styles_for_page(self.page));
+        self.active_row = None;
+        self.layer_highlight = 0;
+        self.scroll_offset = 0.0;
+    }
+
+    pub fn apply_styles(&self) -> Option<Vec<ChartComboStyleSetting>> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        if self.is_single_series() {
+            let primary = self.rows[0].style?;
+            let overlay = self.rows[1].style;
+            if overlay == Some(primary) {
+                return None;
+            }
+            Some(vec![ChartComboStyleSetting {
+                metric: self.rows[0].metric.clone(),
+                style: primary,
+                overlay,
+            }])
+        } else {
+            let mut output = Vec::with_capacity(self.rows.len());
+            for row in &self.rows {
+                let style = row.style?;
+                output.push(ChartComboStyleSetting {
+                    metric: row.metric.clone(),
+                    style,
+                    overlay: None,
+                });
+            }
+            Some(output)
+        }
+    }
+}
+
+/// Applies a draft's styles and Combo presentation atomically to the view state.
+pub fn apply_combo_customize(view: &mut PageViewState, draft: &ComboCustomizeDraft) -> bool {
+    let Some(styles) = draft.apply_styles() else {
+        return false;
+    };
+    view.set_combo_styles(draft.page, &styles);
+    view.set_presentation(draft.page, ChartPresentation::Combo);
+    true
+}
+
+/// Restores the presentation remembered before the Customize Combo popup opened.
+pub fn cancel_combo_customize(view: &mut PageViewState, draft: &ComboCustomizeDraft) {
+    view.set_presentation(draft.page, draft.previous_presentation);
+}
+
+/// One row of the Customize Combo popup in screen DIPs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComboPopupRow {
+    pub bounds: D2D_RECT_F,
+    pub label: D2D_RECT_F,
+    pub swatch: D2D_RECT_F,
+    pub field: D2D_RECT_F,
+}
+
+/// Measured geometry of the Customize Combo popup and its open layer list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComboPopupLayout {
+    pub card: D2D_RECT_F,
+    pub title: D2D_RECT_F,
+    pub subtitle: D2D_RECT_F,
+    pub rows: Vec<ComboPopupRow>,
+    pub row_viewport: D2D_RECT_F,
+    pub row_content_height: f32,
+    pub row_scroll_offset: f32,
+    pub layer_list: Option<DropdownLayout>,
+    pub reset: D2D_RECT_F,
+    pub cancel: D2D_RECT_F,
+    pub apply: D2D_RECT_F,
+}
+
+/// What a pointer hit inside or around the Customize Combo popup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComboPopupHit {
+    Outside,
+    Card,
+    Row(usize),
+    StyleOption(usize),
+    Reset,
+    Cancel,
+    Apply,
+}
+
+fn zero_rect_at(left: f32, top: f32) -> D2D_RECT_F {
+    rect(left, top, left, top)
+}
+
+/// Constrains the Customize Combo popup and its scrollable row list to the window.
+pub fn combo_popup_layout(
+    window: D2D_RECT_F,
+    draft: &ComboCustomizeDraft,
+) -> ComboPopupLayout {
+    let scale = charts::text_scale_factor().clamp(0.8, 2.0);
+    let margin = 16.0;
+    let window_w = width(window);
+    let window_h = height(window);
+    let available_w = (window_w - margin * 2.0).max(0.0);
+    let card_w = (440.0 * scale).min(available_w).max(0.0);
+    let max_card_h = (window_h - margin * 2.0).max(0.0);
+    let pad = (16.0 * scale).max(12.0);
+    let title_h = (22.0 * scale).max(20.0);
+    let subtitle_h = (16.0 * scale).max(14.0);
+    let footer_h = (34.0 * scale).max(32.0);
+    let row_h = (40.0 * scale).max(36.0);
+    let row_gap = (4.0 * scale).max(2.0);
+    let row_step = row_h + row_gap;
+    let rows_content = if draft.rows.is_empty() {
+        0.0
+    } else {
+        draft.rows.len() as f32 * row_step - row_gap
+    };
+    let header_h = pad + title_h + 4.0 + subtitle_h + 8.0;
+    let footer_gap = (8.0 * scale).max(6.0);
+    let max_rows_h = (max_card_h - header_h - footer_gap - footer_h - pad).max(0.0);
+    let row_viewport_h = rows_content.min(max_rows_h).max(0.0);
+    let card_h = (header_h + row_viewport_h + footer_gap + footer_h + pad)
+        .min(max_card_h)
+        .max(0.0);
+    if card_w <= 0.0 || card_h <= 0.0 {
+        let empty = zero_rect_at(window.left + margin, window.top + margin);
+        return ComboPopupLayout {
+            card: empty,
+            title: empty,
+            subtitle: empty,
+            rows: vec![
+                ComboPopupRow {
+                    bounds: empty,
+                    label: empty,
+                    swatch: empty,
+                    field: empty,
+                };
+                draft.rows.len()
+            ],
+            row_viewport: empty,
+            row_content_height: rows_content,
+            row_scroll_offset: 0.0,
+            layer_list: None,
+            reset: empty,
+            cancel: empty,
+            apply: empty,
+        };
+    }
+    let card_left = window.left + ((window_w - card_w) * 0.5).max(0.0);
+    let card_top = window.top + ((window_h - card_h) * 0.5).max(0.0);
+    let card = rect(card_left, card_top, card_left + card_w, card_top + card_h);
+    let inner_left = card.left + pad;
+    let inner_right = (card.right - pad).max(inner_left);
+    let title = rect(inner_left, card.top + pad, inner_right, card.top + pad + title_h);
+    let subtitle_top = title.bottom + 4.0;
+    let subtitle = rect(
+        inner_left,
+        subtitle_top,
+        inner_right,
+        subtitle_top + subtitle_h,
+    );
+    let rows_top = card.top + header_h;
+    let rows_bottom = (rows_top + row_viewport_h).min(card.bottom);
+    let row_viewport = rect(inner_left, rows_top, inner_right, rows_bottom);
+    let overflow = rows_content > height(row_viewport) + 0.001;
+    let content_right =
+        (row_viewport.right - (if overflow { 6.0 } else { 0.0 })).max(row_viewport.left);
+    let scroll = clamp_scroll_offset(
+        draft.scroll_offset,
+        rows_content,
+        height(row_viewport),
+    );
+    let field_h = (32.0 * scale).min(row_h);
+    let field_w = (150.0 * scale)
+        .max(104.0)
+        .min((width(row_viewport) * 0.55).max(0.0));
+    let mut rows = Vec::with_capacity(draft.rows.len());
+    for index in 0..draft.rows.len() {
+        let top = rows_top + index as f32 * row_step - scroll;
+        let bounds = rect(row_viewport.left, top, content_right, top + row_h);
+        let swatch_size = (16.0 * scale).max(12.0).min(row_h * 0.5);
+        let swatch_left = bounds.left + 4.0;
+        let swatch = rect(
+            swatch_left,
+            top + (row_h - swatch_size) * 0.5,
+            swatch_left + swatch_size,
+            top + (row_h + swatch_size) * 0.5,
+        );
+        let field_left = (content_right - field_w).max(swatch.right + 8.0);
+        let field = rect(
+            field_left,
+            top + (row_h - field_h) * 0.5,
+            content_right,
+            top + (row_h + field_h) * 0.5,
+        );
+        let label = rect(
+            swatch.right + SPACE_2,
+            top,
+            (field.left - SPACE_2).max(swatch.right + SPACE_2),
+            top + row_h,
+        );
+        rows.push(ComboPopupRow {
+            bounds,
+            label,
+            swatch,
+            field,
+        });
+    }
+    let footer_top = (rows_bottom + footer_gap).min((card.bottom - pad - footer_h).max(card.top));
+    let footer_bottom = (footer_top + footer_h).min(card.bottom - pad).max(footer_top);
+    let gap = (8.0 * scale).max(4.0);
+    let button_w = ((inner_right - inner_left - gap * 2.0) / 3.0).max(0.0);
+    let reset = rect(inner_left, footer_top, inner_left + button_w, footer_bottom);
+    let cancel = rect(
+        reset.right + gap,
+        footer_top,
+        (reset.right + gap + button_w).min(inner_right),
+        footer_bottom,
+    );
+    let apply = rect(
+        (cancel.right + gap).min(inner_right),
+        footer_top,
+        inner_right,
+        footer_bottom,
+    );
+    let layer_list = draft.active_row.and_then(|row_index| {
+        let row = rows.get(row_index)?;
+        let choices = draft.row_choices(row_index).len();
+        if choices == 0 {
+            return None;
+        }
+        Some(dropdown_layout(row.field, choices, window, 0.0))
+    });
+    ComboPopupLayout {
+        card,
+        title,
+        subtitle,
+        rows,
+        row_viewport,
+        row_content_height: rows_content,
+        row_scroll_offset: scroll,
+        layer_list,
+        reset,
+        cancel,
+        apply,
+    }
+}
+
+/// Pointer hit inside the Customize Combo popup, including its nested layer list.
+pub fn combo_popup_hit(
+    layout: &ComboPopupLayout,
+    x: f32,
+    y: f32,
+) -> ComboPopupHit {
+    if let Some(list) = &layout.layer_list {
+        if let Some(option) = dropdown_hit(list, x, y) {
+            return ComboPopupHit::StyleOption(option);
+        }
+    }
+    if contains(layout.reset, x, y) {
+        return ComboPopupHit::Reset;
+    }
+    if contains(layout.cancel, x, y) {
+        return ComboPopupHit::Cancel;
+    }
+    if contains(layout.apply, x, y) {
+        return ComboPopupHit::Apply;
+    }
+    for (index, row) in layout.rows.iter().enumerate() {
+        if let Some(visible) = clip_rect(row.bounds, layout.row_viewport) {
+            if contains(visible, x, y) {
+                return ComboPopupHit::Row(index);
+            }
+        }
+    }
+    if contains(layout.card, x, y) {
+        ComboPopupHit::Card
+    } else {
+        ComboPopupHit::Outside
+    }
+}
+
+pub fn combo_popup_hover(
+    layout: &ComboPopupLayout,
+    x: f32,
+    y: f32,
+) -> Option<ComboPopupHover> {
+    match combo_popup_hit(layout, x, y) {
+        ComboPopupHit::Row(index) => Some(ComboPopupHover::Row(index)),
+        ComboPopupHit::StyleOption(option) => Some(ComboPopupHover::StyleOption(option)),
+        ComboPopupHit::Reset => Some(ComboPopupHover::Reset),
+        ComboPopupHit::Cancel => Some(ComboPopupHover::Cancel),
+        ComboPopupHit::Apply => Some(ComboPopupHover::Apply),
+        ComboPopupHit::Outside | ComboPopupHit::Card => None,
+    }
+}
+
+/// Scrolls the popup row list just enough to keep one row fully visible.
+pub fn combo_popup_ensure_row_visible(
+    window: D2D_RECT_F,
+    draft: &mut ComboCustomizeDraft,
+    row_index: usize,
+) {
+    let layout = combo_popup_layout(window, draft);
+    let Some(row) = layout.rows.get(row_index) else {
+        return;
+    };
+    let viewport = layout.row_viewport;
+    if row.bounds.top < viewport.top {
+        draft.scroll_offset =
+            (draft.scroll_offset - (viewport.top - row.bounds.top)).max(0.0);
+    } else if row.bounds.bottom > viewport.bottom {
+        draft.scroll_offset += row.bounds.bottom - viewport.bottom;
+    }
+    draft.scroll_offset = clamp_scroll_offset(
+        draft.scroll_offset,
+        layout.row_content_height,
+        height(viewport),
+    );
+}
+
+/// Paints the Customize Combo popup above the page.
+pub fn paint_combo_popup(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    window: D2D_RECT_F,
+    draft: &ComboCustomizeDraft,
+    hover: Option<ComboPopupHover>,
+) {
+    let layout = combo_popup_layout(window, draft);
+    canvas.fill_rect(window, brush_ref(&canvas.brushes.veil));
+    if width(layout.card) <= 0.0 || height(layout.card) <= 0.0 {
+        return;
+    }
+    canvas.fill_round(layout.card, RADIUS_CARD, brush_ref(&canvas.brushes.card));
+    canvas.stroke_round(layout.card, RADIUS_CARD, brush_ref(&canvas.brushes.border), 1.0);
+    let _ = canvas.text(
+        "Customize Combo",
+        layout.title,
+        TYPE_SECTION,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        TextAlign::Leading,
+        true,
+        brush_ref(&canvas.brushes.ink),
+    );
+    let _ = canvas.text(
+        "Choose how each series is drawn in this Combo chart.",
+        layout.subtitle,
+        TYPE_SMALL,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        TextAlign::Leading,
+        true,
+        brush_ref(&canvas.brushes.muted),
+    );
+    if width(layout.row_viewport) > 0.0 && height(layout.row_viewport) > 0.0 {
+        unsafe {
+            canvas.target.PushAxisAlignedClip(
+                &layout.row_viewport,
+                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            );
+        }
+        for (index, row) in layout.rows.iter().enumerate() {
+            let Some(item) = draft.rows.get(index) else {
+                continue;
+            };
+            let focused = combo_row_focus_id(index).is_some_and(|id| context.focused == Some(id));
+            let active = draft.active_row == Some(index);
+            if let Ok(brush) = canvas.brush(charts::token_color(canvas.tokens, item.color)) {
+                canvas.fill_round(row.swatch, RADIUS_CHIP, brush_ref(&brush));
+            }
+            let label = charts::fit_text(&item.label, width(row.label), TYPE_SMALL);
+            let _ = canvas.text(
+                &label,
+                row.label,
+                TYPE_SMALL,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                TextAlign::Leading,
+                true,
+                brush_ref(&canvas.brushes.ink),
+            );
+            let style_label = combo_style_choice_label(item.style);
+            canvas.dropdown_field(
+                row.field,
+                style_label,
+                active,
+                hover == Some(ComboPopupHover::Row(index)),
+                focused,
+            );
+        }
+        unsafe {
+            canvas.target.PopAxisAlignedClip();
+        }
+    }
+    if width(layout.row_viewport) > 0.0
+        && layout.row_content_height > height(layout.row_viewport) + 0.001
+    {
+        let track = rect(
+            (layout.card.right - 10.0).max(layout.row_viewport.left),
+            layout.row_viewport.top,
+            (layout.card.right - 4.0).max(layout.row_viewport.left),
+            layout.row_viewport.bottom,
+        );
+        let _ = canvas.scrollbar(
+            track,
+            layout.row_content_height,
+            height(layout.row_viewport),
+            layout.row_scroll_offset,
+            false,
+        );
+    }
+    if let (Some(row_index), Some(list)) = (draft.active_row, layout.layer_list.as_ref()) {
+        let choices = draft.row_choices(row_index);
+        let names: Vec<String> = choices
+            .iter()
+            .map(|choice| combo_style_choice_label(*choice).to_string())
+            .collect();
+        let labels: Vec<&str> = names.iter().map(String::as_str).collect();
+        let disabled: Vec<bool> = (0..choices.len())
+            .map(|index| draft.choice_disabled(row_index, index))
+            .collect();
+        let selected = Some(draft.current_choice_index(row_index));
+        let highlighted = Some(draft.layer_highlight.min(choices.len().saturating_sub(1)));
+        let hovered_option = match hover {
+            Some(ComboPopupHover::StyleOption(index)) => Some(index),
+            _ => None,
+        };
+        canvas.dropdown_options(
+            list,
+            &labels,
+            selected,
+            highlighted,
+            hovered_option,
+            &disabled,
+        );
+    }
+    let reset_visual = if context.focused == Some(COMBO_RESET_FOCUS) {
+        ButtonVisual::Focused
+    } else if hover == Some(ComboPopupHover::Reset) {
+        ButtonVisual::Hover
+    } else {
+        ButtonVisual::Rest
+    };
+    let cancel_visual = if context.focused == Some(COMBO_CANCEL_FOCUS) {
+        ButtonVisual::Focused
+    } else if hover == Some(ComboPopupHover::Cancel) {
+        ButtonVisual::Hover
+    } else {
+        ButtonVisual::Rest
+    };
+    let apply_visual = if context.focused == Some(COMBO_APPLY_FOCUS) {
+        ButtonVisual::Focused
+    } else if hover == Some(ComboPopupHover::Apply) {
+        ButtonVisual::Hover
+    } else {
+        ButtonVisual::Rest
+    };
+    canvas.button(layout.reset, "Reset to default", ButtonKind::Secondary, reset_visual);
+    canvas.button(layout.cancel, "Cancel", ButtonKind::Secondary, cancel_visual);
+    canvas.button(layout.apply, "Apply", ButtonKind::Primary, apply_visual);
+}
+
+/// Returns the chart controls layout for a timeline page context.
+pub fn chart_controls_for_context(context: &PageContext<'_>) -> Option<ChartControlsLayout> {
+    match context.page {
+        Page::Overview => Some(overview::layout(context).controls),
+        Page::Cpu => Some(cpu::layout(context).controls),
+        Page::Memory => Some(memory::layout(context).controls),
+        Page::Gpu => Some(gpu::layout(context).controls),
+        Page::Npu => Some(npu::layout(context).controls),
+        Page::Storage => Some(storage::layout(context).controls),
+        Page::Battery => Some(battery::layout(context).controls),
+        Page::Network => Some(network::layout(context).controls),
+        _ => None,
+    }
+}
+
+/// Options of one chart selector menu as actions with their visible labels.
+pub fn chart_menu_entries(
+    context: &PageContext<'_>,
+    kind: ChartMenuKind,
+) -> Vec<(Action, String)> {
+    match kind {
+        ChartMenuKind::Range => Range::ALL
+            .iter()
+            .copied()
+            .map(|range| {
+                (
+                    Action::SetRange(context.page, range),
+                    range_selector_label(range, context.live_window_seconds()),
+                )
+            })
+            .collect(),
+        ChartMenuKind::Presentation => presentations_for_page(context.page)
+            .iter()
+            .copied()
+            .map(|presentation| {
+                (
+                    Action::SetPresentation(context.page, presentation),
+                    presentation.label().to_string(),
+                )
+            })
+            .collect(),
+    }
+}
+
+/// Screen bounds of one chart selector field.
+pub fn chart_menu_field_bounds(
+    context: &PageContext<'_>,
+    controls: &ChartControlsLayout,
+    kind: ChartMenuKind,
+) -> D2D_RECT_F {
+    let world = match kind {
+        ChartMenuKind::Range => controls.range,
+        ChartMenuKind::Presentation => controls.presentation,
+    };
+    screen_rect(context.viewport, world, context.scroll_offset)
+}
+
+/// Measured dropdown layout for an open chart selector menu.
+pub fn chart_menu_layout_for(
+    context: &PageContext<'_>,
+    controls: &ChartControlsLayout,
+    menu: &ChartMenuState,
+) -> DropdownLayout {
+    let field = chart_menu_field_bounds(context, controls, menu.kind);
+    let count = chart_menu_len(menu.page, menu.kind);
+    let scroll = menu.scroll_start as f32 * DROPDOWN_OPTION_HEIGHT;
+    dropdown_layout(field, count, context.viewport, scroll)
+}
+
+/// Paints an open chart selector option list above page content.
+pub fn paint_chart_menu(canvas: &Canvas<'_>, context: &PageContext<'_>, menu: &ChartMenuState) {
+    if menu.page != context.page || !has_timeline_chart(menu.page) {
+        return;
+    }
+    let Some(controls) = chart_controls_for_context(context) else {
+        return;
+    };
+    let layout = chart_menu_layout_for(context, controls, menu);
+    let entries = chart_menu_entries(context, menu.kind);
+    let labels: Vec<&str> = entries.iter().map(|(_, label)| label.as_str()).collect();
+    let selected = match menu.kind {
+        ChartMenuKind::Range => Range::ALL
+            .iter()
+            .position(|range| *range == context.range()),
+        ChartMenuKind::Presentation => presentations_for_page(context.page)
+            .iter()
+            .position(|presentation| *presentation == context.presentation()),
+    };
+    let hovered = entries
+        .iter()
+        .position(|(action, _)| context.hover == Some(*action));
+    let highlighted = Some(menu.highlighted.min(entries.len().saturating_sub(1)));
+    canvas.dropdown_options(&layout, &labels, selected, highlighted, hovered, &[]);
+}
+
 /// Chart presentations the page selectors expose.
 pub fn presentation_is_supported(presentation: ChartPresentation) -> bool {
     PAGE_PRESENTATIONS.contains(&presentation)
@@ -696,6 +1922,13 @@ pub fn presentation_is_supported(presentation: ChartPresentation) -> bool {
 pub enum Action {
     SetRange(Page, Range),
     SetPresentation(Page, ChartPresentation),
+    OpenChartMenu(Page, ChartMenuKind),
+    CloseChartMenu,
+    HighlightChartMenu {
+        page: Page,
+        kind: ChartMenuKind,
+        index: usize,
+    },
     Navigate(Page),
     RefreshTelemetry,
     TogglePreviewData,
@@ -775,28 +2008,28 @@ pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 19] = [
         title: "Overview",
         subtitle: "Live system summary",
         group: "Pages",
-        keywords: "overview dashboard cpu memory gpu disk battery chart processes",
+        keywords: "overview dashboard cpu memory gpu disk battery chart processes range presentation live day week month all combo line area bars dotted spark",
         action: Action::Navigate(Page::Overview),
     },
     SearchEntry {
         title: "CPU",
         subtitle: "Processor activity",
         group: "Pages",
-        keywords: "processor cores kernel user max core processes",
+        keywords: "processor cores kernel user max core processes chart range presentation live day week month all combo line area bars dotted spark petals",
         action: Action::Navigate(Page::Cpu),
     },
     SearchEntry {
         title: "Memory",
         subtitle: "Physical and committed memory",
         group: "Pages",
-        keywords: "ram used available installed committed cached composition processes",
+        keywords: "ram used available installed committed cached composition processes chart range presentation live day week month all combo line area bars dotted spark petals",
         action: Action::Navigate(Page::Memory),
     },
     SearchEntry {
         title: "GPU & devices",
         subtitle: "Graphics adapter, engines and VRAM",
         group: "Pages",
-        keywords: "gpu graphics adapter engines vram video memory devices processes",
+        keywords: "gpu graphics adapter engines vram video memory devices processes chart range presentation live day week month all combo line area bars dotted spark",
         action: Action::Navigate(Page::Gpu),
     },
     SearchEntry {
@@ -810,28 +2043,28 @@ pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 19] = [
         title: "NPU",
         subtitle: "Neural processing unit activity and memory",
         group: "Pages",
-        keywords: "npu neural ai boost accelerator ai processing unit utilization memory history",
+        keywords: "npu neural ai boost accelerator ai processing unit utilization memory history chart range presentation live day week month all combo line area bars dotted spark",
         action: Action::Navigate(Page::Npu),
     },
     SearchEntry {
         title: "Storage",
         subtitle: "Disk activity, drives and capacity",
         group: "Pages",
-        keywords: "disk storage drives capacity used free read write smart health",
+        keywords: "disk storage drives capacity used free read write smart health chart range presentation live day week month all combo line area bars dotted spark",
         action: Action::Navigate(Page::Storage),
     },
     SearchEntry {
         title: "Battery",
         subtitle: "Power, charge and remaining time",
         group: "Pages",
-        keywords: "battery power charge ac charging rate health remaining estimate",
+        keywords: "battery power charge ac charging rate health remaining estimate chart range presentation live day week month all combo line area bars dotted spark",
         action: Action::Navigate(Page::Battery),
     },
     SearchEntry {
         title: "Network",
         subtitle: "Adapters and live transfer rates",
         group: "Pages",
-        keywords: "network wifi ethernet adapter send receive upload download bandwidth",
+        keywords: "network wifi ethernet adapter send receive upload download bandwidth chart range presentation live day week month all combo line area bars dotted spark",
         action: Action::Navigate(Page::Network),
     },
     SearchEntry {
@@ -2452,24 +3685,9 @@ pub fn is_chart_resume_focus(page: Page, focus: FocusId) -> bool {
 pub fn focus_action(page: Page, focus: FocusId, state: &PageViewState) -> Option<Action> {
     let entry = focus_entry(page, focus)?;
     match entry.control {
-        PageControl::Range => {
-            let current = state.range(page);
-            let index = Range::ALL
-                .iter()
-                .position(|range| *range == current)
-                .unwrap_or(0);
-            let next = Range::ALL[(index + 1) % Range::ALL.len()];
-            Some(Action::SetRange(page, next))
-        }
+        PageControl::Range => Some(Action::OpenChartMenu(page, ChartMenuKind::Range)),
         PageControl::Presentation => {
-            let current = state.presentation(page);
-            let options = presentations_for_page(page);
-            let index = options
-                .iter()
-                .position(|presentation| *presentation == current)
-                .unwrap_or(0);
-            let next = options[(index + 1) % options.len()];
-            Some(Action::SetPresentation(page, next))
+            Some(Action::OpenChartMenu(page, ChartMenuKind::Presentation))
         }
         PageControl::Command(command) => Some(Action::Command(command)),
         PageControl::Export { json } => Some(Action::Command(PageCommand::Export {
@@ -2778,40 +3996,82 @@ pub fn grid_layout(
     GridLayout { cards, height }
 }
 
-/// Bounds and height of the chart range and presentation controls.
+/// Bounds and height of the chart range and presentation dropdowns.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChartControlsLayout {
     pub range: D2D_RECT_F,
     pub presentation: D2D_RECT_F,
+    pub range_label: D2D_RECT_F,
+    pub presentation_label: D2D_RECT_F,
     pub height: f32,
 }
 
-/// Lays out range chips and the presentation selector above a chart.
+/// Lays out the time-range and presentation dropdown fields above a chart,
+/// stacking them when the width cannot fit both at the current text scale.
 pub fn chart_controls_layout(width: f32, y: f32) -> ChartControlsLayout {
     let width = width.max(0.0);
-    if width >= 560.0 {
-        let range_width = (width * 0.38).clamp(220.0, 300.0).min(width);
-        let presentation_left = range_width + SPACE_3;
+    let scale = charts::text_scale_factor().clamp(0.8, 2.0);
+    let range_label_w = (76.0 * scale).max(52.0);
+    let presentation_label_w = (86.0 * scale).max(62.0);
+    let range_field_w = (150.0 * scale).max(110.0);
+    let presentation_field_w = (104.0 * scale).max(76.0);
+    let label_gap = SPACE_1;
+    let group_gap = SPACE_4;
+    let total = range_label_w
+        + label_gap
+        + range_field_w
+        + group_gap
+        + presentation_label_w
+        + label_gap
+        + presentation_field_w;
+    if width >= total {
+        let mut x = 0.0;
+        let range_label = rect(x, y, x + range_label_w, y + CONTROL_HEIGHT);
+        x += range_label_w + label_gap;
+        let range = rect(x, y, x + range_field_w, y + CONTROL_HEIGHT);
+        x += range_field_w + group_gap;
+        let presentation_label =
+            rect(x, y, x + presentation_label_w, y + CONTROL_HEIGHT);
+        x += presentation_label_w + label_gap;
+        let presentation = rect(
+            x,
+            y,
+            (x + presentation_field_w).min(width),
+            y + CONTROL_HEIGHT,
+        );
         ChartControlsLayout {
-            range: rect(0.0, y, range_width, y + CONTROL_HEIGHT),
-            presentation: rect(
-                presentation_left,
-                y,
-                width.max(presentation_left),
-                y + CONTROL_HEIGHT,
-            ),
+            range,
+            presentation,
+            range_label,
+            presentation_label,
             height: CONTROL_HEIGHT,
         }
     } else {
+        let label_cap = (width * 0.38).max(0.0);
+        let range_label_w = range_label_w.min(label_cap);
+        let presentation_label_w = presentation_label_w.min(label_cap);
+        let range_label = rect(0.0, y, range_label_w, y + CONTROL_HEIGHT);
+        let range_left = (range_label.right + label_gap).min(width);
+        let range = rect(range_left, y, width, y + CONTROL_HEIGHT);
         let presentation_top = y + CONTROL_HEIGHT + SPACE_2;
+        let presentation_label = rect(
+            0.0,
+            presentation_top,
+            presentation_label_w,
+            presentation_top + CONTROL_HEIGHT,
+        );
+        let presentation_left = (presentation_label.right + label_gap).min(width);
+        let presentation = rect(
+            presentation_left,
+            presentation_top,
+            width,
+            presentation_top + CONTROL_HEIGHT,
+        );
         ChartControlsLayout {
-            range: rect(0.0, y, width, y + CONTROL_HEIGHT),
-            presentation: rect(
-                0.0,
-                presentation_top,
-                width,
-                presentation_top + CONTROL_HEIGHT,
-            ),
+            range,
+            presentation,
+            range_label,
+            presentation_label,
             height: CONTROL_HEIGHT * 2.0 + SPACE_2,
         }
     }
@@ -3001,7 +4261,7 @@ pub fn draw_chart_resize_controls(
     }
 }
 
-/// Segment hit regions for the chart controls, clipped to the viewport.
+/// Field hit regions for the chart selector dropdowns, clipped to the viewport.
 pub fn control_hits(
     page: Page,
     viewport: D2D_RECT_F,
@@ -3010,82 +4270,89 @@ pub fn control_hits(
 ) -> Vec<HitRegion> {
     let mut hits = Vec::new();
     let range_screen = screen_rect(viewport, controls.range, scroll_offset);
-    for (index, range) in Range::ALL.iter().copied().enumerate() {
-        if let Some(segment) = segment_rect(range_screen, index, Range::ALL.len()) {
-            if let Some(bounds) = clip_rect(segment, viewport) {
-                hits.push(HitRegion {
-                    bounds,
-                    action: Action::SetRange(page, range),
-                    focus: range_focus_id(page),
-                });
-            }
-        }
+    if let Some(bounds) = clip_rect(range_screen, viewport) {
+        hits.push(HitRegion {
+            bounds,
+            action: Action::OpenChartMenu(page, ChartMenuKind::Range),
+            focus: range_focus_id(page),
+        });
     }
     let presentation_screen = screen_rect(viewport, controls.presentation, scroll_offset);
-    let presentations = presentations_for_page(page);
-    for (index, presentation) in presentations.iter().copied().enumerate() {
-        if let Some(segment) = segment_rect(presentation_screen, index, presentations.len()) {
-            if let Some(bounds) = clip_rect(segment, viewport) {
-                hits.push(HitRegion {
-                    bounds,
-                    action: Action::SetPresentation(page, presentation),
-                    focus: presentation_focus_id(page),
-                });
-            }
-        }
+    if let Some(bounds) = clip_rect(presentation_screen, viewport) {
+        hits.push(HitRegion {
+            bounds,
+            action: Action::OpenChartMenu(page, ChartMenuKind::Presentation),
+            focus: presentation_focus_id(page),
+        });
     }
     hits
 }
 
-/// Paints the range chips and presentation selector.
+/// Paints the time-range and presentation dropdown fields.
 pub fn draw_chart_controls(
     canvas: &Canvas<'_>,
     context: &PageContext<'_>,
     controls: &ChartControlsLayout,
 ) {
-    let range_bounds = screen_rect(context.viewport, controls.range, context.scroll_offset);
-    let range_pill = range_focus_id(context.page).map(|id| {
-        let key = id.as_str();
-        let target = charts::range_chip_index(context.range()) as f32;
-        context.motion.control_spring(key, target, context.now_ms)
-    });
-    charts::draw_range_chips_at(
-        canvas,
-        range_bounds,
-        context.range(),
-        context.hovered_range(),
-        range_pill,
+    let range_label = screen_rect(context.viewport, controls.range_label, context.scroll_offset);
+    let range_label_text = charts::fit_text("Time range", width(range_label), TYPE_SMALL);
+    let _ = canvas.text(
+        &range_label_text,
+        range_label,
+        TYPE_SMALL,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        TextAlign::Leading,
+        true,
+        brush_ref(&canvas.brushes.muted),
     );
-    if context.range_focused() {
-        canvas.focus_ring(range_bounds, RADIUS_CONTROL);
-    }
+    let range_bounds = screen_rect(context.viewport, controls.range, context.scroll_offset);
+    let menu = context.shell.chart_menu();
+    let range_open = menu.is_some_and(|menu| {
+        menu.page == context.page && menu.kind == ChartMenuKind::Range
+    });
+    let range_hover = context.hover
+        == Some(Action::OpenChartMenu(context.page, ChartMenuKind::Range));
+    let range_text = range_selector_label(context.range(), context.live_window_seconds());
+    canvas.dropdown_field(
+        range_bounds,
+        &range_text,
+        range_open,
+        range_hover,
+        context.focused == range_focus_id(context.page),
+    );
+    let presentation_label = screen_rect(
+        context.viewport,
+        controls.presentation_label,
+        context.scroll_offset,
+    );
+    let presentation_label_text =
+        charts::fit_text("Presentation", width(presentation_label), TYPE_SMALL);
+    let _ = canvas.text(
+        &presentation_label_text,
+        presentation_label,
+        TYPE_SMALL,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        TextAlign::Leading,
+        true,
+        brush_ref(&canvas.brushes.muted),
+    );
     let presentation_bounds = screen_rect(
         context.viewport,
         controls.presentation,
         context.scroll_offset,
     );
-    let presentations = presentations_for_page(context.page);
-    let presentation_index = presentations
-        .iter()
-        .position(|&item| item == context.presentation())
-        .unwrap_or(0);
-    let presentation_pill = presentation_focus_id(context.page).map(|id| {
-        let key = id.as_str();
-        context
-            .motion
-            .control_spring(key, presentation_index as f32, context.now_ms)
+    let presentation_open = menu.is_some_and(|menu| {
+        menu.page == context.page && menu.kind == ChartMenuKind::Presentation
     });
-    charts::draw_presentation_selector_at(
-        canvas,
+    let presentation_hover = context.hover
+        == Some(Action::OpenChartMenu(context.page, ChartMenuKind::Presentation));
+    canvas.dropdown_field(
         presentation_bounds,
-        presentations,
-        context.presentation(),
-        context.hovered_presentation(),
-        presentation_pill,
+        context.presentation().label(),
+        presentation_open,
+        presentation_hover,
+        context.focused == presentation_focus_id(context.page),
     );
-    if context.presentation_focused() {
-        canvas.focus_ring(presentation_bounds, RADIUS_CONTROL);
-    }
 }
 
 /// Paints controls and the shared chart card for one page.
@@ -3097,6 +4364,10 @@ pub fn draw_chart_card(
     chart_world: D2D_RECT_F,
     input: &ChartInput<'_>,
 ) {
+    let combo_styles = context.view.combo_layer_styles(context.page);
+    let mut styled_input = *input;
+    styled_input.combo_styles = &combo_styles;
+    let input = &styled_input;
     draw_chart_controls(canvas, context, controls);
     let resize = chart_resize_layout(
         (chart_world.right - chart_world.left).max(0.0),
@@ -6306,7 +7577,7 @@ mod tests {
     }
 
     #[test]
-    fn chart_controls_stack_on_narrow_pages_and_hit_every_segment() {
+    fn chart_controls_stack_on_narrow_pages_and_hit_both_fields() {
         let wide = chart_controls_layout(800.0, 100.0);
         close(wide.height, CONTROL_HEIGHT);
         assert!(wide.range.right <= wide.presentation.left);
@@ -6315,25 +7586,21 @@ mod tests {
         assert!(compact.range.bottom < compact.presentation.top);
         let viewport = rect(20.0, 40.0, 340.0, 600.0);
         let hits = control_hits(Page::Overview, viewport, 0.0, &compact);
-        assert_eq!(
-            hits.len(),
-            Range::ALL.len() + presentations_for_page(Page::Overview).len()
-        );
-        for range in Range::ALL {
-            assert!(hits
-                .iter()
-                .any(|hit| hit.action == Action::SetRange(Page::Overview, range)));
-        }
-        for presentation in presentations_for_page(Page::Overview) {
-            assert!(hits.iter().any(|hit| {
-                hit.action == Action::SetPresentation(Page::Overview, *presentation)
-            }));
-        }
+        assert_eq!(hits.len(), 2);
+        assert!(hits
+            .iter()
+            .any(|hit| hit.action == Action::OpenChartMenu(Page::Overview, ChartMenuKind::Range)));
+        assert!(hits.iter().any(|hit| {
+            hit.action
+                == Action::OpenChartMenu(Page::Overview, ChartMenuKind::Presentation)
+        }));
         for hit in &hits {
             assert!(contains(viewport, hit.bounds.left, hit.bounds.top));
             assert!(hit.bounds.right <= viewport.right + 1e-3);
             assert!(hit.bounds.bottom <= viewport.bottom + 1e-3);
         }
+        let scaled = chart_controls_layout(520.0, 100.0);
+        assert!(scaled.height >= CONTROL_HEIGHT);
     }
 
     #[test]
@@ -6352,31 +7619,311 @@ mod tests {
     }
 
     #[test]
-    fn focus_order_cycles_ranges_and_supported_presentations() {
+    fn focus_order_opens_menus_instead_of_cycling_and_keeps_supported_presentations() {
         let mut state = PageViewState::default();
         assert_eq!(state.range(Page::Cpu), Range::Live);
         assert_eq!(state.presentation(Page::Cpu), ChartPresentation::Combo);
         let range_focus = range_focus_id(Page::Cpu).expect("range focus");
-        let action = focus_action(Page::Cpu, range_focus, &state).expect("range action");
-        match action {
-            Action::SetRange(page, range) => {
-                state.set_range(page, range);
-                assert_eq!(state.range(Page::Cpu), Range::Day);
-            }
-            _ => panic!("expected range action"),
-        }
+        assert_eq!(
+            focus_action(Page::Cpu, range_focus, &state),
+            Some(Action::OpenChartMenu(Page::Cpu, ChartMenuKind::Range))
+        );
         let presentation_focus = presentation_focus_id(Page::Cpu).expect("presentation focus");
-        let action =
-            focus_action(Page::Cpu, presentation_focus, &state).expect("presentation action");
-        match action {
-            Action::SetPresentation(page, presentation) => {
-                state.set_presentation(page, presentation);
-                assert_eq!(state.presentation(Page::Cpu), ChartPresentation::Line);
-            }
-            _ => panic!("expected presentation action"),
-        }
+        assert_eq!(
+            focus_action(Page::Cpu, presentation_focus, &state),
+            Some(Action::OpenChartMenu(
+                Page::Cpu,
+                ChartMenuKind::Presentation
+            ))
+        );
         state.set_presentation(Page::Cpu, ChartPresentation::Ring);
         assert_ne!(state.presentation(Page::Cpu), ChartPresentation::Ring);
+        assert_ne!(state.range(Page::Cpu), Range::Day);
+    }
+
+    #[test]
+    fn range_labels_reflect_live_duration_and_fixed_ranges() {
+        assert_eq!(range_selector_label(Range::Live, 21_600), "Live · 6 hours");
+        assert_eq!(range_selector_label(Range::Live, 5_400), "Live · 90 min");
+        assert_eq!(range_selector_label(Range::Live, 60), "Live · 1 min");
+        assert_eq!(range_selector_label(Range::Live, 3_600), "Live · 1 hour");
+        assert_eq!(range_selector_label(Range::Day, 21_600), "1D · 24 hours");
+        assert_eq!(range_selector_label(Range::Week, 21_600), "1W · 7 days");
+        assert_eq!(range_selector_label(Range::Month, 21_600), "1M · 30 days");
+        assert_eq!(range_selector_label(Range::Lifetime, 21_600), "All · 365 days");
+        assert_eq!(live_window_label(45), "45 s");
+    }
+
+    #[test]
+    fn chart_menu_state_toggles_highlights_and_routes_clicks() {
+        let opened = open_chart_menu_state(None, Page::Cpu, ChartMenuKind::Range, 0)
+            .expect("menu opens");
+        assert_eq!(opened.highlighted, 0);
+        assert_eq!(
+            open_chart_menu_state(Some(opened), Page::Cpu, ChartMenuKind::Range, 0),
+            None
+        );
+        let other = open_chart_menu_state(
+            Some(opened),
+            Page::Cpu,
+            ChartMenuKind::Presentation,
+            0,
+        )
+        .expect("other field replaces menu");
+        assert_eq!(other.kind, ChartMenuKind::Presentation);
+        assert_eq!(move_chart_menu_highlight(opened, -1).highlighted, 4);
+        assert_eq!(move_chart_menu_highlight(opened, 1).highlighted, 1);
+        assert_eq!(set_chart_menu_highlight(opened, 99).highlighted, 4);
+        assert_eq!(chart_menu_click(Some(2), false), ChartMenuClick::Option(2));
+        assert_eq!(chart_menu_click(None, true), ChartMenuClick::Field);
+        assert_eq!(chart_menu_click(None, false), ChartMenuClick::Dismiss);
+        assert_eq!(
+            chart_menu_action_for_id(
+                Page::Cpu,
+                ChartMenuKind::Range,
+                &range_option_id(Page::Cpu, Range::Week)
+            ),
+            Some(Action::SetRange(Page::Cpu, Range::Week))
+        );
+        assert_eq!(
+            chart_menu_action_for_id(
+                Page::Cpu,
+                ChartMenuKind::Presentation,
+                &presentation_option_id(Page::Cpu, ChartPresentation::Bars)
+            ),
+            Some(Action::SetPresentation(Page::Cpu, ChartPresentation::Bars))
+        );
+        assert_eq!(
+            range_option_id(Page::Cpu, Range::Week),
+            "page-cpu-range-week"
+        );
+        assert_eq!(
+            presentation_option_id(Page::Cpu, ChartPresentation::Bars),
+            "page-cpu-presentation-bars"
+        );
+        assert!(!presentations_for_page(Page::Storage).contains(&ChartPresentation::Donut));
+        assert!(presentations_for_page(Page::Cpu).contains(&ChartPresentation::Donut));
+    }
+
+    #[test]
+    fn combo_styles_default_validate_and_stay_independent_per_page_metric() {
+        let defaults = PageViewState::default();
+        let overview = defaults.combo_styles(Page::Overview);
+        assert_eq!(overview.len(), 3);
+        assert_eq!(overview[0].metric, "cpu.total");
+        assert_eq!(overview[0].style, ComboLayerStyle::Bars);
+        assert_eq!(overview[1].style, ComboLayerStyle::Area);
+        assert_eq!(overview[2].style, ComboLayerStyle::Dotted);
+        let npu = defaults.combo_styles(Page::Npu);
+        assert_eq!(npu.len(), 1);
+        assert_eq!(npu[0].style, ComboLayerStyle::Bars);
+        assert_eq!(npu[0].overlay, Some(ComboLayerStyle::Line));
+
+        let mut view = PageViewState::default();
+        let mut styles = view.combo_styles(Page::Memory).to_vec();
+        styles[0].style = ComboLayerStyle::Line;
+        assert!(view.set_combo_styles(Page::Memory, &styles));
+        assert_eq!(
+            view.combo_styles(Page::Memory)[0].style,
+            ComboLayerStyle::Line
+        );
+        assert_eq!(
+            view.combo_styles(Page::Memory)[1].style,
+            ComboLayerStyle::Area
+        );
+        assert_eq!(view.combo_styles(Page::Gpu)[0].style, ComboLayerStyle::Bars);
+        let mut single = view.combo_styles(Page::Npu).to_vec();
+        single[0].style = ComboLayerStyle::Dots;
+        single[0].overlay = Some(ComboLayerStyle::Dots);
+        view.set_combo_styles(Page::Npu, &single);
+        assert_eq!(
+            view.combo_styles(Page::Npu)[0].style,
+            ComboLayerStyle::Bars,
+            "duplicate primary/overlay is rejected as invalid"
+        );
+        let mut no_overlay = view.combo_styles(Page::Npu).to_vec();
+        no_overlay[0].style = ComboLayerStyle::Area;
+        no_overlay[0].overlay = None;
+        assert!(view.set_combo_styles(Page::Npu, &no_overlay));
+        assert_eq!(view.combo_styles(Page::Npu)[0].overlay, None);
+        assert!(!view.set_combo_styles(Page::Npu, &no_overlay));
+    }
+
+    #[test]
+    fn saved_combo_styles_load_by_metric_and_fall_back_for_invalid_entries() {
+        let mut settings = CleanerSettings::default_settings();
+        settings.chart_combo_styles[Page::Memory.index()] = vec![
+            ChartComboStyleSetting {
+                metric: "memory.available".to_string(),
+                style: ComboLayerStyle::Dots,
+                overlay: None,
+            },
+            ChartComboStyleSetting {
+                metric: "memory.used".to_string(),
+                style: ComboLayerStyle::Line,
+                overlay: None,
+            },
+            ChartComboStyleSetting {
+                metric: "memory.unknown".to_string(),
+                style: ComboLayerStyle::Area,
+                overlay: None,
+            },
+        ];
+        settings.chart_combo_styles[Page::Npu.index()] = vec![ChartComboStyleSetting {
+            metric: "npu.utilization".to_string(),
+            style: ComboLayerStyle::Area,
+            overlay: Some(ComboLayerStyle::Area),
+        }];
+        settings.chart_selections[Page::Overview.index()].presentation =
+            Some("Grouped".to_string());
+        let view = PageViewState::from_settings(&settings);
+        let memory = view.combo_styles(Page::Memory);
+        assert_eq!(memory.len(), 2);
+        assert_eq!(memory[0].metric, "memory.used");
+        assert_eq!(memory[0].style, ComboLayerStyle::Line);
+        assert_eq!(memory[1].metric, "memory.available");
+        assert_eq!(memory[1].style, ComboLayerStyle::Dots);
+        let npu = view.combo_styles(Page::Npu);
+        assert_eq!(npu[0].style, ComboLayerStyle::Bars);
+        assert_eq!(npu[0].overlay, Some(ComboLayerStyle::Line));
+        assert_eq!(view.presentation(Page::Overview), ChartPresentation::Bars);
+    }
+
+    #[test]
+    fn combo_draft_apply_cancel_reset_and_nested_escape_preserve_view_state() {
+        let mut view = PageViewState::default();
+        view.set_live_window_seconds(Page::Cpu, 5_400);
+        view.set_chart_height_dip(480);
+        view.set_range(Page::Cpu, Range::Day);
+        assert!(view.pan_chart_time(Page::Cpu, 100_000, 1.0));
+        assert!(view.is_inspecting(Page::Cpu));
+        let selection = view.selection(Page::Cpu);
+        let window = view.chart_window(Page::Cpu, 100_001);
+        let styles = view.combo_styles(Page::Cpu).to_vec();
+        let mut draft = ComboCustomizeDraft::new(
+            Page::Cpu,
+            &styles,
+            ChartPresentation::Line,
+        )
+        .expect("cpu draft");
+        assert_eq!(draft.rows.len(), 3);
+        draft.open_row(0);
+        assert!(draft.active_row.is_some());
+        assert!(draft.escape(), "nested escape closes layer list first");
+        assert!(draft.active_row.is_none());
+        assert!(!draft.escape(), "second escape cancels popup");
+        draft.open_row(0);
+        assert!(draft.commit_choice(0, 2));
+        assert_eq!(draft.rows[0].style, Some(ComboLayerStyle::Area));
+        draft.reset_to_default();
+        assert_eq!(draft.rows[0].style, Some(ComboLayerStyle::Bars));
+        assert!(draft.commit_choice(0, 1));
+        assert_eq!(draft.rows[0].style, Some(ComboLayerStyle::Line));
+
+        let mut cancel_draft = draft.clone();
+        cancel_draft.previous_presentation = ChartPresentation::Line;
+        view.set_presentation(Page::Cpu, ChartPresentation::Combo);
+        cancel_combo_customize(&mut view, &cancel_draft);
+        assert_eq!(view.presentation(Page::Cpu), ChartPresentation::Line);
+
+        let mut draft = ComboCustomizeDraft::new(
+            Page::Cpu,
+            &styles,
+            ChartPresentation::Line,
+        )
+        .expect("cpu draft");
+        draft.open_row(1);
+        draft.move_layer_highlight(1);
+        assert!(draft.commit_layer_highlight());
+        assert!(apply_combo_customize(&mut view, &draft));
+        assert_eq!(view.presentation(Page::Cpu), ChartPresentation::Combo);
+        assert_eq!(view.selection(Page::Cpu).range, selection.range);
+        assert_eq!(view.live_window_seconds(Page::Cpu), 5_400);
+        assert_eq!(view.chart_height_dip(), 480);
+        assert!(view.is_inspecting(Page::Cpu));
+        assert_eq!(view.chart_window(Page::Cpu, 100_001), window);
+
+        let mut single = ComboCustomizeDraft::new(
+            Page::Npu,
+            view.combo_styles(Page::Npu),
+            ChartPresentation::Line,
+        )
+        .expect("single draft");
+        assert_eq!(single.rows.len(), 2);
+        single.open_row(1);
+        let choices = single.row_choices(1);
+        let duplicate = choices
+            .iter()
+            .position(|choice| *choice == Some(ComboLayerStyle::Bars))
+            .expect("bars option");
+        assert!(single.choice_disabled(1, duplicate));
+        assert!(!single.commit_choice(1, duplicate));
+        let none_index = choices
+            .iter()
+            .position(|choice| choice.is_none())
+            .expect("none option");
+        assert!(single.commit_choice(1, none_index));
+        assert_eq!(single.rows[1].style, None);
+        let styles = single.apply_styles().expect("overlay None allowed");
+        assert_eq!(styles.len(), 1);
+        assert_eq!(styles[0].overlay, None);
+    }
+
+    #[test]
+    fn chart_menu_option_ids_cover_every_page_and_combo_popup_clamps_to_window() {
+        for page in [
+            Page::Overview,
+            Page::Cpu,
+            Page::Memory,
+            Page::Gpu,
+            Page::Npu,
+            Page::Storage,
+            Page::Battery,
+            Page::Network,
+        ] {
+            for range in Range::ALL {
+                let id = range_option_id(page, range);
+                assert!(id.starts_with(&format!("page-{}-range-", page_route_slug(page))));
+                assert_eq!(
+                    chart_menu_action_for_id(page, ChartMenuKind::Range, &id),
+                    Some(Action::SetRange(page, range))
+                );
+            }
+            for presentation in presentations_for_page(page) {
+                let id = presentation_option_id(page, presentation);
+                assert_eq!(
+                    chart_menu_action_for_id(page, ChartMenuKind::Presentation, &id),
+                    Some(Action::SetPresentation(page, presentation))
+                );
+            }
+        }
+        let styles = default_combo_styles_for_page(Page::Overview);
+        let mut draft = ComboCustomizeDraft::new(
+            Page::Overview,
+            &styles,
+            ChartPresentation::Combo,
+        )
+        .expect("draft");
+        draft.open_row(1);
+        let window = rect(0.0, 0.0, 360.0, 280.0);
+        let layout = combo_popup_layout(window, &draft);
+        assert!(layout.card.left >= window.left + 15.0);
+        assert!(layout.card.right <= window.right - 15.0 + 1e-3);
+        assert!(layout.card.top >= window.top + 15.0);
+        assert!(layout.card.bottom <= window.bottom - 15.0 + 1e-3);
+        assert!(layout.layer_list.is_some());
+        let reset_hit = (
+            (layout.reset.left + layout.reset.right) * 0.5,
+            (layout.reset.top + layout.reset.bottom) * 0.5,
+        );
+        assert_eq!(
+            combo_popup_hit(&layout, reset_hit.0, reset_hit.1),
+            ComboPopupHit::Reset
+        );
+        assert_eq!(
+            combo_popup_hit(&layout, layout.card.left - 5.0, layout.card.top - 5.0),
+            ComboPopupHit::Outside
+        );
     }
 
     #[test]
@@ -6576,6 +8123,7 @@ mod tests {
                 unavailable_reason: None,
                 composition: false,
                 time_window: None,
+                combo_styles: &[],
             };
             crate::ui::charts::chart_state(&input)
         };
@@ -7822,6 +9370,7 @@ mod tests {
                 unavailable_reason: None,
                 composition: false,
                 time_window: Some(window),
+                combo_styles: &[],
             };
             assert_eq!(charts::chart_state(&input), norlith_core::chart::ChartState::Ready);
             if presentation.is_bar() {

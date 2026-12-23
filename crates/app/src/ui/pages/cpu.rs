@@ -340,6 +340,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         // presentations show Total/Kernel/User as before.
         composition: true,
         time_window: context.chart_time_window(),
+        combo_styles: &[],
     };
     draw_chart_card(
         canvas,
@@ -616,6 +617,7 @@ mod tests {
             unavailable_reason: None,
             composition: true,
             time_window: None,
+            combo_styles: &[],
         };
         assert_eq!(crate::ui::charts::chart_state(&input), ChartState::Ready);
         assert_eq!(input.series_label(0), "Core 0");
@@ -639,6 +641,7 @@ mod tests {
             unavailable_reason: None,
             composition: true,
             time_window: None,
+            combo_styles: &[],
         };
         assert_eq!(
             crate::ui::charts::chart_state(&empty_input),

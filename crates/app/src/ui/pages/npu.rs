@@ -379,6 +379,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         unavailable_reason: Some(reason),
         composition: false,
         time_window: context.chart_time_window(),
+        combo_styles: &[],
     };
     draw_chart_card(
         canvas,

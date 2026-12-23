@@ -394,6 +394,17 @@ range ending at the newest reading (`Live` uses persisted `chartLiveWindowSecond
 Ctrl+0 or double-click on the plot returns to Following. Missing buckets stay non-finite gap
 markers instead of zero, and axis labels follow the visible duration rather than the range
 name. Legacy fractional `chartZooms` still load without becoming a saved Live duration.
+The timeline range and presentation selectors are dropdown fields rather than segmented
+controls; each opens a transient option list, and choosing Combo opens the Customize Combo
+popup. That popup edits a draft of per-series Combo styles (Bars, Line, Area, Dots or
+Dotted; single-series charts add an optional overlay), with Reset, Cancel and Apply.
+Apply saves the styles and Combo presentation together as `chartComboStyles`, an array in
+`Page::ALL` order whose entries are keyed by stable metric id; missing or invalid entries
+fall back to the page defaults. Multi-series defaults keep the first series as Bars, the
+second as Area, the third as Dotted and later series alternating Line and Dotted; a
+single-series default is Bars with a Line overlay. All Combo layers share the timeline
+buckets, x and y domains, and a single-series overlay shares one legend and tooltip row.
+Legacy Grouped and Stacked saved presentations load as Bars.
 
 Three independent percentage scales are stored in the same file as `appUiScalePercent`
 (80-150%, default 100, step 5), `appTextScalePercent` (80-125%, default 100, step 5) and

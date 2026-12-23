@@ -456,6 +456,52 @@ pub struct ChartSelectionSetting {
     pub presentation: Option<String>,
 }
 
+/// Drawing style of one layer inside a Combo timeline chart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComboLayerStyle {
+    Bars,
+    Line,
+    Area,
+    Dots,
+    Dotted,
+}
+
+impl ComboLayerStyle {
+    pub const ALL: [ComboLayerStyle; 5] = [
+        ComboLayerStyle::Bars,
+        ComboLayerStyle::Line,
+        ComboLayerStyle::Area,
+        ComboLayerStyle::Dots,
+        ComboLayerStyle::Dotted,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ComboLayerStyle::Bars => "Bars",
+            ComboLayerStyle::Line => "Line",
+            ComboLayerStyle::Area => "Area",
+            ComboLayerStyle::Dots => "Dots",
+            ComboLayerStyle::Dotted => "Dotted",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        let trimmed = value.trim();
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|style| trimmed.eq_ignore_ascii_case(style.label()))
+    }
+}
+
+/// Saved Combo layer style for one series, keyed by its stable metric id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChartComboStyleSetting {
+    pub metric: String,
+    pub style: ComboLayerStyle,
+    pub overlay: Option<ComboLayerStyle>,
+}
+
 impl Default for ChartSelectionSetting {
     fn default() -> Self {
         Self {
@@ -658,6 +704,8 @@ pub struct CleanerSettings {
     pub protected_process_names: Vec<String>,
     /// Per-page chart range and presentation, in `Page::ALL` order.
     pub chart_selections: [ChartSelectionSetting; CHART_PAGE_COUNT],
+    /// Per-page Combo layer styles keyed by metric id, in `Page::ALL` order.
+    pub chart_combo_styles: [Vec<ChartComboStyleSetting>; CHART_PAGE_COUNT],
     /// Per-page chart zoom windows, in `Page::ALL` order; `None` is unzoomed.
     pub chart_zooms: [Option<ChartWindowSetting>; CHART_PAGE_COUNT],
     /// Per-page remembered Live window length in seconds, in `Page::ALL` order.
@@ -707,6 +755,7 @@ impl CleanerSettings {
             schedules: Vec::new(),
             protected_process_names: Vec::new(),
             chart_selections: std::array::from_fn(|_| ChartSelectionSetting::default()),
+            chart_combo_styles: std::array::from_fn(|_| Vec::new()),
             chart_zooms: [None; CHART_PAGE_COUNT],
             chart_live_window_seconds: [CHART_LIVE_WINDOW_DEFAULT_SECONDS; CHART_PAGE_COUNT],
             chart_height_dip: CHART_HEIGHT_DEFAULT_DIP,
@@ -1023,6 +1072,7 @@ impl SettingsStore for JsonSettingsStore {
             "protected process names",
         );
         let chart_selections = parse_chart_selections(&document);
+        let chart_combo_styles = parse_chart_combo_styles(&document);
         let chart_zooms = parse_chart_zooms(&document);
         let chart_live_window_seconds = parse_chart_live_windows(&document);
         let chart_height_dip = get_ci(&document, "chartHeightDip")
@@ -1090,6 +1140,7 @@ impl SettingsStore for JsonSettingsStore {
                 schedules,
                 protected_process_names,
                 chart_selections,
+                chart_combo_styles,
                 chart_zooms,
                 chart_live_window_seconds,
                 chart_height_dip,
@@ -1250,6 +1301,16 @@ impl SettingsStore for JsonSettingsStore {
                     .chart_selections
                     .iter()
                     .map(chart_selection_to_value)
+                    .collect(),
+            ),
+        );
+        document.insert(
+            "chartComboStyles".to_string(),
+            Value::Array(
+                settings
+                    .chart_combo_styles
+                    .iter()
+                    .map(|styles| chart_combo_styles_to_value(styles))
                     .collect(),
             ),
         );
@@ -1888,6 +1949,84 @@ fn parse_chart_selections(document: &Value) -> [ChartSelectionSetting; CHART_PAG
     })
 }
 
+fn parse_chart_combo_styles(
+    document: &Value,
+) -> [Vec<ChartComboStyleSetting>; CHART_PAGE_COUNT] {
+    let mut styles: [Vec<ChartComboStyleSetting>; CHART_PAGE_COUNT] =
+        std::array::from_fn(|_| Vec::new());
+    let Some(entries) = get_ci(document, "chartComboStyles").and_then(Value::as_array) else {
+        return styles;
+    };
+    for (index, slot) in styles.iter_mut().enumerate() {
+        let Some(page_entries) = entries.get(index).and_then(Value::as_array) else {
+            continue;
+        };
+        for entry in page_entries {
+            let Some(metric) = get_ci(entry, "metric").and_then(Value::as_str) else {
+                continue;
+            };
+            let metric = metric.trim();
+            if metric.is_empty() {
+                continue;
+            }
+            let Some(style) = get_ci(entry, "style")
+                .and_then(Value::as_str)
+                .and_then(ComboLayerStyle::parse)
+            else {
+                continue;
+            };
+            let overlay = match get_ci(entry, "overlay") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(value)) => match ComboLayerStyle::parse(value) {
+                    Some(overlay) if overlay != style => Some(overlay),
+                    _ => continue,
+                },
+                Some(_) => continue,
+            };
+            if let Some(existing) = slot
+                .iter_mut()
+                .find(|item| item.metric.eq_ignore_ascii_case(metric))
+            {
+                existing.style = style;
+                existing.overlay = overlay;
+            } else {
+                slot.push(ChartComboStyleSetting {
+                    metric: metric.to_string(),
+                    style,
+                    overlay,
+                });
+            }
+        }
+    }
+    styles
+}
+
+fn chart_combo_styles_to_value(styles: &[ChartComboStyleSetting]) -> Value {
+    Value::Array(
+        styles
+            .iter()
+            .map(|entry| {
+                let mut object = Map::new();
+                let metric = entry.metric.trim();
+                if metric.is_empty() {
+                    return Value::Null;
+                }
+                object.insert("metric".to_string(), json!(metric));
+                object.insert("style".to_string(), json!(entry.style.label()));
+                object.insert(
+                    "overlay".to_string(),
+                    match entry.overlay.filter(|overlay| *overlay != entry.style) {
+                        Some(style) => json!(style.label()),
+                        None => Value::Null,
+                    },
+                );
+                Value::Object(object)
+            })
+            .filter(|value| !value.is_null())
+            .collect(),
+    )
+}
+
 fn parse_chart_zooms(document: &Value) -> [Option<ChartWindowSetting>; CHART_PAGE_COUNT] {
     let mut zooms = [None; CHART_PAGE_COUNT];
     let Some(entries) = get_ci(document, "chartZooms").and_then(Value::as_array) else {
@@ -2338,6 +2477,98 @@ mod tests {
         assert_eq!(result.settings.data_chart_modes[1], None);
         assert_eq!(result.settings.data_chart_modes[2], None);
         assert_eq!(result.settings.data_chart_modes[3], None);
+    }
+
+    #[test]
+    fn chart_combo_styles_round_trip_and_invalid_entries_fall_back() {
+        let dir = TempDir::new();
+        let store = JsonSettingsStore::new(dir.file());
+        let mut saved = CleanerSettings::default_settings();
+        saved.chart_combo_styles[1] = vec![
+            ChartComboStyleSetting {
+                metric: "cpu.total".to_string(),
+                style: ComboLayerStyle::Bars,
+                overlay: None,
+            },
+            ChartComboStyleSetting {
+                metric: "cpu.kernel".to_string(),
+                style: ComboLayerStyle::Area,
+                overlay: None,
+            },
+        ];
+        saved.chart_combo_styles[5] = vec![ChartComboStyleSetting {
+            metric: "npu.utilization".to_string(),
+            style: ComboLayerStyle::Bars,
+            overlay: Some(ComboLayerStyle::Line),
+        }];
+        store.save(&saved).unwrap();
+        let json = fs::read_to_string(dir.file()).unwrap();
+        assert!(json.contains("\"chartComboStyles\""));
+        let result = store.load();
+        assert!(result.warning.is_none());
+        assert_eq!(result.settings.chart_combo_styles, saved.chart_combo_styles);
+
+        let dir = TempDir::new();
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["StandbyList"], "chartComboStyles": [
+                [{"metric": "cpu.total", "style": "Bars", "overlay": null}],
+                [
+                    {"metric": "cpu.total", "style": "Bars"},
+                    {"metric": "cpu.kernel", "style": "Bogus"},
+                    {"metric": "cpu.user", "style": "Line", "overlay": "Line"},
+                    {"metric": "", "style": "Area"}
+                ],
+                "bad"
+            ] }"#,
+        )
+        .unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        let result = store.load();
+        assert!(result.warning.is_none());
+        let loaded = result.settings.chart_combo_styles;
+        assert_eq!(loaded[0].len(), 1);
+        assert_eq!(loaded[0][0].metric, "cpu.total");
+        assert_eq!(loaded[0][0].style, ComboLayerStyle::Bars);
+        assert_eq!(loaded[0][0].overlay, None);
+        assert_eq!(loaded[1].len(), 1);
+        assert_eq!(loaded[1][0].metric, "cpu.total");
+        assert!(loaded[2].is_empty());
+        assert!(loaded[3].is_empty());
+    }
+
+    #[test]
+    fn chart_combo_styles_are_independent_per_metric_and_page() {
+        let dir = TempDir::new();
+        let store = JsonSettingsStore::new(dir.file());
+        let mut saved = CleanerSettings::default_settings();
+        saved.chart_combo_styles[2] = vec![
+            ChartComboStyleSetting {
+                metric: "memory.used".to_string(),
+                style: ComboLayerStyle::Line,
+                overlay: None,
+            },
+            ChartComboStyleSetting {
+                metric: "memory.available".to_string(),
+                style: ComboLayerStyle::Dots,
+                overlay: None,
+            },
+        ];
+        saved.chart_combo_styles[3] = vec![ChartComboStyleSetting {
+            metric: "gpu.engine.max".to_string(),
+            style: ComboLayerStyle::Dotted,
+            overlay: None,
+        }];
+        store.save(&saved).unwrap();
+        let loaded = store.load().settings;
+        assert_eq!(loaded.chart_combo_styles[2][0].style, ComboLayerStyle::Line);
+        assert_eq!(loaded.chart_combo_styles[2][1].style, ComboLayerStyle::Dots);
+        assert_eq!(loaded.chart_combo_styles[3][0].style, ComboLayerStyle::Dotted);
+        assert!(loaded.chart_combo_styles[1].is_empty());
+        assert_eq!(ComboLayerStyle::parse("bars"), Some(ComboLayerStyle::Bars));
+        assert_eq!(ComboLayerStyle::parse("dotted"), Some(ComboLayerStyle::Dotted));
+        assert_eq!(ComboLayerStyle::parse("dots"), Some(ComboLayerStyle::Dots));
+        assert_eq!(ComboLayerStyle::parse("Nope"), None);
     }
 
     #[test]

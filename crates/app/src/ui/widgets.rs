@@ -9,7 +9,8 @@ use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Brush, ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
-    D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
+    D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
@@ -32,6 +33,14 @@ use crate::ui::tokens::{
 pub const SEGMENT_INSET: f32 = 2.0;
 /// Smallest scrollbar thumb height in DIPs.
 pub const SCROLLBAR_MIN_THUMB: f32 = 24.0;
+/// Height of a dropdown field in DIPs.
+pub const DROPDOWN_HEIGHT: f32 = 34.0;
+/// Height of one dropdown option row in DIPs.
+pub const DROPDOWN_OPTION_HEIGHT: f32 = 30.0;
+/// Gap between a dropdown field and its open option list in DIPs.
+pub const DROPDOWN_GAP: f32 = 2.0;
+/// Margin kept between an open dropdown list and the viewport edge in DIPs.
+pub const DROPDOWN_MARGIN: f32 = 4.0;
 
 /// Where text sits inside its bounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +77,18 @@ pub enum ChipTone {
     Success,
     Warning,
     Danger,
+}
+
+/// Measured dropdown field and its transient option list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DropdownLayout {
+    pub field: D2D_RECT_F,
+    pub list: D2D_RECT_F,
+    pub options: Vec<D2D_RECT_F>,
+    pub content_height: f32,
+    pub scroll_offset: f32,
+    pub max_scroll: f32,
+    pub opens_above: bool,
 }
 
 /// Scrollbar thumb geometry for one position of a scroll container.
@@ -983,6 +1004,146 @@ impl<'a> Canvas<'a> {
         Some(geometry)
     }
 
+    /// Draws a dropdown field with its current label and chevron.
+    pub fn dropdown_field(
+        &self,
+        bounds: D2D_RECT_F,
+        label: &str,
+        open: bool,
+        hovered: bool,
+        focused: bool,
+    ) {
+        if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+            return;
+        }
+        let fill = if open || hovered {
+            &self.brushes.card_hover
+        } else {
+            &self.brushes.card_alt
+        };
+        self.fill_round(bounds, RADIUS_CONTROL, brush_ref(fill));
+        self.stroke_round(
+            bounds,
+            RADIUS_CONTROL,
+            brush_ref(if open {
+                &self.brushes.accent
+            } else {
+                &self.brushes.border
+            }),
+            1.0,
+        );
+        let text_bounds = rect(
+            bounds.left + SPACE_2,
+            bounds.top,
+            (bounds.right - 24.0).max(bounds.left),
+            bounds.bottom,
+        );
+        let fitted = crate::ui::charts::fit_text(label, width(text_bounds), TYPE_SMALL);
+        let _ = self.text(
+            &fitted,
+            text_bounds,
+            TYPE_SMALL,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Leading,
+            true,
+            brush_ref(&self.brushes.ink),
+        );
+        let cx = (bounds.right - 14.0).max(bounds.left + 8.0);
+        let cy = bounds.top + height(bounds) * 0.5;
+        let chevron = if open { -1.0 } else { 1.0 };
+        let muted = brush_ref(&self.brushes.muted);
+        self.line(
+            cx - 4.0,
+            cy - 2.0 * chevron,
+            cx,
+            cy + 2.0 * chevron,
+            1.5,
+            muted,
+        );
+        self.line(
+            cx,
+            cy + 2.0 * chevron,
+            cx + 4.0,
+            cy - 2.0 * chevron,
+            1.5,
+            muted,
+        );
+        if focused {
+            self.focus_ring(bounds, RADIUS_CONTROL);
+        }
+    }
+
+    /// Draws the visible rows of an open dropdown option list, clipped to its
+    /// measured list bounds. Disabled rows are muted and ignore selection.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dropdown_options(
+        &self,
+        layout: &DropdownLayout,
+        labels: &[&str],
+        selected: Option<usize>,
+        highlighted: Option<usize>,
+        hovered: Option<usize>,
+        disabled: &[bool],
+    ) {
+        if width(layout.list) <= 0.0 || height(layout.list) <= 0.0 {
+            return;
+        }
+        unsafe {
+            self.target
+                .PushAxisAlignedClip(&layout.list, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        }
+        for (index, bounds) in layout.options.iter().copied().enumerate() {
+            let Some(label) = labels.get(index).copied() else {
+                continue;
+            };
+            if bounds.bottom <= layout.list.top || bounds.top >= layout.list.bottom {
+                continue;
+            }
+            let is_disabled = disabled.get(index).copied().unwrap_or(false);
+            let is_selected = selected == Some(index);
+            let active = hovered == Some(index) || highlighted == Some(index);
+            let fill = if is_disabled {
+                &self.brushes.track
+            } else if is_selected {
+                &self.brushes.accent_soft
+            } else if active {
+                &self.brushes.card_hover
+            } else {
+                &self.brushes.card
+            };
+            self.fill_round(bounds, RADIUS_SMALL, brush_ref(fill));
+            self.stroke_round(bounds, RADIUS_SMALL, brush_ref(&self.brushes.border), 1.0);
+            let text_bounds = rect(
+                bounds.left + SPACE_2,
+                bounds.top,
+                (bounds.right - SPACE_2).max(bounds.left),
+                bounds.bottom,
+            );
+            let text_brush = if is_disabled {
+                &self.brushes.faint
+            } else if is_selected {
+                &self.brushes.accent
+            } else {
+                &self.brushes.ink
+            };
+            let _ = self.text(
+                label,
+                text_bounds,
+                TYPE_SMALL,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                TextAlign::Leading,
+                true,
+                brush_ref(text_brush),
+            );
+            if active && !is_disabled {
+                self.focus_ring(bounds, RADIUS_SMALL);
+            }
+        }
+        unsafe {
+            self.target.PopAxisAlignedClip();
+        }
+    }
+
     pub fn focus_ring(&self, bounds: D2D_RECT_F, radius: f32) {
         let ring = expand(bounds, 2.0);
         self.stroke_round(ring, radius + 2.0, &self.brushes.focus_ring, 2.0);
@@ -1220,6 +1381,88 @@ pub fn toggle_thumb_rect(bounds: D2D_RECT_F, thumb_t: f32) -> D2D_RECT_F {
     rect(left, bounds.top + pad, left + diameter, bounds.bottom - pad)
 }
 
+/// Lays out a dropdown option list below its field when it fits, otherwise
+/// above it, clamped inside `viewport` and scrollable when the list overflows.
+pub fn dropdown_layout(
+    field: D2D_RECT_F,
+    option_count: usize,
+    viewport: D2D_RECT_F,
+    scroll_offset: f32,
+) -> DropdownLayout {
+    let count = option_count;
+    let content_height = count as f32 * DROPDOWN_OPTION_HEIGHT;
+    let empty = DropdownLayout {
+        field,
+        list: rect(field.left, field.bottom + DROPDOWN_GAP, field.right, field.bottom + DROPDOWN_GAP),
+        options: vec![rect(field.left, field.bottom + DROPDOWN_GAP, field.right, field.bottom + DROPDOWN_GAP); count],
+        content_height,
+        scroll_offset: 0.0,
+        max_scroll: 0.0,
+        opens_above: false,
+    };
+    if count == 0 || width(field) <= 0.0 || width(viewport) <= 0.0 || height(viewport) <= 0.0 {
+        return empty;
+    }
+    let below_top = field.bottom + DROPDOWN_GAP;
+    let below_space = ((viewport.bottom - DROPDOWN_MARGIN) - below_top).max(0.0);
+    let above_bottom = field.top - DROPDOWN_GAP;
+    let above_space = (above_bottom - (viewport.top + DROPDOWN_MARGIN)).max(0.0);
+    let opens_above = content_height > below_space && above_space > below_space;
+    let available = if opens_above { above_space } else { below_space };
+    let list_height = content_height.min(available).max(0.0);
+    let list_top = if opens_above {
+        above_bottom - list_height
+    } else {
+        below_top
+    };
+    let min_top = viewport.top + DROPDOWN_MARGIN;
+    let max_top = (viewport.bottom - DROPDOWN_MARGIN - list_height).max(min_top);
+    let top = if list_height > 0.0 {
+        list_top.clamp(min_top, max_top)
+    } else {
+        below_top.clamp(min_top, (viewport.bottom - DROPDOWN_MARGIN).max(min_top))
+    };
+    let max_list_width = (width(viewport) - DROPDOWN_MARGIN * 2.0).max(0.0);
+    let list_width = width(field).min(max_list_width);
+    let list_left = field
+        .left
+        .min(viewport.right - DROPDOWN_MARGIN - list_width)
+        .max(viewport.left + DROPDOWN_MARGIN);
+    let list = rect(list_left, top, list_left + list_width, top + list_height);
+    let max_scroll = (content_height - list_height).max(0.0);
+    let scroll = clamp_scroll_offset(scroll_offset, content_height, list_height);
+    let mut options = Vec::with_capacity(count);
+    for index in 0..count {
+        let option_top = list.top + index as f32 * DROPDOWN_OPTION_HEIGHT - scroll;
+        options.push(rect(
+            list.left,
+            option_top,
+            list.right,
+            option_top + DROPDOWN_OPTION_HEIGHT,
+        ));
+    }
+    DropdownLayout {
+        field,
+        list,
+        options,
+        content_height,
+        scroll_offset: scroll,
+        max_scroll,
+        opens_above,
+    }
+}
+
+/// Which option a pointer lands on inside an open dropdown list.
+pub fn dropdown_hit(layout: &DropdownLayout, x: f32, y: f32) -> Option<usize> {
+    if !contains(layout.list, x, y) {
+        return None;
+    }
+    layout
+        .options
+        .iter()
+        .position(|option| contains(*option, x, y))
+}
+
 /// Clamps a scroll offset into the scrollable range of its content.
 pub fn clamp_scroll_offset(offset: f32, content_height: f32, viewport_height: f32) -> f32 {
     if !offset.is_finite() || !content_height.is_finite() || !viewport_height.is_finite() {
@@ -1449,6 +1692,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn dropdown_layout_opens_above_or_below_and_hits_visible_options() {
+        let viewport = rect(0.0, 0.0, 400.0, 300.0);
+        let field = rect(20.0, 40.0, 180.0, 74.0);
+        let below = dropdown_layout(field, 5, viewport, 0.0);
+        assert!(!below.opens_above);
+        close(below.list.top, field.bottom + DROPDOWN_GAP);
+        close(height(below.list), 5.0 * DROPDOWN_OPTION_HEIGHT);
+        assert_eq!(dropdown_hit(&below, 60.0, below.options[2].top + 4.0), Some(2));
+        assert_eq!(dropdown_hit(&below, 5.0, 20.0), None);
+
+        let low_field = rect(20.0, 250.0, 180.0, 284.0);
+        let above = dropdown_layout(low_field, 5, viewport, 0.0);
+        assert!(above.opens_above);
+        assert!(above.list.bottom <= low_field.top - DROPDOWN_GAP + 0.001);
+        assert!(above.list.top >= viewport.top + DROPDOWN_MARGIN - 0.001);
+
+        let tight = rect(0.0, 0.0, 400.0, 110.0);
+        let overflow = dropdown_layout(rect(20.0, 40.0, 180.0, 74.0), 7, tight, 60.0);
+        assert!(overflow.max_scroll > 0.0);
+        assert!(height(overflow.list) <= height(tight));
+        assert!(overflow.list.top >= tight.top + DROPDOWN_MARGIN - 0.001);
+        assert!(overflow.list.bottom <= tight.bottom - DROPDOWN_MARGIN + 0.001);
+        let visible = (0..overflow.options.len())
+            .filter(|index| contains(overflow.list, overflow.options[*index].left + 1.0, overflow.options[*index].top + 1.0))
+            .count();
+        assert!(visible < 7);
     }
 
     #[test]

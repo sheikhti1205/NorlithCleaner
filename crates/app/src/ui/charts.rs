@@ -11,6 +11,7 @@ use norlith_core::metrics::{
     MetricUnit, Provenance, Range, Series, SeriesPoint, NO_VALUE_REASON, UNAVAILABLE_TEXT,
 };
 use norlith_core::motion::Easing;
+pub use norlith_core::settings::ComboLayerStyle;
 
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -232,6 +233,41 @@ impl ChartPresentation {
     }
 }
 
+/// One series' configured Combo layers: a primary style and, for a
+/// single-series chart, an optional overlay style.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ComboSeriesStyle {
+    pub style: ComboLayerStyle,
+    pub overlay: Option<ComboLayerStyle>,
+}
+
+/// Default Combo style for a series at `index` in a multi-series chart.
+pub fn default_combo_style(index: usize) -> ComboLayerStyle {
+    match index {
+        0 => ComboLayerStyle::Bars,
+        1 => ComboLayerStyle::Area,
+        2 => ComboLayerStyle::Dotted,
+        other if other % 2 == 1 => ComboLayerStyle::Line,
+        _ => ComboLayerStyle::Dotted,
+    }
+}
+
+impl ComboSeriesStyle {
+    pub fn default_for(index: usize, series_count: usize) -> Self {
+        if series_count <= 1 {
+            Self {
+                style: ComboLayerStyle::Bars,
+                overlay: Some(ComboLayerStyle::Line),
+            }
+        } else {
+            Self {
+                style: default_combo_style(index),
+                overlay: None,
+            }
+        }
+    }
+}
+
 /// Input for one shared chart card.
 #[derive(Clone, Copy, Debug)]
 pub struct ChartInput<'a> {
@@ -256,6 +292,8 @@ pub struct ChartInput<'a> {
     /// Absolute visible time window for bucket-aligned timeline charts; when
     /// set, the x domain is this window even if history covers only part of it.
     pub time_window: Option<HistoryWindow>,
+    /// Per-series Combo layer styles; empty uses the page defaults.
+    pub combo_styles: &'a [ComboSeriesStyle],
 }
 
 impl ChartInput<'_> {
@@ -274,6 +312,19 @@ impl ChartInput<'_> {
             .get(index)
             .copied()
             .unwrap_or(default_series_color(index))
+    }
+
+    pub fn combo_style(&self, index: usize) -> ComboSeriesStyle {
+        self.combo_styles
+            .get(index)
+            .copied()
+            .unwrap_or_else(|| ComboSeriesStyle::default_for(index, self.series.len()))
+    }
+
+    pub fn combo_styles(&self) -> Vec<ComboSeriesStyle> {
+        (0..self.series.len())
+            .map(|index| self.combo_style(index))
+            .collect()
     }
 }
 
@@ -1209,7 +1260,7 @@ pub fn combo_bar_geometry_windowed(
     let all = bar_categories(input.series);
     let full = combo_domains(input.series);
     let categories = combo_visible_categories(&all, full, window);
-    let domain = combo_domains_windowed(input.series, window).y;
+    let domain = input_combo_domains(input, window).y;
     combo_bar_geometry_for_categories(input, plot_bounds, categories, domain)
 }
 
@@ -1227,19 +1278,42 @@ fn combo_bar_geometry_for_categories(
             segments: Vec::new(),
         };
     }
-    let values: Vec<f64> = categories
-        .iter()
-        .map(|category| {
-            category
-                .values
-                .first()
-                .copied()
-                .flatten()
-                .unwrap_or(f64::NAN)
+    let bar_layers: Vec<ComboLayer> = combo_layers(input)
+        .into_iter()
+        .filter(|layer| {
+            layer.style == ComboLayerStyle::Bars && layer.series < input.series.len()
         })
         .collect();
-    let slices = [values.as_slice()];
-    let segments = chart::grouped_bars(plot, domain, &slices, BAR_GROUP_PADDING, 0.0);
+    if bar_layers.is_empty() {
+        return BarGeometry {
+            categories,
+            domain,
+            segments: Vec::new(),
+        };
+    }
+    let values: Vec<Vec<f64>> = bar_layers
+        .iter()
+        .map(|layer| {
+            categories
+                .iter()
+                .map(|category| {
+                    category
+                        .values
+                        .get(layer.series)
+                        .copied()
+                        .flatten()
+                        .unwrap_or(f64::NAN)
+                })
+                .collect()
+        })
+        .collect();
+    let slices: Vec<&[f64]> = values.iter().map(Vec::as_slice).collect();
+    let mut segments = chart::grouped_bars(plot, domain, &slices, BAR_GROUP_PADDING, 0.0);
+    for segment in &mut segments {
+        if let Some(layer) = bar_layers.get(segment.series) {
+            segment.series = layer.series;
+        }
+    }
     BarGeometry {
         categories,
         domain,
@@ -1343,11 +1417,58 @@ pub fn combo_domains_with_time(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ComboLayer {
+    series: usize,
+    style: ComboLayerStyle,
+}
+
+fn combo_layers(input: &ChartInput<'_>) -> Vec<ComboLayer> {
+    let single = input.series.len() == 1;
+    let mut layers = Vec::new();
+    for index in 0..input.series.len() {
+        let style = input.combo_style(index);
+        layers.push(ComboLayer {
+            series: index,
+            style: style.style,
+        });
+        if single {
+            if let Some(overlay) = style.overlay {
+                if overlay != style.style {
+                    layers.push(ComboLayer {
+                        series: index,
+                        style: overlay,
+                    });
+                }
+            }
+        }
+    }
+    layers
+}
+
+fn combo_style_needs_zero(input: &ChartInput<'_>) -> bool {
+    combo_layers(input).iter().any(|layer| {
+        matches!(layer.style, ComboLayerStyle::Bars | ComboLayerStyle::Area)
+    })
+}
+
+fn combo_series_has_curve(input: &ChartInput<'_>, series_index: usize) -> bool {
+    combo_layers(input)
+        .iter()
+        .any(|layer| layer.series == series_index && layer.style != ComboLayerStyle::Bars)
+}
+
 fn input_combo_domains(input: &ChartInput<'_>, window: ChartWindow) -> LineDomains {
-    if input.time_window.is_some() {
-        combo_domains_with_time(input.series, input.time_window)
+    if combo_style_needs_zero(input) {
+        if input.time_window.is_some() {
+            combo_domains_with_time(input.series, input.time_window)
+        } else {
+            combo_domains_windowed(input.series, window)
+        }
+    } else if input.time_window.is_some() {
+        line_domains_with_time(input.series, input.time_window)
     } else {
-        combo_domains_windowed(input.series, window)
+        line_domains_windowed(input.series, window)
     }
 }
 
@@ -1512,7 +1633,7 @@ fn hit_line_windowed(
     window: ChartWindow,
 ) -> Option<ChartHit> {
     let domains = input_line_domains(input, window);
-    hit_line_with_domains(input, plot, cursor, domains, false)
+    hit_line_with_domains(input, plot, cursor, domains, |_| true)
 }
 
 /// Nearest finite sample inside the x domain, never one clipped outside the view.
@@ -1551,14 +1672,14 @@ fn hit_line_with_domains(
     plot: chart::Rect,
     cursor: chart::Point,
     domains: LineDomains,
-    skip_first: bool,
+    include: impl Fn(usize) -> bool,
 ) -> Option<ChartHit> {
     if domains.x.is_empty() || domains.y.is_empty() {
         return None;
     }
     let mut best: Option<(usize, usize, SeriesPoint, chart::Point, f64)> = None;
     for (series_index, series) in input.series.iter().enumerate() {
-        if skip_first && series_index == 0 {
+        if !include(series_index) {
             continue;
         }
         if !series_drawable(series) {
@@ -1637,7 +1758,9 @@ fn hit_combo_windowed(
             entries,
         });
     }
-    hit_line_with_domains(input, plot, cursor, domains, input.series.len() > 1)
+    hit_line_with_domains(input, plot, cursor, domains, |series_index| {
+        combo_series_has_curve(input, series_index)
+    })
 }
 
 fn hit_bar_windowed(
@@ -1679,12 +1802,14 @@ fn hit_bar_windowed(
 }
 
 /// Whether a series is drawn as bars in this presentation.
-fn entry_is_bar(presentation: ChartPresentation, series_index: usize) -> bool {
-    match presentation {
+fn entry_is_bar(input: &ChartInput<'_>, series_index: usize) -> bool {
+    match input.presentation {
         ChartPresentation::Bars
         | ChartPresentation::GroupedBars
         | ChartPresentation::StackedBars => true,
-        ChartPresentation::Combo => series_index == 0,
+        ChartPresentation::Combo => combo_layers(input).iter().any(|layer| {
+            layer.series == series_index && layer.style == ComboLayerStyle::Bars
+        }),
         _ => false,
     }
 }
@@ -1723,7 +1848,7 @@ fn chart_hit_entry(
         value,
         color: input.series_color(series_index),
         pixel,
-        is_bar: entry_is_bar(input.presentation, series_index),
+        is_bar: entry_is_bar(input, series_index),
     }
 }
 
@@ -3197,6 +3322,30 @@ fn draw_bar_body(
     }
 }
 
+fn combo_render_runs(
+    series: &Series,
+    domains: LineDomains,
+    max_points: usize,
+) -> Vec<Vec<SeriesPoint>> {
+    finite_point_runs(&series.points)
+        .into_iter()
+        .map(|run| {
+            run.into_iter()
+                .filter(|point| domains.x.contains(point.at as f64))
+                .collect::<Vec<_>>()
+        })
+        .filter(|run| !run.is_empty())
+        .map(|run| {
+            if run.len() > max_points {
+                chart::downsample(&run, max_points)
+            } else {
+                run
+            }
+        })
+        .filter(|run| !run.is_empty())
+        .collect()
+}
+
 fn draw_combo_body(
     canvas: &Canvas<'_>,
     layout: &ChartLayout,
@@ -3221,6 +3370,40 @@ fn draw_combo_body(
         return;
     }
     let cutoff_x = plot.x + plot.width * reveal as f64;
+    let layers = combo_layers(input);
+    let max_points = (width(plot_bounds) as usize).clamp(2, 1024);
+    // Translucent area fills sit under bars and lines.
+    for layer in &layers {
+        if layer.style != ComboLayerStyle::Area {
+            continue;
+        }
+        let Some(series) = input.series.get(layer.series) else {
+            continue;
+        };
+        if !series_drawable(series) {
+            continue;
+        }
+        let color = input.series_color(layer.series);
+        let runs = combo_render_runs(series, domains, max_points);
+        for run in &runs {
+            let polygon = chart::area_polygon(run, domains.x, domains.y, plot, input.baseline);
+            if polygon.len() < 3 {
+                continue;
+            }
+            let clipped = if reveal >= 1.0 {
+                polygon
+            } else {
+                clip_polygon_x(&polygon, cutoff_x)
+            };
+            if clipped.len() >= 3 {
+                let fill = with_alpha(token_color(canvas.tokens, color), 0.16);
+                if let Ok(fill_brush) = canvas.brush(fill) {
+                    fill_polygon(canvas, &clipped, brush_ref(&fill_brush));
+                }
+            }
+        }
+    }
+    // Grouped bars share the same category slots and value domain.
     let geometry = combo_bar_geometry_windowed(input, plot_bounds, window);
     let baseline_y = chart::scale_y(domains.y, plot, 0.0);
     let band_width = if geometry.categories.is_empty() {
@@ -3241,100 +3424,56 @@ fn draw_combo_body(
         let radius = bar_corner_radius(band_width, grown.width, grown.height);
         draw_rounded_bar(canvas, grown, radius, color);
     }
-    if input.series.len() == 1 {
-        let mut runs: Vec<Vec<chart::Point>> = Vec::new();
-        let mut current: Vec<chart::Point> = Vec::new();
-        let mut previous_category: Option<usize> = None;
-        for segment in &geometry.segments {
-            let category = segment.category;
-            if previous_category.is_some_and(|previous| category != previous + 1)
-                && !current.is_empty()
-            {
-                runs.push(std::mem::take(&mut current));
-            }
-            previous_category = Some(category);
-            current.push(chart::Point::new(
-                segment.rect.x + segment.rect.width * 0.5,
-                chart::scale_y(domains.y, plot, segment.value),
-            ));
+    // Lines, dotted paths and point markers sit above the bars and fills.
+    for layer in &layers {
+        if layer.style == ComboLayerStyle::Bars {
+            continue;
         }
-        if !current.is_empty() {
-            runs.push(current);
-        }
-        let color = input.series_color(0);
-        let brush = series_brush(canvas, color);
-        for run in &runs {
-            let shown = if reveal >= 1.0 {
-                run.clone()
-            } else {
-                clip_polyline_x(run, cutoff_x)
-            };
-            for pair in shown.windows(2) {
-                canvas.line(
-                    pair[0].x as f32,
-                    pair[0].y as f32,
-                    pair[1].x as f32,
-                    pair[1].y as f32,
-                    2.0,
-                    brush,
-                );
-            }
-            for point in &shown {
-                canvas.fill_circle(point.x as f32, point.y as f32, 2.6, brush);
-            }
-        }
-        return;
-    }
-    let max_points = (width(plot_bounds) as usize).clamp(2, 1024);
-    for (series_index, series) in input.series.iter().enumerate().skip(1) {
+        let Some(series) = input.series.get(layer.series) else {
+            continue;
+        };
         if !series_drawable(series) {
             continue;
         }
-        let color = input.series_color(series_index);
-        let runs = chart_render_runs(input, series, domains, window, max_points);
+        let color = input.series_color(layer.series);
+        let runs = combo_render_runs(series, domains, max_points);
         if runs.is_empty() {
             continue;
         }
         let brush = series_brush(canvas, color);
         for run in &runs {
-            if series_index == 1 {
-                let polygon = chart::area_polygon(run, domains.x, domains.y, plot, input.baseline);
-                if polygon.len() >= 3 {
-                    let clipped = if reveal >= 1.0 {
-                        polygon
-                    } else {
-                        clip_polygon_x(&polygon, cutoff_x)
-                    };
-                    if clipped.len() >= 3 {
-                        let fill = with_alpha(token_color(canvas.tokens, color), 0.14);
-                        if let Ok(fill_brush) = canvas.brush(fill) {
-                            fill_polygon(canvas, &clipped, brush_ref(&fill_brush));
-                        }
-                    }
-                }
-            }
             let line_points = scaled_points(run, domains.x, domains.y, plot);
             let shown = if reveal >= 1.0 {
                 line_points.clone()
             } else {
                 clip_polyline_x(&line_points, cutoff_x)
             };
-            if series_index % 2 == 0 {
-                draw_dotted_polyline(canvas, &shown, brush, 2.0);
-            } else {
-                for pair in shown.windows(2) {
-                    canvas.line(
-                        pair[0].x as f32,
-                        pair[0].y as f32,
-                        pair[1].x as f32,
-                        pair[1].y as f32,
-                        2.2,
-                        brush,
-                    );
+            if shown.is_empty() {
+                continue;
+            }
+            match layer.style {
+                ComboLayerStyle::Dotted => draw_dotted_polyline(canvas, &shown, brush, 2.1),
+                ComboLayerStyle::Dots => {
+                    for point in &shown {
+                        canvas.fill_circle(point.x as f32, point.y as f32, 2.4, brush);
+                    }
                 }
-                for point in &shown {
-                    canvas.fill_circle(point.x as f32, point.y as f32, 2.4, brush);
+                ComboLayerStyle::Line | ComboLayerStyle::Area => {
+                    for pair in shown.windows(2) {
+                        canvas.line(
+                            pair[0].x as f32,
+                            pair[0].y as f32,
+                            pair[1].x as f32,
+                            pair[1].y as f32,
+                            2.0,
+                            brush,
+                        );
+                    }
+                    for point in &shown {
+                        canvas.fill_circle(point.x as f32, point.y as f32, 2.4, brush);
+                    }
                 }
+                ComboLayerStyle::Bars => {}
             }
         }
     }
@@ -4605,6 +4744,7 @@ mod tests {
             unavailable_reason: None,
             composition: false,
             time_window: None,
+            combo_styles: &[],
         }
     }
 
@@ -5391,6 +5531,7 @@ mod tests {
             unavailable_reason: None,
             composition: false,
             time_window: None,
+            combo_styles: &[],
         }
     }
 
@@ -5987,6 +6128,7 @@ mod tests {
             unavailable_reason: None,
             composition: false,
             time_window: Some(window),
+            combo_styles: &[],
         };
         assert_eq!(input_time_label(&spec, 86_400), "00:00:00");
         assert_eq!(input_time_duration(&spec), Some(300));
@@ -6035,6 +6177,7 @@ mod tests {
             unavailable_reason: None,
             composition: false,
             time_window: window,
+            combo_styles: &[],
         };
         assert_eq!(chart_state(&input), chart::ChartState::Ready);
         let bounds = rect(0.0, 0.0, 240.0, 140.0);
@@ -6046,4 +6189,249 @@ mod tests {
         assert_eq!(hit.entries[0].value, Some(10.0));
         assert_eq!(hit.time_text, "00:01:40");
     }
+
+    #[test]
+    fn combo_default_styles_cover_one_two_three_and_six_series() {
+        assert_eq!(
+            ComboSeriesStyle::default_for(0, 1),
+            ComboSeriesStyle {
+                style: ComboLayerStyle::Bars,
+                overlay: Some(ComboLayerStyle::Line),
+            }
+        );
+        assert_eq!(
+            (0..2)
+                .map(|index| ComboSeriesStyle::default_for(index, 2).style)
+                .collect::<Vec<_>>(),
+            vec![ComboLayerStyle::Bars, ComboLayerStyle::Area]
+        );
+        assert_eq!(
+            (0..3)
+                .map(|index| ComboSeriesStyle::default_for(index, 3).style)
+                .collect::<Vec<_>>(),
+            vec![
+                ComboLayerStyle::Bars,
+                ComboLayerStyle::Area,
+                ComboLayerStyle::Dotted
+            ]
+        );
+        assert_eq!(
+            (0..6)
+                .map(|index| ComboSeriesStyle::default_for(index, 6).style)
+                .collect::<Vec<_>>(),
+            vec![
+                ComboLayerStyle::Bars,
+                ComboLayerStyle::Area,
+                ComboLayerStyle::Dotted,
+                ComboLayerStyle::Line,
+                ComboLayerStyle::Dotted,
+                ComboLayerStyle::Line
+            ]
+        );
+    }
+
+    #[test]
+    fn combo_style_geometry_groups_every_bar_layer_and_honors_gaps() {
+        let data = [
+            series(Provenance::Live, &[(0, 30.0), (10, 50.0), (20, 20.0)]),
+            series(Provenance::Live, &[(0, 10.0), (10, 15.0), (20, 5.0)]),
+            series(Provenance::Live, &[(0, 5.0), (10, 8.0), (20, 2.0)]),
+        ];
+        let styles = [
+            ComboSeriesStyle {
+                style: ComboLayerStyle::Bars,
+                overlay: None,
+            },
+            ComboSeriesStyle {
+                style: ComboLayerStyle::Bars,
+                overlay: None,
+            },
+            ComboSeriesStyle {
+                style: ComboLayerStyle::Line,
+                overlay: None,
+            },
+        ];
+        let mut spec = input(&data, ChartPresentation::Combo);
+        spec.combo_styles = &styles;
+        let bounds = rect(0.0, 0.0, 240.0, 140.0);
+        let geometry = combo_bar_geometry(&spec, bounds);
+        assert_eq!(geometry.categories.len(), 3);
+        assert_eq!(geometry.segments.len(), 6);
+        assert!(geometry.segments.iter().any(|segment| segment.series == 0));
+        assert!(geometry.segments.iter().any(|segment| segment.series == 1));
+        assert!(geometry.segments.iter().all(|segment| segment.series != 2));
+        let first: Vec<_> = geometry
+            .segments
+            .iter()
+            .filter(|segment| segment.category == 1)
+            .map(|segment| segment.rect.x)
+            .collect();
+        assert_eq!(first.len(), 2);
+        assert!((first[0] - first[1]).abs() > 0.5);
+        assert!(geometry.domain.contains(0.0));
+        assert!(geometry.domain.max >= 50.0);
+        let slot = pad_d2d(bounds).width / geometry.categories.len() as f64;
+        let center = geometry
+            .segments
+            .iter()
+            .find(|segment| segment.category == 1 && segment.series == 1)
+            .expect("second bar")
+            .rect
+            .center();
+        let hit = hit_test(&spec, bounds, center.x as f32, center.y as f32)
+            .expect("grouped bar hit");
+        assert_eq!(hit.series_index, 1);
+        let entries = hit.entries;
+        assert!(entries[0].is_bar);
+        assert!(entries[1].is_bar);
+        assert!(!entries[2].is_bar);
+        assert!(center.x >= pad_d2d(bounds).x + slot);
+
+        let at = |value: f64| SeriesPoint { at: 10, value };
+        let gapped = [
+            Series {
+                metric: MetricId("test.a"),
+                unit: MetricUnit::Percent,
+                provenance: Provenance::History,
+                points: vec![
+                    SeriesPoint { at: 0, value: 60.0 },
+                    at(70.0),
+                    SeriesPoint {
+                        at: 20,
+                        value: f64::NAN,
+                    },
+                    SeriesPoint { at: 30, value: 80.0 },
+                ],
+            },
+            Series {
+                metric: MetricId("test.b"),
+                unit: MetricUnit::Percent,
+                provenance: Provenance::History,
+                points: vec![
+                    SeriesPoint { at: 0, value: 62.0 },
+                    at(74.0),
+                    SeriesPoint {
+                        at: 20,
+                        value: f64::NAN,
+                    },
+                    SeriesPoint { at: 30, value: 76.0 },
+                ],
+            },
+        ];
+        let line_styles = [
+            ComboSeriesStyle {
+                style: ComboLayerStyle::Line,
+                overlay: None,
+            },
+            ComboSeriesStyle {
+                style: ComboLayerStyle::Dots,
+                overlay: None,
+            },
+        ];
+        let mut line_spec = input(&gapped, ChartPresentation::Combo);
+        line_spec.combo_styles = &line_styles;
+        let window = Some(HistoryWindow::new(0, 40));
+        line_spec.time_window = window;
+        let domains = input_combo_domains(&line_spec, ChartWindow::FULL);
+        assert!(!domains.y.contains(0.0));
+        assert_eq!(domains.x, chart::Domain::new(0.0, 40.0));
+        let layers = combo_layers(&line_spec);
+        assert_eq!(layers.len(), 2);
+        assert_eq!(layers[1].style, ComboLayerStyle::Dots);
+        let runs = combo_render_runs(&gapped[0], domains, 64);
+        assert_eq!(runs.len(), 2, "gap splits the line into two runs");
+
+        let bar_styles = [
+            ComboSeriesStyle {
+                style: ComboLayerStyle::Bars,
+                overlay: None,
+            },
+            ComboSeriesStyle {
+                style: ComboLayerStyle::Area,
+                overlay: None,
+            },
+        ];
+        let mut bar_spec = input(&gapped, ChartPresentation::Combo);
+        bar_spec.combo_styles = &bar_styles;
+        bar_spec.time_window = window;
+        let bar_domains = input_combo_domains(&bar_spec, ChartWindow::FULL);
+        assert!(bar_domains.y.contains(0.0));
+        let geometry = combo_bar_geometry(&bar_spec, bounds);
+        assert_eq!(geometry.categories.len(), 4);
+        assert!(!geometry.segments.is_empty());
+        assert!(geometry
+            .segments
+            .iter()
+            .all(|segment| segment.category != 2 || segment.value.is_finite()));
+
+        let six: Vec<Series> = (0..6)
+            .map(|index| {
+                series(
+                    Provenance::Live,
+                    &[(0, 10.0 + index as f64), (10, 20.0 + index as f64), (20, 5.0)],
+                )
+            })
+            .collect();
+        let six_styles: Vec<ComboSeriesStyle> = (0..6)
+            .map(|index| ComboSeriesStyle {
+                style: if index % 2 == 0 {
+                    ComboLayerStyle::Bars
+                } else {
+                    ComboLayerStyle::Dotted
+                },
+                overlay: None,
+            })
+            .collect();
+        let mut six_spec = input(&six, ChartPresentation::Combo);
+        six_spec.combo_styles = &six_styles;
+        assert_eq!(combo_layers(&six_spec).len(), 6);
+        let six_geometry = combo_bar_geometry(&six_spec, bounds);
+        assert_eq!(six_geometry.categories.len(), 3);
+        assert_eq!(
+            six_geometry
+                .segments
+                .iter()
+                .filter(|segment| segment.category == 0)
+                .count(),
+            3
+        );
+    }
+
+    #[test]
+    fn single_series_combo_overlay_keeps_one_series_and_one_tooltip_row() {
+        let data = [series(Provenance::Live, &[(0, 2.0), (60, 4.0), (120, 3.0)])];
+        let styles = [ComboSeriesStyle {
+            style: ComboLayerStyle::Bars,
+            overlay: Some(ComboLayerStyle::Line),
+        }];
+        let mut spec = input(&data, ChartPresentation::Combo);
+        spec.combo_styles = &styles;
+        let layers = combo_layers(&spec);
+        assert_eq!(layers.len(), 2);
+        assert_eq!(layers[0].style, ComboLayerStyle::Bars);
+        assert_eq!(layers[1].style, ComboLayerStyle::Line);
+        assert_eq!(layers[0].series, 0);
+        assert_eq!(layers[1].series, 0);
+        let bounds = rect(0.0, 0.0, 240.0, 140.0);
+        let geometry = combo_bar_geometry(&spec, bounds);
+        assert!(!geometry.segments.is_empty());
+        assert!(geometry.segments.iter().all(|segment| segment.series == 0));
+        let domains = input_combo_domains(&spec, ChartWindow::FULL);
+        let center = geometry.segments[0].rect.center();
+        let hit = hit_test(&spec, bounds, center.x as f32, center.y as f32)
+            .expect("single combo hit");
+        assert_eq!(hit.entries.len(), 1);
+        assert_eq!(hit.entries[0].label, "test.metric");
+        assert!(domains.y.contains(0.0));
+        let custom = [ComboSeriesStyle {
+            style: ComboLayerStyle::Line,
+            overlay: Some(ComboLayerStyle::Area),
+        }];
+        let mut custom_spec = input(&data, ChartPresentation::Combo);
+        custom_spec.combo_styles = &custom;
+        let domains = input_combo_domains(&custom_spec, ChartWindow::FULL);
+        assert!(domains.y.contains(0.0));
+        assert_eq!(combo_layers(&custom_spec).len(), 2);
+    }
+
 }

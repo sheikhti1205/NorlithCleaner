@@ -94,7 +94,9 @@ use crate::ui::motion::{self, MotionFrame, MotionState};
 use crate::ui::pages::{self, Action, PageContext, PageViewState};
 use crate::ui::search::{self, SearchAction, SearchIndex, SearchItem, SearchModel, SettingsRow};
 use crate::ui::tokens::Tokens;
-use crate::ui::widgets::Canvas;
+use crate::ui::widgets::{
+    dropdown_hit, Canvas, DropdownLayout, DROPDOWN_OPTION_HEIGHT,
+};
 use crate::ui::{self, ScrollContainer, ShellFrame, ShellLayout};
 use crate::usage_store::UsageStore;
 
@@ -310,6 +312,35 @@ struct A11yFrame<'a> {
     dialog: Option<A11yDialog<'a>>,
     schedule_popup: Option<A11ySchedulePopup>,
     schedule_name: Option<String>,
+    chart_controls: Option<A11yChartControls>,
+    chart_menu: Option<A11yChartMenu>,
+    combo_popup: Option<A11yComboPopup>,
+}
+
+/// Current chart selector values mirrored into the accessibility tree.
+struct A11yChartControls {
+    range_value: String,
+    presentation_value: String,
+    open_menu: Option<pages::ChartMenuKind>,
+}
+
+/// One open chart option list mirrored into the accessibility tree.
+struct A11yChartMenu {
+    layout: DropdownLayout,
+    menu: pages::ChartMenuState,
+    options: Vec<A11yChartMenuOption>,
+}
+
+struct A11yChartMenuOption {
+    id: String,
+    label: String,
+    selected: bool,
+}
+
+/// Open Customize Combo popup mirrored into the accessibility tree.
+struct A11yComboPopup {
+    layout: pages::ComboPopupLayout,
+    draft: pages::ComboCustomizeDraft,
 }
 
 /// Open Schedule draft popup mirrored into the accessibility tree.
@@ -344,6 +375,7 @@ struct HoverState {
     dialog: Option<DialogHit>,
     page_action: Option<pages::Action>,
     schedule_popup: Option<pages::Action>,
+    combo_popup: Option<pages::ComboPopupHover>,
 }
 
 /// Transient pointer drag on a timeline chart's bottom resize handle.
@@ -382,6 +414,60 @@ impl ChartResizeDrag {
 /// Whether a page hit region is a timeline chart's resize drag handle.
 fn chart_resize_handle_region(page: Page, region: &pages::HitRegion) -> bool {
     pages::chart_height_handle_focus_id(page).is_some_and(|id| region.focus == Some(id))
+}
+
+/// Action for one chart selector menu option index.
+fn chart_menu_action_at(
+    menu: pages::ChartMenuState,
+    index: usize,
+) -> Option<pages::Action> {
+    match menu.kind {
+        pages::ChartMenuKind::Range => Range::ALL
+            .get(index)
+            .copied()
+            .map(|range| pages::Action::SetRange(menu.page, range)),
+        pages::ChartMenuKind::Presentation => pages::presentations_for_page(menu.page)
+            .get(index)
+            .copied()
+            .map(|presentation| pages::Action::SetPresentation(menu.page, presentation)),
+    }
+}
+
+/// Keyboard result for a chart option list that is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChartMenuKeyOutcome {
+    Cancel,
+    Tab,
+    Highlight(usize),
+    Commit(usize),
+}
+
+fn chart_menu_key_outcome(
+    key: u16,
+    len: usize,
+    highlighted: usize,
+) -> Option<ChartMenuKeyOutcome> {
+    if len == 0 {
+        return None;
+    }
+    let current = highlighted.min(len - 1);
+    if key == VK_ESCAPE.0 {
+        Some(ChartMenuKeyOutcome::Cancel)
+    } else if key == VK_TAB.0 {
+        Some(ChartMenuKeyOutcome::Tab)
+    } else if key == VK_UP.0 {
+        Some(ChartMenuKeyOutcome::Highlight((current + len - 1) % len))
+    } else if key == VK_DOWN.0 {
+        Some(ChartMenuKeyOutcome::Highlight((current + 1) % len))
+    } else if key == VK_HOME.0 {
+        Some(ChartMenuKeyOutcome::Highlight(0))
+    } else if key == VK_END.0 {
+        Some(ChartMenuKeyOutcome::Highlight(len - 1))
+    } else if key == VK_RETURN.0 || key == VK_SPACE.0 {
+        Some(ChartMenuKeyOutcome::Commit(current))
+    } else {
+        None
+    }
 }
 
 /// Finishes an in-progress chart resize drag and returns the page and whether
@@ -616,8 +702,10 @@ impl App {
         viewport: D2D_RECT_F,
         scroll_offset: f32,
     ) -> PageContext<'a> {
-        let overlay_active =
-            self.dialog.is_some() || self.shell.search_open() || self.shell.schedule_draft_open();
+        let overlay_active = self.dialog.is_some()
+            || self.shell.search_open()
+            || self.shell.schedule_draft_open()
+            || self.shell.combo_customize().is_some();
         let viewport_width = (viewport.right - viewport.left).max(0.0);
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         PageContext {
@@ -655,11 +743,13 @@ impl App {
     /// Writes the per-page chart selections, Live durations and height to settings.
     fn persist_chart_view(&self) {
         let chart_selections = self.page_view.chart_selections();
+        let chart_combo_styles = self.page_view.chart_combo_styles();
         let chart_zooms = self.page_view.chart_zooms();
         let chart_live_window_seconds = self.page_view.chart_live_windows();
         let chart_height_dip = self.page_view.chart_height_dip();
         if let Err(error) = self.shell.settings.change(|settings| CleanerSettings {
             chart_selections,
+            chart_combo_styles,
             chart_zooms,
             chart_live_window_seconds,
             chart_height_dip,
@@ -667,6 +757,409 @@ impl App {
         }) {
             self.shell
                 .set_status(format!("The change could not be saved: {error}"));
+        }
+    }
+
+    fn chart_menu_layout_current(
+        &self,
+        menu: &pages::ChartMenuState,
+    ) -> Option<DropdownLayout> {
+        let page = self.shell.current_page();
+        if menu.page != page || !pages::has_timeline_chart(page) {
+            return None;
+        }
+        let viewport = ui::content_viewport(&self.layout);
+        let system_light = theme::system_is_light();
+        let tokens = ui::tokens::for_settings(&self.shell.current_settings(), system_light);
+        let content_height = self.measured_content_height(page, &tokens);
+        let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+        let offset = ui::widgets::clamp_scroll_offset(
+            self.shell.scroll_offset(page),
+            content_height,
+            viewport_height,
+        );
+        let context = self.page_context(page, &tokens, &self.layout, viewport, offset);
+        let controls = pages::chart_controls_for_context(&context)?;
+        Some(pages::chart_menu_layout_for(&context, &controls, menu))
+    }
+
+    fn chart_menu_option_at(
+        &self,
+        menu: &pages::ChartMenuState,
+        x: f32,
+        y: f32,
+    ) -> Option<usize> {
+        let layout = self.chart_menu_layout_current(menu)?;
+        dropdown_hit(&layout, x, y)
+    }
+
+    fn ensure_chart_menu_highlight_visible(&mut self) {
+        let Some(menu) = self.shell.chart_menu() else {
+            return;
+        };
+        let Some(layout) = self.chart_menu_layout_current(&menu) else {
+            return;
+        };
+        let visible =
+            (crate::ui::widgets::height(layout.list) / DROPDOWN_OPTION_HEIGHT)
+                .floor()
+                .max(1.0) as usize;
+        let mut menu = menu;
+        if menu.highlighted < menu.scroll_start {
+            menu.scroll_start = menu.highlighted;
+        } else if menu.highlighted >= menu.scroll_start + visible {
+            menu.scroll_start = menu.highlighted + 1 - visible;
+        }
+        self.shell.set_chart_menu(Some(menu));
+    }
+
+    fn restore_chart_field_focus(&mut self, page: Page, kind: pages::ChartMenuKind) {
+        let focus = match kind {
+            pages::ChartMenuKind::Range => pages::range_focus_id(page),
+            pages::ChartMenuKind::Presentation => pages::presentation_focus_id(page),
+        };
+        if let Some(focus) = focus {
+            if self.focus.focus(focus) {
+                self.sync_focus();
+                return;
+            }
+        }
+        self.sync_a11y();
+    }
+
+    fn open_chart_menu(&mut self, page: Page, kind: pages::ChartMenuKind) {
+        if page != self.shell.current_page()
+            || self.dialog.is_some()
+            || self.shell.search_open()
+            || self.shell.schedule_draft_open()
+            || self.shell.combo_customize().is_some()
+        {
+            return;
+        }
+        let selected = pages::chart_menu_selected_index(&self.page_view, page, kind);
+        let next = pages::open_chart_menu_state(
+            self.shell.chart_menu(),
+            page,
+            kind,
+            selected,
+        );
+        self.shell.set_chart_menu(next);
+        self.hover.page_action = None;
+        if next.is_some() {
+            self.ensure_chart_menu_highlight_visible();
+            self.restore_chart_field_focus(page, kind);
+        } else {
+            self.sync_a11y();
+        }
+        invalidate(self.window);
+    }
+
+    fn close_chart_menu(&mut self) {
+        if self.shell.chart_menu().is_some() {
+            self.shell.set_chart_menu(None);
+            self.hover.page_action = None;
+            self.sync_a11y();
+            invalidate(self.window);
+        }
+    }
+
+    fn set_chart_menu_highlight(&mut self, menu: pages::ChartMenuState) {
+        self.shell.set_chart_menu(Some(menu));
+        self.ensure_chart_menu_highlight_visible();
+        self.sync_a11y();
+        invalidate(self.window);
+    }
+
+    fn commit_chart_menu_highlight(&mut self) {
+        let Some(menu) = self.shell.chart_menu() else {
+            return;
+        };
+        if let Some(action) = chart_menu_action_at(menu, menu.highlighted) {
+            self.activate_page_action(action);
+        } else {
+            self.close_chart_menu();
+        }
+    }
+
+    fn combo_popup_layout_current(
+        &self,
+    ) -> Option<(pages::ComboCustomizeDraft, pages::ComboPopupLayout)> {
+        let draft = self.shell.combo_customize()?;
+        let layout = pages::combo_popup_layout(ui::window_bounds(&self.layout), &draft);
+        Some((draft, layout))
+    }
+
+    fn store_combo_draft(&mut self, draft: pages::ComboCustomizeDraft) {
+        self.shell.set_combo_customize(Some(draft));
+        self.sync_a11y();
+        invalidate(self.window);
+    }
+
+    fn restore_presentation_focus(&mut self, page: Page) {
+        let _ = self.focus.close_overlay_of(OverlayKind::Dialog);
+        self.refresh_chart_focus_order();
+        if let Some(focus) = pages::presentation_focus_id(page) {
+            self.focus.focus(focus);
+        }
+        self.sync_focus();
+    }
+
+    fn open_combo_customize(&mut self, page: Page) {
+        if page != self.shell.current_page()
+            || self.dialog.is_some()
+            || self.shell.search_open()
+            || self.shell.schedule_draft_open()
+        {
+            return;
+        }
+        let previous = self.page_view.presentation(page);
+        let styles = self.page_view.combo_styles(page).to_vec();
+        let Some(draft) = pages::ComboCustomizeDraft::new(page, &styles, previous) else {
+            return;
+        };
+        self.shell.set_chart_menu(None);
+        self.page_view.set_presentation(page, ChartPresentation::Combo);
+        while self.focus.overlay_depth() > 0 {
+            let _ = self.focus.close_overlay();
+        }
+        if !self.focus.open_overlay(
+            OverlayKind::Dialog,
+            pages::combo_popup_focus_order(draft.rows.len()),
+        ) {
+            self.page_view.set_presentation(page, previous);
+            return;
+        }
+        if let Some(first) = pages::combo_row_focus_id(0) {
+            self.focus.focus(first);
+        }
+        self.shell.set_combo_customize(Some(draft));
+        self.hover = HoverState::default();
+        self.pressed_action = None;
+        self.restart_chart_motion();
+        self.sync_focus();
+        invalidate(self.window);
+    }
+
+    fn open_combo_row(&mut self, row: usize) {
+        let Some(mut draft) = self.shell.combo_customize() else {
+            return;
+        };
+        draft.open_row(row);
+        pages::combo_popup_ensure_row_visible(ui::window_bounds(&self.layout), &mut draft, row);
+        self.store_combo_draft(draft);
+    }
+
+    fn reset_combo_customize(&mut self) {
+        let Some(mut draft) = self.shell.combo_customize() else {
+            return;
+        };
+        draft.reset_to_default();
+        self.store_combo_draft(draft);
+    }
+
+    fn commit_combo_choice(&mut self, row: usize, index: usize) {
+        let Some(mut draft) = self.shell.combo_customize() else {
+            return;
+        };
+        if draft.commit_choice(row, index) {
+            self.store_combo_draft(draft);
+        }
+    }
+
+    fn cancel_combo_customize(&mut self) {
+        let Some(draft) = self.shell.combo_customize() else {
+            return;
+        };
+        pages::cancel_combo_customize(&mut self.page_view, &draft);
+        self.shell.set_combo_customize(None);
+        self.restore_presentation_focus(draft.page);
+        self.hover = HoverState::default();
+        self.pressed_action = None;
+        self.restart_chart_motion();
+        invalidate(self.window);
+    }
+
+    fn apply_combo_customize(&mut self) {
+        let Some(draft) = self.shell.combo_customize() else {
+            return;
+        };
+        if !pages::apply_combo_customize(&mut self.page_view, &draft) {
+            self.sync_a11y();
+            invalidate(self.window);
+            return;
+        }
+        self.shell.set_combo_customize(None);
+        self.persist_chart_view();
+        self.restore_presentation_focus(draft.page);
+        self.hover = HoverState::default();
+        self.pressed_action = None;
+        self.restart_chart_motion();
+        invalidate(self.window);
+    }
+
+    fn scroll_combo_focus_row_into_view(&mut self) {
+        let Some(active) = self.focus.active() else {
+            return;
+        };
+        let Some(row) = pages::combo_row_index_for_focus(active.as_str()) else {
+            return;
+        };
+        let Some(mut draft) = self.shell.combo_customize() else {
+            return;
+        };
+        pages::combo_popup_ensure_row_visible(ui::window_bounds(&self.layout), &mut draft, row);
+        self.shell.set_combo_customize(Some(draft));
+        self.sync_a11y();
+    }
+
+    fn activate_combo_popup_focus(&mut self) {
+        let Some(active) = self.focus.active() else {
+            return;
+        };
+        if active == pages::COMBO_RESET_FOCUS {
+            self.reset_combo_customize();
+        } else if active == pages::COMBO_CANCEL_FOCUS {
+            self.cancel_combo_customize();
+        } else if active == pages::COMBO_APPLY_FOCUS {
+            self.apply_combo_customize();
+        } else if let Some(row) = pages::combo_row_index_for_focus(active.as_str()) {
+            self.open_combo_row(row);
+        }
+    }
+
+    fn combo_popup_key_down(&mut self, key: u16, ctrl: bool, shift: bool) {
+        let Some(draft) = self.shell.combo_customize() else {
+            return;
+        };
+        if !ctrl && key == VK_ESCAPE.0 {
+            let mut draft = draft;
+            if draft.escape() {
+                self.store_combo_draft(draft);
+            } else {
+                self.cancel_combo_customize();
+            }
+            return;
+        }
+        if let Some(row) = draft.active_row {
+            if !ctrl && (key == VK_UP.0 || key == VK_DOWN.0) {
+                let mut draft = draft;
+                draft.move_layer_highlight(if key == VK_UP.0 { -1 } else { 1 });
+                self.store_combo_draft(draft);
+                return;
+            }
+            if !ctrl && (key == VK_RETURN.0 || key == VK_SPACE.0) {
+                let mut draft = draft;
+                if draft.commit_layer_highlight() {
+                    self.store_combo_draft(draft);
+                }
+                return;
+            }
+            if key == VK_TAB.0 {
+                let mut draft = draft;
+                draft.close_row_list();
+                self.store_combo_draft(draft);
+                self.move_focus(if shift { -1 } else { 1 });
+                self.scroll_combo_focus_row_into_view();
+                return;
+            }
+            return;
+        }
+        if key == VK_TAB.0 {
+            self.move_focus(if shift { -1 } else { 1 });
+            self.scroll_combo_focus_row_into_view();
+        } else if !ctrl && (key == VK_RETURN.0 || key == VK_SPACE.0) {
+            self.activate_combo_popup_focus();
+        }
+    }
+
+    fn apply_combo_popup_a11y(&mut self, id: &str, action: A11yAction) {
+        if let Some((row, option)) = pages::parse_combo_style_option_id(id) {
+            match action {
+                A11yAction::Invoke | A11yAction::Select => {
+                    if let Some(focus) = pages::combo_row_focus_id(row) {
+                        if self.focus.focus(focus) {
+                            self.sync_focus();
+                        }
+                    }
+                    self.commit_combo_choice(row, option);
+                }
+                A11yAction::SetFocus => {
+                    if let Some(focus) = pages::combo_row_focus_id(row) {
+                        if self.focus.focus(focus) {
+                            self.sync_focus();
+                            invalidate(self.window);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        if let Some(row) = pages::combo_row_index_for_focus(id) {
+            match action {
+                A11yAction::Invoke | A11yAction::Select | A11yAction::Expand => {
+                    if let Some(focus) = pages::combo_row_focus_id(row) {
+                        if self.focus.focus(focus) {
+                            self.sync_focus();
+                        }
+                    }
+                    self.open_combo_row(row);
+                }
+                A11yAction::Collapse => {
+                    if let Some(focus) = pages::combo_row_focus_id(row) {
+                        if self.focus.focus(focus) {
+                            self.sync_focus();
+                        }
+                    }
+                    if let Some(mut draft) = self.shell.combo_customize() {
+                        if draft.active_row == Some(row) {
+                            draft.close_row_list();
+                            self.store_combo_draft(draft);
+                        }
+                    }
+                }
+                A11yAction::SetFocus => {
+                    if let Some(focus) = pages::combo_row_focus_id(row) {
+                        if self.focus.focus(focus) {
+                            self.sync_focus();
+                            invalidate(self.window);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        let footer = if id == pages::COMBO_RESET_FOCUS.as_str() {
+            Some((pages::COMBO_RESET_FOCUS, 0u8))
+        } else if id == pages::COMBO_CANCEL_FOCUS.as_str() {
+            Some((pages::COMBO_CANCEL_FOCUS, 1))
+        } else if id == pages::COMBO_APPLY_FOCUS.as_str() {
+            Some((pages::COMBO_APPLY_FOCUS, 2))
+        } else {
+            None
+        };
+        let Some((focus, which)) = footer else {
+            return;
+        };
+        match action {
+            A11yAction::Invoke | A11yAction::Select => {
+                if self.focus.focus(focus) {
+                    self.sync_focus();
+                }
+                match which {
+                    0 => self.reset_combo_customize(),
+                    1 => self.cancel_combo_customize(),
+                    _ => self.apply_combo_customize(),
+                }
+            }
+            A11yAction::SetFocus => {
+                if self.focus.focus(focus) {
+                    self.sync_focus();
+                    invalidate(self.window);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -762,6 +1255,80 @@ impl App {
         } else {
             None
         };
+        let chart_controls = if pages::has_timeline_chart(page) {
+            Some(A11yChartControls {
+                range_value: pages::range_selector_label(
+                    self.page_view.range(page),
+                    self.page_view.live_window_seconds(page),
+                ),
+                presentation_value: self.page_view.presentation(page).label().to_string(),
+                open_menu: self
+                    .shell
+                    .chart_menu()
+                    .filter(|menu| menu.page == page)
+                    .map(|menu| menu.kind),
+            })
+        } else {
+            None
+        };
+        let chart_menu = self
+            .shell
+            .chart_menu()
+            .filter(|menu| menu.page == page)
+            .and_then(|menu| {
+                let viewport = ui::content_viewport(&self.layout);
+                let system_light = theme::system_is_light();
+                let tokens =
+                    ui::tokens::for_settings(&self.shell.current_settings(), system_light);
+                let content_height = self.measured_content_height(page, &tokens);
+                let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+                let offset = ui::widgets::clamp_scroll_offset(
+                    self.shell.scroll_offset(page),
+                    content_height,
+                    viewport_height,
+                );
+                let context =
+                    self.page_context(page, &tokens, &self.layout, viewport, offset);
+                let controls = pages::chart_controls_for_context(&context)?;
+                let layout = pages::chart_menu_layout_for(&context, &controls, &menu);
+                let options = pages::chart_menu_entries(&context, menu.kind)
+                    .into_iter()
+                    .map(|(action, label)| {
+                        let selected = match action {
+                            pages::Action::SetRange(_, range) => {
+                                range == self.page_view.range(page)
+                            }
+                            pages::Action::SetPresentation(_, presentation) => {
+                                presentation == self.page_view.presentation(page)
+                            }
+                            _ => false,
+                        };
+                        let id = match action {
+                            pages::Action::SetRange(_, range) => {
+                                pages::range_option_id(page, range)
+                            }
+                            pages::Action::SetPresentation(_, presentation) => {
+                                pages::presentation_option_id(page, presentation)
+                            }
+                            _ => String::new(),
+                        };
+                        A11yChartMenuOption {
+                            id,
+                            label,
+                            selected,
+                        }
+                    })
+                    .collect();
+                Some(A11yChartMenu {
+                    layout,
+                    menu,
+                    options,
+                })
+            });
+        let combo_popup = self.shell.combo_customize().map(|draft| {
+            let layout = pages::combo_popup_layout(ui::window_bounds(&self.layout), &draft);
+            A11yComboPopup { layout, draft }
+        });
         let sidebar_pages = self.sidebar_pages();
         let frame = A11yFrame {
             page,
@@ -775,6 +1342,9 @@ impl App {
             dialog,
             schedule_popup,
             schedule_name,
+            chart_controls,
+            chart_menu,
+            combo_popup,
         };
         let tree =
             build_a11y_tree_scaled(&frame, self.dpi, client_origin(self.window), self.ui_scale);
@@ -797,6 +1367,10 @@ impl App {
     fn apply_a11y_action(&mut self, request: &PendingAction) {
         let id = request.node_id.as_str();
         let action = request.action;
+        if self.shell.combo_customize().is_some() {
+            self.apply_combo_popup_a11y(id, action);
+            return;
+        }
         if self.dialog.is_some() {
             let dialog_focus = match id {
                 value if value == dialogs::DIALOG_CONFIRM_ID.as_str() => {
@@ -959,15 +1533,39 @@ impl App {
             }
             return;
         }
+        if let Some(menu) = self.shell.chart_menu() {
+            if let Some(chart_action) =
+                pages::chart_menu_action_for_id(menu.page, menu.kind, id)
+            {
+                match action {
+                    A11yAction::Invoke | A11yAction::Select => {
+                        self.activate_page_action(chart_action);
+                    }
+                    A11yAction::SetFocus => {
+                        self.restore_chart_field_focus(menu.page, menu.kind);
+                        invalidate(self.window);
+                    }
+                    _ => {}
+                }
+                return;
+            }
+        }
         if let Some(entry) = pages::focus_entries(self.shell.current_page())
             .iter()
             .find(|entry| entry.focus.as_str() == id)
         {
             match action {
-                A11yAction::Invoke | A11yAction::Select => {
+                A11yAction::Invoke | A11yAction::Select | A11yAction::Expand => {
                     if self.focus.focus(entry.focus) {
                         self.sync_focus();
                         self.activate_base_focus();
+                    }
+                }
+                A11yAction::Collapse => {
+                    if self.focus.focus(entry.focus) {
+                        self.shell.set_chart_menu(None);
+                        self.sync_focus();
+                        invalidate(self.window);
                     }
                 }
                 A11yAction::SetFocus => {
@@ -1332,6 +1930,7 @@ impl App {
     fn activate_page_action(&mut self, action: pages::Action) {
         match action {
             pages::Action::SetRange(page, range) => {
+                self.shell.set_chart_menu(None);
                 let previous = self.page_view.selection(page);
                 self.page_view.set_range(page, range);
                 if self.page_view.selection(page) != previous {
@@ -1344,6 +1943,13 @@ impl App {
                 invalidate(self.window);
             }
             pages::Action::SetPresentation(page, presentation) => {
+                self.shell.set_chart_menu(None);
+                if presentation == crate::ui::charts::ChartPresentation::Combo
+                    && pages::has_timeline_chart(page)
+                {
+                    self.open_combo_customize(page);
+                    return;
+                }
                 let previous = self.page_view.selection(page);
                 self.page_view.set_presentation(page, presentation);
                 if self.page_view.selection(page) != previous {
@@ -1353,6 +1959,20 @@ impl App {
                 self.hover.page_action = None;
                 self.sync_a11y();
                 invalidate(self.window);
+            }
+            pages::Action::OpenChartMenu(page, kind) => self.open_chart_menu(page, kind),
+            pages::Action::CloseChartMenu => self.close_chart_menu(),
+            pages::Action::HighlightChartMenu {
+                page,
+                kind,
+                index,
+            } => {
+                if let Some(menu) = self.shell.chart_menu() {
+                    if menu.page == page && menu.kind == kind {
+                        let next = pages::set_chart_menu_highlight(menu, index);
+                        self.set_chart_menu_highlight(next);
+                    }
+                }
             }
             pages::Action::Navigate(page) => self.navigate(page),
             pages::Action::RefreshTelemetry => self.refresh_telemetry(),
@@ -1602,6 +2222,10 @@ impl App {
         if self.dialog.is_some() || self.shell.search_open() {
             return;
         }
+        if self.shell.combo_customize().is_some() {
+            self.cancel_combo_customize();
+        }
+        self.shell.set_chart_menu(None);
         if self.shell.schedule_draft_open() {
             self.discard_schedule_popup();
         }
@@ -2161,8 +2785,10 @@ impl App {
             .iter()
             .find(|entry| Some(entry.focus) == active)
             .map(|entry| entry.page);
-        let overlay_active =
-            self.dialog.is_some() || search_open || self.shell.schedule_draft_open();
+        let overlay_active = self.dialog.is_some()
+            || search_open
+            || self.shell.schedule_draft_open()
+            || self.shell.combo_customize().is_some();
         let sidebar_pages = self.sidebar_pages();
         let active_slot = sidebar_pages.visible_index(page).unwrap_or(0) as f32;
         let sidebar_active = self
@@ -2268,6 +2894,9 @@ impl App {
             paint_with_alpha(target, bounds, alphas.page, || {
                 let _page_output = pages::draw(&canvas, &layout, &context);
                 ui::paint_scrollbar(&canvas, &layout, &frame);
+                if let Some(menu) = context.shell.chart_menu() {
+                    pages::paint_chart_menu(&canvas, &context, &menu);
+                }
                 Ok(())
             })?;
             if let Some(draft) = self.shell.schedule_draft() {
@@ -2276,6 +2905,15 @@ impl App {
                     ..context
                 };
                 pages::schedule::paint_popup(&canvas, &popup_context, bounds, &draft);
+            }
+            if let Some(draft) = self.shell.combo_customize() {
+                pages::paint_combo_popup(
+                    &canvas,
+                    &context,
+                    bounds,
+                    &draft,
+                    self.hover.combo_popup,
+                );
             }
             if !self.toast_text.is_empty() {
                 let toast_alpha = clamp_alpha(motion_frame.toast);
@@ -2892,6 +3530,35 @@ impl App {
         {
             return;
         }
+        if self.shell.combo_customize().is_some() {
+            if let Some((mut draft, layout)) = self.combo_popup_layout_current() {
+                if self
+                    .mouse
+                    .is_some_and(|(x, y)| crate::ui::widgets::contains(layout.row_viewport, x, y))
+                {
+                    let notches = -(delta as f32) / 120.0;
+                    draft.scroll_offset = crate::ui::widgets::clamp_scroll_offset(
+                        draft.scroll_offset + notches * 24.0,
+                        layout.row_content_height,
+                        crate::ui::widgets::height(layout.row_viewport),
+                    );
+                    self.store_combo_draft(draft);
+                }
+            }
+            return;
+        }
+        if let Some(menu) = self.shell.chart_menu() {
+            if let Some((x, y)) = self.mouse {
+                if let Some(layout) = self.chart_menu_layout_current(&menu) {
+                    if crate::ui::widgets::contains(layout.list, x, y) {
+                        let delta_index = if delta > 0 { -1 } else { 1 };
+                        let next = pages::move_chart_menu_highlight(menu, delta_index);
+                        self.set_chart_menu_highlight(next);
+                    }
+                }
+            }
+            return;
+        }
         self.sync_sidebar_layout();
         let notches = -(delta as f32) / 120.0;
         if let Some((x, y)) = self.mouse {
@@ -3049,6 +3716,10 @@ impl App {
 
     fn navigate(&mut self, page: Page) {
         let page = ui::resolve_visible_page(page, &self.sidebar_pages());
+        if self.shell.combo_customize().is_some() {
+            self.cancel_combo_customize();
+        }
+        self.shell.set_chart_menu(None);
         if self.shell.schedule_draft_open() {
             self.discard_schedule_popup();
         }
@@ -3119,6 +3790,10 @@ impl App {
         if self.dialog.is_some() || self.shell.search_open() {
             return;
         }
+        if self.shell.combo_customize().is_some() {
+            self.cancel_combo_customize();
+        }
+        self.shell.set_chart_menu(None);
         if self.shell.schedule_draft_open() {
             self.discard_schedule_popup();
         }
@@ -3188,6 +3863,10 @@ impl App {
         if self.dialog.is_some() {
             return;
         }
+        if self.shell.combo_customize().is_some() {
+            self.cancel_combo_customize();
+        }
+        self.shell.set_chart_menu(None);
         if self.shell.schedule_draft_open() {
             self.discard_schedule_popup();
         }
@@ -3776,6 +4455,7 @@ impl App {
             && !self.shell.schedule_name_editing()
             && !self.shell.usage_search_editing()
             && !self.shell.process_search_editing()
+            && self.shell.combo_customize().is_none()
         {
             self.open_search();
             return;
@@ -3858,6 +4538,10 @@ impl App {
             } else if !ctrl && (key == VK_RETURN.0 || key == VK_SPACE.0) {
                 self.activate_schedule_popup_focus();
             }
+            return;
+        }
+        if self.shell.combo_customize().is_some() {
+            self.combo_popup_key_down(key, ctrl, shift);
             return;
         }
         if self.shell.search_open() {
@@ -3947,6 +4631,36 @@ impl App {
             }
             return;
         }
+        if let Some(menu) = self.shell.chart_menu() {
+            if !ctrl {
+                let len = pages::chart_menu_len(menu.page, menu.kind);
+                match chart_menu_key_outcome(key, len, menu.highlighted) {
+                    Some(ChartMenuKeyOutcome::Cancel) => {
+                        self.shell.set_chart_menu(None);
+                        self.hover.page_action = None;
+                        self.restore_chart_field_focus(menu.page, menu.kind);
+                        invalidate(self.window);
+                    }
+                    Some(ChartMenuKeyOutcome::Tab) => {
+                        self.shell.set_chart_menu(None);
+                        self.move_focus(if shift { -1 } else { 1 });
+                        self.sync_a11y();
+                        invalidate(self.window);
+                    }
+                    Some(ChartMenuKeyOutcome::Highlight(index)) => {
+                        let next = pages::set_chart_menu_highlight(menu, index);
+                        self.set_chart_menu_highlight(next);
+                    }
+                    Some(ChartMenuKeyOutcome::Commit(index)) => {
+                        let next = pages::set_chart_menu_highlight(menu, index);
+                        self.shell.set_chart_menu(Some(next));
+                        self.commit_chart_menu_highlight();
+                    }
+                    None => {}
+                }
+            }
+            return;
+        }
         let zoom_in_key = key == VK_OEM_PLUS.0 || key == VK_ADD.0;
         let zoom_out_key = key == VK_OEM_MINUS.0 || key == VK_SUBTRACT.0;
         let zoom_reset_key = key == b'0' as u16 || key == VK_NUMPAD0.0;
@@ -4033,6 +4747,32 @@ impl App {
         self.sync_ui_scale();
         self.sync_sidebar_layout();
         let (x, y) = self.dip_point(px, py);
+        if self.shell.combo_customize().is_some() {
+            let Some((draft, layout)) = self.combo_popup_layout_current() else {
+                return;
+            };
+            match pages::combo_popup_hit(&layout, x, y) {
+                pages::ComboPopupHit::StyleOption(index) => {
+                    if let Some(row) = draft.active_row {
+                        self.commit_combo_choice(row, index);
+                    }
+                }
+                pages::ComboPopupHit::Reset => self.reset_combo_customize(),
+                pages::ComboPopupHit::Cancel => self.cancel_combo_customize(),
+                pages::ComboPopupHit::Apply => self.apply_combo_customize(),
+                pages::ComboPopupHit::Row(index) => {
+                    if let Some(focus) = pages::combo_row_focus_id(index) {
+                        if self.focus.focus(focus) {
+                            self.sync_focus();
+                        }
+                    }
+                    self.open_combo_row(index);
+                }
+                pages::ComboPopupHit::Card => {}
+                pages::ComboPopupHit::Outside => self.cancel_combo_customize(),
+            }
+            return;
+        }
         if self.shell.schedule_draft_open() {
             let Some(draft) = self.shell.schedule_draft() else {
                 return;
@@ -4156,6 +4896,48 @@ impl App {
                 self.shell.end_process_search_edit();
             }
         }
+        if let Some(menu) = self.shell.chart_menu() {
+            let option = self.chart_menu_option_at(&menu, x, y);
+            let field_region = self.page_hit_region(x, y).filter(|region| {
+                matches!(
+                    region.action,
+                    pages::Action::OpenChartMenu(page, _) if page == menu.page
+                )
+            });
+            match pages::chart_menu_click(option, field_region.is_some()) {
+                pages::ChartMenuClick::Option(index) => {
+                    if let Some(action) = chart_menu_action_at(menu, index) {
+                        self.activate_page_action(action);
+                    }
+                }
+                pages::ChartMenuClick::Field => {
+                    if let Some(region) = field_region {
+                        let combo_field_click = matches!(
+                            region.action,
+                            pages::Action::OpenChartMenu(
+                                page,
+                                pages::ChartMenuKind::Presentation
+                            ) if page == menu.page
+                                && self.page_view.presentation(page)
+                                    == crate::ui::charts::ChartPresentation::Combo
+                                && x < region.bounds.right - 26.0
+                        );
+                        if let Some(focus) = region.focus {
+                            if self.focus.focus(focus) {
+                                self.sync_focus();
+                            }
+                        }
+                        if combo_field_click {
+                            self.open_combo_customize(menu.page);
+                        } else {
+                            self.activate_page_action(region.action);
+                        }
+                    }
+                }
+                pages::ChartMenuClick::Dismiss => self.close_chart_menu(),
+            }
+            return;
+        }
         if ui::brand_hit(&self.layout, x, y) {
             self.focus.focus(FocusId::new("sidebar-brand"));
             self.sync_focus();
@@ -4201,6 +4983,17 @@ impl App {
                 }
             }
             let page = self.shell.current_page();
+            if matches!(
+                region.action,
+                pages::Action::OpenChartMenu(page, pages::ChartMenuKind::Presentation)
+                    if page == self.shell.current_page()
+                        && self.page_view.presentation(page)
+                            == crate::ui::charts::ChartPresentation::Combo
+                        && x < region.bounds.right - 26.0
+            ) {
+                self.open_combo_customize(page);
+                return;
+            }
             if chart_resize_handle_region(page, &region) {
                 self.begin_chart_resize_drag(page, y);
                 return;
@@ -4272,6 +5065,10 @@ impl App {
                     next.schedule_popup = Some(action);
                 }
             }
+        } else if self.shell.combo_customize().is_some() {
+            if let Some((_, layout)) = self.combo_popup_layout_current() {
+                next.combo_popup = pages::combo_popup_hover(&layout, x, y);
+            }
         } else if self.dialog.is_some() {
             if let Some(open) = self.dialog.as_ref() {
                 let measured = ui::dialog_layout(&self.layout, &open.dialog);
@@ -4309,6 +5106,17 @@ impl App {
             next.scrollbar = self.dragging_scrollbar || self.scrollbar_hit(x, y);
             next.page_action = if self.dragging_scrollbar || self.chart_resize_drag.is_some() {
                 None
+            } else if let Some(menu) = self.shell.chart_menu() {
+                if let Some(index) = self.chart_menu_option_at(&menu, x, y) {
+                    chart_menu_action_at(menu, index)
+                } else {
+                    self.page_hit_region(x, y)
+                        .map(|region| region.action)
+                        .filter(|action| match action {
+                            pages::Action::OpenChartMenu(page, _) => *page == menu.page,
+                            _ => false,
+                        })
+                }
             } else {
                 self.page_hit_region(x, y).map(|region| region.action)
             };
@@ -4828,19 +5636,164 @@ fn build_a11y_tree_scaled(
                 node.value = Some(value.clone());
             }
             node
-        } else {
-            let role = match entry.control {
-                pages::PageControl::Range => A11yRole::Slider,
-                pages::PageControl::Presentation
-                | pages::PageControl::Command(_)
-                | pages::PageControl::Export { .. } => A11yRole::Button,
+        } else if matches!(
+            entry.control,
+            pages::PageControl::Range | pages::PageControl::Presentation
+        ) {
+            let is_range = entry.control == pages::PageControl::Range;
+            let kind = if is_range {
+                pages::ChartMenuKind::Range
+            } else {
+                pages::ChartMenuKind::Presentation
             };
-            A11yNode::new(id, role, entry.label)
+            let value = frame.chart_controls.as_ref().and_then(|controls| {
+                if is_range {
+                    Some(controls.range_value.clone())
+                } else {
+                    Some(controls.presentation_value.clone())
+                }
+            });
+            let expanded = frame
+                .chart_controls
+                .as_ref()
+                .is_some_and(|controls| controls.open_menu == Some(kind));
+            let mut node = A11yNode::new(id, A11yRole::Button, entry.label)
+                .with_bounds(bounds(control_bounds))
+                .with_actions([
+                    A11yAction::Invoke,
+                    A11yAction::SetFocus,
+                    A11yAction::Select,
+                    A11yAction::Expand,
+                    A11yAction::Collapse,
+                ]);
+            if let Some(value) = value {
+                node.value = Some(value);
+            }
+            node.state.expanded = Some(expanded);
+            node
+        } else {
+            A11yNode::new(id, A11yRole::Button, entry.label)
                 .with_bounds(bounds(control_bounds))
                 .with_actions([A11yAction::Invoke, A11yAction::SetFocus, A11yAction::Select])
         };
         node.state.focused = focused(id);
         base_order.push(tree.add_child(page_node, node));
+    }
+
+    if let Some(menu) = &frame.chart_menu {
+        let kind_name = match menu.menu.kind {
+            pages::ChartMenuKind::Range => "range",
+            pages::ChartMenuKind::Presentation => "presentation",
+        };
+        let mut list = A11yNode::new(
+            format!("page-{}-{}-menu", pages::page_route_slug(frame.page), kind_name),
+            A11yRole::List,
+            format!("{} options", kind_name),
+        )
+        .with_bounds(bounds(menu.layout.list));
+        list.state.focusable = false;
+        let list_node = tree.add_child(page_node, list);
+        for (index, option) in menu.options.iter().enumerate() {
+            let Some(option_rect) = menu.layout.options.get(index).copied() else {
+                continue;
+            };
+            let visible_rect = pages::clip_rect(option_rect, menu.layout.list);
+            let mut node = A11yNode::new(
+                option.id.as_str(),
+                A11yRole::ListItem,
+                option.label.as_str(),
+            )
+            .with_bounds(bounds(option_rect))
+            .with_actions([
+                A11yAction::Invoke,
+                A11yAction::Select,
+                A11yAction::SetFocus,
+            ]);
+            node.state.selected = Some(option.selected);
+            node.state.offscreen = visible_rect.is_none();
+            tree.add_child(list_node, node);
+        }
+    }
+
+    let mut combo_popup_order = Vec::new();
+    if let Some(popup) = &frame.combo_popup {
+        let mut container = a11y::dialog_node(
+            "combo-popup",
+            "Customize Combo",
+            bounds(popup.layout.card),
+        );
+        container.help_text = Some("Draft: changes apply together.".to_string());
+        let container_node = tree.add_child(root, container);
+        for (index, row) in popup.layout.rows.iter().enumerate() {
+            let Some(row_draft) = popup.draft.rows.get(index) else {
+                continue;
+            };
+            let Some(focus_id) = pages::combo_row_focus_id(index) else {
+                continue;
+            };
+            let style_label = pages::combo_style_choice_label(row_draft.style);
+            let mut node = A11yNode::new(
+                focus_id.as_str(),
+                A11yRole::Button,
+                format!("{}, drawing style, {}", row_draft.label, style_label),
+            )
+            .with_bounds(bounds(row.field))
+            .with_actions([
+                A11yAction::Invoke,
+                A11yAction::SetFocus,
+                A11yAction::Select,
+                A11yAction::Expand,
+                A11yAction::Collapse,
+            ]);
+            node.state.focused = focused(focus_id.as_str());
+            node.state.expanded = Some(popup.draft.active_row == Some(index));
+            node.state.selected = Some(popup.draft.active_row == Some(index));
+            let row_node = tree.add_child(container_node, node);
+            combo_popup_order.push(row_node);
+            if popup.draft.active_row == Some(index) {
+                if let Some(list) = &popup.layout.layer_list {
+                    let choices = popup.draft.row_choices(index);
+                    for (option_index, choice) in choices.iter().enumerate() {
+                        let Some(option_rect) = list.options.get(option_index).copied() else {
+                            continue;
+                        };
+                        let id = pages::combo_style_option_id(index, option_index);
+                        let label = pages::combo_style_choice_label(*choice);
+                        let mut option = A11yNode::new(
+                            id.as_str(),
+                            A11yRole::ListItem,
+                            label,
+                        )
+                        .with_bounds(bounds(option_rect))
+                        .with_actions([
+                            A11yAction::Invoke,
+                            A11yAction::Select,
+                            A11yAction::SetFocus,
+                        ]);
+                        option.state.selected =
+                            Some(popup.draft.current_choice_index(index) == option_index);
+                        option.state.enabled =
+                            !popup.draft.choice_disabled(index, option_index);
+                        option.state.offscreen =
+                            pages::clip_rect(option_rect, list.list).is_none();
+                        tree.add_child(row_node, option);
+                    }
+                }
+            }
+        }
+        for (focus_id, label, button_bounds) in [
+            (
+                pages::COMBO_RESET_FOCUS,
+                "Reset to default",
+                popup.layout.reset,
+            ),
+            (pages::COMBO_CANCEL_FOCUS, "Cancel", popup.layout.cancel),
+            (pages::COMBO_APPLY_FOCUS, "Apply", popup.layout.apply),
+        ] {
+            let mut node = a11y::button_node(focus_id.as_str(), label, bounds(button_bounds));
+            node.state.focused = focused(focus_id.as_str());
+            combo_popup_order.push(tree.add_child(container_node, node));
+        }
     }
 
     let mut search_order = Vec::new();
@@ -4950,6 +5903,8 @@ fn build_a11y_tree_scaled(
         tree.set_focus_order(dialog_order);
     } else if frame.schedule_popup.is_some() {
         tree.set_focus_order(schedule_popup_order);
+    } else if frame.combo_popup.is_some() {
+        tree.set_focus_order(combo_popup_order);
     } else if frame.search.is_some() {
         tree.set_focus_order(search_order);
     } else {
@@ -5242,7 +6197,12 @@ unsafe extern "system" fn window_proc(
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
                     let (dip_x, dip_y) = app.dip_point(x, y);
-                    if app.chart_resize_handle_at(dip_x, dip_y) {
+                    let transient_overlay = app.shell.combo_customize().is_some()
+                        || app.shell.chart_menu().is_some();
+                    if transient_overlay {
+                        app.pressed_action = app.hover.page_action;
+                        app.click(x, y);
+                    } else if app.chart_resize_handle_at(dip_x, dip_y) {
                         app.chart_resize_drag = None;
                         app.apply_page_command(PageCommand::ResetChartHeight);
                     } else if app.chart_plot_at(dip_x, dip_y).is_some() {
@@ -6097,6 +7057,9 @@ mod tests {
             dialog: None,
             schedule_popup: None,
             schedule_name: None,
+            chart_controls: None,
+            chart_menu: None,
+            combo_popup: None,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         let node = tree.node_by_id(focus.as_str()).expect("resize control");
@@ -6135,6 +7098,9 @@ mod tests {
             dialog: None,
             schedule_popup: None,
             schedule_name: None,
+            chart_controls: None,
+            chart_menu: None,
+            combo_popup: None,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         let node = tree.node_by_id(focus.as_str()).expect("resume control");
@@ -6226,6 +7192,9 @@ mod tests {
             dialog: None,
             schedule_popup: None,
             schedule_name: None,
+            chart_controls: None,
+            chart_menu: None,
+            combo_popup: None,
         };
         let tree = build_a11y_tree(&frame, 120, (100, 50));
         let root = tree.node(tree.root).expect("root");
@@ -6260,7 +7229,8 @@ mod tests {
         );
 
         let control = tree.node_by_id(control_id.as_str()).expect("page control");
-        assert_eq!(control.role, A11yRole::Slider);
+        assert_eq!(control.role, A11yRole::Button);
+        assert_eq!(control.state.expanded, Some(false));
         assert_eq!(control.bounds, A11yBounds::new(125.0, 87.5, 125.0, 50.0));
 
         let order: Vec<&str> = tree
@@ -6290,6 +7260,9 @@ mod tests {
             dialog: None,
             schedule_popup: None,
             schedule_name: None,
+            chart_controls: None,
+            chart_menu: None,
+            combo_popup: None,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         assert!(tree.node_by_id("nav-discrete-gpu").is_none());
@@ -6312,6 +7285,9 @@ mod tests {
             dialog: None,
             schedule_popup: None,
             schedule_name: None,
+            chart_controls: None,
+            chart_menu: None,
+            combo_popup: None,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         let node = tree
@@ -6352,6 +7328,9 @@ mod tests {
             dialog: None,
             schedule_popup: None,
             schedule_name: None,
+            chart_controls: None,
+            chart_menu: None,
+            combo_popup: None,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         let brand = tree.node_by_id("sidebar-brand").expect("brand");
@@ -6413,6 +7392,9 @@ mod tests {
             dialog: None,
             schedule_popup: None,
             schedule_name: None,
+            chart_controls: None,
+            chart_menu: None,
+            combo_popup: None,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         let overlay = tree.node_by_id("search-overlay").expect("search overlay");
@@ -6479,6 +7461,9 @@ mod tests {
             }),
             schedule_popup: None,
             schedule_name: None,
+            chart_controls: None,
+            chart_menu: None,
+            combo_popup: None,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         let container = tree.node_by_id("dialog").expect("dialog surface");
@@ -6956,4 +7941,180 @@ mod tests {
         assert!(explorer.body.contains("desktop and taskbar"));
         assert!(explorer.body.contains("not restored"));
     }
+
+    #[test]
+    fn chart_menu_keys_map_to_highlight_commit_cancel_and_tab() {
+        assert_eq!(
+            chart_menu_key_outcome(VK_DOWN.0, 5, 0),
+            Some(ChartMenuKeyOutcome::Highlight(1))
+        );
+        assert_eq!(
+            chart_menu_key_outcome(VK_UP.0, 5, 0),
+            Some(ChartMenuKeyOutcome::Highlight(4))
+        );
+        assert_eq!(
+            chart_menu_key_outcome(VK_HOME.0, 5, 3),
+            Some(ChartMenuKeyOutcome::Highlight(0))
+        );
+        assert_eq!(
+            chart_menu_key_outcome(VK_END.0, 5, 0),
+            Some(ChartMenuKeyOutcome::Highlight(4))
+        );
+        assert_eq!(
+            chart_menu_key_outcome(VK_RETURN.0, 5, 2),
+            Some(ChartMenuKeyOutcome::Commit(2))
+        );
+        assert_eq!(
+            chart_menu_key_outcome(VK_SPACE.0, 5, 2),
+            Some(ChartMenuKeyOutcome::Commit(2))
+        );
+        assert_eq!(
+            chart_menu_key_outcome(VK_ESCAPE.0, 5, 2),
+            Some(ChartMenuKeyOutcome::Cancel)
+        );
+        assert_eq!(
+            chart_menu_key_outcome(VK_TAB.0, 5, 2),
+            Some(ChartMenuKeyOutcome::Tab)
+        );
+        assert_eq!(chart_menu_key_outcome(VK_DOWN.0, 0, 0), None);
+    }
+
+    #[test]
+    fn a11y_tree_exposes_chart_dropdowns_and_open_options() {
+        let layout = ui::shell_layout(1024.0, 700.0, false);
+        let hits = overview_hits();
+        let control_id = pages::focus_entries(Page::Overview)[0].focus;
+        let diagram = ui::widgets::dropdown_layout(
+            D2D_RECT_F {
+                left: 40.0,
+                top: 120.0,
+                right: 220.0,
+                bottom: 152.0,
+            },
+            5,
+            ui::content_viewport(&layout),
+            0.0,
+        );
+        let menu = A11yChartMenu {
+            layout: diagram,
+            menu: pages::ChartMenuState {
+                page: Page::Overview,
+                kind: pages::ChartMenuKind::Range,
+                highlighted: 2,
+                scroll_start: 0,
+            },
+            options: Range::ALL
+                .iter()
+                .copied()
+                .map(|range| A11yChartMenuOption {
+                    id: pages::range_option_id(Page::Overview, range),
+                    label: pages::range_selector_label(range, 21_600),
+                    selected: range == Range::Live,
+                })
+                .collect(),
+        };
+        let sidebar = ui::SidebarPages::all_pages();
+        let frame = A11yFrame {
+            page: Page::Overview,
+            layout: &layout,
+            sidebar_pages: &sidebar,
+            sidebar_collapsed: false,
+            sidebar_scroll: 0.0,
+            active: Some(control_id),
+            page_hits: &hits,
+            search: None,
+            dialog: None,
+            schedule_popup: None,
+            schedule_name: None,
+            chart_controls: Some(A11yChartControls {
+                range_value: "Live · 6 hours".to_string(),
+                presentation_value: "Combo".to_string(),
+                open_menu: Some(pages::ChartMenuKind::Range),
+            }),
+            chart_menu: Some(menu),
+            combo_popup: None,
+        };
+        let tree = build_a11y_tree(&frame, 96, (0, 0));
+        let field = tree.node_by_id(control_id.as_str()).expect("range field");
+        assert_eq!(field.role, A11yRole::Button);
+        assert_eq!(field.value.as_deref(), Some("Live · 6 hours"));
+        assert_eq!(field.state.expanded, Some(true));
+        assert!(field.actions.contains(&A11yAction::Expand));
+        assert!(field.actions.contains(&A11yAction::Collapse));
+        let week_id = pages::range_option_id(Page::Overview, Range::Week);
+        let option = tree.node_by_id(&week_id).expect("week option");
+        assert_eq!(option.role, A11yRole::ListItem);
+        assert_eq!(option.name, "1W · 7 days");
+        let live_id = pages::range_option_id(Page::Overview, Range::Live);
+        assert_eq!(
+            tree.node_by_id(&live_id)
+                .expect("live option")
+                .state
+                .selected,
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn a11y_tree_exposes_combo_customize_rows_and_focus_order() {
+        let layout = ui::shell_layout(1024.0, 700.0, false);
+        let mut draft = pages::ComboCustomizeDraft::new(
+            Page::Overview,
+            &pages::default_combo_styles_for_page(Page::Overview),
+            crate::ui::charts::ChartPresentation::Combo,
+        )
+        .expect("combo draft");
+        draft.open_row(0);
+        let popup_layout = pages::combo_popup_layout(ui::window_bounds(&layout), &draft);
+        let combo_shadow = A11yComboPopup {
+            layout: popup_layout,
+            draft,
+        };
+        let sidebar = ui::SidebarPages::all_pages();
+        let frame = A11yFrame {
+            page: Page::Overview,
+            layout: &layout,
+            sidebar_pages: &sidebar,
+            sidebar_collapsed: false,
+            sidebar_scroll: 0.0,
+            active: pages::combo_row_focus_id(0),
+            page_hits: &[],
+            search: None,
+            dialog: None,
+            schedule_popup: None,
+            schedule_name: None,
+            chart_controls: None,
+            chart_menu: None,
+            combo_popup: Some(combo_shadow),
+        };
+        let tree = build_a11y_tree(&frame, 96, (0, 0));
+        let container = tree.node_by_id("combo-popup").expect("combo popup");
+        assert_eq!(container.role, A11yRole::Dialog);
+        let row = tree
+            .node_by_id("page-combo-row-0")
+            .expect("first combo row");
+        assert_eq!(row.role, A11yRole::Button);
+        assert!(row.name.contains("Total"));
+        assert!(row.name.contains("drawing style"));
+        assert!(row.name.contains("Bars"));
+        assert_eq!(row.state.expanded, Some(true));
+        let option_id = pages::combo_style_option_id(0, 2);
+        let option = tree.node_by_id(&option_id).expect("style option");
+        assert_eq!(option.role, A11yRole::ListItem);
+        assert_eq!(option.name, "Area");
+        let reset = tree.node_by_id("page-combo-reset").expect("reset button");
+        let cancel = tree.node_by_id("page-combo-cancel").expect("cancel button");
+        let apply = tree.node_by_id("page-combo-apply").expect("apply button");
+        assert_eq!(reset.name, "Reset to default");
+        assert_eq!(cancel.name, "Cancel");
+        assert_eq!(apply.name, "Apply");
+        let order: Vec<&str> = tree
+            .focus_nodes()
+            .map(|(_, node)| node.id.as_str())
+            .collect();
+        assert_eq!(order.first(), Some(&"page-combo-row-0"));
+        assert!(order.contains(&"page-combo-reset"));
+        assert!(order.contains(&"page-combo-apply"));
+    }
+
 }

@@ -59,6 +59,7 @@ use crate::sampler::telemetry::TelemetryBundle;
 use crate::schedules::{DueSchedule, ScheduleRuntime};
 use crate::ui::pages::data_chart::{DataChartMode, DataChartSection, DATA_CHART_MODES};
 use crate::ui::pages::schedule::{initial_calendar_state, CalendarState, ScheduleDate};
+use crate::ui::pages::{ChartMenuState, ComboCustomizeDraft};
 use crate::ui::pages::usage_history::UsageCalendarState;
 
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
@@ -571,6 +572,8 @@ pub struct UiSessionState {
     pub schedule_name_draft: String,
     pub schedule_name_caret: usize,
     pub update_latency_open: bool,
+    pub chart_menu: Option<ChartMenuState>,
+    pub combo_customize: Option<ComboCustomizeDraft>,
     pub selected_process: Option<SelectedProcess>,
     pub process_sort: ProcessSort,
     pub sidebar_scroll: f32,
@@ -604,6 +607,8 @@ impl Default for UiSessionState {
             schedule_name_draft: String::new(),
             schedule_name_caret: 0,
             update_latency_open: false,
+            chart_menu: None,
+            combo_customize: None,
             selected_process: None,
             process_sort: ProcessSort::default(),
             sidebar_scroll: 0.0,
@@ -934,6 +939,7 @@ impl Shell {
     }
 
     pub fn navigate(&self, page: Page) {
+        self.ui.lock().unwrap().chart_menu = None;
         self.page.store(page as u8, Ordering::SeqCst);
         match page {
             Page::Settings => self.capture_sign_in(),
@@ -994,6 +1000,7 @@ impl Shell {
     /// Opens the search palette with the previous query cleared.
     pub fn open_search(&self) {
         let mut ui = self.ui.lock().unwrap();
+        ui.chart_menu = None;
         ui.search_open = true;
         ui.search_query.clear();
         ui.search_selection = 0;
@@ -3234,6 +3241,22 @@ impl Shell {
 
     pub fn update_latency_open(&self) -> bool {
         self.ui.lock().unwrap().update_latency_open
+    }
+
+    pub fn chart_menu(&self) -> Option<ChartMenuState> {
+        self.ui.lock().unwrap().chart_menu
+    }
+
+    pub fn set_chart_menu(&self, menu: Option<ChartMenuState>) {
+        self.ui.lock().unwrap().chart_menu = menu;
+    }
+
+    pub fn combo_customize(&self) -> Option<ComboCustomizeDraft> {
+        self.ui.lock().unwrap().combo_customize.clone()
+    }
+
+    pub fn set_combo_customize(&self, draft: Option<ComboCustomizeDraft>) {
+        self.ui.lock().unwrap().combo_customize = draft;
     }
 
     pub fn selected_process(&self) -> Option<u32> {
