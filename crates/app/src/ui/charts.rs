@@ -3302,7 +3302,7 @@ fn draw_header(canvas: &Canvas<'_>, layout: &ChartLayout, input: &ChartInput<'_>
     if let Some(status) = inspection_status_text(input) {
         let available = (right - layout.header.left).max(0.0);
         let width_text = estimated_text_width_at_scale(&status, TYPE_MICRO, text_scale_factor());
-        let status_width = width_text.min(available * 0.72).max(0.0);
+        let status_width = width_text.min(available).max(0.0);
         if status_width > 0.0 {
             let status_bounds = rect(
                 (right - status_width).max(layout.header.left),

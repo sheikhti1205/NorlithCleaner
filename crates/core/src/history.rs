@@ -424,8 +424,7 @@ pub struct ChartRangeSpec {
     pub range: Range,
     /// Default window length in seconds for this range.
     pub default_duration_seconds: i64,
-    /// Preferred display bucket width for the default window (the base width
-    /// for Lifetime, which mixes two-day and three-day buckets).
+    /// Preferred display bucket width for the default window.
     pub display_bucket_seconds: i64,
 }
 
@@ -437,7 +436,10 @@ impl ChartRangeSpec {
             Range::Day => (DAY_RANGE_SECONDS, 8 * MINUTE_BUCKET_SECONDS),
             Range::Week => (WEEK_RANGE_SECONDS, HOUR_BUCKET_SECONDS),
             Range::Month => (MONTH_RANGE_SECONDS, 4 * HOUR_BUCKET_SECONDS),
-            Range::Lifetime => (CHART_LIFETIME_MAX_SECONDS, 2 * DAY_BUCKET_SECONDS),
+            Range::Lifetime => (
+                CHART_LIFETIME_MAX_SECONDS,
+                CHART_LIFETIME_MAX_SECONDS / CHART_MAX_BUCKETS as i64,
+            ),
         };
         Self {
             range,
@@ -521,30 +523,23 @@ impl ChartBucketPlan {
     }
 }
 
-/// Picks equal-width intervals at the source resolution starting at
-/// `window.start`, widened by the smallest integer factor that keeps the count
-/// within the cap; a shorter final interval at `window.end` counts toward the
-/// cap. The 365-day Lifetime plan instead spreads five three-day buckets among
-/// 175 two-day buckets so every day is covered once within the cap.
+/// Picks equal-width intervals starting at `window.start`, widened as needed
+/// so the count stays within the cap; a shorter final interval at `window.end`
+/// counts toward the cap. Equal widths keep bars and time-positioned curves on
+/// the same horizontal scale for every range, including the 365-day Lifetime.
 fn chart_intervals(
-    spec: ChartRangeSpec,
+    _spec: ChartRangeSpec,
     window: HistoryWindow,
     resolution: HistoryResolution,
 ) -> Vec<ChartBucketInterval> {
     if window.is_empty() {
         return Vec::new();
     }
-    if spec.range == Range::Lifetime && window.duration_seconds() == CHART_LIFETIME_MAX_SECONDS {
-        return lifetime_chart_intervals(window);
-    }
-    let mut width = resolution.bucket_seconds().max(CHART_MIN_BUCKET_SECONDS);
     let duration = window.duration_seconds();
     let cap = CHART_MAX_BUCKETS as i64;
     let needed_width = (duration + cap - 1) / cap;
-    if width < needed_width {
-        let factor = (needed_width + width - 1) / width;
-        width = width.saturating_mul(factor);
-    }
+    let source_width = resolution.bucket_seconds().max(CHART_MIN_BUCKET_SECONDS);
+    let width = source_width.max(needed_width);
     let mut intervals = Vec::new();
     let mut start = window.start;
     while start < window.end {
@@ -553,26 +548,6 @@ fn chart_intervals(
         if end <= start {
             break;
         }
-        start = end;
-    }
-    intervals
-}
-
-fn lifetime_chart_intervals(window: HistoryWindow) -> Vec<ChartBucketInterval> {
-    let day = DAY_BUCKET_SECONDS;
-    let total = CHART_MAX_BUCKETS;
-    let extras = 5usize;
-    let mut intervals = Vec::with_capacity(total);
-    let mut start = window.start;
-    for index in 0..total {
-        let longer = (1..=extras).any(|k| index == (k * total) / (extras + 1));
-        let width = if longer { 3 * day } else { 2 * day };
-        let end = if index + 1 == total {
-            window.end
-        } else {
-            start.saturating_add(width)
-        };
-        intervals.push(ChartBucketInterval { start, end });
         start = end;
     }
     intervals
@@ -1854,7 +1829,10 @@ mod tests {
 
         let lifetime = ChartRangeSpec::for_range(Range::Lifetime);
         assert_eq!(lifetime.default_duration_seconds, 365 * DAY_BUCKET_SECONDS);
-        assert_eq!(lifetime.display_bucket_seconds, 2 * DAY_BUCKET_SECONDS);
+        assert_eq!(
+            lifetime.display_bucket_seconds,
+            CHART_LIFETIME_MAX_SECONDS / CHART_MAX_BUCKETS as i64
+        );
         assert_eq!(lifetime.default_bucket_count(), 180);
         assert_eq!(CHART_LIFETIME_MAX_SECONDS, 365 * DAY_BUCKET_SECONDS);
         for range in Range::ALL {
@@ -1895,14 +1873,12 @@ mod tests {
             for pair in plan.intervals().windows(2) {
                 assert_eq!(pair[0].end, pair[1].start, "{range:?}");
             }
-            if range != Range::Lifetime {
-                for interval in plan.intervals() {
-                    assert_eq!(
-                        interval.end - interval.start,
-                        spec.display_bucket_seconds,
-                        "{range:?}"
-                    );
-                }
+            for interval in plan.intervals() {
+                assert_eq!(
+                    interval.end - interval.start,
+                    spec.display_bucket_seconds,
+                    "{range:?}"
+                );
             }
             let buckets = history.chart_buckets("m", range, window).unwrap();
             assert_eq!(buckets.len(), plan.len());
@@ -2192,32 +2168,36 @@ mod tests {
         assert!(plan.len() <= CHART_MAX_BUCKETS);
         assert_eq!(plan.intervals()[0].start, 0);
         assert_eq!(plan.intervals()[179].end, window.end);
-        let mut two_day = 0;
-        let mut three_day = 0;
-        let mut next_day = 0;
+        let width = CHART_LIFETIME_MAX_SECONDS / CHART_MAX_BUCKETS as i64;
+        let mut start = 0;
         for interval in plan.intervals() {
-            assert_eq!(interval.start, next_day * day);
-            let width_days = (interval.end - interval.start) / day;
-            assert!(width_days == 2 || width_days == 3);
-            if width_days == 2 {
-                two_day += 1;
-            } else {
-                three_day += 1;
-            }
-            next_day += width_days;
-            assert_eq!(interval.end, next_day * day);
+            assert_eq!(interval.start, start);
+            assert_eq!(interval.end - interval.start, width);
+            start = interval.end;
         }
-        assert_eq!(two_day, 175);
-        assert_eq!(three_day, 5);
-        assert_eq!(next_day, 365);
-        let spreads: Vec<_> = plan
+        assert_eq!(start, 365 * day);
+        let two_day = plan
             .intervals()
             .iter()
-            .enumerate()
-            .filter(|(_, interval)| interval.end - interval.start == 3 * day)
-            .map(|(index, _)| index)
-            .collect();
-        assert_eq!(spreads, vec![30, 60, 90, 120, 150]);
+            .filter(|interval| (interval.end - interval.start) == 2 * day)
+            .count();
+        assert_eq!(two_day, 0);
+        let mut history = History::new();
+        for day_index in 0..365 {
+            assert!(history.record(sample(day_index * day, day_index as f64 + 1.0)));
+        }
+        let buckets = history
+            .chart_buckets("m", Range::Lifetime, window)
+            .expect("buckets");
+        assert_eq!(buckets.len(), 180);
+        assert_eq!(
+            buckets
+                .iter()
+                .filter(|bucket| !bucket.is_empty())
+                .count(),
+            180
+        );
+        assert_eq!(buckets.iter().map(|bucket| bucket.observations).sum::<u64>(), 365);
     }
 
     #[test]

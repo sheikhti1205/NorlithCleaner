@@ -39,8 +39,8 @@ until a stable release exists here.
 - Shows dedicated Overview, CPU, Memory, GPU, NPU, Storage, Battery, Network, Usage history,
   Cleanup, Schedule, Activity, Settings and About pages, with honest unavailable states.
 - Switches the app's vector icon style between the bundled Lucide (default), Tabler and
-  original Classic sets, and keeps chart range, presentation, remembered Live duration and
-  chart height per page across navigation and restarts; timeline charts follow the newest
+  original Classic sets, and keeps chart range and presentation per page, remembered Live
+  duration, and the shared chart height across navigation and restarts; timeline charts follow the newest
   reading, freeze into absolute-time inspection on pan, and offer Resume to follow again.
   Clicking a painted timeline bar drills into that bucket's exact [start, end) interval at the
   finest retained resolution, keeps the inspected timestamps fixed while telemetry continues,

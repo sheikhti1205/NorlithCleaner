@@ -28,6 +28,7 @@ use std::fmt::Write as _;
 
 use norlith_core::history::{
     ChartBucketPlan, ChartRangeSpec, HistoryBucket, HistoryResolution, HistoryWindow,
+    HOURLY_RETENTION_SECONDS, MINUTE_RETENTION_SECONDS, RAW_RETENTION_SECONDS,
 };
 use norlith_core::metrics::{MetricId, MetricUnit, Provenance, Range, Series, SeriesPoint};
 use norlith_core::motion::Easing;
@@ -620,6 +621,9 @@ pub struct PageViewState {
     zoom: [Option<ChartWindow>; Page::COUNT],
     /// Per-page absolute time viewport; `Following` uses the rolling range window.
     viewport: [ChartViewport; Page::COUNT],
+    /// Source resolution frozen when an inspection window starts, so timestamps
+    /// do not drift as raw retention expires while telemetry advances.
+    inspection_resolution: [Option<HistoryResolution>; Page::COUNT],
     /// Per-page remembered Live window length in seconds.
     live_window_seconds: [u32; Page::COUNT],
     /// Per-page Combo layer styles in series order, keyed by metric id.
@@ -682,6 +686,7 @@ impl Default for PageViewState {
             }),
             zoom: [None; Page::COUNT],
             viewport: [ChartViewport::Following; Page::COUNT],
+            inspection_resolution: [None; Page::COUNT],
             live_window_seconds: [CHART_LIVE_WINDOW_DEFAULT_SECONDS; Page::COUNT],
             combo_styles: std::array::from_fn(|index| {
                 default_combo_styles_for_page(Page::from_u8(index as u8))
@@ -854,6 +859,9 @@ impl PageViewState {
                 if let Some(viewport) = self.viewport.get_mut(page.index()) {
                     *viewport = ChartViewport::Following;
                 }
+                if let Some(resolution) = self.inspection_resolution.get_mut(page.index()) {
+                    *resolution = None;
+                }
             }
         }
     }
@@ -925,6 +933,14 @@ impl PageViewState {
     /// Whether one page's chart is frozen at an inspected time window.
     pub fn is_inspecting(&self, page: Page) -> bool {
         self.viewport(page).is_inspecting()
+    }
+
+    /// Source resolution frozen for one page's inspected window.
+    pub fn inspection_resolution(&self, page: Page) -> Option<HistoryResolution> {
+        self.inspection_resolution
+            .get(page.index())
+            .copied()
+            .flatten()
     }
 
     /// Remembered Live window length after clamping, in seconds.
@@ -1034,6 +1050,12 @@ impl PageViewState {
         }
         if let Some(slot) = self.viewport.get_mut(page.index()) {
             *slot = next;
+            if let Some(resolution) = self.inspection_resolution.get_mut(page.index()) {
+                *resolution = Some(inspection_resolution_for(
+                    HistoryWindow::new(start, start + next_duration),
+                    newest_at,
+                ));
+            }
             true
         } else {
             false
@@ -1053,6 +1075,9 @@ impl PageViewState {
         }
         let base = self.chart_window(page, newest_at);
         let duration = base.duration_seconds().clamp(1, max_duration);
+        if duration >= max_duration {
+            return false;
+        }
         let delta = (notches * duration as f64 * 0.12).round() as i64;
         if delta == 0 {
             return false;
@@ -1067,6 +1092,12 @@ impl PageViewState {
         }
         if let Some(slot) = self.viewport.get_mut(page.index()) {
             *slot = next;
+            if let Some(resolution) = self.inspection_resolution.get_mut(page.index()) {
+                *resolution = Some(inspection_resolution_for(
+                    HistoryWindow::new(start, start + duration),
+                    newest_at,
+                ));
+            }
             true
         } else {
             false
@@ -1081,6 +1112,9 @@ impl PageViewState {
         }
         if let Some(slot) = self.viewport.get_mut(page.index()) {
             *slot = ChartViewport::Following;
+            if let Some(resolution) = self.inspection_resolution.get_mut(page.index()) {
+                *resolution = None;
+            }
             true
         } else {
             false
@@ -1112,6 +1146,12 @@ impl PageViewState {
         }
         if let Some(slot) = self.viewport.get_mut(page.index()) {
             *slot = next;
+            if let Some(resolution) = self.inspection_resolution.get_mut(page.index()) {
+                *resolution = Some(inspection_resolution_for(
+                    HistoryWindow::new(start, end),
+                    newest_at,
+                ));
+            }
             true
         } else {
             false
@@ -1126,6 +1166,9 @@ impl PageViewState {
             if let Some(slot) = self.viewport.get_mut(page.index()) {
                 *slot = ChartViewport::Following;
                 changed = true;
+            }
+            if let Some(resolution) = self.inspection_resolution.get_mut(page.index()) {
+                *resolution = None;
             }
         }
         if self.range(page) == Range::Live
@@ -1146,6 +1189,7 @@ impl PageViewState {
     /// history, keeping the remembered Live duration and chart height.
     pub fn clear_chart_viewports(&mut self) {
         self.viewport = [ChartViewport::Following; Page::COUNT];
+        self.inspection_resolution = [None; Page::COUNT];
         self.zoom = [None; Page::COUNT];
     }
 
@@ -1210,6 +1254,22 @@ fn clamp_inspection_start(start: i64, duration: i64, bounds: HistoryWindow) -> i
         return bounds.start;
     }
     start.clamp(bounds.start, bounds.end.saturating_sub(duration))
+}
+
+/// Chooses and freezes the finest source resolution still retained for an
+/// inspected window at the moment the inspection starts.
+fn inspection_resolution_for(window: HistoryWindow, newest_at: i64) -> HistoryResolution {
+    let age = newest_at.saturating_sub(window.start).max(0);
+    let retained = if age <= RAW_RETENTION_SECONDS {
+        HistoryResolution::Raw
+    } else if age <= MINUTE_RETENTION_SECONDS {
+        HistoryResolution::Minute
+    } else if age <= HOURLY_RETENTION_SECONDS {
+        HistoryResolution::Hour
+    } else {
+        HistoryResolution::Day
+    };
+    retained.fit_to_window(window)
 }
 
 fn combo_draft_rows(page: Page, styles: &[ChartComboStyleSetting]) -> Vec<ComboDraftRow> {
@@ -1980,6 +2040,21 @@ pub fn paint_chart_menu(canvas: &Canvas<'_>, context: &PageContext<'_>, menu: &C
         .position(|(action, _)| context.hover == Some(*action));
     let highlighted = Some(menu.highlighted.min(entries.len().saturating_sub(1)));
     canvas.dropdown_options(&layout, &labels, selected, highlighted, hovered, &[]);
+    if layout.content_height > height(layout.list) + 0.001 && layout.max_scroll > 0.0 {
+        let track = rect(
+            (layout.list.right - 10.0).max(layout.list.left),
+            layout.list.top,
+            (layout.list.right - 4.0).max(layout.list.left),
+            layout.list.bottom,
+        );
+        let _ = canvas.scrollbar(
+            track,
+            layout.content_height,
+            height(layout.list),
+            layout.scroll_offset,
+            false,
+        );
+    }
 }
 
 /// Chart presentations the page selectors expose.
@@ -4405,9 +4480,14 @@ pub fn draw_chart_controls(
             context.page,
             ChartMenuKind::Presentation,
         ));
+    let presentation_text = if context.presentation() == ChartPresentation::Combo {
+        "Combo · Edit"
+    } else {
+        context.presentation().label()
+    };
     canvas.dropdown_field(
         presentation_bounds,
-        context.presentation().label(),
+        presentation_text,
         presentation_open,
         presentation_hover,
         context.focused == presentation_focus_id(context.page),
@@ -6791,6 +6871,9 @@ fn timeline_chart_plan_for_metrics(
 ) -> ChartBucketPlan {
     let spec = ChartRangeSpec::for_range(context.range());
     let window = context.chart_window();
+    if let Some(resolution) = context.view.inspection_resolution(context.page) {
+        return ChartBucketPlan::with_resolution(spec, window, resolution);
+    }
     let mut resolution = HistoryResolution::for_window(window);
     loop {
         let plan = ChartBucketPlan::with_resolution(spec, window, resolution);
@@ -8091,7 +8174,8 @@ mod tests {
         view.set_live_window_seconds(Page::Cpu, 5_400);
         view.set_chart_height_dip(480);
         view.set_range(Page::Cpu, Range::Day);
-        assert!(view.pan_chart_time(Page::Cpu, 100_000, 1.0));
+        assert!(!view.pan_chart_time(Page::Cpu, 100_000, 1.0));
+        assert!(view.zoom_chart_time(Page::Cpu, 100_000, 0.5, true));
         assert!(view.is_inspecting(Page::Cpu));
         let selection = view.selection(Page::Cpu);
         let window = view.chart_window(Page::Cpu, 100_001);
@@ -9484,12 +9568,13 @@ mod tests {
         let mut state = PageViewState::default();
         state.set_range(Page::Cpu, Range::Day);
         let range = state.chart_window(Page::Cpu, now);
-        assert!(state.pan_chart_time(Page::Cpu, now, 1.0));
-        assert!(state.is_inspecting(Page::Cpu));
+        assert!(!state.pan_chart_time(Page::Cpu, now, 1.0));
+        assert!(!state.is_inspecting(Page::Cpu));
         assert_eq!(state.chart_window(Page::Cpu, now), range);
 
         assert!(state.zoom_chart_time(Page::Cpu, now, 0.25, true));
         let zoomed = state.chart_window(Page::Cpu, now);
+        assert!(state.is_inspecting(Page::Cpu));
         assert!(zoomed.duration_seconds() < range.duration_seconds());
         assert!(zoomed.start >= range.start && zoomed.end <= range.end);
         assert_eq!(zoomed.duration_seconds(), 69_120);
@@ -9509,7 +9594,7 @@ mod tests {
         assert!(state.resume_chart_view(Page::Cpu));
         assert_eq!(state.chart_window(Page::Cpu, now), range);
 
-        assert!(state.pan_chart_time(Page::Cpu, now, 1.0));
+        assert!(state.zoom_chart_time(Page::Cpu, now, 0.5, true));
         assert!(state.is_inspecting(Page::Cpu));
         state.set_range(Page::Cpu, Range::Week);
         assert!(!state.is_inspecting(Page::Cpu));
@@ -9736,7 +9821,7 @@ mod tests {
                 .iter()
                 .any(|hit| hit.focus == Some(resume_focus)));
 
-            assert!(view.pan_chart_time(page, 1_000_000, 1.0));
+            assert!(view.zoom_chart_time(page, 1_000_000, 0.5, true));
             let inspecting = context_for!(&view);
             let hits = hit_regions(&inspecting);
             let resume: Vec<&HitRegion> = hits

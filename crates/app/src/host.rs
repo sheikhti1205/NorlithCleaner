@@ -5848,6 +5848,7 @@ fn build_a11y_tree_scaled(
         base_order.push(tree.add_child(page_node, node));
     }
 
+    let mut chart_menu_order = Vec::new();
     if let Some(menu) = &frame.chart_menu {
         let kind_name = match menu.menu.kind {
             pages::ChartMenuKind::Range => "range",
@@ -5881,9 +5882,10 @@ fn build_a11y_tree_scaled(
                 A11yAction::Select,
                 A11yAction::SetFocus,
             ]);
+            node.state.focused = menu.menu.highlighted == index;
             node.state.selected = Some(option.selected);
             node.state.offscreen = visible_rect.is_none();
-            tree.add_child(list_node, node);
+            chart_menu_order.push(tree.add_child(list_node, node));
         }
     }
 
@@ -6061,6 +6063,7 @@ fn build_a11y_tree_scaled(
         }
     }
 
+    base_order.extend(chart_menu_order);
     let _ = tree.sync_from_focus(frame.active.map(|id| id.as_str()));
     if frame.dialog.is_some() {
         tree.set_focus_order(dialog_order);
@@ -6363,15 +6366,23 @@ unsafe extern "system" fn window_proc(
                 if let Some(app) = state.borrow_mut().as_mut() {
                     app.cancel_pending_chart_drill();
                     let (dip_x, dip_y) = app.dip_point(x, y);
-                    let transient_overlay =
-                        app.shell.combo_customize().is_some() || app.shell.chart_menu().is_some();
-                    if transient_overlay {
+                    let overlay_active = app.dialog.is_some()
+                        || app.shell.search_open()
+                        || app.shell.schedule_draft_open()
+                        || app.shell.schedule_name_editing()
+                        || app.shell.usage_search_editing()
+                        || app.shell.process_search_editing()
+                        || app.shell.combo_customize().is_some()
+                        || app.shell.chart_menu().is_some();
+                    if overlay_active {
                         app.pressed_action = app.hover.page_action;
                         app.click(x, y);
                     } else if app.chart_resize_handle_at(dip_x, dip_y) {
                         app.chart_resize_drag = None;
                         app.apply_page_command(PageCommand::ResetChartHeight);
-                    } else if app.chart_plot_at(dip_x, dip_y).is_some() {
+                    } else if app.chart_plot_at(dip_x, dip_y).is_some()
+                        && !app.chart_bar_drill_blocked(dip_x, dip_y)
+                    {
                         let page = app.shell.current_page();
                         if app.page_view.reset_chart_view(page) {
                             app.persist_chart_view();
