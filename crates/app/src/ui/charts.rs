@@ -1199,16 +1199,23 @@ fn bar_geometry_for_categories(
             segments: Vec::new(),
         };
     }
-    let values: Vec<Vec<f64>> = categories
-        .iter()
-        .map(|category| {
-            category
-                .values
-                .iter()
-                .map(|value| value.unwrap_or(f64::NAN))
-                .collect()
-        })
-        .collect();
+    let series_count = categories
+        .first()
+        .map(|category| category.values.len())
+        .unwrap_or(0);
+    let mut values: Vec<Vec<f64>> = vec![Vec::with_capacity(categories.len()); series_count];
+    for category in &categories {
+        for (series_index, row) in values.iter_mut().enumerate() {
+            row.push(
+                category
+                    .values
+                    .get(series_index)
+                    .copied()
+                    .flatten()
+                    .unwrap_or(f64::NAN),
+            );
+        }
+    }
     let slices: Vec<&[f64]> = values.iter().map(|values| values.as_slice()).collect();
     let segments = if matches!(input.presentation, ChartPresentation::StackedBars) {
         chart::stacked_bars(plot, domain, &slices, BAR_GROUP_PADDING)

@@ -7214,7 +7214,7 @@ mod tests {
     fn chart_resize_capture_cancel_clears_drag_and_reverts_preview() {
         let mut view = pages::PageViewState::default();
         let mut drag = Some(ChartResizeDrag::begin(Page::Overview, 100.0, 340));
-        assert!(drag.as_mut().unwrap().advance(80.0, &mut view));
+        assert!(drag.as_mut().unwrap().advance(180.0, &mut view));
         assert_eq!(view.chart_height_dip(), 420);
         assert_eq!(
             cancel_chart_resize(&mut drag, &mut view, 340),

@@ -8035,7 +8035,8 @@ mod tests {
             range_selector_label(Range::Lifetime, 21_600),
             "All · 365 days"
         );
-        assert_eq!(live_window_label(45), "45 s");
+        assert_eq!(live_window_label(90), "90 s");
+        assert_eq!(live_window_label(45), "1 min");
     }
 
     #[test]
