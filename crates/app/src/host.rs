@@ -49,14 +49,14 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, VK_ADD, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN,
+    GetKeyState, GetDoubleClickTime, ReleaseCapture, SetCapture, VK_ADD, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN,
     VK_END, VK_ESCAPE, VK_F5, VK_HOME, VK_LEFT, VK_NUMPAD0, VK_OEM_MINUS, VK_OEM_PLUS, VK_RETURN,
     VK_RIGHT, VK_SHIFT, VK_SNAPSHOT, VK_SPACE, VK_SUBTRACT, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-    GetDoubleClickTime, GetMessageW, IsChild, IsIconic, IsWindowVisible, KillTimer, LoadCursorW,
+    GetMessageW, IsChild, IsIconic, IsWindowVisible, KillTimer, LoadCursorW,
     LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer,
     SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage, WindowFromPoint, CS_DBLCLKS,
     IDC_ARROW, IDI_APPLICATION, MINMAXINFO, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOZORDER,
@@ -932,7 +932,7 @@ impl App {
         };
         self.shell.set_chart_menu(None);
         self.page_view
-            .set_presentation(page, ChartPresentation::Combo);
+            .set_presentation(page, crate::ui::charts::ChartPresentation::Combo);
         while self.focus.overlay_depth() > 0 {
             let _ = self.focus.close_overlay();
         }

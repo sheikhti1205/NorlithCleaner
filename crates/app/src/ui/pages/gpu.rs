@@ -294,6 +294,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Page;
 
     #[test]
     fn layout_reaches_process_rows_after_engine_and_device_sections() {

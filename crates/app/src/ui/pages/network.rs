@@ -244,6 +244,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Page;
 
     #[test]
     fn layout_reaches_adapter_rows_after_summary() {

@@ -534,6 +534,7 @@ fn draw_device_row(canvas: &Canvas<'_>, bounds: D2D_RECT_F, row: &NpuDetailRow) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Page;
 
     use norlith_core::metrics::{MetricId, MetricValue, Provenance};
 

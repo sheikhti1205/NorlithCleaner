@@ -376,6 +376,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Page;
     use norlith_core::chart::ChartState;
     use norlith_core::metrics::MetricValue;
 
