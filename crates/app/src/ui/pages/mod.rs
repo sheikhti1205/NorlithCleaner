@@ -64,7 +64,8 @@ use crate::ui::tokens::{
     SPACE_4, SPACE_6, TYPE_HEADING, TYPE_SECTION, TYPE_SMALL,
 };
 use crate::ui::widgets::{
-    brush_ref, clamp01, contains, dropdown_hit, dropdown_layout, height, inset, rect, width,
+    brush_ref, clamp01, clamp_scroll_offset, contains, dropdown_hit, dropdown_layout, height,
+    inset, rect, width,
     ButtonKind, ButtonVisual, Canvas, ChipTone, DropdownLayout, TextAlign,
     DROPDOWN_OPTION_HEIGHT,
 };
@@ -1928,7 +1929,7 @@ pub fn paint_chart_menu(canvas: &Canvas<'_>, context: &PageContext<'_>, menu: &C
     let Some(controls) = chart_controls_for_context(context) else {
         return;
     };
-    let layout = chart_menu_layout_for(context, controls, menu);
+    let layout = chart_menu_layout_for(context, &controls, menu);
     let entries = chart_menu_entries(context, menu.kind);
     let labels: Vec<&str> = entries.iter().map(|(_, label)| label.as_str()).collect();
     let selected = match menu.kind {
@@ -8159,7 +8160,7 @@ mod tests {
                     Some(Action::SetRange(page, range))
                 );
             }
-            for presentation in presentations_for_page(page) {
+            for &presentation in presentations_for_page(page) {
                 let id = presentation_option_id(page, presentation);
                 assert_eq!(
                     chart_menu_action_for_id(page, ChartMenuKind::Presentation, &id),

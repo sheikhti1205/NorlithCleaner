@@ -32,7 +32,7 @@ use norlith_core::settings::{
     clamp_chart_height_dip, clamp_rail_close_grace_ms, clamp_rail_dwell_ms,
     clamp_rail_position_percent, clamp_rail_retract_ms, clamp_toast_duration_ms,
     clamp_update_latency_ms, normalize_data_chart_mode_name, AppTheme, CleanerSettings,
-    HealthAlertSettings, IconPack, RailAccent, RailAccentSlot, RailEdge, RailTheme,
+    HealthAlertSettings, IconPack, RailAccentSlot, RailEdge, RailTheme,
     SettingsSession, SettingsStore, CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP,
     CHART_HEIGHT_MIN_DIP, RAIL_CLOSE_GRACE_MAX_MS, RAIL_CLOSE_GRACE_MIN_MS, RAIL_DWELL_MAX_MS,
     RAIL_DWELL_MIN_MS, RAIL_RETRACT_MAX_MS, RAIL_RETRACT_MIN_MS,
