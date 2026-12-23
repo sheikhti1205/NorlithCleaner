@@ -9405,35 +9405,39 @@ mod tests {
             let resume_focus = chart_resume_focus_id(page).expect("resume focus");
             let mut view = PageViewState::default();
             view.set_range(page, Range::Day);
-            let context_for = |view: &PageViewState| PageContext {
-                page,
-                shell: &shell,
-                telemetry: &telemetry,
-                previous_telemetry: None,
-                value_tween: 1.0,
-                history: &history,
-                tokens: &tokens,
-                layout: &shell_layout,
-                viewport,
-                viewport_width: width(viewport),
-                viewport_height: height(viewport),
-                content_width: 680.0,
-                scroll_offset: 0.0,
-                motion: &motion,
-                now_ms: 0,
-                hover: None,
-                mouse: None,
-                pressed_action: None,
-                focused: None,
-                view,
-            };
-            let following = context_for(&view);
+            macro_rules! context_for {
+                ($view:expr) => {
+                    PageContext {
+                        page,
+                        shell: &shell,
+                        telemetry: &telemetry,
+                        previous_telemetry: None,
+                        value_tween: 1.0,
+                        history: &history,
+                        tokens: &tokens,
+                        layout: &shell_layout,
+                        viewport,
+                        viewport_width: width(viewport),
+                        viewport_height: height(viewport),
+                        content_width: 680.0,
+                        scroll_offset: 0.0,
+                        motion: &motion,
+                        now_ms: 0,
+                        hover: None,
+                        mouse: None,
+                        pressed_action: None,
+                        focused: None,
+                        view: $view,
+                    }
+                };
+            }
+            let following = context_for!(&view);
             assert!(!hit_regions(&following)
                 .iter()
                 .any(|hit| hit.focus == Some(resume_focus)));
 
             assert!(view.pan_chart_time(page, 1_000_000, 1.0));
-            let inspecting = context_for(&view);
+            let inspecting = context_for!(&view);
             let hits = hit_regions(&inspecting);
             let resume: Vec<&HitRegion> =
                 hits.iter().filter(|hit| hit.focus == Some(resume_focus)).collect();
