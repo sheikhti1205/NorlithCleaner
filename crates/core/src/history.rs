@@ -523,9 +523,10 @@ fn chart_intervals(
     }
     let mut width = resolution.bucket_seconds().max(CHART_MIN_BUCKET_SECONDS);
     let duration = window.duration_seconds();
-    let needed_width = duration.div_ceil(CHART_MAX_BUCKETS as i64);
+    let cap = CHART_MAX_BUCKETS as i64;
+    let needed_width = (duration + cap - 1) / cap;
     if width < needed_width {
-        let factor = needed_width.div_ceil(width);
+        let factor = (needed_width + width - 1) / width;
         width = width.saturating_mul(factor);
     }
     let mut intervals = Vec::new();
