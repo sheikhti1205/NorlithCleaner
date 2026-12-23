@@ -41,8 +41,8 @@ use norlith_core::rail::{
 };
 use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 use norlith_core::settings::{
-    AppTheme, CleanerSettings, RailAccent, RailEdge, RailTheme, SettingsLoadResult, SettingsStore,
-    SettingsStoreError,
+    AppTheme, CleanerSettings, IconPack, RailAccent, RailEdge, RailTheme, SettingsLoadResult,
+    SettingsStore, SettingsStoreError,
 };
 use norlith_core::startup::is_supported_windows_build;
 use norlith_platform::diagnostics::windows_version;
@@ -61,6 +61,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::activity_store::system_time_to_unix_ms;
+use crate::history_store::HistoryStore;
 use crate::host::{HostIdentity, HostOptions, TrayReport, WM_APP_BRING_TO_FRONT};
 use crate::rail::RailIdentity;
 use crate::sampler::telemetry::{
@@ -71,6 +72,7 @@ use crate::state::{AutoStart, Capabilities, Page, Shell};
 use crate::tray::TrayIdentity;
 use crate::ui::dialogs::Dialog;
 use crate::ui::pages;
+use crate::ui::pages::data_chart::{DataChartMode, DataChartSection};
 use crate::ui::tokens::{MIN_CLIENT_HEIGHT_DIP, MIN_CLIENT_WIDTH_DIP};
 
 const PRODUCT_IDENTITY: HostIdentity = HostIdentity {
@@ -809,6 +811,121 @@ fn capture_report() -> CleanupReport {
     }
 }
 
+fn capture_usage_archive() -> norlith_core::usage::UsageStore {
+    use norlith_core::usage::{BatterySessionKind, UsageStore};
+    let day_ms = 86_400_000_i64;
+    let day_one = 1_760_000_000_000_i64 / day_ms * day_ms;
+    let day_two = day_one + day_ms;
+    let mut archive = UsageStore::new(day_one);
+    let day_one_apps: [(&str, &str, i64, u64, u64, u64); 5] = [
+        ("C:\\Apps\\Browser.exe", "Browser", 9, 900_000, 640 * 1024 * 1024, 52_000),
+        ("C:\\Apps\\Editor.exe", "Editor", 10, 720_000, 320 * 1024 * 1024, 31_000),
+        ("C:\\Apps\\Terminal.exe", "Terminal", 11, 540_000, 96 * 1024 * 1024, 12_000),
+        ("C:\\Apps\\Music.exe", "Music", 12, 360_000, 210 * 1024 * 1024, 8_000),
+        ("C:\\Apps\\Notes.exe", "Notes", 13, 180_000, 72 * 1024 * 1024, 4_000),
+    ];
+    for (path, name, hour, duration, memory, cpu) in day_one_apps {
+        let start = day_one + hour * 3_600_000;
+        let _ = archive.record_foreground_sample(path, name, start, duration, true);
+        let _ = archive.record_memory_sample(path, start, memory);
+        let _ = archive.record_memory_sample(path, start + 1_000, memory / 2);
+        let _ = archive.record_cpu_sample(path, start + 500, cpu);
+        let _ = archive.finish_foreground_session(start + duration as i64);
+    }
+    let day_two_apps: [(&str, &str, i64, u64, u64, u64); 2] = [
+        ("C:\\Apps\\Browser.exe", "Browser", 10, 1_200_000, 700 * 1024 * 1024, 64_000),
+        ("C:\\Apps\\Editor.exe", "Editor", 11, 600_000, 300 * 1024 * 1024, 26_000),
+    ];
+    for (path, name, hour, duration, memory, cpu) in day_two_apps {
+        let start = day_two + hour * 3_600_000;
+        let _ = archive.record_foreground_sample(path, name, start, duration, true);
+        let _ = archive.record_memory_sample(path, start, memory);
+        let _ = archive.record_cpu_sample(path, start + 500, cpu);
+        let _ = archive.finish_foreground_session(start + duration as i64);
+    }
+    let battery_start = day_one + 8 * 3_600_000;
+    let _ = archive.record_battery_sample(
+        battery_start,
+        BatterySessionKind::Discharging,
+        Some(92.0),
+        Some(48_000.0),
+        Some(6.4),
+    );
+    let _ = archive.record_battery_sample(
+        battery_start + 1_800_000,
+        BatterySessionKind::Discharging,
+        Some(78.0),
+        Some(48_000.0),
+        Some(6.0),
+    );
+    let _ = archive.finish_battery_session(
+        battery_start + 1_800_000,
+        Some(78.0),
+        Some(48_000.0),
+        Some(6.0),
+    );
+    let charging_start = day_two + 14 * 3_600_000;
+    let _ = archive.record_battery_sample(
+        charging_start,
+        BatterySessionKind::Charging,
+        Some(35.0),
+        Some(48_000.0),
+        Some(22.0),
+    );
+    let _ = archive.record_battery_sample(
+        charging_start + 1_200_000,
+        BatterySessionKind::Charging,
+        Some(50.0),
+        Some(48_000.0),
+        Some(19.0),
+    );
+    let _ = archive.finish_battery_session(
+        charging_start + 1_200_000,
+        Some(50.0),
+        Some(48_000.0),
+        Some(19.0),
+    );
+    archive
+}
+
+fn capture_history_store() -> HistoryStore {
+    let day_ms = 86_400_000_i64;
+    let day_one = 1_760_000_000_000_i64 / day_ms * day_ms;
+    let day_two = day_one + day_ms;
+    let mut store = HistoryStore::new_in_memory();
+    let metrics = [
+        ("cpu.total", "%", [18.0, 27.5, 41.0]),
+        ("memory.used", "GB", [8.0, 11.0, 14.0]),
+        ("gpu.temp", "C", [48.0, 55.0, 62.0]),
+        ("disk.read", "MB/s", [3.0, 9.5, 16.0]),
+        ("battery.rate", "W", [12.0, 18.0, 24.0]),
+    ];
+    for (index, (metric, unit, values)) in metrics.into_iter().enumerate() {
+        for (slot, value) in values.into_iter().enumerate() {
+            let day = if slot == 2 { day_two } else { day_one };
+            let at = day + (8 + slot as i64 * 2) * 3_600_000 + index as i64 * 60_000;
+            let _ = store.record_live(at, metric, unit, value);
+        }
+    }
+    store
+}
+
+fn capture_activity_report(index: u64) -> CleanupReport {
+    let mut report = capture_report();
+    let started = SystemTime::UNIX_EPOCH + Duration::from_secs(1_760_000_000 + index * 3_600);
+    let finished = started + Duration::from_millis(620);
+    let delta = 512 * 1024 * 1024_u64 * (index + 1);
+    report.started_at = started;
+    report.finished_at = finished;
+    report.before.captured_at = started;
+    report.after.captured_at = finished;
+    report.before.available_physical_bytes =
+        report.before.available_physical_bytes.saturating_sub(delta);
+    report.after.available_physical_bytes =
+        report.before.available_physical_bytes.saturating_add(delta);
+    report
+}
+
 fn run_self_check(
     shell: &Arc<Shell>,
     folder: &Path,
@@ -1343,6 +1460,230 @@ fn run_self_check(
         &mut failures,
     );
 
+    schedule_shell.navigate(Page::Schedule);
+    schedule_shell.set_schedule_selection(0);
+    let _ = schedule_shell.open_schedule_draft_new();
+    capture_with(
+        &schedule_shell,
+        folder,
+        "schedule-add-popup",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(0.0),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+    schedule_shell.cancel_schedule_draft();
+    let _ = schedule_shell.open_schedule_draft_existing(0);
+    capture_with(
+        &schedule_shell,
+        folder,
+        "schedule-edit-popup",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(0.0),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+    schedule_shell.cancel_schedule_draft();
+
+    let icon_pack_scroll = (settings_layout.appearance_card.top - 24.0).max(0.0);
+    for (name, pack) in [
+        ("settings-icons-lucide", IconPack::Lucide),
+        ("settings-icons-tabler", IconPack::Tabler),
+        ("settings-icons-classic", IconPack::Classic),
+    ] {
+        let mut icon_settings = CleanerSettings::default_settings();
+        icon_settings.icon_pack = pack;
+        let icon_shell = capture_shell(folder, icon_settings);
+        icon_shell.navigate(Page::Settings);
+        capture_with(
+            &icon_shell,
+            folder,
+            name,
+            SELF_CHECK_WIDTH,
+            SELF_CHECK_HEIGHT,
+            render::CaptureOptions {
+                telemetry: Some(bundle.clone()),
+                scroll_offset: Some(icon_pack_scroll),
+                ..render::CaptureOptions::default()
+            },
+            &mut summary,
+            &mut failures,
+        );
+    }
+
+    let scales_scroll = (settings_layout.app_ui_scale_row.row.top - 180.0).max(0.0);
+    let scales_shell = capture_shell(folder, CleanerSettings::default_settings());
+    scales_shell.navigate(Page::Settings);
+    capture_with(
+        &scales_shell,
+        folder,
+        "settings-scales",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(scales_scroll),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
+    let mut scaled_settings = CleanerSettings::default_settings();
+    scaled_settings.app_ui_scale_percent = 125;
+    scaled_settings.app_text_scale_percent = 125;
+    let scaled_shell = capture_shell(folder, scaled_settings);
+    scaled_shell.navigate(Page::Overview);
+    capture_with(
+        &scaled_shell,
+        folder,
+        "overview-ui-scale-125",
+        1280,
+        800,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
+    let mut rail_text_settings = CleanerSettings::default_settings();
+    rail_text_settings.rail_text_scale_percent = 140;
+    let rail_text_shell = capture_shell(folder, rail_text_settings);
+    rail_text_shell.navigate(Page::Settings);
+    capture_with(
+        &rail_text_shell,
+        folder,
+        "settings-rail-preview-text-140",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(rail_scroll),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
+    let _ = std::fs::create_dir_all(folder.join(".capture-state"));
+    let mut usage_settings = CleanerSettings::default_settings();
+    let mut usage_schedule = CleanupSchedule::new(
+        "schedule-1",
+        "Workstation cleanup",
+        ScheduleTrigger::Interval { minutes: 60 },
+        usage_settings.operations.clone(),
+    );
+    usage_schedule.enabled = true;
+    usage_schedule.protected_process_names = vec!["explorer.exe".to_string()];
+    usage_settings.schedules.push(usage_schedule);
+    let usage_shell = capture_shell(folder, usage_settings);
+    usage_shell.set_usage_archive(capture_usage_archive());
+    for index in 0..3u64 {
+        let report = capture_activity_report(index);
+        let finished_ms = 1_760_000_000_000_u64 + index * 3_600_000 + 620;
+        let _ = usage_shell.record_scheduled_report(
+            &report,
+            "schedule-1",
+            "Workstation cleanup",
+            finished_ms,
+        );
+    }
+    usage_shell.set_data_chart_mode(DataChartSection::UsageTopApps, DataChartMode::Line);
+    usage_shell.set_data_chart_mode(DataChartSection::UsageMetrics, DataChartMode::Line);
+    usage_shell.set_data_chart_mode(DataChartSection::UsageActivity, DataChartMode::Dotted);
+    usage_shell.set_data_chart_mode(DataChartSection::ActivityCleanupRuns, DataChartMode::Line);
+
+    let usage_history = capture_history_store();
+    let measure_tokens = ui::tokens::for_settings(
+        &usage_shell.current_settings(),
+        crate::theme::system_is_light(),
+    );
+    let measure_width = SELF_CHECK_WIDTH as f32;
+    let measure_height = SELF_CHECK_HEIGHT as f32;
+    let measure_layout = ui::shell_layout(measure_width, measure_height, false);
+    let measure_viewport = ui::content_viewport(&measure_layout);
+    let measure_motion = crate::ui::motion::MotionState::new(true);
+    let measure_view = pages::PageViewState::default();
+    let measure_context = pages::PageContext {
+        page: Page::Usage,
+        shell: usage_shell.as_ref(),
+        telemetry: &bundle,
+        previous_telemetry: None,
+        value_tween: 1.0,
+        history: &usage_history,
+        tokens: &measure_tokens,
+        layout: &measure_layout,
+        viewport: measure_viewport,
+        viewport_width: measure_viewport.right - measure_viewport.left,
+        viewport_height: measure_viewport.bottom - measure_viewport.top,
+        content_width: pages::page_content_width(measure_viewport),
+        scroll_offset: 0.0,
+        motion: &measure_motion,
+        now_ms: 0,
+        hover: None,
+        mouse: None,
+        pressed_action: None,
+        focused: None,
+        view: &measure_view,
+    };
+    let usage_layout = pages::usage_history::layout(&measure_context);
+    let activity_context = pages::PageContext {
+        page: Page::Activity,
+        ..measure_context
+    };
+    let activity_layout = pages::activity::layout(&activity_context);
+
+    usage_shell.navigate(Page::Usage);
+    for (name, top) in [
+        ("usage-top-apps-line", usage_layout.apps_card.top),
+        ("usage-metrics-percent", usage_layout.metrics_card.top),
+        ("usage-cleanup-runs-chart", usage_layout.activity_card.top),
+    ] {
+        capture_with(
+            &usage_shell,
+            folder,
+            name,
+            SELF_CHECK_WIDTH,
+            SELF_CHECK_HEIGHT,
+            render::CaptureOptions {
+                telemetry: Some(bundle.clone()),
+                history: Some(usage_history.clone()),
+                scroll_offset: Some((top - 12.0).max(0.0)),
+                ..render::CaptureOptions::default()
+            },
+            &mut summary,
+            &mut failures,
+        );
+    }
+    usage_shell.navigate(Page::Activity);
+    capture_with(
+        &usage_shell,
+        folder,
+        "activity-cleanup-chart",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            history: Some(usage_history.clone()),
+            scroll_offset: Some((activity_layout.history_card.top - 12.0).max(0.0)),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
     shell.navigate(Page::Overview);
     capture_with(
         shell,
@@ -1455,6 +1796,7 @@ mod motion_frame_tests {
             dialog: template.dialog.clone(),
             focused: template.focused,
             view: template.view.clone(),
+            history: template.history.clone(),
             motion: Some(motion),
             now_ms: at_ms,
         };

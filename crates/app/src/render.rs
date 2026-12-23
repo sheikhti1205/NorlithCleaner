@@ -193,6 +193,8 @@ pub struct CaptureOptions {
     pub focused: Option<FocusId>,
     /// Replaces the page view state.
     pub view: Option<PageViewState>,
+    /// Replaces the in-memory history store for this capture only.
+    pub history: Option<HistoryStore>,
     /// Frozen motion state for pinned-time frames; `None` renders settled.
     pub motion: Option<MotionState>,
     /// Paint time in milliseconds paired with `motion`.
@@ -232,6 +234,7 @@ pub fn capture_page_with_options(
         dialog,
         focused,
         view,
+        history: history_override,
         motion: motion_override,
         now_ms: override_now_ms,
     } = options;
@@ -259,7 +262,7 @@ pub fn capture_page_with_options(
     } else {
         Vec::new()
     };
-    let history = HistoryStore::new_in_memory();
+    let history = history_override.unwrap_or_else(HistoryStore::new_in_memory);
     let view = view.unwrap_or_default();
     let (motion, now_ms) = match motion_override {
         Some(motion) => (motion, override_now_ms),
@@ -399,6 +402,9 @@ pub fn capture_page_with_options(
                     ui::paint_scrollbar(&canvas, &layout, &frame);
                     Ok(())
                 })?;
+                if let Some(draft) = shell.schedule_draft() {
+                    pages::schedule::paint_popup(&canvas, &context, bounds, &draft);
+                }
                 if search_open {
                     crate::host::paint_with_alpha(base, bounds, alphas.search, || {
                         ui::paint_search_overlay(&canvas, &layout, &frame, alphas.search)
