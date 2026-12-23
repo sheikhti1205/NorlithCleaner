@@ -330,7 +330,8 @@ impl HistoryStore {
         window: HistoryWindow,
         resolution: HistoryResolution,
     ) -> Option<Vec<HistoryBucket>> {
-        self.history.aggregate_chart_buckets_with_resolution(metric, spec, window, resolution)
+        self.history
+            .aggregate_chart_buckets_with_resolution(metric, spec, window, resolution)
     }
 
     pub fn chart_bucket_plan(
@@ -775,7 +776,9 @@ mod tests {
         assert!(store.record_live(300_500, "cpu.total", "percent", 20.0));
 
         let window = HistoryWindow::new(0, 1200);
-        let buckets = store.chart_buckets("cpu.total", Range::Live, window).unwrap();
+        let buckets = store
+            .chart_buckets("cpu.total", Range::Live, window)
+            .unwrap();
         assert_eq!(buckets.len(), 20);
         assert_eq!(buckets[0].start, 0);
         assert_eq!(buckets[0].end, 60);
@@ -795,18 +798,29 @@ mod tests {
         }
         assert_eq!(buckets[0].resolution, HistoryResolution::Minute);
 
-        let series = store.series_in_window("cpu.total", window, HistoryResolution::Raw).unwrap();
+        let series = store
+            .series_in_window("cpu.total", window, HistoryResolution::Raw)
+            .unwrap();
         assert_eq!(series.resolution, HistoryResolution::Minute);
         assert_eq!(series.points.len(), 2);
         assert_eq!(series.points[0].at, 0);
         assert_eq!(series.points[1].at, 300);
 
-        let plan = store.chart_bucket_plan("cpu.total", Range::Live, window).unwrap();
+        let plan = store
+            .chart_bucket_plan("cpu.total", Range::Live, window)
+            .unwrap();
         assert_eq!(plan.len(), 20);
-        assert_eq!(store.aggregate_chart_buckets_on_plan("cpu.total", &plan).unwrap(), buckets);
+        assert_eq!(
+            store
+                .aggregate_chart_buckets_on_plan("cpu.total", &plan)
+                .unwrap(),
+            buckets
+        );
 
         let spec = ChartRangeSpec::for_range(Range::Live);
-        let spec_buckets = store.aggregate_chart_buckets("cpu.total", spec, window).unwrap();
+        let spec_buckets = store
+            .aggregate_chart_buckets("cpu.total", spec, window)
+            .unwrap();
         assert_eq!(spec_buckets.len(), 20);
         let explicit_buckets = store
             .aggregate_chart_buckets_with_resolution(
@@ -818,10 +832,14 @@ mod tests {
             .unwrap();
         assert_eq!(explicit_buckets.len(), 20);
         let full_window = spec.window_ending_at(21_600);
-        let full_buckets = store.chart_buckets("cpu.total", Range::Live, full_window).unwrap();
+        let full_buckets = store
+            .chart_buckets("cpu.total", Range::Live, full_window)
+            .unwrap();
         assert_eq!(full_buckets.len(), CHART_MAX_BUCKETS);
         assert!(store.has_chart_observations("cpu.total", Range::Live, window));
-        assert!(store.chart_buckets("missing", Range::Live, window).is_none());
+        assert!(store
+            .chart_buckets("missing", Range::Live, window)
+            .is_none());
         assert!(!store.has_chart_observations("missing", Range::Live, window));
     }
 }

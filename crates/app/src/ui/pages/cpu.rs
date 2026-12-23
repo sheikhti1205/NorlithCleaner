@@ -240,11 +240,7 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         context.scroll_offset,
         &measured.controls,
     );
-    hits.extend(chart_resize_hits(
-        context.page,
-        context,
-        &measured.resize,
-    ));
+    hits.extend(chart_resize_hits(context.page, context, &measured.resize));
     process_table_hits(
         &mut hits,
         context,
@@ -674,7 +670,12 @@ mod tests {
     #[test]
     fn eight_core_cards_stay_inside_content_at_760_window_width() {
         let content_width = 520.0;
-        let layout = layout_for(content_width, 8, 4, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
+        let layout = layout_for(
+            content_width,
+            8,
+            4,
+            crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT,
+        );
         assert_eq!(layout.cores.cards.len(), 8);
         assert_eq!(
             layout

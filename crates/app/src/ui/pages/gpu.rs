@@ -170,11 +170,7 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         context.scroll_offset,
         &measured.controls,
     );
-    hits.extend(chart_resize_hits(
-        context.page,
-        context,
-        &measured.resize,
-    ));
+    hits.extend(chart_resize_hits(context.page, context, &measured.resize));
     process_table_hits(
         &mut hits,
         context,

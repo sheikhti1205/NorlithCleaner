@@ -150,11 +150,7 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         context.scroll_offset,
         &measured.controls,
     );
-    hits.extend(chart_resize_hits(
-        context.page,
-        context,
-        &measured.resize,
-    ));
+    hits.extend(chart_resize_hits(context.page, context, &measured.resize));
     hits
 }
 
@@ -239,11 +235,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         context.scroll_offset,
         &measured.controls,
     );
-    hits.extend(chart_resize_hits(
-        context.page,
-        context,
-        &measured.resize,
-    ));
+    hits.extend(chart_resize_hits(context.page, context, &measured.resize));
     PageOutput {
         content_height: measured.content_height,
         hits,

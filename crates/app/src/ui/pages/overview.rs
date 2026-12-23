@@ -184,11 +184,7 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         context.scroll_offset,
         &measured.controls,
     );
-    hits.extend(chart_resize_hits(
-        context.page,
-        context,
-        &measured.resize,
-    ));
+    hits.extend(chart_resize_hits(context.page, context, &measured.resize));
     for (target, bounds) in CARD_PAGES.into_iter().zip(measured.summary.cards.iter()) {
         add_hit(&mut hits, context, *bounds, Action::Navigate(target), None);
     }

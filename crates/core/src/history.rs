@@ -311,13 +311,20 @@ impl HistoryWindow {
     /// The window ending at `end` with the given length, clamped at zero.
     pub fn ending_at(end: i64, duration_seconds: i64) -> Self {
         let duration_seconds = duration_seconds.max(0);
-        Self { start: end.saturating_sub(duration_seconds), end }
+        Self {
+            start: end.saturating_sub(duration_seconds),
+            end,
+        }
     }
 
     /// Window length in seconds; zero when the window is empty or reversed.
     pub const fn duration_seconds(self) -> i64 {
         let duration = self.end.saturating_sub(self.start);
-        if duration > 0 { duration } else { 0 }
+        if duration > 0 {
+            duration
+        } else {
+            0
+        }
     }
 
     pub const fn is_empty(self) -> bool {
@@ -432,7 +439,11 @@ impl ChartRangeSpec {
             Range::Month => (MONTH_RANGE_SECONDS, 4 * HOUR_BUCKET_SECONDS),
             Range::Lifetime => (CHART_LIFETIME_MAX_SECONDS, 2 * DAY_BUCKET_SECONDS),
         };
-        Self { range, default_duration_seconds, display_bucket_seconds }
+        Self {
+            range,
+            default_duration_seconds,
+            display_bucket_seconds,
+        }
     }
 
     /// Number of display buckets in the default window.
@@ -489,7 +500,12 @@ impl ChartBucketPlan {
     ) -> Self {
         let resolution = resolution.fit_to_window(window);
         let intervals = chart_intervals(spec, window, resolution);
-        Self { range: spec.range, window, resolution, intervals }
+        Self {
+            range: spec.range,
+            window,
+            resolution,
+            intervals,
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -1109,16 +1125,15 @@ impl History {
     ) -> Option<HistoryWindowSeries> {
         let history = self.metrics.get(metric)?;
         let mut resolution = resolution.fit_to_window(window);
-        let make_series = |resolution: HistoryResolution, points: Vec<HistoryPoint>| {
-            HistoryWindowSeries {
+        let make_series =
+            |resolution: HistoryResolution, points: Vec<HistoryPoint>| HistoryWindowSeries {
                 metric: metric.to_string(),
                 unit: history.unit.clone(),
                 window,
                 resolution,
                 provenance: Provenance::History,
                 points,
-            }
-        };
+            };
         loop {
             let points = collect_window_points(history, window, resolution);
             if points.len() <= CHART_MAX_BUCKETS {
@@ -1140,7 +1155,10 @@ impl History {
         window: HistoryWindow,
     ) -> Option<ChartBucketPlan> {
         self.metrics.get(metric)?;
-        Some(ChartBucketPlan::for_window(ChartRangeSpec::for_range(range), window))
+        Some(ChartBucketPlan::for_window(
+            ChartRangeSpec::for_range(range),
+            window,
+        ))
     }
 
     /// Display buckets for a chart range across an explicit window. Empty
@@ -1181,7 +1199,9 @@ impl History {
         let points = collect_window_points(history, plan.window, plan.resolution);
         let mut aggregates = vec![RollupAggregate::EMPTY; plan.intervals.len()];
         for point in &points {
-            let index = plan.intervals.partition_point(|interval| interval.end <= point.at);
+            let index = plan
+                .intervals
+                .partition_point(|interval| interval.end <= point.at);
             let Some(interval) = plan.intervals.get(index) else {
                 continue;
             };
@@ -1801,8 +1821,14 @@ mod tests {
         assert_eq!(CHART_MAX_BUCKETS, 180);
         assert_eq!(CHART_MIN_BUCKET_SECONDS, 1);
         assert_eq!(HistoryResolution::Raw.bucket_seconds(), 1);
-        assert_eq!(HistoryResolution::Minute.bucket_seconds(), MINUTE_BUCKET_SECONDS);
-        assert_eq!(HistoryResolution::Hour.bucket_seconds(), HOUR_BUCKET_SECONDS);
+        assert_eq!(
+            HistoryResolution::Minute.bucket_seconds(),
+            MINUTE_BUCKET_SECONDS
+        );
+        assert_eq!(
+            HistoryResolution::Hour.bucket_seconds(),
+            HOUR_BUCKET_SECONDS
+        );
         assert_eq!(HistoryResolution::Day.bucket_seconds(), DAY_BUCKET_SECONDS);
 
         let live = ChartRangeSpec::for_range(Range::Live);
@@ -1841,7 +1867,10 @@ mod tests {
         assert_eq!(HistoryWindow::new(0, 10).duration_seconds(), 10);
         assert_eq!(HistoryWindow::new(10, 0).duration_seconds(), 0);
         assert!(HistoryWindow::new(10, 0).is_empty());
-        assert_eq!(live.aligned_window_ending_at(21_650), HistoryWindow::new(0, 21_600));
+        assert_eq!(
+            live.aligned_window_ending_at(21_650),
+            HistoryWindow::new(0, 21_600)
+        );
     }
 
     #[test]
@@ -2001,7 +2030,9 @@ mod tests {
         assert!(buckets.len() <= CHART_MAX_BUCKETS);
 
         let empty_window = HistoryWindow::new(1000, 1000);
-        let no_buckets = history.aggregate_chart_buckets("m", spec, empty_window).unwrap();
+        let no_buckets = history
+            .aggregate_chart_buckets("m", spec, empty_window)
+            .unwrap();
         assert!(no_buckets.is_empty());
         let empty_series = history
             .series_in_window("m", empty_window, HistoryResolution::Minute)
@@ -2013,7 +2044,10 @@ mod tests {
 
     #[test]
     fn resolution_selection_falls_back_by_window_length() {
-        assert_eq!(HistoryResolution::for_duration(RAW_RETENTION_SECONDS), HistoryResolution::Raw);
+        assert_eq!(
+            HistoryResolution::for_duration(RAW_RETENTION_SECONDS),
+            HistoryResolution::Raw
+        );
         assert_eq!(
             HistoryResolution::for_duration(RAW_RETENTION_SECONDS + 1),
             HistoryResolution::Minute
@@ -2030,8 +2064,14 @@ mod tests {
             HistoryResolution::for_duration(MINUTE_RETENTION_SECONDS + 1),
             HistoryResolution::Hour
         );
-        assert_eq!(HistoryResolution::for_duration(WEEK_RANGE_SECONDS), HistoryResolution::Hour);
-        assert_eq!(HistoryResolution::for_duration(MONTH_RANGE_SECONDS), HistoryResolution::Hour);
+        assert_eq!(
+            HistoryResolution::for_duration(WEEK_RANGE_SECONDS),
+            HistoryResolution::Hour
+        );
+        assert_eq!(
+            HistoryResolution::for_duration(MONTH_RANGE_SECONDS),
+            HistoryResolution::Hour
+        );
         assert_eq!(
             HistoryResolution::for_duration(HOURLY_RETENTION_SECONDS + 1),
             HistoryResolution::Day
@@ -2040,7 +2080,10 @@ mod tests {
             HistoryResolution::for_duration(CHART_LIFETIME_MAX_SECONDS),
             HistoryResolution::Day
         );
-        assert_eq!(HistoryResolution::Minute.retention_seconds(), Some(MINUTE_RETENTION_SECONDS));
+        assert_eq!(
+            HistoryResolution::Minute.retention_seconds(),
+            Some(MINUTE_RETENTION_SECONDS)
+        );
         assert_eq!(HistoryResolution::Day.retention_seconds(), None);
 
         let live_window = HistoryWindow::new(0, 6 * HOUR_BUCKET_SECONDS);
@@ -2068,7 +2111,9 @@ mod tests {
         assert!(history.record(sample(200, 2.0)));
 
         let raw_window = HistoryWindow::new(150, 250);
-        let raw = history.series_in_window("m", raw_window, HistoryResolution::Raw).unwrap();
+        let raw = history
+            .series_in_window("m", raw_window, HistoryResolution::Raw)
+            .unwrap();
         assert_eq!(raw.resolution, HistoryResolution::Raw);
         assert_eq!(raw.points.len(), 1);
         assert_eq!(raw.points[0].at, 200);
@@ -2076,7 +2121,9 @@ mod tests {
         assert!(raw.has_observations());
 
         assert!(history.record(sample(1000, 3.0)));
-        let fallback = history.series_in_window("m", live_window, HistoryResolution::Raw).unwrap();
+        let fallback = history
+            .series_in_window("m", live_window, HistoryResolution::Raw)
+            .unwrap();
         assert_eq!(fallback.resolution, HistoryResolution::Minute);
         assert_eq!(
             fallback
@@ -2088,9 +2135,14 @@ mod tests {
         );
         assert!(fallback.has_observations());
 
-        let week = history.series_in_window("m", week_window, HistoryResolution::Minute).unwrap();
+        let week = history
+            .series_in_window("m", week_window, HistoryResolution::Minute)
+            .unwrap();
         assert_eq!(week.resolution, HistoryResolution::Hour);
-        assert_eq!(week.points.iter().map(|point| point.at).collect::<Vec<_>>(), vec![0]);
+        assert_eq!(
+            week.points.iter().map(|point| point.at).collect::<Vec<_>>(),
+            vec![0]
+        );
         assert_eq!(week.points[0].aggregate.count, 3);
         assert_eq!(week.provenance, Provenance::History);
         assert_eq!(week.unit, "count");
@@ -2177,10 +2229,15 @@ mod tests {
         for range in Range::ALL {
             let spec = ChartRangeSpec::for_range(range);
             let default_window = spec.window_ending_at(spec.default_duration_seconds);
-            let plan = history.chart_bucket_plan("m", range, default_window).unwrap();
+            let plan = history
+                .chart_bucket_plan("m", range, default_window)
+                .unwrap();
             assert!(plan.len() <= CHART_MAX_BUCKETS, "{range:?}");
             assert_eq!(
-                history.chart_buckets("m", range, default_window).unwrap().len(),
+                history
+                    .chart_buckets("m", range, default_window)
+                    .unwrap()
+                    .len(),
                 plan.len()
             );
 
@@ -2195,17 +2252,15 @@ mod tests {
                 assert!(wide_plan.len() <= CHART_MAX_BUCKETS, "{range:?}");
                 assert_eq!(wide_plan.resolution, HistoryResolution::Day);
                 assert_eq!(wide_plan.intervals()[0].start, wide_window.start);
-                assert_eq!(wide_plan.intervals()[wide_plan.len() - 1].end, wide_window.end);
+                assert_eq!(
+                    wide_plan.intervals()[wide_plan.len() - 1].end,
+                    wide_window.end
+                );
                 for pair in wide_plan.intervals().windows(2) {
                     assert_eq!(pair[0].end, pair[1].start);
                 }
                 let buckets = history
-                    .aggregate_chart_buckets_with_resolution(
-                        "m",
-                        spec,
-                        wide_window,
-                        resolution,
-                    )
+                    .aggregate_chart_buckets_with_resolution("m", spec, wide_window, resolution)
                     .unwrap();
                 assert_eq!(buckets.len(), wide_plan.len());
                 assert!(buckets.len() <= CHART_MAX_BUCKETS);
@@ -2222,13 +2277,19 @@ mod tests {
         let zoomed = ChartBucketPlan::for_window(live, HistoryWindow::new(0, 3_600));
         assert_eq!(zoomed.resolution, HistoryResolution::Minute);
         assert_eq!(zoomed.len(), 60);
-        assert!(zoomed.intervals().iter().all(|interval| interval.end - interval.start == 60));
+        assert!(zoomed
+            .intervals()
+            .iter()
+            .all(|interval| interval.end - interval.start == 60));
         let partial = ChartBucketPlan::for_window(
             live,
             HistoryWindow::new(0, 180 * MINUTE_BUCKET_SECONDS + 1),
         );
         assert!(partial.len() <= CHART_MAX_BUCKETS);
-        assert_eq!(partial.intervals()[partial.len() - 1].end, 180 * MINUTE_BUCKET_SECONDS + 1);
+        assert_eq!(
+            partial.intervals()[partial.len() - 1].end,
+            180 * MINUTE_BUCKET_SECONDS + 1
+        );
     }
 
     #[test]
@@ -2258,7 +2319,11 @@ mod tests {
             assert!(daily.record(sample(day_index * day, day_index as f64)));
         }
         let daily_series = daily
-            .series_in_window("m", HistoryWindow::new(0, 365 * day), HistoryResolution::Day)
+            .series_in_window(
+                "m",
+                HistoryWindow::new(0, 365 * day),
+                HistoryResolution::Day,
+            )
             .unwrap();
         assert_eq!(daily_series.resolution, HistoryResolution::Day);
         assert_eq!(daily_series.len(), 122);
@@ -2277,14 +2342,24 @@ mod tests {
             assert!(minutes.record(sample(minute * MINUTE_BUCKET_SECONDS, minute as f64)));
         }
         let live_window = HistoryWindow::new(0, 6 * HOUR_BUCKET_SECONDS);
-        let buckets = minutes.chart_buckets("m", Range::Live, live_window).unwrap();
+        let buckets = minutes
+            .chart_buckets("m", Range::Live, live_window)
+            .unwrap();
         assert_eq!(buckets.len(), CHART_MAX_BUCKETS);
         assert_eq!(buckets[0].average, Some(0.5));
         assert_eq!(buckets[0].observations, 2);
         assert_eq!(buckets[179].average, Some(358.5));
         assert_eq!(buckets[179].observations, 2);
-        assert_eq!(buckets.iter().map(|bucket| bucket.observations).sum::<u64>(), 360);
-        let capped = minutes.series_in_window("m", live_window, HistoryResolution::Minute).unwrap();
+        assert_eq!(
+            buckets
+                .iter()
+                .map(|bucket| bucket.observations)
+                .sum::<u64>(),
+            360
+        );
+        let capped = minutes
+            .series_in_window("m", live_window, HistoryResolution::Minute)
+            .unwrap();
         assert_eq!(capped.resolution, HistoryResolution::Hour);
         assert_eq!(capped.len(), 6);
         assert!(capped.len() <= CHART_MAX_BUCKETS);
