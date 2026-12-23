@@ -400,10 +400,16 @@ pub fn capture_page_with_options(
                 crate::host::paint_with_alpha(base, bounds, alphas.page, || {
                     let _page_output = pages::draw(&canvas, &layout, &context);
                     ui::paint_scrollbar(&canvas, &layout, &frame);
+                    if let Some(menu) = context.shell.chart_menu() {
+                        pages::paint_chart_menu(&canvas, &context, &menu);
+                    }
                     Ok(())
                 })?;
                 if let Some(draft) = shell.schedule_draft() {
                     pages::schedule::paint_popup(&canvas, &context, bounds, &draft);
+                }
+                if let Some(draft) = shell.combo_customize() {
+                    pages::paint_combo_popup(&canvas, &context, bounds, &draft, None);
                 }
                 if search_open {
                     crate::host::paint_with_alpha(base, bounds, alphas.search, || {

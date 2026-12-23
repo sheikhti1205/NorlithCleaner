@@ -41,8 +41,8 @@ use norlith_core::rail::{
 };
 use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 use norlith_core::settings::{
-    AppTheme, CleanerSettings, IconPack, RailAccent, RailEdge, RailTheme, SettingsLoadResult,
-    SettingsStore, SettingsStoreError,
+    AppTheme, ChartComboStyleSetting, CleanerSettings, ComboLayerStyle, IconPack, RailAccent,
+    RailEdge, RailTheme, SettingsLoadResult, SettingsStore, SettingsStoreError,
 };
 use norlith_core::startup::is_supported_windows_build;
 use norlith_platform::diagnostics::windows_version;
@@ -70,9 +70,11 @@ use crate::sampler::telemetry::{
 };
 use crate::state::{AutoStart, Capabilities, Page, Shell};
 use crate::tray::TrayIdentity;
+use crate::ui::charts::ChartPresentation;
 use crate::ui::dialogs::Dialog;
 use crate::ui::pages;
 use crate::ui::pages::data_chart::{DataChartMode, DataChartSection};
+use crate::ui::pages::{ChartMenuKind, ChartMenuState};
 use crate::ui::tokens::{MIN_CLIENT_HEIGHT_DIP, MIN_CLIENT_WIDTH_DIP};
 
 const PRODUCT_IDENTITY: HostIdentity = HostIdentity {
@@ -959,6 +961,39 @@ fn capture_history_store() -> HistoryStore {
     store
 }
 
+fn record_capture_chart_sample(store: &mut HistoryStore, at: i64, chart_start: i64) {
+    let elapsed = (at - chart_start).rem_euclid(3_600) as f64;
+    let wave = if elapsed <= 1_800.0 {
+        elapsed / 1_800.0
+    } else {
+        (3_600.0 - elapsed) / 1_800.0
+    };
+    let total = 20.0 + 46.0 * wave;
+    let kernel = 6.0 + 14.0 * wave;
+    let user = total - kernel;
+    let _ = store.record_live(at * 1_000, "cpu.total", "percent", total);
+    let _ = store.record_live(at * 1_000, "cpu.kernel", "percent", kernel);
+    let _ = store.record_live(at * 1_000, "cpu.user", "percent", user);
+}
+
+/// Deterministic six-hour Live CPU history ending at a fixed day boundary, with
+/// dense raw samples in the final two-minute bucket for drill-down captures.
+fn capture_chart_history() -> (HistoryStore, i64, i64) {
+    let day_seconds = 86_400_i64;
+    let base = 1_760_000_000_000_i64 / (day_seconds * 1000) * day_seconds;
+    let chart_start = base + 18 * 3_600;
+    let chart_end = base + 24 * 3_600;
+    let mut store = HistoryStore::new_in_memory();
+    let last_minute = chart_start + 358 * 60;
+    for minute in 0..=358_i64 {
+        record_capture_chart_sample(&mut store, chart_start + minute * 60, chart_start);
+    }
+    for offset in [15_i64, 30, 45, 60, 75, 90, 105, 119] {
+        record_capture_chart_sample(&mut store, last_minute + offset, chart_start);
+    }
+    (store, chart_start, chart_end)
+}
+
 fn capture_activity_report(index: u64) -> CleanupReport {
     let mut report = capture_report();
     let started = SystemTime::UNIX_EPOCH + Duration::from_secs(1_760_000_000 + index * 3_600);
@@ -1791,6 +1826,263 @@ fn run_self_check(
             &mut failures,
         );
     }
+
+    let (chart_history, chart_start, chart_newest) = capture_chart_history();
+    let mut overview_chart_view = pages::PageViewState::default();
+    overview_chart_view.set_range(Page::Overview, norlith_core::metrics::Range::Live);
+    let _ = overview_chart_view.set_live_window_seconds(Page::Overview, 21_600);
+    let mut cpu_chart_view = pages::PageViewState::default();
+    cpu_chart_view.set_range(Page::Cpu, norlith_core::metrics::Range::Live);
+
+    let overview_range_shell = capture_shell(folder, CleanerSettings::default_settings());
+    overview_range_shell.navigate(Page::Overview);
+    overview_range_shell.set_chart_menu(Some(ChartMenuState {
+        page: Page::Overview,
+        kind: ChartMenuKind::Range,
+        highlighted: 0,
+        scroll_start: 0,
+    }));
+    capture_with(
+        &overview_range_shell,
+        folder,
+        "overview-range-menu-open",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            history: Some(chart_history.clone()),
+            view: Some(overview_chart_view.clone()),
+            scroll_offset: Some(500.0),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
+    let cpu_presentation_shell = capture_shell(folder, CleanerSettings::default_settings());
+    cpu_presentation_shell.navigate(Page::Cpu);
+    cpu_presentation_shell.set_chart_menu(Some(ChartMenuState {
+        page: Page::Cpu,
+        kind: ChartMenuKind::Presentation,
+        highlighted: 0,
+        scroll_start: 0,
+    }));
+    capture_with(
+        &cpu_presentation_shell,
+        folder,
+        "cpu-presentation-menu-open",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            history: Some(chart_history.clone()),
+            view: Some(cpu_chart_view.clone()),
+            scroll_offset: Some(280.0),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
+    let cpu_combo_editor_shell = capture_shell(folder, CleanerSettings::default_settings());
+    cpu_combo_editor_shell.navigate(Page::Cpu);
+    let combo_editor_styles = cpu_chart_view.combo_styles(Page::Cpu).to_vec();
+    if let Some(draft) = pages::ComboCustomizeDraft::new(
+        Page::Cpu,
+        &combo_editor_styles,
+        cpu_chart_view.presentation(Page::Cpu),
+    ) {
+        cpu_combo_editor_shell.set_combo_customize(Some(draft));
+    }
+    capture_with(
+        &cpu_combo_editor_shell,
+        folder,
+        "cpu-combo-editor",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            history: Some(chart_history.clone()),
+            view: Some(cpu_chart_view.clone()),
+            scroll_offset: Some(280.0),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
+    let mut cpu_custom_view = cpu_chart_view.clone();
+    cpu_custom_view.set_presentation(Page::Cpu, ChartPresentation::Combo);
+    let custom_combo_styles = [
+        ChartComboStyleSetting {
+            metric: "cpu.total".to_string(),
+            style: ComboLayerStyle::Line,
+            overlay: None,
+        },
+        ChartComboStyleSetting {
+            metric: "cpu.kernel".to_string(),
+            style: ComboLayerStyle::Dots,
+            overlay: None,
+        },
+        ChartComboStyleSetting {
+            metric: "cpu.user".to_string(),
+            style: ComboLayerStyle::Area,
+            overlay: None,
+        },
+    ];
+    cpu_custom_view.set_combo_styles(Page::Cpu, &custom_combo_styles);
+    let cpu_custom_shell = capture_shell(folder, CleanerSettings::default_settings());
+    cpu_custom_shell.navigate(Page::Cpu);
+    capture_with(
+        &cpu_custom_shell,
+        folder,
+        "cpu-combo-custom",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            history: Some(chart_history.clone()),
+            view: Some(cpu_custom_view),
+            scroll_offset: Some(280.0),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
+    let mut overview_min_view = overview_chart_view.clone();
+    overview_min_view.set_chart_height_dip(278);
+    let overview_min_shell = capture_shell(folder, CleanerSettings::default_settings());
+    overview_min_shell.navigate(Page::Overview);
+    capture_with(
+        &overview_min_shell,
+        folder,
+        "overview-chart-min",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            history: Some(chart_history.clone()),
+            view: Some(overview_min_view),
+            scroll_offset: Some(500.0),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
+    let mut overview_expanded_view = overview_chart_view.clone();
+    overview_expanded_view.set_chart_height_dip(640);
+    let overview_expanded_shell = capture_shell(folder, CleanerSettings::default_settings());
+    overview_expanded_shell.navigate(Page::Overview);
+    capture_with(
+        &overview_expanded_shell,
+        folder,
+        "overview-chart-expanded",
+        SELF_CHECK_WIDTH,
+        1_000,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            history: Some(chart_history.clone()),
+            view: Some(overview_expanded_view),
+            scroll_offset: Some(500.0),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
+    let mut overview_inspecting_view = overview_chart_view.clone();
+    let _ = overview_inspecting_view.inspect_chart_bucket(
+        Page::Overview,
+        chart_newest - 7_200,
+        chart_newest,
+        chart_newest,
+        Some(chart_start),
+    );
+    let overview_inspecting_shell = capture_shell(folder, CleanerSettings::default_settings());
+    overview_inspecting_shell.navigate(Page::Overview);
+    capture_with(
+        &overview_inspecting_shell,
+        folder,
+        "overview-inspecting",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            history: Some(chart_history.clone()),
+            view: Some(overview_inspecting_view),
+            scroll_offset: Some(500.0),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
+    let mut cpu_inspection_view = cpu_chart_view.clone();
+    let _ = cpu_inspection_view.inspect_chart_bucket(
+        Page::Cpu,
+        chart_newest - 120,
+        chart_newest,
+        chart_newest,
+        Some(chart_start),
+    );
+    let cpu_inspection_shell = capture_shell(folder, CleanerSettings::default_settings());
+    cpu_inspection_shell.navigate(Page::Cpu);
+    capture_with(
+        &cpu_inspection_shell,
+        folder,
+        "cpu-bar-inspection",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            history: Some(chart_history.clone()),
+            view: Some(cpu_inspection_view),
+            scroll_offset: Some(280.0),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
+    let overview_live_shell = capture_shell(folder, CleanerSettings::default_settings());
+    overview_live_shell.navigate(Page::Overview);
+    capture_with(
+        &overview_live_shell,
+        folder,
+        "overview-live-6h",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            history: Some(chart_history),
+            view: Some(overview_chart_view),
+            scroll_offset: Some(500.0),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
+    let latency_scroll = (settings_layout.update_latency_row.row.top - 140.0).max(0.0);
+    let latency_shell = capture_shell(folder, CleanerSettings::default_settings());
+    latency_shell.navigate(Page::Settings);
+    latency_shell.set_update_latency_open(true);
+    capture_with(
+        &latency_shell,
+        folder,
+        "settings-latency-dropdown",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(latency_scroll),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
 
     if failures == 0 {
         summary.push_str("result=ok\n");

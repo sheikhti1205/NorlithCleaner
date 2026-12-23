@@ -3557,6 +3557,16 @@ fn read_summary(folder: &std::path::Path) -> u32 {
         "settings-top",
         "settings-middle",
         "settings-bottom",
+        "overview-range-menu-open",
+        "cpu-presentation-menu-open",
+        "cpu-combo-editor",
+        "cpu-combo-custom",
+        "overview-chart-min",
+        "overview-chart-expanded",
+        "overview-inspecting",
+        "cpu-bar-inspection",
+        "overview-live-6h",
+        "settings-latency-dropdown",
     ];
     for expected in standard_pages.iter().chain(state_captures.iter()).copied() {
         if !rendered.iter().any(|name| name == expected) {
