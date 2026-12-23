@@ -1217,15 +1217,61 @@ fn bar_geometry_for_categories(
         }
     }
     let slices: Vec<&[f64]> = values.iter().map(|values| values.as_slice()).collect();
-    let segments = if matches!(input.presentation, ChartPresentation::StackedBars) {
+    let mut segments = if matches!(input.presentation, ChartPresentation::StackedBars) {
         chart::stacked_bars(plot, domain, &slices, BAR_GROUP_PADDING)
     } else {
         chart::grouped_bars(plot, domain, &slices, BAR_GROUP_PADDING, BAR_GAP)
     };
+    position_timeline_bars(input, &categories, plot, &mut segments);
     BarGeometry {
         categories,
         domain,
         segments,
+    }
+}
+
+fn timeline_x_for_at(input: &ChartInput<'_>, at: i64, plot: chart::Rect) -> Option<f64> {
+    let window = input.time_window?;
+    let span = window.duration_seconds() as f64;
+    if !span.is_finite() || span <= 0.0 {
+        return None;
+    }
+    let fraction = ((at as f64 - window.start as f64) / span).clamp(0.0, 1.0);
+    Some(plot.x + fraction * plot.width)
+}
+
+fn position_timeline_bars(
+    input: &ChartInput<'_>,
+    categories: &[BarCategory],
+    plot: chart::Rect,
+    segments: &mut [chart::BarSegment],
+) {
+    if input.time_window.is_none() {
+        return;
+    }
+    for (category_index, category) in categories.iter().enumerate() {
+        let Some(target_x) = timeline_x_for_at(input, category.at, plot) else {
+            continue;
+        };
+        let mut min_left = f64::INFINITY;
+        let mut max_right = f64::NEG_INFINITY;
+        for segment in segments
+            .iter()
+            .filter(|segment| segment.category == category_index)
+        {
+            min_left = min_left.min(segment.rect.x);
+            max_right = max_right.max(segment.rect.x + segment.rect.width);
+        }
+        if !min_left.is_finite() || !max_right.is_finite() {
+            continue;
+        }
+        let dx = target_x - (min_left + max_right) * 0.5;
+        for segment in segments
+            .iter_mut()
+            .filter(|segment| segment.category == category_index)
+        {
+            segment.rect.x += dx;
+        }
     }
 }
 
@@ -1385,6 +1431,7 @@ fn combo_bar_geometry_for_categories(
             segment.series = layer.series;
         }
     }
+    position_timeline_bars(input, &categories, plot, &mut segments);
     BarGeometry {
         categories,
         domain,
@@ -1838,7 +1885,8 @@ fn hit_combo_windowed(
         } else {
             plot.width / geometry.categories.len() as f64
         };
-        let category_x = plot.x + slot * (segment.category as f64 + 0.5);
+        let category_x = timeline_x_for_at(input, at, plot)
+            .unwrap_or_else(|| plot.x + slot * (segment.category as f64 + 0.5));
         let bucket = hit_bucket_span(input, segment.series, at);
         return Some(ChartHit {
             series_index: segment.series,
@@ -1882,7 +1930,8 @@ fn hit_bar_windowed(
     } else {
         plot.width / geometry.categories.len() as f64
     };
-    let category_x = plot.x + slot * (segment.category as f64 + 0.5);
+    let category_x = timeline_x_for_at(input, at, plot)
+        .unwrap_or_else(|| plot.x + slot * (segment.category as f64 + 0.5));
     let bucket = hit_bucket_span(input, segment.series, at);
     Some(ChartHit {
         series_index: segment.series,

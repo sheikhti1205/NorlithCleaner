@@ -844,10 +844,18 @@ fn buckets_to_map(buckets: Vec<RollupBucket>) -> BTreeMap<i64, RollupAggregate> 
 fn push_window_bucket_points(
     buckets: &BTreeMap<i64, RollupAggregate>,
     window: HistoryWindow,
+    bucket_seconds: i64,
+    include_overlap: bool,
     points: &mut Vec<HistoryPoint>,
 ) {
+    let bucket_seconds = bucket_seconds.max(1);
     for (&at, &aggregate) in buckets {
-        if !window.contains(at) {
+        let inside = if include_overlap {
+            at.saturating_add(bucket_seconds) > window.start && at < window.end
+        } else {
+            window.contains(at)
+        };
+        if !inside {
             continue;
         }
         points.push(HistoryPoint {
@@ -862,6 +870,7 @@ fn collect_window_points(
     history: &MetricHistory,
     window: HistoryWindow,
     resolution: HistoryResolution,
+    include_overlap: bool,
 ) -> Vec<HistoryPoint> {
     let mut points = Vec::new();
     match resolution {
@@ -877,13 +886,31 @@ fn collect_window_points(
             }
         }
         HistoryResolution::Minute => {
-            push_window_bucket_points(&history.minutes, window, &mut points);
+            push_window_bucket_points(
+                &history.minutes,
+                window,
+                resolution.bucket_seconds(),
+                include_overlap,
+                &mut points,
+            );
         }
         HistoryResolution::Hour => {
-            push_window_bucket_points(&history.hours, window, &mut points);
+            push_window_bucket_points(
+                &history.hours,
+                window,
+                resolution.bucket_seconds(),
+                include_overlap,
+                &mut points,
+            );
         }
         HistoryResolution::Day => {
-            push_window_bucket_points(&history.days, window, &mut points);
+            push_window_bucket_points(
+                &history.days,
+                window,
+                resolution.bucket_seconds(),
+                include_overlap,
+                &mut points,
+            );
         }
     }
     points
@@ -1110,7 +1137,7 @@ impl History {
                 points,
             };
         loop {
-            let points = collect_window_points(history, window, resolution);
+            let points = collect_window_points(history, window, resolution, false);
             if points.len() <= CHART_MAX_BUCKETS {
                 return Some(make_series(resolution, points));
             }
@@ -1171,16 +1198,17 @@ impl History {
         plan: &ChartBucketPlan,
     ) -> Option<Vec<HistoryBucket>> {
         let history = self.metrics.get(metric)?;
-        let points = collect_window_points(history, plan.window, plan.resolution);
+        let points = collect_window_points(history, plan.window, plan.resolution, true);
         let mut aggregates = vec![RollupAggregate::EMPTY; plan.intervals.len()];
         for point in &points {
+            let point_at = point.at.max(plan.window.start);
             let index = plan
                 .intervals
-                .partition_point(|interval| interval.end <= point.at);
+                .partition_point(|interval| interval.end <= point_at);
             let Some(interval) = plan.intervals.get(index) else {
                 continue;
             };
-            if !(interval.start <= point.at && point.at < interval.end) {
+            if !(interval.start <= point_at && point_at < interval.end) {
                 continue;
             }
             if let Some(aggregate) = aggregates.get_mut(index) {

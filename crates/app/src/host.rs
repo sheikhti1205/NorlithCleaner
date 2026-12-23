@@ -1558,7 +1558,14 @@ impl App {
                         self.activate_page_action(chart_action);
                     }
                     A11yAction::SetFocus => {
-                        self.restore_chart_field_focus(menu.page, menu.kind);
+                        if let Some(index) =
+                            pages::chart_menu_option_index_for_id(menu.page, menu.kind, id)
+                        {
+                            let next = pages::set_chart_menu_highlight(menu, index);
+                            self.set_chart_menu_highlight(next);
+                        } else {
+                            self.restore_chart_field_focus(menu.page, menu.kind);
+                        }
                         invalidate(self.window);
                     }
                     _ => {}
@@ -6065,6 +6072,15 @@ fn build_a11y_tree_scaled(
 
     base_order.extend(chart_menu_order);
     let _ = tree.sync_from_focus(frame.active.map(|id| id.as_str()));
+    if let Some(menu) = &frame.chart_menu {
+        let highlighted = menu
+            .menu
+            .highlighted
+            .min(menu.options.len().saturating_sub(1));
+        if let Some(&node_index) = chart_menu_order.get(highlighted) {
+            tree.set_focus(Some(node_index));
+        }
+    }
     if frame.dialog.is_some() {
         tree.set_focus_order(dialog_order);
     } else if frame.schedule_popup.is_some() {

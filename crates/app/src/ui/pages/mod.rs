@@ -597,6 +597,21 @@ pub fn presentation_option_id(page: Page, presentation: ChartPresentation) -> St
     )
 }
 
+pub fn chart_menu_option_index_for_id(
+    page: Page,
+    kind: ChartMenuKind,
+    id: &str,
+) -> Option<usize> {
+    match kind {
+        ChartMenuKind::Range => Range::ALL
+            .iter()
+            .position(|range| range_option_id(page, *range) == id),
+        ChartMenuKind::Presentation => presentations_for_page(page)
+            .iter()
+            .position(|presentation| presentation_option_id(page, *presentation) == id),
+    }
+}
+
 pub fn chart_menu_action_for_id(page: Page, kind: ChartMenuKind, id: &str) -> Option<Action> {
     match kind {
         ChartMenuKind::Range => Range::ALL
@@ -1048,13 +1063,16 @@ impl PageViewState {
         if next == self.viewport(page) {
             return false;
         }
+        let needs_resolution = self.inspection_resolution(page).is_none();
         if let Some(slot) = self.viewport.get_mut(page.index()) {
             *slot = next;
-            if let Some(resolution) = self.inspection_resolution.get_mut(page.index()) {
-                *resolution = Some(inspection_resolution_for(
-                    HistoryWindow::new(start, start + next_duration),
-                    newest_at,
-                ));
+            if needs_resolution {
+                if let Some(resolution) = self.inspection_resolution.get_mut(page.index()) {
+                    *resolution = Some(inspection_resolution_for(
+                        HistoryWindow::new(start, start + next_duration),
+                        newest_at,
+                    ));
+                }
             }
             true
         } else {
@@ -1090,13 +1108,16 @@ impl PageViewState {
         if next == self.viewport(page) {
             return false;
         }
+        let needs_resolution = self.inspection_resolution(page).is_none();
         if let Some(slot) = self.viewport.get_mut(page.index()) {
             *slot = next;
-            if let Some(resolution) = self.inspection_resolution.get_mut(page.index()) {
-                *resolution = Some(inspection_resolution_for(
-                    HistoryWindow::new(start, start + duration),
-                    newest_at,
-                ));
+            if needs_resolution {
+                if let Some(resolution) = self.inspection_resolution.get_mut(page.index()) {
+                    *resolution = Some(inspection_resolution_for(
+                        HistoryWindow::new(start, start + duration),
+                        newest_at,
+                    ));
+                }
             }
             true
         } else {
@@ -1144,13 +1165,16 @@ impl PageViewState {
         if self.viewport(page) == next {
             return false;
         }
+        let needs_resolution = self.inspection_resolution(page).is_none();
         if let Some(slot) = self.viewport.get_mut(page.index()) {
             *slot = next;
-            if let Some(resolution) = self.inspection_resolution.get_mut(page.index()) {
-                *resolution = Some(inspection_resolution_for(
-                    HistoryWindow::new(start, end),
-                    newest_at,
-                ));
+            if needs_resolution {
+                if let Some(resolution) = self.inspection_resolution.get_mut(page.index()) {
+                    *resolution = Some(inspection_resolution_for(
+                        HistoryWindow::new(start, end),
+                        newest_at,
+                    ));
+                }
             }
             true
         } else {
@@ -6872,7 +6896,24 @@ fn timeline_chart_plan_for_metrics(
     let spec = ChartRangeSpec::for_range(context.range());
     let window = context.chart_window();
     if let Some(resolution) = context.view.inspection_resolution(context.page) {
-        return ChartBucketPlan::with_resolution(spec, window, resolution);
+        let mut resolution = resolution;
+        loop {
+            let plan = ChartBucketPlan::with_resolution(spec, window, resolution);
+            let effective = plan.resolution;
+            let has_observations = metrics.iter().any(|&(metric, _, _)| {
+                context
+                    .history
+                    .aggregate_chart_buckets_on_plan(metric.as_str(), &plan)
+                    .is_some_and(|buckets| buckets.iter().any(|bucket| !bucket.is_empty()))
+            });
+            if has_observations || effective == HistoryResolution::Day {
+                return plan;
+            }
+            match effective.coarser() {
+                Some(next) => resolution = next,
+                None => return plan,
+            }
+        }
     }
     let mut resolution = HistoryResolution::for_window(window);
     loop {
@@ -9555,7 +9596,8 @@ mod tests {
             HistoryWindow::new(now - 3_600, now)
         );
         assert!(!state.resume_chart_view(Page::Overview));
-        assert!(state.pan_chart_time(Page::Overview, now, -1.0));
+        assert!(state.inspect_chart_bucket(Page::Overview, now - 1_800, now - 1_200, now, None));
+        assert!(state.is_inspecting(Page::Overview));
         assert!(state.reset_chart_view(Page::Overview));
         assert!(!state.is_inspecting(Page::Overview));
         assert_eq!(state.live_window_seconds(Page::Overview), 21_600);
