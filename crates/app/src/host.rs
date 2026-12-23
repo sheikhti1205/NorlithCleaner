@@ -94,9 +94,7 @@ use crate::ui::motion::{self, MotionFrame, MotionState};
 use crate::ui::pages::{self, Action, PageContext, PageViewState};
 use crate::ui::search::{self, SearchAction, SearchIndex, SearchItem, SearchModel, SettingsRow};
 use crate::ui::tokens::Tokens;
-use crate::ui::widgets::{
-    dropdown_hit, Canvas, DropdownLayout, DROPDOWN_OPTION_HEIGHT,
-};
+use crate::ui::widgets::{dropdown_hit, Canvas, DropdownLayout, DROPDOWN_OPTION_HEIGHT};
 use crate::ui::{self, ScrollContainer, ShellFrame, ShellLayout};
 use crate::usage_store::UsageStore;
 
@@ -402,9 +400,7 @@ impl PendingChartDrill {
     fn moved_away(self, x: f32, y: f32) -> bool {
         let dx = x - self.down_x;
         let dy = y - self.down_y;
-        !dx.is_finite()
-            || !dy.is_finite()
-            || dx.hypot(dy) > CHART_DRILL_MOVE_TOLERANCE_DIP
+        !dx.is_finite() || !dy.is_finite() || dx.hypot(dy) > CHART_DRILL_MOVE_TOLERANCE_DIP
     }
 }
 
@@ -452,10 +448,7 @@ fn chart_resize_handle_region(page: Page, region: &pages::HitRegion) -> bool {
 }
 
 /// Action for one chart selector menu option index.
-fn chart_menu_action_at(
-    menu: pages::ChartMenuState,
-    index: usize,
-) -> Option<pages::Action> {
+fn chart_menu_action_at(menu: pages::ChartMenuState, index: usize) -> Option<pages::Action> {
     match menu.kind {
         pages::ChartMenuKind::Range => Range::ALL
             .get(index)
@@ -477,11 +470,7 @@ enum ChartMenuKeyOutcome {
     Commit(usize),
 }
 
-fn chart_menu_key_outcome(
-    key: u16,
-    len: usize,
-    highlighted: usize,
-) -> Option<ChartMenuKeyOutcome> {
+fn chart_menu_key_outcome(key: u16, len: usize, highlighted: usize) -> Option<ChartMenuKeyOutcome> {
     if len == 0 {
         return None;
     }
@@ -796,10 +785,7 @@ impl App {
         }
     }
 
-    fn chart_menu_layout_current(
-        &self,
-        menu: &pages::ChartMenuState,
-    ) -> Option<DropdownLayout> {
+    fn chart_menu_layout_current(&self, menu: &pages::ChartMenuState) -> Option<DropdownLayout> {
         let page = self.shell.current_page();
         if menu.page != page || !pages::has_timeline_chart(page) {
             return None;
@@ -819,12 +805,7 @@ impl App {
         Some(pages::chart_menu_layout_for(&context, &controls, menu))
     }
 
-    fn chart_menu_option_at(
-        &self,
-        menu: &pages::ChartMenuState,
-        x: f32,
-        y: f32,
-    ) -> Option<usize> {
+    fn chart_menu_option_at(&self, menu: &pages::ChartMenuState, x: f32, y: f32) -> Option<usize> {
         let layout = self.chart_menu_layout_current(menu)?;
         dropdown_hit(&layout, x, y)
     }
@@ -836,10 +817,9 @@ impl App {
         let Some(layout) = self.chart_menu_layout_current(&menu) else {
             return;
         };
-        let visible =
-            (crate::ui::widgets::height(layout.list) / DROPDOWN_OPTION_HEIGHT)
-                .floor()
-                .max(1.0) as usize;
+        let visible = (crate::ui::widgets::height(layout.list) / DROPDOWN_OPTION_HEIGHT)
+            .floor()
+            .max(1.0) as usize;
         let mut menu = menu;
         if menu.highlighted < menu.scroll_start {
             menu.scroll_start = menu.highlighted;
@@ -874,12 +854,7 @@ impl App {
             return;
         }
         let selected = pages::chart_menu_selected_index(&self.page_view, page, kind);
-        let next = pages::open_chart_menu_state(
-            self.shell.chart_menu(),
-            page,
-            kind,
-            selected,
-        );
+        let next = pages::open_chart_menu_state(self.shell.chart_menu(), page, kind, selected);
         self.shell.set_chart_menu(next);
         self.hover.page_action = None;
         if next.is_some() {
@@ -956,7 +931,8 @@ impl App {
             return;
         };
         self.shell.set_chart_menu(None);
-        self.page_view.set_presentation(page, ChartPresentation::Combo);
+        self.page_view
+            .set_presentation(page, ChartPresentation::Combo);
         while self.focus.overlay_depth() > 0 {
             let _ = self.focus.close_overlay();
         }
@@ -1322,8 +1298,7 @@ impl App {
             .and_then(|menu| {
                 let viewport = ui::content_viewport(&self.layout);
                 let system_light = theme::system_is_light();
-                let tokens =
-                    ui::tokens::for_settings(&self.shell.current_settings(), system_light);
+                let tokens = ui::tokens::for_settings(&self.shell.current_settings(), system_light);
                 let content_height = self.measured_content_height(page, &tokens);
                 let viewport_height = (viewport.bottom - viewport.top).max(0.0);
                 let offset = ui::widgets::clamp_scroll_offset(
@@ -1331,8 +1306,7 @@ impl App {
                     content_height,
                     viewport_height,
                 );
-                let context =
-                    self.page_context(page, &tokens, &self.layout, viewport, offset);
+                let context = self.page_context(page, &tokens, &self.layout, viewport, offset);
                 let controls = pages::chart_controls_for_context(&context)?;
                 let layout = pages::chart_menu_layout_for(&context, &controls, &menu);
                 let options = pages::chart_menu_entries(&context, menu.kind)
@@ -1578,9 +1552,7 @@ impl App {
             return;
         }
         if let Some(menu) = self.shell.chart_menu() {
-            if let Some(chart_action) =
-                pages::chart_menu_action_for_id(menu.page, menu.kind, id)
-            {
+            if let Some(chart_action) = pages::chart_menu_action_for_id(menu.page, menu.kind, id) {
                 match action {
                     A11yAction::Invoke | A11yAction::Select => {
                         self.activate_page_action(chart_action);
@@ -2006,11 +1978,7 @@ impl App {
             }
             pages::Action::OpenChartMenu(page, kind) => self.open_chart_menu(page, kind),
             pages::Action::CloseChartMenu => self.close_chart_menu(),
-            pages::Action::HighlightChartMenu {
-                page,
-                kind,
-                index,
-            } => {
+            pages::Action::HighlightChartMenu { page, kind, index } => {
                 if let Some(menu) = self.shell.chart_menu() {
                     if menu.page == page && menu.kind == kind {
                         let next = pages::set_chart_menu_highlight(menu, index);
@@ -2951,13 +2919,7 @@ impl App {
                 pages::schedule::paint_popup(&canvas, &popup_context, bounds, &draft);
             }
             if let Some(draft) = self.shell.combo_customize() {
-                pages::paint_combo_popup(
-                    &canvas,
-                    &context,
-                    bounds,
-                    &draft,
-                    self.hover.combo_popup,
-                );
+                pages::paint_combo_popup(&canvas, &context, bounds, &draft, self.hover.combo_popup);
             }
             if !self.toast_text.is_empty() {
                 let toast_alpha = clamp_alpha(motion_frame.toast);
@@ -3781,8 +3743,7 @@ impl App {
                                 .zoom_chart_time(page, newest, fraction, delta > 0)
                         }
                     } else {
-                        self.page_view
-                            .pan_chart_time(page, newest, notches as f64)
+                        self.page_view.pan_chart_time(page, newest, notches as f64)
                     };
                     if changed {
                         self.persist_chart_view();
@@ -4867,8 +4828,7 @@ impl App {
                 self.page_view.reset_chart_view(page)
             } else {
                 let newest = self.newest_chart_time();
-                if self.page_view.range(page) == Range::Live
-                    && !self.page_view.is_inspecting(page)
+                if self.page_view.range(page) == Range::Live && !self.page_view.is_inspecting(page)
                 {
                     self.page_view.zoom_live_window(page, zoom_in_key)
                 } else {
@@ -5894,7 +5854,11 @@ fn build_a11y_tree_scaled(
             pages::ChartMenuKind::Presentation => "presentation",
         };
         let mut list = A11yNode::new(
-            format!("page-{}-{}-menu", pages::page_route_slug(frame.page), kind_name),
+            format!(
+                "page-{}-{}-menu",
+                pages::page_route_slug(frame.page),
+                kind_name
+            ),
             A11yRole::List,
             format!("{} options", kind_name),
         )
@@ -5925,11 +5889,8 @@ fn build_a11y_tree_scaled(
 
     let mut combo_popup_order = Vec::new();
     if let Some(popup) = &frame.combo_popup {
-        let mut container = a11y::dialog_node(
-            "combo-popup",
-            "Customize Combo",
-            bounds(popup.layout.card),
-        );
+        let mut container =
+            a11y::dialog_node("combo-popup", "Customize Combo", bounds(popup.layout.card));
         container.help_text = Some("Draft: changes apply together.".to_string());
         let container_node = tree.add_child(root, container);
         for (index, row) in popup.layout.rows.iter().enumerate() {
@@ -5967,23 +5928,17 @@ fn build_a11y_tree_scaled(
                         };
                         let id = pages::combo_style_option_id(index, option_index);
                         let label = pages::combo_style_choice_label(*choice);
-                        let mut option = A11yNode::new(
-                            id.as_str(),
-                            A11yRole::ListItem,
-                            label,
-                        )
-                        .with_bounds(bounds(option_rect))
-                        .with_actions([
-                            A11yAction::Invoke,
-                            A11yAction::Select,
-                            A11yAction::SetFocus,
-                        ]);
+                        let mut option = A11yNode::new(id.as_str(), A11yRole::ListItem, label)
+                            .with_bounds(bounds(option_rect))
+                            .with_actions([
+                                A11yAction::Invoke,
+                                A11yAction::Select,
+                                A11yAction::SetFocus,
+                            ]);
                         option.state.selected =
                             Some(popup.draft.current_choice_index(index) == option_index);
-                        option.state.enabled =
-                            !popup.draft.choice_disabled(index, option_index);
-                        option.state.offscreen =
-                            pages::clip_rect(option_rect, list.list).is_none();
+                        option.state.enabled = !popup.draft.choice_disabled(index, option_index);
+                        option.state.offscreen = pages::clip_rect(option_rect, list.list).is_none();
                         tree.add_child(row_node, option);
                     }
                 }
@@ -6408,8 +6363,8 @@ unsafe extern "system" fn window_proc(
                 if let Some(app) = state.borrow_mut().as_mut() {
                     app.cancel_pending_chart_drill();
                     let (dip_x, dip_y) = app.dip_point(x, y);
-                    let transient_overlay = app.shell.combo_customize().is_some()
-                        || app.shell.chart_menu().is_some();
+                    let transient_overlay =
+                        app.shell.combo_customize().is_some() || app.shell.chart_menu().is_some();
                     if transient_overlay {
                         app.pressed_action = app.hover.page_action;
                         app.click(x, y);
@@ -7222,7 +7177,10 @@ mod tests {
         assert!(drag.as_mut().unwrap().advance(160.0, &mut view));
         assert_eq!(drag.as_ref().expect("drag").current_height_dip, 400);
         assert_eq!(view.chart_height_dip(), 400);
-        assert_eq!(finish_chart_resize(&mut drag, &mut view, 340), Some((Page::Overview, true)));
+        assert_eq!(
+            finish_chart_resize(&mut drag, &mut view, 340),
+            Some((Page::Overview, true))
+        );
         assert!(drag.is_none());
         assert_eq!(view.chart_height_dip(), 400);
 
@@ -7247,7 +7205,10 @@ mod tests {
         let mut drag = Some(ChartResizeDrag::begin(Page::Overview, 100.0, 340));
         assert!(drag.as_mut().unwrap().advance(80.0, &mut view));
         assert_eq!(view.chart_height_dip(), 420);
-        assert_eq!(cancel_chart_resize(&mut drag, &mut view, 340), Some(Page::Overview));
+        assert_eq!(
+            cancel_chart_resize(&mut drag, &mut view, 340),
+            Some(Page::Overview)
+        );
         assert!(drag.is_none());
         assert_eq!(view.chart_height_dip(), 340);
         assert_eq!(cancel_chart_resize(&mut drag, &mut view, 340), None);

@@ -1909,14 +1909,7 @@ fn draw_update_latency_menu(
         .iter()
         .position(|ms| context.hover == Some(Action::Command(PageCommand::SetUpdateLatency(*ms))));
     let selected = latency_index(selected_ms);
-    canvas.dropdown_options(
-        &layout,
-        &label_refs,
-        Some(selected),
-        None,
-        hovered,
-        &[],
-    );
+    canvas.dropdown_options(&layout, &label_refs, Some(selected), None, hovered, &[]);
 }
 
 fn draw_rail_size_slider(

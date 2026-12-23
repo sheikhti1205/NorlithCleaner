@@ -1393,8 +1393,21 @@ pub fn dropdown_layout(
     let content_height = count as f32 * DROPDOWN_OPTION_HEIGHT;
     let empty = DropdownLayout {
         field,
-        list: rect(field.left, field.bottom + DROPDOWN_GAP, field.right, field.bottom + DROPDOWN_GAP),
-        options: vec![rect(field.left, field.bottom + DROPDOWN_GAP, field.right, field.bottom + DROPDOWN_GAP); count],
+        list: rect(
+            field.left,
+            field.bottom + DROPDOWN_GAP,
+            field.right,
+            field.bottom + DROPDOWN_GAP,
+        ),
+        options: vec![
+            rect(
+                field.left,
+                field.bottom + DROPDOWN_GAP,
+                field.right,
+                field.bottom + DROPDOWN_GAP
+            );
+            count
+        ],
         content_height,
         scroll_offset: 0.0,
         max_scroll: 0.0,
@@ -1408,7 +1421,11 @@ pub fn dropdown_layout(
     let above_bottom = field.top - DROPDOWN_GAP;
     let above_space = (above_bottom - (viewport.top + DROPDOWN_MARGIN)).max(0.0);
     let opens_above = content_height > below_space && above_space > below_space;
-    let available = if opens_above { above_space } else { below_space };
+    let available = if opens_above {
+        above_space
+    } else {
+        below_space
+    };
     let list_height = content_height.min(available).max(0.0);
     let list_top = if opens_above {
         above_bottom - list_height
@@ -1702,7 +1719,10 @@ mod tests {
         assert!(!below.opens_above);
         close(below.list.top, field.bottom + DROPDOWN_GAP);
         close(height(below.list), 5.0 * DROPDOWN_OPTION_HEIGHT);
-        assert_eq!(dropdown_hit(&below, 60.0, below.options[2].top + 4.0), Some(2));
+        assert_eq!(
+            dropdown_hit(&below, 60.0, below.options[2].top + 4.0),
+            Some(2)
+        );
         assert_eq!(dropdown_hit(&below, 5.0, 20.0), None);
 
         let low_field = rect(20.0, 250.0, 180.0, 284.0);
@@ -1718,7 +1738,13 @@ mod tests {
         assert!(overflow.list.top >= tight.top + DROPDOWN_MARGIN - 0.001);
         assert!(overflow.list.bottom <= tight.bottom - DROPDOWN_MARGIN + 0.001);
         let visible = (0..overflow.options.len())
-            .filter(|index| contains(overflow.list, overflow.options[*index].left + 1.0, overflow.options[*index].top + 1.0))
+            .filter(|index| {
+                contains(
+                    overflow.list,
+                    overflow.options[*index].left + 1.0,
+                    overflow.options[*index].top + 1.0,
+                )
+            })
             .count();
         assert!(visible < 7);
     }

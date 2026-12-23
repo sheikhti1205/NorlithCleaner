@@ -13,12 +13,12 @@ use crate::ui::widgets::{brush_ref, height, inset, rect, width, Canvas};
 use super::{
     add_hit, alert_detail, alert_summary, chart_controls_layout, chart_resize_hits,
     chart_resize_layout, clamped_chart_height, control_hits, draw_chart_card,
-    draw_nav_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
-    page_header_layout, process_table_hits, process_table_layout_with_actions, screen_rect,
-    series_for_metric, timeline_chart_for_metrics, timeline_metrics_for_page, visible_process_count,
-    Action, ChartControlsLayout, ChartResizeLayout, GridLayout, HitRegion, PageContext, PageOutput,
-    ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING, PAGE_HEADER_HEIGHT, SECTION_GAP,
-    SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    draw_nav_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout,
+    metric_entry, page_header_layout, process_table_hits, process_table_layout_with_actions,
+    screen_rect, series_for_metric, timeline_chart_for_metrics, timeline_metrics_for_page,
+    visible_process_count, Action, ChartControlsLayout, ChartResizeLayout, GridLayout, HitRegion,
+    PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING,
+    PAGE_HEADER_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 7;

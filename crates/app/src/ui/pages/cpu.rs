@@ -278,7 +278,10 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let petal_label_refs: Vec<&str> = petal_labels.iter().map(String::as_str).collect();
     let petal_colors: Vec<SeriesColor> = petals.iter().map(|slice| slice.color).collect();
     let (series, buckets): (Vec<Series>, Vec<Vec<ChartBucketMeta>>) = if is_petals {
-        (petal_series(&petals, context.telemetry.captured_at), vec![Vec::new()])
+        (
+            petal_series(&petals, context.telemetry.captured_at),
+            vec![Vec::new()],
+        )
     } else {
         let metrics = timeline_metrics_for_page(Page::Cpu).unwrap_or(&[]);
         let timeline = timeline_chart_for_metrics(context, metrics);

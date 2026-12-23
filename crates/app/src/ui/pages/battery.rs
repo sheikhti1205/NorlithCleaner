@@ -14,8 +14,8 @@ use super::{
     composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
     draw_metric_card_entrance, draw_page_heading, grid_layout, metric_entry, page_header_layout,
     screen_rect, timeline_chart_for_metrics, timeline_metrics_for_page, tweened_entry_text,
-    tweened_percent_fraction, BarListRow, ChartControlsLayout, ChartResizeLayout, CompositionLayout,
-    GridLayout, HitRegion, PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
+    tweened_percent_fraction, BarListRow, ChartControlsLayout, ChartResizeLayout,
+    CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
     SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 

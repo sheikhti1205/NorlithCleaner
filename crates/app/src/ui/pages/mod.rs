@@ -65,8 +65,7 @@ use crate::ui::tokens::{
 };
 use crate::ui::widgets::{
     brush_ref, clamp01, clamp_scroll_offset, contains, dropdown_hit, dropdown_layout, height,
-    inset, rect, width,
-    ButtonKind, ButtonVisual, Canvas, ChipTone, DropdownLayout, TextAlign,
+    inset, rect, width, ButtonKind, ButtonVisual, Canvas, ChipTone, DropdownLayout, TextAlign,
     DROPDOWN_OPTION_HEIGHT,
 };
 use crate::ui::{self, ShellLayout};
@@ -254,18 +253,46 @@ pub struct ComboSeriesSpec {
 }
 
 const OVERVIEW_COMBO_SERIES: [ComboSeriesSpec; 3] = [
-    ComboSeriesSpec { metric: ids::CPU_TOTAL, label: "Total", color: SeriesColor::Blue },
-    ComboSeriesSpec { metric: ids::CPU_KERNEL, label: "Kernel", color: SeriesColor::Mauve },
-    ComboSeriesSpec { metric: ids::CPU_USER, label: "User", color: SeriesColor::Teal },
+    ComboSeriesSpec {
+        metric: ids::CPU_TOTAL,
+        label: "Total",
+        color: SeriesColor::Blue,
+    },
+    ComboSeriesSpec {
+        metric: ids::CPU_KERNEL,
+        label: "Kernel",
+        color: SeriesColor::Mauve,
+    },
+    ComboSeriesSpec {
+        metric: ids::CPU_USER,
+        label: "User",
+        color: SeriesColor::Teal,
+    },
 ];
 const CPU_COMBO_SERIES: [ComboSeriesSpec; 3] = OVERVIEW_COMBO_SERIES;
 const MEMORY_COMBO_SERIES: [ComboSeriesSpec; 2] = [
-    ComboSeriesSpec { metric: ids::MEMORY_USED, label: "Used", color: SeriesColor::Blue },
-    ComboSeriesSpec { metric: ids::MEMORY_AVAILABLE, label: "Available", color: SeriesColor::Teal },
+    ComboSeriesSpec {
+        metric: ids::MEMORY_USED,
+        label: "Used",
+        color: SeriesColor::Blue,
+    },
+    ComboSeriesSpec {
+        metric: ids::MEMORY_AVAILABLE,
+        label: "Available",
+        color: SeriesColor::Teal,
+    },
 ];
 const GPU_COMBO_SERIES: [ComboSeriesSpec; 2] = [
-    ComboSeriesSpec { metric: ids::GPU_ENGINE_MAX, label: "Max engine", color: SeriesColor::Mauve },
-    ComboSeriesSpec { metric: ids::GPU_VRAM_SHARE, label: "VRAM share", color: SeriesColor::Blue },
+    ComboSeriesSpec {
+        metric: ids::GPU_ENGINE_MAX,
+        label: "Max engine",
+        color: SeriesColor::Mauve,
+    },
+    ComboSeriesSpec {
+        metric: ids::GPU_VRAM_SHARE,
+        label: "VRAM share",
+        color: SeriesColor::Blue,
+    },
 ];
 const NPU_COMBO_SERIES: [ComboSeriesSpec; 1] = [ComboSeriesSpec {
     metric: ids::NPU_UTILIZATION,
@@ -283,8 +310,16 @@ const BATTERY_COMBO_SERIES: [ComboSeriesSpec; 1] = [ComboSeriesSpec {
     color: SeriesColor::Mint,
 }];
 const NETWORK_COMBO_SERIES: [ComboSeriesSpec; 2] = [
-    ComboSeriesSpec { metric: ids::NETWORK_RECEIVE_RATE, label: "Receive", color: SeriesColor::Blue },
-    ComboSeriesSpec { metric: ids::NETWORK_SEND_RATE, label: "Send", color: SeriesColor::Teal },
+    ComboSeriesSpec {
+        metric: ids::NETWORK_RECEIVE_RATE,
+        label: "Receive",
+        color: SeriesColor::Blue,
+    },
+    ComboSeriesSpec {
+        metric: ids::NETWORK_SEND_RATE,
+        label: "Send",
+        color: SeriesColor::Teal,
+    },
 ];
 
 /// Stable series metadata for one timeline page's Combo presentation.
@@ -319,7 +354,10 @@ pub fn default_combo_styles_for_page(page: Page) -> Vec<ChartComboStyleSetting> 
         .collect()
 }
 
-fn resolve_combo_styles(page: Page, styles: &[ChartComboStyleSetting]) -> Vec<ChartComboStyleSetting> {
+fn resolve_combo_styles(
+    page: Page,
+    styles: &[ChartComboStyleSetting],
+) -> Vec<ChartComboStyleSetting> {
     let specs = combo_series_for_page(page);
     let single = specs.len() == 1;
     let mut resolved = default_combo_styles_for_page(page);
@@ -404,11 +442,7 @@ pub fn chart_menu_len(page: Page, kind: ChartMenuKind) -> usize {
 }
 
 /// Initial highlighted option index for a newly opened menu.
-pub fn chart_menu_selected_index(
-    view: &PageViewState,
-    page: Page,
-    kind: ChartMenuKind,
-) -> usize {
+pub fn chart_menu_selected_index(view: &PageViewState, page: Page, kind: ChartMenuKind) -> usize {
     match kind {
         ChartMenuKind::Range => Range::ALL
             .iter()
@@ -422,10 +456,7 @@ pub fn chart_menu_selected_index(
 }
 
 /// Moves a chart menu highlight with wrap-around.
-pub fn move_chart_menu_highlight(
-    mut menu: ChartMenuState,
-    delta: i32,
-) -> ChartMenuState {
+pub fn move_chart_menu_highlight(mut menu: ChartMenuState, delta: i32) -> ChartMenuState {
     let len = chart_menu_len(menu.page, menu.kind);
     if len > 0 {
         let index = menu.highlighted.min(len - 1) as i32;
@@ -435,10 +466,7 @@ pub fn move_chart_menu_highlight(
 }
 
 /// Clamps a chart menu highlight into its option list.
-pub fn set_chart_menu_highlight(
-    mut menu: ChartMenuState,
-    index: usize,
-) -> ChartMenuState {
+pub fn set_chart_menu_highlight(mut menu: ChartMenuState, index: usize) -> ChartMenuState {
     let len = chart_menu_len(menu.page, menu.kind);
     if len > 0 {
         menu.highlighted = index.min(len - 1);
@@ -475,7 +503,9 @@ pub fn combo_row_focus_id(index: usize) -> Option<FocusId> {
 }
 
 pub fn combo_row_index_for_focus(id: &str) -> Option<usize> {
-    COMBO_ROW_FOCUS.iter().position(|focus| focus.as_str() == id)
+    COMBO_ROW_FOCUS
+        .iter()
+        .position(|focus| focus.as_str() == id)
 }
 
 pub fn combo_popup_focus_order(row_count: usize) -> Vec<FocusId> {
@@ -551,7 +581,11 @@ fn presentation_option_key(presentation: ChartPresentation) -> &'static str {
 }
 
 pub fn range_option_id(page: Page, range: Range) -> String {
-    format!("page-{}-range-{}", page_route_slug(page), range_option_key(range))
+    format!(
+        "page-{}-range-{}",
+        page_route_slug(page),
+        range_option_key(range)
+    )
 }
 
 pub fn presentation_option_id(page: Page, presentation: ChartPresentation) -> String {
@@ -678,8 +712,9 @@ impl PageViewState {
                     .and_then(ChartPresentation::from_label)
                 {
                     let presentation = match presentation {
-                        ChartPresentation::GroupedBars
-                        | ChartPresentation::StackedBars => ChartPresentation::Bars,
+                        ChartPresentation::GroupedBars | ChartPresentation::StackedBars => {
+                            ChartPresentation::Bars
+                        }
                         other => other,
                     };
                     state.set_presentation(page, presentation);
@@ -945,12 +980,10 @@ impl PageViewState {
         } else {
             1.0 / ChartWindow::ZOOM_FACTOR
         };
-        let next = (current * factor)
-            .round()
-            .clamp(
-                f64::from(CHART_LIVE_WINDOW_MIN_SECONDS),
-                f64::from(CHART_LIVE_WINDOW_MAX_SECONDS),
-            ) as u32;
+        let next = (current * factor).round().clamp(
+            f64::from(CHART_LIVE_WINDOW_MIN_SECONDS),
+            f64::from(CHART_LIVE_WINDOW_MAX_SECONDS),
+        ) as u32;
         self.set_live_window_seconds(page, next)
     }
 
@@ -979,8 +1012,8 @@ impl PageViewState {
         } else {
             1.0 / ChartWindow::ZOOM_FACTOR
         };
-        let next_duration = ((duration as f64 * factor).round() as i64)
-            .clamp(min_duration, max_duration);
+        let next_duration =
+            ((duration as f64 * factor).round() as i64).clamp(min_duration, max_duration);
         if next_duration == duration && !self.is_inspecting(page) {
             return false;
         }
@@ -1316,8 +1349,8 @@ impl ComboCustomizeDraft {
             .current_choice_index(row)
             .min(choices.len().saturating_sub(1));
         if self.choice_disabled(row, index) {
-            if let Some(enabled) = (0..choices.len())
-                .find(|candidate| !self.choice_disabled(row, *candidate))
+            if let Some(enabled) =
+                (0..choices.len()).find(|candidate| !self.choice_disabled(row, *candidate))
             {
                 index = enabled;
             }
@@ -1485,10 +1518,7 @@ fn zero_rect_at(left: f32, top: f32) -> D2D_RECT_F {
 }
 
 /// Constrains the Customize Combo popup and its scrollable row list to the window.
-pub fn combo_popup_layout(
-    window: D2D_RECT_F,
-    draft: &ComboCustomizeDraft,
-) -> ComboPopupLayout {
+pub fn combo_popup_layout(window: D2D_RECT_F, draft: &ComboCustomizeDraft) -> ComboPopupLayout {
     let scale = charts::text_scale_factor().clamp(0.8, 2.0);
     let margin = 16.0;
     let window_w = width(window);
@@ -1544,7 +1574,12 @@ pub fn combo_popup_layout(
     let card = rect(card_left, card_top, card_left + card_w, card_top + card_h);
     let inner_left = card.left + pad;
     let inner_right = (card.right - pad).max(inner_left);
-    let title = rect(inner_left, card.top + pad, inner_right, card.top + pad + title_h);
+    let title = rect(
+        inner_left,
+        card.top + pad,
+        inner_right,
+        card.top + pad + title_h,
+    );
     let subtitle_top = title.bottom + 4.0;
     let subtitle = rect(
         inner_left,
@@ -1558,11 +1593,7 @@ pub fn combo_popup_layout(
     let overflow = rows_content > height(row_viewport) + 0.001;
     let content_right =
         (row_viewport.right - (if overflow { 6.0 } else { 0.0 })).max(row_viewport.left);
-    let scroll = clamp_scroll_offset(
-        draft.scroll_offset,
-        rows_content,
-        height(row_viewport),
-    );
+    let scroll = clamp_scroll_offset(draft.scroll_offset, rows_content, height(row_viewport));
     let field_h = (32.0 * scale).min(row_h);
     let field_w = (150.0 * scale)
         .max(104.0)
@@ -1600,7 +1631,9 @@ pub fn combo_popup_layout(
         });
     }
     let footer_top = (rows_bottom + footer_gap).min((card.bottom - pad - footer_h).max(card.top));
-    let footer_bottom = (footer_top + footer_h).min(card.bottom - pad).max(footer_top);
+    let footer_bottom = (footer_top + footer_h)
+        .min(card.bottom - pad)
+        .max(footer_top);
     let gap = (8.0 * scale).max(4.0);
     let button_w = ((inner_right - inner_left - gap * 2.0) / 3.0).max(0.0);
     let reset = rect(inner_left, footer_top, inner_left + button_w, footer_bottom);
@@ -1640,11 +1673,7 @@ pub fn combo_popup_layout(
 }
 
 /// Pointer hit inside the Customize Combo popup, including its nested layer list.
-pub fn combo_popup_hit(
-    layout: &ComboPopupLayout,
-    x: f32,
-    y: f32,
-) -> ComboPopupHit {
+pub fn combo_popup_hit(layout: &ComboPopupLayout, x: f32, y: f32) -> ComboPopupHit {
     if let Some(list) = &layout.layer_list {
         if let Some(option) = dropdown_hit(list, x, y) {
             return ComboPopupHit::StyleOption(option);
@@ -1673,11 +1702,7 @@ pub fn combo_popup_hit(
     }
 }
 
-pub fn combo_popup_hover(
-    layout: &ComboPopupLayout,
-    x: f32,
-    y: f32,
-) -> Option<ComboPopupHover> {
+pub fn combo_popup_hover(layout: &ComboPopupLayout, x: f32, y: f32) -> Option<ComboPopupHover> {
     match combo_popup_hit(layout, x, y) {
         ComboPopupHit::Row(index) => Some(ComboPopupHover::Row(index)),
         ComboPopupHit::StyleOption(option) => Some(ComboPopupHover::StyleOption(option)),
@@ -1700,8 +1725,7 @@ pub fn combo_popup_ensure_row_visible(
     };
     let viewport = layout.row_viewport;
     if row.bounds.top < viewport.top {
-        draft.scroll_offset =
-            (draft.scroll_offset - (viewport.top - row.bounds.top)).max(0.0);
+        draft.scroll_offset = (draft.scroll_offset - (viewport.top - row.bounds.top)).max(0.0);
     } else if row.bounds.bottom > viewport.bottom {
         draft.scroll_offset += row.bounds.bottom - viewport.bottom;
     }
@@ -1726,7 +1750,12 @@ pub fn paint_combo_popup(
         return;
     }
     canvas.fill_round(layout.card, RADIUS_CARD, brush_ref(&canvas.brushes.card));
-    canvas.stroke_round(layout.card, RADIUS_CARD, brush_ref(&canvas.brushes.border), 1.0);
+    canvas.stroke_round(
+        layout.card,
+        RADIUS_CARD,
+        brush_ref(&canvas.brushes.border),
+        1.0,
+    );
     let _ = canvas.text(
         "Customize Combo",
         layout.title,
@@ -1747,10 +1776,9 @@ pub fn paint_combo_popup(
     );
     if width(layout.row_viewport) > 0.0 && height(layout.row_viewport) > 0.0 {
         unsafe {
-            canvas.target.PushAxisAlignedClip(
-                &layout.row_viewport,
-                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-            );
+            canvas
+                .target
+                .PushAxisAlignedClip(&layout.row_viewport, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         }
         for (index, row) in layout.rows.iter().enumerate() {
             let Some(item) = draft.rows.get(index) else {
@@ -1847,8 +1875,18 @@ pub fn paint_combo_popup(
     } else {
         ButtonVisual::Rest
     };
-    canvas.button(layout.reset, "Reset to default", ButtonKind::Secondary, reset_visual);
-    canvas.button(layout.cancel, "Cancel", ButtonKind::Secondary, cancel_visual);
+    canvas.button(
+        layout.reset,
+        "Reset to default",
+        ButtonKind::Secondary,
+        reset_visual,
+    );
+    canvas.button(
+        layout.cancel,
+        "Cancel",
+        ButtonKind::Secondary,
+        cancel_visual,
+    );
     canvas.button(layout.apply, "Apply", ButtonKind::Primary, apply_visual);
 }
 
@@ -1868,10 +1906,7 @@ pub fn chart_controls_for_context(context: &PageContext<'_>) -> Option<ChartCont
 }
 
 /// Options of one chart selector menu as actions with their visible labels.
-pub fn chart_menu_entries(
-    context: &PageContext<'_>,
-    kind: ChartMenuKind,
-) -> Vec<(Action, String)> {
+pub fn chart_menu_entries(context: &PageContext<'_>, kind: ChartMenuKind) -> Vec<(Action, String)> {
     match kind {
         ChartMenuKind::Range => Range::ALL
             .iter()
@@ -2230,9 +2265,7 @@ pub const OVERVIEW_FOCUS: [FocusEntry; 8] = [
     FocusEntry {
         focus: FocusId::new("page-overview-chart-height-increase"),
         page: Page::Overview,
-        control: PageControl::Command(PageCommand::AdjustChartHeight(
-            CHART_HEIGHT_STEP_DIP as i32,
-        )),
+        control: PageControl::Command(PageCommand::AdjustChartHeight(CHART_HEIGHT_STEP_DIP as i32)),
         label: "Increase Overview chart height",
     },
     FocusEntry {
@@ -2285,9 +2318,7 @@ pub const CPU_FOCUS: [FocusEntry; 8] = [
     FocusEntry {
         focus: FocusId::new("page-cpu-chart-height-increase"),
         page: Page::Cpu,
-        control: PageControl::Command(PageCommand::AdjustChartHeight(
-            CHART_HEIGHT_STEP_DIP as i32,
-        )),
+        control: PageControl::Command(PageCommand::AdjustChartHeight(CHART_HEIGHT_STEP_DIP as i32)),
         label: "Increase CPU chart height",
     },
     FocusEntry {
@@ -2340,9 +2371,7 @@ pub const MEMORY_FOCUS: [FocusEntry; 8] = [
     FocusEntry {
         focus: FocusId::new("page-memory-chart-height-increase"),
         page: Page::Memory,
-        control: PageControl::Command(PageCommand::AdjustChartHeight(
-            CHART_HEIGHT_STEP_DIP as i32,
-        )),
+        control: PageControl::Command(PageCommand::AdjustChartHeight(CHART_HEIGHT_STEP_DIP as i32)),
         label: "Increase Memory chart height",
     },
     FocusEntry {
@@ -2395,9 +2424,7 @@ pub const GPU_FOCUS: [FocusEntry; 8] = [
     FocusEntry {
         focus: FocusId::new("page-gpu-chart-height-increase"),
         page: Page::Gpu,
-        control: PageControl::Command(PageCommand::AdjustChartHeight(
-            CHART_HEIGHT_STEP_DIP as i32,
-        )),
+        control: PageControl::Command(PageCommand::AdjustChartHeight(CHART_HEIGHT_STEP_DIP as i32)),
         label: "Increase GPU chart height",
     },
     FocusEntry {
@@ -2450,9 +2477,7 @@ pub const NPU_FOCUS: [FocusEntry; 6] = [
     FocusEntry {
         focus: FocusId::new("page-npu-chart-height-increase"),
         page: Page::Npu,
-        control: PageControl::Command(PageCommand::AdjustChartHeight(
-            CHART_HEIGHT_STEP_DIP as i32,
-        )),
+        control: PageControl::Command(PageCommand::AdjustChartHeight(CHART_HEIGHT_STEP_DIP as i32)),
         label: "Increase NPU chart height",
     },
     FocusEntry {
@@ -2493,9 +2518,7 @@ pub const STORAGE_FOCUS: [FocusEntry; 6] = [
     FocusEntry {
         focus: FocusId::new("page-storage-chart-height-increase"),
         page: Page::Storage,
-        control: PageControl::Command(PageCommand::AdjustChartHeight(
-            CHART_HEIGHT_STEP_DIP as i32,
-        )),
+        control: PageControl::Command(PageCommand::AdjustChartHeight(CHART_HEIGHT_STEP_DIP as i32)),
         label: "Increase Storage chart height",
     },
     FocusEntry {
@@ -2536,9 +2559,7 @@ pub const BATTERY_FOCUS: [FocusEntry; 6] = [
     FocusEntry {
         focus: FocusId::new("page-battery-chart-height-increase"),
         page: Page::Battery,
-        control: PageControl::Command(PageCommand::AdjustChartHeight(
-            CHART_HEIGHT_STEP_DIP as i32,
-        )),
+        control: PageControl::Command(PageCommand::AdjustChartHeight(CHART_HEIGHT_STEP_DIP as i32)),
         label: "Increase Battery chart height",
     },
     FocusEntry {
@@ -2579,9 +2600,7 @@ pub const NETWORK_FOCUS: [FocusEntry; 6] = [
     FocusEntry {
         focus: FocusId::new("page-network-chart-height-increase"),
         page: Page::Network,
-        control: PageControl::Command(PageCommand::AdjustChartHeight(
-            CHART_HEIGHT_STEP_DIP as i32,
-        )),
+        control: PageControl::Command(PageCommand::AdjustChartHeight(CHART_HEIGHT_STEP_DIP as i32)),
         label: "Increase Network chart height",
     },
     FocusEntry {
@@ -3721,9 +3740,7 @@ pub fn focus_action(page: Page, focus: FocusId, state: &PageViewState) -> Option
     let entry = focus_entry(page, focus)?;
     match entry.control {
         PageControl::Range => Some(Action::OpenChartMenu(page, ChartMenuKind::Range)),
-        PageControl::Presentation => {
-            Some(Action::OpenChartMenu(page, ChartMenuKind::Presentation))
-        }
+        PageControl::Presentation => Some(Action::OpenChartMenu(page, ChartMenuKind::Presentation)),
         PageControl::Command(command) => Some(Action::Command(command)),
         PageControl::Export { json } => Some(Action::Command(PageCommand::Export {
             range: state.range(page),
@@ -3761,9 +3778,9 @@ pub struct PageContext<'a> {
 /// live capture time and the newest stored observation, so the newest sample
 /// falls inside the half-open window.
 pub fn newest_chart_time(telemetry_captured_at: i64, history: &HistoryStore) -> i64 {
-    let newest = history
-        .latest_at()
-        .map_or(telemetry_captured_at, |latest| latest.max(telemetry_captured_at));
+    let newest = history.latest_at().map_or(telemetry_captured_at, |latest| {
+        latest.max(telemetry_captured_at)
+    });
     newest.saturating_add(1)
 }
 
@@ -4065,8 +4082,7 @@ pub fn chart_controls_layout(width: f32, y: f32) -> ChartControlsLayout {
         x += range_label_w + label_gap;
         let range = rect(x, y, x + range_field_w, y + CONTROL_HEIGHT);
         x += range_field_w + group_gap;
-        let presentation_label =
-            rect(x, y, x + presentation_label_w, y + CONTROL_HEIGHT);
+        let presentation_label = rect(x, y, x + presentation_label_w, y + CONTROL_HEIGHT);
         x += presentation_label_w + label_gap;
         let presentation = rect(
             x,
@@ -4192,7 +4208,9 @@ pub fn chart_resize_hits(
         &mut hits,
         context,
         resize.decrease,
-        Action::Command(PageCommand::AdjustChartHeight(-(CHART_HEIGHT_STEP_DIP as i32))),
+        Action::Command(PageCommand::AdjustChartHeight(
+            -(CHART_HEIGHT_STEP_DIP as i32),
+        )),
         chart_height_decrease_focus_id(page),
         decrease_enabled,
     );
@@ -4232,8 +4250,9 @@ pub fn draw_chart_resize_controls(
     let chart_height = context.chart_height();
     let decrease_enabled = chart_height > CHART_CARD_MIN_HEIGHT;
     let increase_enabled = chart_height < CHART_CARD_MAX_HEIGHT;
-    let decrease_action =
-        Action::Command(PageCommand::AdjustChartHeight(-(CHART_HEIGHT_STEP_DIP as i32)));
+    let decrease_action = Action::Command(PageCommand::AdjustChartHeight(
+        -(CHART_HEIGHT_STEP_DIP as i32),
+    ));
     let increase_action =
         Action::Command(PageCommand::AdjustChartHeight(CHART_HEIGHT_STEP_DIP as i32));
     let handle_action = Action::Command(PageCommand::ResetChartHeight);
@@ -4329,7 +4348,11 @@ pub fn draw_chart_controls(
     context: &PageContext<'_>,
     controls: &ChartControlsLayout,
 ) {
-    let range_label = screen_rect(context.viewport, controls.range_label, context.scroll_offset);
+    let range_label = screen_rect(
+        context.viewport,
+        controls.range_label,
+        context.scroll_offset,
+    );
     let range_label_text = charts::fit_text("Time range", width(range_label), TYPE_SMALL);
     let _ = canvas.text(
         &range_label_text,
@@ -4342,11 +4365,10 @@ pub fn draw_chart_controls(
     );
     let range_bounds = screen_rect(context.viewport, controls.range, context.scroll_offset);
     let menu = context.shell.chart_menu();
-    let range_open = menu.is_some_and(|menu| {
-        menu.page == context.page && menu.kind == ChartMenuKind::Range
-    });
-    let range_hover = context.hover
-        == Some(Action::OpenChartMenu(context.page, ChartMenuKind::Range));
+    let range_open =
+        menu.is_some_and(|menu| menu.page == context.page && menu.kind == ChartMenuKind::Range);
+    let range_hover =
+        context.hover == Some(Action::OpenChartMenu(context.page, ChartMenuKind::Range));
     let range_text = range_selector_label(context.range(), context.live_window_seconds());
     canvas.dropdown_field(
         range_bounds,
@@ -4376,11 +4398,13 @@ pub fn draw_chart_controls(
         controls.presentation,
         context.scroll_offset,
     );
-    let presentation_open = menu.is_some_and(|menu| {
-        menu.page == context.page && menu.kind == ChartMenuKind::Presentation
-    });
+    let presentation_open = menu
+        .is_some_and(|menu| menu.page == context.page && menu.kind == ChartMenuKind::Presentation);
     let presentation_hover = context.hover
-        == Some(Action::OpenChartMenu(context.page, ChartMenuKind::Presentation));
+        == Some(Action::OpenChartMenu(
+            context.page,
+            ChartMenuKind::Presentation,
+        ));
     canvas.dropdown_field(
         presentation_bounds,
         context.presentation().label(),
@@ -4495,11 +4519,7 @@ pub fn main_chart_bounds(context: &PageContext<'_>) -> Option<D2D_RECT_F> {
 
 /// Painted bar bucket under a timeline chart point, using the page's shared
 /// series plan and presentation styles. Non-bar presentations return None.
-pub fn chart_bar_bucket_at(
-    context: &PageContext<'_>,
-    x: f32,
-    y: f32,
-) -> Option<ChartBucketMeta> {
+pub fn chart_bar_bucket_at(context: &PageContext<'_>, x: f32, y: f32) -> Option<ChartBucketMeta> {
     if !has_timeline_chart(context.page) || context.shell.preview_data() {
         return None;
     }
@@ -6806,9 +6826,7 @@ fn bucket_metadata_from_plan(
             .map(|previous| previous.end.saturating_sub(previous.start))
             .unwrap_or(width);
         let partial = index + 1 == intervals.len() && width < previous_width;
-        let current = following
-            && index + 1 == intervals.len()
-            && interval.end == plan.window.end;
+        let current = following && index + 1 == intervals.len() && interval.end == plan.window.end;
         let observed = buckets.get(index).filter(|bucket| !bucket.is_empty());
         let (average, min, max, observations) = match observed {
             Some(bucket) => (bucket.average, bucket.min, bucket.max, bucket.observations),
@@ -7621,7 +7639,10 @@ mod tests {
         assert_eq!(state.chart_height_dip(), 500);
         assert!(!state.set_chart_height_dip(500));
         settings.chart_height_dip = 10;
-        assert_eq!(PageViewState::from_settings(&settings).chart_height_dip(), 278);
+        assert_eq!(
+            PageViewState::from_settings(&settings).chart_height_dip(),
+            278
+        );
         settings.chart_height_dip = 0;
         assert_eq!(
             PageViewState::from_settings(&settings).chart_height_dip(),
@@ -7642,42 +7663,40 @@ mod tests {
 
     #[test]
     fn timeline_chart_layouts_respect_saved_height_and_keep_following_cards_below() {
-        let timeline_layout = |page: Page, content_width: f32, chart_height: f32| {
-            match page {
-                Page::Overview => {
-                    let l = overview::layout_for(content_width, 3, chart_height);
-                    (l.chart, l.resize, l.processes.card.top, l.content_height)
-                }
-                Page::Cpu => {
-                    let l = cpu::layout_for(content_width, 8, 4, chart_height);
-                    (l.chart, l.resize, l.cores.title.top, l.content_height)
-                }
-                Page::Memory => {
-                    let l = memory::layout_for(content_width, 4, 3, chart_height);
-                    (l.chart, l.resize, l.composition.card.top, l.content_height)
-                }
-                Page::Gpu => {
-                    let l = gpu::layout_for(content_width, 2, 1, 3, chart_height);
-                    (l.chart, l.resize, l.engines.card.top, l.content_height)
-                }
-                Page::Npu => {
-                    let l = npu::layout_for(content_width, 2, chart_height);
-                    (l.chart, l.resize, l.memory.card.top, l.content_height)
-                }
-                Page::Storage => {
-                    let l = storage::layout_for(content_width, 2, chart_height);
-                    (l.chart, l.resize, l.drives.card.top, l.content_height)
-                }
-                Page::Battery => {
-                    let l = battery::layout_for(content_width, 8, chart_height);
-                    (l.chart, l.resize, l.details.card.top, l.content_height)
-                }
-                Page::Network => {
-                    let l = network::layout_for(content_width, 2, chart_height);
-                    (l.chart, l.resize, l.adapters.card.top, l.content_height)
-                }
-                _ => unreachable!("not a timeline page"),
+        let timeline_layout = |page: Page, content_width: f32, chart_height: f32| match page {
+            Page::Overview => {
+                let l = overview::layout_for(content_width, 3, chart_height);
+                (l.chart, l.resize, l.processes.card.top, l.content_height)
             }
+            Page::Cpu => {
+                let l = cpu::layout_for(content_width, 8, 4, chart_height);
+                (l.chart, l.resize, l.cores.title.top, l.content_height)
+            }
+            Page::Memory => {
+                let l = memory::layout_for(content_width, 4, 3, chart_height);
+                (l.chart, l.resize, l.composition.card.top, l.content_height)
+            }
+            Page::Gpu => {
+                let l = gpu::layout_for(content_width, 2, 1, 3, chart_height);
+                (l.chart, l.resize, l.engines.card.top, l.content_height)
+            }
+            Page::Npu => {
+                let l = npu::layout_for(content_width, 2, chart_height);
+                (l.chart, l.resize, l.memory.card.top, l.content_height)
+            }
+            Page::Storage => {
+                let l = storage::layout_for(content_width, 2, chart_height);
+                (l.chart, l.resize, l.drives.card.top, l.content_height)
+            }
+            Page::Battery => {
+                let l = battery::layout_for(content_width, 8, chart_height);
+                (l.chart, l.resize, l.details.card.top, l.content_height)
+            }
+            Page::Network => {
+                let l = network::layout_for(content_width, 2, chart_height);
+                (l.chart, l.resize, l.adapters.card.top, l.content_height)
+            }
+            _ => unreachable!("not a timeline page"),
         };
         for saved_height in [
             CHART_CARD_MIN_HEIGHT,
@@ -7799,12 +7818,18 @@ mod tests {
                     view: &view,
                 };
                 let hits = hit_regions(&context);
-                let decrease: Vec<&HitRegion> =
-                    hits.iter().filter(|hit| hit.focus == Some(decrease_focus)).collect();
-                let increase: Vec<&HitRegion> =
-                    hits.iter().filter(|hit| hit.focus == Some(increase_focus)).collect();
-                let handle: Vec<&HitRegion> =
-                    hits.iter().filter(|hit| hit.focus == Some(handle_focus)).collect();
+                let decrease: Vec<&HitRegion> = hits
+                    .iter()
+                    .filter(|hit| hit.focus == Some(decrease_focus))
+                    .collect();
+                let increase: Vec<&HitRegion> = hits
+                    .iter()
+                    .filter(|hit| hit.focus == Some(increase_focus))
+                    .collect();
+                let handle: Vec<&HitRegion> = hits
+                    .iter()
+                    .filter(|hit| hit.focus == Some(handle_focus))
+                    .collect();
                 if saved_height > CHART_CARD_MIN_HEIGHT as u32 {
                     assert_eq!(decrease.len(), 1, "{page:?} decrease at {saved_height}");
                     assert_eq!(
@@ -7824,7 +7849,10 @@ mod tests {
                     assert!(increase.is_empty(), "{page:?} increase disabled at max");
                 }
                 assert_eq!(handle.len(), 1, "{page:?} handle at {saved_height}");
-                assert_eq!(handle[0].action, Action::Command(PageCommand::ResetChartHeight));
+                assert_eq!(
+                    handle[0].action,
+                    Action::Command(PageCommand::ResetChartHeight)
+                );
                 let chart = main_chart_bounds(&context).expect("main chart");
                 let chart_screen = screen_rect(context.viewport, chart, context.scroll_offset);
                 assert!(
@@ -7862,8 +7890,7 @@ mod tests {
             .iter()
             .any(|hit| hit.action == Action::OpenChartMenu(Page::Overview, ChartMenuKind::Range)));
         assert!(hits.iter().any(|hit| {
-            hit.action
-                == Action::OpenChartMenu(Page::Overview, ChartMenuKind::Presentation)
+            hit.action == Action::OpenChartMenu(Page::Overview, ChartMenuKind::Presentation)
         }));
         for hit in &hits {
             assert!(contains(viewport, hit.bounds.left, hit.bounds.top));
@@ -7921,26 +7948,24 @@ mod tests {
         assert_eq!(range_selector_label(Range::Day, 21_600), "1D · 24 hours");
         assert_eq!(range_selector_label(Range::Week, 21_600), "1W · 7 days");
         assert_eq!(range_selector_label(Range::Month, 21_600), "1M · 30 days");
-        assert_eq!(range_selector_label(Range::Lifetime, 21_600), "All · 365 days");
+        assert_eq!(
+            range_selector_label(Range::Lifetime, 21_600),
+            "All · 365 days"
+        );
         assert_eq!(live_window_label(45), "45 s");
     }
 
     #[test]
     fn chart_menu_state_toggles_highlights_and_routes_clicks() {
-        let opened = open_chart_menu_state(None, Page::Cpu, ChartMenuKind::Range, 0)
-            .expect("menu opens");
+        let opened =
+            open_chart_menu_state(None, Page::Cpu, ChartMenuKind::Range, 0).expect("menu opens");
         assert_eq!(opened.highlighted, 0);
         assert_eq!(
             open_chart_menu_state(Some(opened), Page::Cpu, ChartMenuKind::Range, 0),
             None
         );
-        let other = open_chart_menu_state(
-            Some(opened),
-            Page::Cpu,
-            ChartMenuKind::Presentation,
-            0,
-        )
-        .expect("other field replaces menu");
+        let other = open_chart_menu_state(Some(opened), Page::Cpu, ChartMenuKind::Presentation, 0)
+            .expect("other field replaces menu");
         assert_eq!(other.kind, ChartMenuKind::Presentation);
         assert_eq!(move_chart_menu_highlight(opened, -1).highlighted, 4);
         assert_eq!(move_chart_menu_highlight(opened, 1).highlighted, 1);
@@ -8071,12 +8096,8 @@ mod tests {
         let selection = view.selection(Page::Cpu);
         let window = view.chart_window(Page::Cpu, 100_001);
         let styles = view.combo_styles(Page::Cpu).to_vec();
-        let mut draft = ComboCustomizeDraft::new(
-            Page::Cpu,
-            &styles,
-            ChartPresentation::Line,
-        )
-        .expect("cpu draft");
+        let mut draft = ComboCustomizeDraft::new(Page::Cpu, &styles, ChartPresentation::Line)
+            .expect("cpu draft");
         assert_eq!(draft.rows.len(), 3);
         draft.open_row(0);
         assert!(draft.active_row.is_some());
@@ -8097,12 +8118,8 @@ mod tests {
         cancel_combo_customize(&mut view, &cancel_draft);
         assert_eq!(view.presentation(Page::Cpu), ChartPresentation::Line);
 
-        let mut draft = ComboCustomizeDraft::new(
-            Page::Cpu,
-            &styles,
-            ChartPresentation::Line,
-        )
-        .expect("cpu draft");
+        let mut draft = ComboCustomizeDraft::new(Page::Cpu, &styles, ChartPresentation::Line)
+            .expect("cpu draft");
         draft.open_row(1);
         draft.move_layer_highlight(1);
         assert!(draft.commit_layer_highlight());
@@ -8169,12 +8186,8 @@ mod tests {
             }
         }
         let styles = default_combo_styles_for_page(Page::Overview);
-        let mut draft = ComboCustomizeDraft::new(
-            Page::Overview,
-            &styles,
-            ChartPresentation::Combo,
-        )
-        .expect("draft");
+        let mut draft = ComboCustomizeDraft::new(Page::Overview, &styles, ChartPresentation::Combo)
+            .expect("draft");
         draft.open_row(1);
         let window = rect(0.0, 0.0, 360.0, 280.0);
         let layout = combo_popup_layout(window, &draft);
@@ -8975,10 +8988,10 @@ mod tests {
             3,
             crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT,
         )
-            .processes
-            .card
-            .top
-            .max(0.0);
+        .processes
+        .card
+        .top
+        .max(0.0);
         let context = PageContext {
             page: Page::Overview,
             shell: &shell,
@@ -9525,7 +9538,10 @@ mod tests {
         });
         let state = PageViewState::from_settings(&settings);
         assert_eq!(state.live_window_seconds(Page::Cpu), 60);
-        assert_eq!(state.chart_window(Page::Cpu, 1_000_000).duration_seconds(), 60);
+        assert_eq!(
+            state.chart_window(Page::Cpu, 1_000_000).duration_seconds(),
+            60
+        );
         assert_eq!(state.live_window_seconds(Page::Memory), 21_600);
         assert!((state.zoom(Page::Cpu).start - 0.25).abs() < 1e-9);
         assert!((state.zoom(Page::Cpu).end - 0.75).abs() < 1e-9);
@@ -9609,8 +9625,14 @@ mod tests {
         let domains = charts::line_domains_with_time(&series, Some(window));
         assert_eq!(domains.x.min, window.start as f64);
         assert_eq!(domains.x.max, window.end as f64);
-        assert!(series[0].points.first().is_some_and(|point| point.value.is_finite()));
-        assert!(series[0].points.last().is_some_and(|point| point.value.is_finite()));
+        assert!(series[0]
+            .points
+            .first()
+            .is_some_and(|point| point.value.is_finite()));
+        assert!(series[0]
+            .points
+            .last()
+            .is_some_and(|point| point.value.is_finite()));
         assert!(series[0]
             .points
             .get(series[0].points.len() / 2)
@@ -9647,7 +9669,10 @@ mod tests {
                 buckets: &[],
                 inspecting: false,
             };
-            assert_eq!(charts::chart_state(&input), norlith_core::chart::ChartState::Ready);
+            assert_eq!(
+                charts::chart_state(&input),
+                norlith_core::chart::ChartState::Ready
+            );
             if presentation.is_bar() {
                 let bounds = rect(0.0, 0.0, 640.0, 300.0);
                 let geometry = charts::bar_geometry(&input, bounds);
@@ -9714,8 +9739,10 @@ mod tests {
             assert!(view.pan_chart_time(page, 1_000_000, 1.0));
             let inspecting = context_for!(&view);
             let hits = hit_regions(&inspecting);
-            let resume: Vec<&HitRegion> =
-                hits.iter().filter(|hit| hit.focus == Some(resume_focus)).collect();
+            let resume: Vec<&HitRegion> = hits
+                .iter()
+                .filter(|hit| hit.focus == Some(resume_focus))
+                .collect();
             assert_eq!(resume.len(), 1, "{page:?} resume hit");
             assert_eq!(
                 resume[0].action,
@@ -9748,12 +9775,7 @@ mod tests {
                 10.0 + minute as f64
             ));
         }
-        assert!(history.record_metric(
-            (base + 604_799) * 1_000,
-            ids::CPU_TOTAL,
-            "percent",
-            99.0
-        ));
+        assert!(history.record_metric((base + 604_799) * 1_000, ids::CPU_TOTAL, "percent", 99.0));
         let mut view = PageViewState::default();
         view.set_range(Page::Overview, Range::Week);
         macro_rules! context_for {
@@ -9840,12 +9862,7 @@ mod tests {
             .map(|point| point.at)
             .collect();
 
-        assert!(history.record_metric(
-            (base + 605_000) * 1_000,
-            ids::CPU_TOTAL,
-            "percent",
-            55.0
-        ));
+        assert!(history.record_metric((base + 605_000) * 1_000, ids::CPU_TOTAL, "percent", 55.0));
         telemetry.captured_at = base + 605_000;
         let after_telemetry = {
             let context = context_for!(&history, &telemetry, &view);

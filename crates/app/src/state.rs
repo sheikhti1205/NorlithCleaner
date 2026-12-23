@@ -32,11 +32,11 @@ use norlith_core::settings::{
     clamp_chart_height_dip, clamp_rail_close_grace_ms, clamp_rail_dwell_ms,
     clamp_rail_position_percent, clamp_rail_retract_ms, clamp_toast_duration_ms,
     clamp_update_latency_ms, normalize_data_chart_mode_name, AppTheme, CleanerSettings,
-    HealthAlertSettings, IconPack, RailAccentSlot, RailEdge, RailTheme,
-    SettingsSession, SettingsStore, CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP,
-    CHART_HEIGHT_MIN_DIP, RAIL_CLOSE_GRACE_MAX_MS, RAIL_CLOSE_GRACE_MIN_MS, RAIL_DWELL_MAX_MS,
-    RAIL_DWELL_MIN_MS, RAIL_RETRACT_MAX_MS, RAIL_RETRACT_MIN_MS,
-    RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP, TOAST_DURATION_MAX_MS, TOAST_DURATION_MIN_MS,
+    HealthAlertSettings, IconPack, RailAccentSlot, RailEdge, RailTheme, SettingsSession,
+    SettingsStore, CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP, CHART_HEIGHT_MIN_DIP,
+    RAIL_CLOSE_GRACE_MAX_MS, RAIL_CLOSE_GRACE_MIN_MS, RAIL_DWELL_MAX_MS, RAIL_DWELL_MIN_MS,
+    RAIL_RETRACT_MAX_MS, RAIL_RETRACT_MIN_MS, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP,
+    TOAST_DURATION_MAX_MS, TOAST_DURATION_MIN_MS,
 };
 use norlith_core::startup::{
     capture_sign_in, reconcile_sign_in, AutoStartRegistration, AutoStartState,
@@ -59,8 +59,8 @@ use crate::sampler::telemetry::TelemetryBundle;
 use crate::schedules::{DueSchedule, ScheduleRuntime};
 use crate::ui::pages::data_chart::{DataChartMode, DataChartSection, DATA_CHART_MODES};
 use crate::ui::pages::schedule::{initial_calendar_state, CalendarState, ScheduleDate};
-use crate::ui::pages::{ChartMenuState, ComboCustomizeDraft};
 use crate::ui::pages::usage_history::UsageCalendarState;
+use crate::ui::pages::{ChartMenuState, ComboCustomizeDraft};
 
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::{
@@ -3170,7 +3170,9 @@ impl Shell {
 
     /// Steps the saved timeline chart height by a signed DIP delta, clamped.
     pub fn adjust_chart_height(&self, delta_dip: i32) -> bool {
-        let current = i64::from(clamp_chart_height_dip(self.settings.current().chart_height_dip));
+        let current = i64::from(clamp_chart_height_dip(
+            self.settings.current().chart_height_dip,
+        ));
         let next = (current + i64::from(delta_dip)).clamp(
             i64::from(CHART_HEIGHT_MIN_DIP),
             i64::from(CHART_HEIGHT_MAX_DIP),
@@ -4455,7 +4457,10 @@ mod tests {
         assert_eq!(shell.current_settings().chart_height_dip, 640);
         let saves_at_max = state.saves.load(std::sync::atomic::Ordering::SeqCst);
         shell.apply_page_command(PageCommand::AdjustChartHeight(20));
-        assert_eq!(state.saves.load(std::sync::atomic::Ordering::SeqCst), saves_at_max);
+        assert_eq!(
+            state.saves.load(std::sync::atomic::Ordering::SeqCst),
+            saves_at_max
+        );
         for _ in 0..40 {
             shell.apply_page_command(PageCommand::AdjustChartHeight(-20));
         }

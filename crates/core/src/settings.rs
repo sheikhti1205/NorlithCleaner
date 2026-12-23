@@ -1077,9 +1077,7 @@ impl SettingsStore for JsonSettingsStore {
         let chart_live_window_seconds = parse_chart_live_windows(&document);
         let chart_height_dip = get_ci(&document, "chartHeightDip")
             .and_then(Value::as_u64)
-            .map(|value| {
-                clamp_chart_height_dip(value.min(u64::from(CHART_HEIGHT_MAX_DIP)) as u32)
-            })
+            .map(|value| clamp_chart_height_dip(value.min(u64::from(CHART_HEIGHT_MAX_DIP)) as u32))
             .unwrap_or(CHART_HEIGHT_DEFAULT_DIP);
         let data_chart_modes = parse_data_chart_modes(&document);
         let icon_pack = get_ci(&document, "iconPack")
@@ -1949,9 +1947,7 @@ fn parse_chart_selections(document: &Value) -> [ChartSelectionSetting; CHART_PAG
     })
 }
 
-fn parse_chart_combo_styles(
-    document: &Value,
-) -> [Vec<ChartComboStyleSetting>; CHART_PAGE_COUNT] {
+fn parse_chart_combo_styles(document: &Value) -> [Vec<ChartComboStyleSetting>; CHART_PAGE_COUNT] {
     let mut styles: [Vec<ChartComboStyleSetting>; CHART_PAGE_COUNT] =
         std::array::from_fn(|_| Vec::new());
     let Some(entries) = get_ci(document, "chartComboStyles").and_then(Value::as_array) else {
@@ -2563,10 +2559,16 @@ mod tests {
         let loaded = store.load().settings;
         assert_eq!(loaded.chart_combo_styles[2][0].style, ComboLayerStyle::Line);
         assert_eq!(loaded.chart_combo_styles[2][1].style, ComboLayerStyle::Dots);
-        assert_eq!(loaded.chart_combo_styles[3][0].style, ComboLayerStyle::Dotted);
+        assert_eq!(
+            loaded.chart_combo_styles[3][0].style,
+            ComboLayerStyle::Dotted
+        );
         assert!(loaded.chart_combo_styles[1].is_empty());
         assert_eq!(ComboLayerStyle::parse("bars"), Some(ComboLayerStyle::Bars));
-        assert_eq!(ComboLayerStyle::parse("dotted"), Some(ComboLayerStyle::Dotted));
+        assert_eq!(
+            ComboLayerStyle::parse("dotted"),
+            Some(ComboLayerStyle::Dotted)
+        );
         assert_eq!(ComboLayerStyle::parse("dots"), Some(ComboLayerStyle::Dots));
         assert_eq!(ComboLayerStyle::parse("Nope"), None);
     }
@@ -2658,7 +2660,10 @@ mod tests {
         let json = fs::read_to_string(dir.file()).unwrap();
         assert!(json.contains("\"chartHeightDip\": 640"));
         let saved_clamped = store.load();
-        assert_eq!(saved_clamped.settings.chart_height_dip, CHART_HEIGHT_MAX_DIP);
+        assert_eq!(
+            saved_clamped.settings.chart_height_dip,
+            CHART_HEIGHT_MAX_DIP
+        );
 
         fs::write(
             dir.file(),
@@ -2679,14 +2684,20 @@ mod tests {
             r#"{ "operations": ["LowPriorityStandbyList"], "chartHeightDip": "tall" }"#,
         )
         .unwrap();
-        assert_eq!(store.load().settings.chart_height_dip, CHART_HEIGHT_DEFAULT_DIP);
+        assert_eq!(
+            store.load().settings.chart_height_dip,
+            CHART_HEIGHT_DEFAULT_DIP
+        );
 
         fs::write(
             dir.file(),
             r#"{ "operations": ["LowPriorityStandbyList"] }"#,
         )
         .unwrap();
-        assert_eq!(store.load().settings.chart_height_dip, CHART_HEIGHT_DEFAULT_DIP);
+        assert_eq!(
+            store.load().settings.chart_height_dip,
+            CHART_HEIGHT_DEFAULT_DIP
+        );
     }
 
     #[test]
@@ -2708,12 +2719,13 @@ mod tests {
         saved.chart_live_window_seconds[7] = 60;
         store.save(&saved).unwrap();
         let json = fs::read_to_string(dir.file()).unwrap();
-        assert!(json.contains(
-            "\"chartLiveWindowSeconds\": [\n    3600,\n    21600,\n    86400"
-        ));
+        assert!(json.contains("\"chartLiveWindowSeconds\": [\n    3600,\n    21600,\n    86400"));
         let loaded = store.load();
         assert!(loaded.warning.is_none());
-        assert_eq!(loaded.settings.chart_live_window_seconds, saved.chart_live_window_seconds);
+        assert_eq!(
+            loaded.settings.chart_live_window_seconds,
+            saved.chart_live_window_seconds
+        );
 
         store
             .save(&CleanerSettings {
@@ -2736,7 +2748,10 @@ mod tests {
         .unwrap();
         let loaded = store.load();
         assert!(loaded.warning.is_none());
-        assert_eq!(loaded.settings.chart_live_window_seconds[0], CHART_LIVE_WINDOW_MIN_SECONDS);
+        assert_eq!(
+            loaded.settings.chart_live_window_seconds[0],
+            CHART_LIVE_WINDOW_MIN_SECONDS
+        );
         assert_eq!(
             loaded.settings.chart_live_window_seconds[1],
             CHART_LIVE_WINDOW_DEFAULT_SECONDS
@@ -2746,7 +2761,10 @@ mod tests {
             CHART_LIVE_WINDOW_DEFAULT_SECONDS
         );
         assert_eq!(loaded.settings.chart_live_window_seconds[3], 120);
-        assert_eq!(loaded.settings.chart_live_window_seconds[4], CHART_LIVE_WINDOW_MAX_SECONDS);
+        assert_eq!(
+            loaded.settings.chart_live_window_seconds[4],
+            CHART_LIVE_WINDOW_MAX_SECONDS
+        );
         assert_eq!(
             loaded.settings.chart_live_window_seconds[5],
             CHART_LIVE_WINDOW_DEFAULT_SECONDS

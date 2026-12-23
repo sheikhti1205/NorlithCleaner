@@ -1346,9 +1346,7 @@ fn combo_bar_geometry_for_categories(
     }
     let bar_layers: Vec<ComboLayer> = combo_layers(input)
         .into_iter()
-        .filter(|layer| {
-            layer.style == ComboLayerStyle::Bars && layer.series < input.series.len()
-        })
+        .filter(|layer| layer.style == ComboLayerStyle::Bars && layer.series < input.series.len())
         .collect();
     if bar_layers.is_empty() {
         return BarGeometry {
@@ -1513,9 +1511,9 @@ fn combo_layers(input: &ChartInput<'_>) -> Vec<ComboLayer> {
 }
 
 fn combo_style_needs_zero(input: &ChartInput<'_>) -> bool {
-    combo_layers(input).iter().any(|layer| {
-        matches!(layer.style, ComboLayerStyle::Bars | ComboLayerStyle::Area)
-    })
+    combo_layers(input)
+        .iter()
+        .any(|layer| matches!(layer.style, ComboLayerStyle::Bars | ComboLayerStyle::Area))
 }
 
 fn combo_series_has_curve(input: &ChartInput<'_>, series_index: usize) -> bool {
@@ -1940,9 +1938,9 @@ fn entry_is_bar(input: &ChartInput<'_>, series_index: usize) -> bool {
         ChartPresentation::Bars
         | ChartPresentation::GroupedBars
         | ChartPresentation::StackedBars => true,
-        ChartPresentation::Combo => combo_layers(input).iter().any(|layer| {
-            layer.series == series_index && layer.style == ComboLayerStyle::Bars
-        }),
+        ChartPresentation::Combo => combo_layers(input)
+            .iter()
+            .any(|layer| layer.series == series_index && layer.style == ComboLayerStyle::Bars),
         _ => false,
     }
 }
@@ -2201,11 +2199,7 @@ fn format_interval_endpoint(at: i64, visible_duration: i64, span: i64) -> String
 
 /// Formats a half-open interval `[start, end)` for tooltip and inspection text,
 /// using precision suited to the visible duration and interval span.
-pub fn format_bucket_interval_label(
-    start: i64,
-    end: i64,
-    visible_duration: Option<i64>,
-) -> String {
+pub fn format_bucket_interval_label(start: i64, end: i64, visible_duration: Option<i64>) -> String {
     let span = end.saturating_sub(start).max(0);
     let visible = visible_duration.unwrap_or(span).max(0);
     format!(
@@ -2253,18 +2247,18 @@ pub fn inspection_status_text(input: &ChartInput<'_>) -> Option<String> {
     if window.is_empty() {
         return None;
     }
-    let interval = format_bucket_interval_label(
-        window.start,
-        window.end,
-        Some(window.duration_seconds()),
-    );
+    let interval =
+        format_bucket_interval_label(window.start, window.end, Some(window.duration_seconds()));
     let resolution = timeline_resolution(input)?;
     let phrase = resolution_phrase(resolution);
-    let single_source_bucket = input.buckets.iter().any(|row| {
-        row.len() == 1 && row[0].start == window.start && row[0].end == window.end
-    });
+    let single_source_bucket = input
+        .buckets
+        .iter()
+        .any(|row| row.len() == 1 && row[0].start == window.start && row[0].end == window.end);
     if single_source_bucket {
-        Some(format!("Viewing {interval} · Only {phrase} are available for this period."))
+        Some(format!(
+            "Viewing {interval} · Only {phrase} are available for this period."
+        ))
     } else {
         Some(format!("Viewing {interval} · {phrase}"))
     }
@@ -4221,10 +4215,7 @@ pub fn draw_sparkline(
     }
     let plot = pad_d2d(bounds);
     let cutoff_x = bounds.left as f64 + width(bounds) as f64 * progress as f64;
-    let has_gaps = series
-        .points
-        .iter()
-        .any(|point| !point.value.is_finite());
+    let has_gaps = series.points.iter().any(|point| !point.value.is_finite());
     let runs: Vec<Vec<chart::Point>> = if has_gaps {
         let Some(x_min) = series.points.iter().map(|point| point.at).min() else {
             return;
@@ -6545,8 +6536,14 @@ mod tests {
         assert_eq!(format_time_label_for_duration(3_661, 2 * 3_600), "01:01:01");
         assert_eq!(format_time_label_for_duration(7_200, 24 * 3_600), "02:00");
         assert_eq!(format_time_label_for_duration(86_400, 7 * 86_400), "01-02");
-        assert_eq!(format_time_label_for_duration(31_536_000, 365 * 86_400), "1971-01");
-        assert_eq!(format_time_label_for_duration(31_536_000, 2 * 86_400), "00:00");
+        assert_eq!(
+            format_time_label_for_duration(31_536_000, 365 * 86_400),
+            "1971-01"
+        );
+        assert_eq!(
+            format_time_label_for_duration(31_536_000, 2 * 86_400),
+            "00:00"
+        );
         let window = HistoryWindow::new(86_400, 86_700);
         let spec = ChartInput {
             title: "Test",
@@ -6572,9 +6569,18 @@ mod tests {
     #[test]
     fn time_window_domain_and_gap_markers_keep_positions_without_stretching() {
         let points = vec![
-            SeriesPoint { at: 100, value: 10.0 },
-            SeriesPoint { at: 200, value: f64::NAN },
-            SeriesPoint { at: 300, value: 30.0 },
+            SeriesPoint {
+                at: 100,
+                value: 10.0,
+            },
+            SeriesPoint {
+                at: 200,
+                value: f64::NAN,
+            },
+            SeriesPoint {
+                at: 300,
+                value: 30.0,
+            },
         ];
         let gapped = Series {
             metric: MetricId("test.metric"),
@@ -6715,8 +6721,8 @@ mod tests {
             .expect("second bar")
             .rect
             .center();
-        let hit = hit_test(&spec, bounds, center.x as f32, center.y as f32)
-            .expect("grouped bar hit");
+        let hit =
+            hit_test(&spec, bounds, center.x as f32, center.y as f32).expect("grouped bar hit");
         assert_eq!(hit.series_index, 1);
         let entries = hit.entries;
         assert!(entries[0].is_bar);
@@ -6737,7 +6743,10 @@ mod tests {
                         at: 20,
                         value: f64::NAN,
                     },
-                    SeriesPoint { at: 30, value: 80.0 },
+                    SeriesPoint {
+                        at: 30,
+                        value: 80.0,
+                    },
                 ],
             },
             Series {
@@ -6751,7 +6760,10 @@ mod tests {
                         at: 20,
                         value: f64::NAN,
                     },
-                    SeriesPoint { at: 30, value: 76.0 },
+                    SeriesPoint {
+                        at: 30,
+                        value: 76.0,
+                    },
                 ],
             },
         ];
@@ -6805,7 +6817,11 @@ mod tests {
             .map(|index| {
                 series(
                     Provenance::Live,
-                    &[(0, 10.0 + index as f64), (10, 20.0 + index as f64), (20, 5.0)],
+                    &[
+                        (0, 10.0 + index as f64),
+                        (10, 20.0 + index as f64),
+                        (20, 5.0),
+                    ],
                 )
             })
             .collect();
@@ -6855,8 +6871,8 @@ mod tests {
         assert!(geometry.segments.iter().all(|segment| segment.series == 0));
         let domains = input_combo_domains(&spec, ChartWindow::FULL);
         let center = geometry.segments[0].rect.center();
-        let hit = hit_test(&spec, bounds, center.x as f32, center.y as f32)
-            .expect("single combo hit");
+        let hit =
+            hit_test(&spec, bounds, center.x as f32, center.y as f32).expect("single combo hit");
         assert_eq!(hit.entries.len(), 1);
         assert_eq!(hit.entries[0].label, "test.metric");
         assert!(domains.y.contains(0.0));
@@ -6871,12 +6887,7 @@ mod tests {
         assert_eq!(combo_layers(&custom_spec).len(), 2);
     }
 
-    fn bucket_meta(
-        start: i64,
-        end: i64,
-        value: Option<f64>,
-        observations: u64,
-    ) -> ChartBucketMeta {
+    fn bucket_meta(start: i64, end: i64, value: Option<f64>, observations: u64) -> ChartBucketMeta {
         ChartBucketMeta {
             start,
             end,
@@ -6933,8 +6944,8 @@ mod tests {
             .find(|segment| segment.category == 3)
             .expect("short final bar");
         let center = last.rect.center();
-        let hit = hit_test(&spec, bounds, center.x as f32, center.y as f32)
-            .expect("short final hit");
+        let hit =
+            hit_test(&spec, bounds, center.x as f32, center.y as f32).expect("short final hit");
         let span = hit.bucket.expect("bucket span");
         assert_eq!((span.start, span.end), (180, 200));
         assert!(span.partial);
@@ -7003,11 +7014,11 @@ mod tests {
             assert_eq!((meta.start, meta.end), (60, 120));
             let hit = hit_test(&combo, bounds, center.x as f32, center.y as f32)
                 .expect("combo bar hover");
-            assert_eq!(hit.bucket.map(|span| (span.start, span.end)), Some((60, 120)));
             assert_eq!(
-                hit.entries[0].bucket.map(|meta| meta.observations),
-                Some(3)
+                hit.bucket.map(|span| (span.start, span.end)),
+                Some((60, 120))
             );
+            assert_eq!(hit.entries[0].bucket.map(|meta| meta.observations), Some(3));
             assert_eq!(hit.entries[0].style_text.as_deref(), Some("Bars"));
             assert!(hit.entries[0].detail_text.contains("min"));
             assert!(hit.entries[0].detail_text.contains("max"));
@@ -7062,7 +7073,10 @@ mod tests {
         spec.time_window = Some(HistoryWindow::new(0, 180));
         let bounds = rect(0.0, 0.0, 360.0, 180.0);
         let geometry = bar_geometry(&spec, bounds);
-        assert!(!geometry.segments.iter().any(|segment| segment.category == 1));
+        assert!(!geometry
+            .segments
+            .iter()
+            .any(|segment| segment.category == 1));
         let first_segment = geometry
             .segments
             .iter()
@@ -7070,17 +7084,13 @@ mod tests {
             .copied()
             .expect("first bucket bar");
         let center = first_segment.rect.center();
-        let hit = hit_test(&spec, bounds, center.x as f32, center.y as f32)
-            .expect("bucket hover");
+        let hit = hit_test(&spec, bounds, center.x as f32, center.y as f32).expect("bucket hover");
         assert_eq!(hit.bucket.map(|span| (span.start, span.end)), Some((0, 60)));
         assert!(hit.entries[1].is_missing());
         assert_eq!(hit.entries[1].value, None);
         assert_eq!(hit.entries[1].value_text, UNAVAILABLE_TEXT);
         assert_eq!(hit.entries[1].detail_text, "No readings in this interval");
-        assert_eq!(
-            hit.entries[1].bucket.map(|meta| meta.observations),
-            Some(0)
-        );
+        assert_eq!(hit.entries[1].bucket.map(|meta| meta.observations), Some(0));
 
         let raw_rows = vec![vec![
             ChartBucketMeta {
