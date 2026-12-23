@@ -5233,7 +5233,7 @@ mod tests {
             (Page::Cleanup, 10),
             (Page::Schedule, 4),
             (Page::Activity, 7),
-            (Page::Settings, 83),
+            (Page::Settings, 86),
             (Page::About, 0),
             (Page::DiscreteGpu, 0),
         ] {
