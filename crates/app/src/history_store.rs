@@ -20,7 +20,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use norlith_core::history::{
-    History, HistoryError, HistorySample, HistorySeries, HistorySnapshot, RollupAggregate,
+    ChartBucketPlan, ChartRangeSpec, History, HistoryBucket, HistoryError, HistoryResolution,
+    HistorySample, HistorySeries, HistorySnapshot, HistoryWindow, HistoryWindowSeries,
+    RollupAggregate, CHART_MAX_BUCKETS,
 };
 use norlith_core::metrics::{MetricId, Provenance, Range};
 
@@ -297,6 +299,69 @@ impl HistoryStore {
 
     pub fn series(&self, metric: &str, range: Range) -> Option<HistorySeries> {
         self.history.series(metric, range)
+    }
+
+    pub fn series_in_window(
+        &self,
+        metric: &str,
+        window: HistoryWindow,
+        resolution: HistoryResolution,
+    ) -> Option<HistoryWindowSeries> {
+        self.history.series_in_window(metric, window, resolution)
+    }
+
+    pub fn aggregate_chart_buckets(
+        &self,
+        metric: &str,
+        spec: ChartRangeSpec,
+        window: HistoryWindow,
+    ) -> Option<Vec<HistoryBucket>> {
+        self.history.aggregate_chart_buckets(metric, spec, window)
+    }
+
+    pub fn aggregate_chart_buckets_with_resolution(
+        &self,
+        metric: &str,
+        spec: ChartRangeSpec,
+        window: HistoryWindow,
+        resolution: HistoryResolution,
+    ) -> Option<Vec<HistoryBucket>> {
+        self.history.aggregate_chart_buckets_with_resolution(metric, spec, window, resolution)
+    }
+
+    pub fn chart_bucket_plan(
+        &self,
+        metric: &str,
+        range: Range,
+        window: HistoryWindow,
+    ) -> Option<ChartBucketPlan> {
+        self.history.chart_bucket_plan(metric, range, window)
+    }
+
+    pub fn aggregate_chart_buckets_on_plan(
+        &self,
+        metric: &str,
+        plan: &ChartBucketPlan,
+    ) -> Option<Vec<HistoryBucket>> {
+        self.history.aggregate_chart_buckets_on_plan(metric, plan)
+    }
+
+    pub fn chart_buckets(
+        &self,
+        metric: &str,
+        range: Range,
+        window: HistoryWindow,
+    ) -> Option<Vec<HistoryBucket>> {
+        self.history.chart_buckets(metric, range, window)
+    }
+
+    pub fn has_chart_observations(
+        &self,
+        metric: &str,
+        range: Range,
+        window: HistoryWindow,
+    ) -> bool {
+        self.history.has_chart_observations(metric, range, window)
     }
 
     pub fn lifetime(&self, metric: &str) -> Option<RollupAggregate> {
@@ -697,5 +762,62 @@ mod tests {
         assert!(store.clear().is_err());
         assert!(!store.is_empty());
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn chart_buckets_convert_milliseconds_and_keep_empty_intervals() {
+        let mut store = HistoryStore::new_in_memory();
+        assert!(store.record_live(999, "cpu.total", "percent", 10.0));
+        assert!(store.record_live(300_500, "cpu.total", "percent", 20.0));
+
+        let window = HistoryWindow::new(0, 1200);
+        let buckets = store.chart_buckets("cpu.total", Range::Live, window).unwrap();
+        assert_eq!(buckets.len(), 20);
+        assert_eq!(buckets[0].start, 0);
+        assert_eq!(buckets[0].end, 60);
+        assert_eq!(buckets[0].average, Some(10.0));
+        assert_eq!(buckets[0].observations, 1);
+        for bucket in &buckets[1..5] {
+            assert!(bucket.is_empty());
+            assert_eq!(bucket.average, None);
+        }
+        assert_eq!(buckets[5].start, 300);
+        assert_eq!(buckets[5].end, 360);
+        assert_eq!(buckets[5].average, Some(20.0));
+        assert_eq!(buckets[5].observations, 1);
+        for bucket in &buckets[6..] {
+            assert!(bucket.is_empty());
+            assert_eq!(bucket.average, None);
+        }
+        assert_eq!(buckets[0].resolution, HistoryResolution::Minute);
+
+        let series = store.series_in_window("cpu.total", window, HistoryResolution::Raw).unwrap();
+        assert_eq!(series.resolution, HistoryResolution::Minute);
+        assert_eq!(series.points.len(), 2);
+        assert_eq!(series.points[0].at, 0);
+        assert_eq!(series.points[1].at, 300);
+
+        let plan = store.chart_bucket_plan("cpu.total", Range::Live, window).unwrap();
+        assert_eq!(plan.len(), 20);
+        assert_eq!(store.aggregate_chart_buckets_on_plan("cpu.total", &plan).unwrap(), buckets);
+
+        let spec = ChartRangeSpec::for_range(Range::Live);
+        let spec_buckets = store.aggregate_chart_buckets("cpu.total", spec, window).unwrap();
+        assert_eq!(spec_buckets.len(), 20);
+        let explicit_buckets = store
+            .aggregate_chart_buckets_with_resolution(
+                "cpu.total",
+                spec,
+                window,
+                HistoryResolution::Raw,
+            )
+            .unwrap();
+        assert_eq!(explicit_buckets.len(), 20);
+        let full_window = spec.window_ending_at(21_600);
+        let full_buckets = store.chart_buckets("cpu.total", Range::Live, full_window).unwrap();
+        assert_eq!(full_buckets.len(), CHART_MAX_BUCKETS);
+        assert!(store.has_chart_observations("cpu.total", Range::Live, window));
+        assert!(store.chart_buckets("missing", Range::Live, window).is_none());
+        assert!(!store.has_chart_observations("missing", Range::Live, window));
     }
 }

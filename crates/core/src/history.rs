@@ -37,6 +37,18 @@ const DAY_RANGE_SECONDS: i64 = 24 * HOUR_BUCKET_SECONDS;
 const WEEK_RANGE_SECONDS: i64 = 7 * DAY_RANGE_SECONDS;
 const MONTH_RANGE_SECONDS: i64 = 30 * DAY_RANGE_SECONDS;
 
+/// Longest span a Lifetime chart shows; daily rollups and lifetime totals keep
+/// older data until Clear.
+pub const CHART_LIFETIME_MAX_SECONDS: i64 = 365 * DAY_RANGE_SECONDS;
+
+/// Hard maximum number of buckets a chart query may return. Display buckets
+/// are widened when a window would need more, so every presentation plots the
+/// same bounded bins.
+pub const CHART_MAX_BUCKETS: usize = 180;
+
+/// Smallest chart bucket width, matching the one-second raw sample resolution.
+pub const CHART_MIN_BUCKET_SECONDS: i64 = 1;
+
 /// Why a history JSON document could not be read or written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HistoryError {
@@ -284,6 +296,347 @@ impl HistorySeries {
     }
 }
 
+/// A half-open span of history in Unix seconds, `[start, end)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HistoryWindow {
+    pub start: i64,
+    pub end: i64,
+}
+
+impl HistoryWindow {
+    pub const fn new(start: i64, end: i64) -> Self {
+        Self { start, end }
+    }
+
+    /// The window ending at `end` with the given length, clamped at zero.
+    pub fn ending_at(end: i64, duration_seconds: i64) -> Self {
+        let duration_seconds = duration_seconds.max(0);
+        Self { start: end.saturating_sub(duration_seconds), end }
+    }
+
+    /// Window length in seconds; zero when the window is empty or reversed.
+    pub const fn duration_seconds(self) -> i64 {
+        let duration = self.end.saturating_sub(self.start);
+        if duration > 0 { duration } else { 0 }
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.end <= self.start
+    }
+
+    /// True when `at` falls in `[start, end)`.
+    pub const fn contains(self, at: i64) -> bool {
+        at >= self.start && at < self.end
+    }
+}
+
+/// Stored granularity used to answer a history window query.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HistoryResolution {
+    Raw,
+    Minute,
+    Hour,
+    Day,
+}
+
+impl HistoryResolution {
+    /// Minimum width of one bucket at this resolution; raw samples resolve to
+    /// one second.
+    pub const fn bucket_seconds(self) -> i64 {
+        match self {
+            HistoryResolution::Raw => CHART_MIN_BUCKET_SECONDS,
+            HistoryResolution::Minute => MINUTE_BUCKET_SECONDS,
+            HistoryResolution::Hour => HOUR_BUCKET_SECONDS,
+            HistoryResolution::Day => DAY_BUCKET_SECONDS,
+        }
+    }
+
+    /// How far back stored data at this resolution reaches, or `None` when it
+    /// is kept until Clear (day rollups).
+    pub const fn retention_seconds(self) -> Option<i64> {
+        match self {
+            HistoryResolution::Raw => Some(RAW_RETENTION_SECONDS),
+            HistoryResolution::Minute => Some(MINUTE_RETENTION_SECONDS),
+            HistoryResolution::Hour => Some(HOURLY_RETENTION_SECONDS),
+            HistoryResolution::Day => None,
+        }
+    }
+
+    /// The finest stored resolution that covers a window of this length.
+    pub const fn for_duration(duration_seconds: i64) -> Self {
+        if duration_seconds <= RAW_RETENTION_SECONDS {
+            HistoryResolution::Raw
+        } else if duration_seconds <= MINUTE_RETENTION_SECONDS {
+            HistoryResolution::Minute
+        } else if duration_seconds <= HOURLY_RETENTION_SECONDS {
+            HistoryResolution::Hour
+        } else {
+            HistoryResolution::Day
+        }
+    }
+
+    /// The finest stored resolution that covers `window`.
+    pub const fn for_window(window: HistoryWindow) -> Self {
+        Self::for_duration(window.duration_seconds())
+    }
+
+    const fn rank(self) -> u8 {
+        match self {
+            HistoryResolution::Raw => 0,
+            HistoryResolution::Minute => 1,
+            HistoryResolution::Hour => 2,
+            HistoryResolution::Day => 3,
+        }
+    }
+
+    /// Coarsens `self` only as far as needed for its retention to cover
+    /// `window`. It never picks a finer resolution than requested.
+    pub const fn fit_to_window(self, window: HistoryWindow) -> Self {
+        let needed = Self::for_window(window);
+        if self.rank() < needed.rank() {
+            needed
+        } else {
+            self
+        }
+    }
+
+    /// The next coarser stored resolution, or `None` for day rollups.
+    pub const fn coarser(self) -> Option<Self> {
+        match self {
+            HistoryResolution::Raw => Some(HistoryResolution::Minute),
+            HistoryResolution::Minute => Some(HistoryResolution::Hour),
+            HistoryResolution::Hour => Some(HistoryResolution::Day),
+            HistoryResolution::Day => None,
+        }
+    }
+}
+
+/// How a range maps to a default window and display buckets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ChartRangeSpec {
+    pub range: Range,
+    /// Default window length in seconds for this range.
+    pub default_duration_seconds: i64,
+    /// Preferred display bucket width for the default window (the base width
+    /// for Lifetime, which mixes two-day and three-day buckets).
+    pub display_bucket_seconds: i64,
+}
+
+impl ChartRangeSpec {
+    /// The approved chart defaults for each range.
+    pub const fn for_range(range: Range) -> Self {
+        let (default_duration_seconds, display_bucket_seconds) = match range {
+            Range::Live => (6 * HOUR_BUCKET_SECONDS, 2 * MINUTE_BUCKET_SECONDS),
+            Range::Day => (DAY_RANGE_SECONDS, 8 * MINUTE_BUCKET_SECONDS),
+            Range::Week => (WEEK_RANGE_SECONDS, HOUR_BUCKET_SECONDS),
+            Range::Month => (MONTH_RANGE_SECONDS, 4 * HOUR_BUCKET_SECONDS),
+            Range::Lifetime => (CHART_LIFETIME_MAX_SECONDS, 2 * DAY_BUCKET_SECONDS),
+        };
+        Self { range, default_duration_seconds, display_bucket_seconds }
+    }
+
+    /// Number of display buckets in the default window.
+    pub fn default_bucket_count(self) -> usize {
+        let window = self.window_ending_at(self.default_duration_seconds);
+        ChartBucketPlan::for_window(self, window).len()
+    }
+
+    /// The default window ending at `end`, half-open `[end - duration, end)`.
+    pub fn window_ending_at(self, end: i64) -> HistoryWindow {
+        HistoryWindow::new(end.saturating_sub(self.default_duration_seconds), end)
+    }
+
+    /// The default window whose end is aligned down to the preferred display
+    /// bucket edge, giving the same full default bucket count.
+    pub fn aligned_window_ending_at(self, end: i64) -> HistoryWindow {
+        let aligned_end = bucket_start(end, self.display_bucket_seconds);
+        self.window_ending_at(aligned_end)
+    }
+}
+
+/// One half-open interval `[start, end)` in a chart bucket plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChartBucketInterval {
+    pub start: i64,
+    pub end: i64,
+}
+
+/// Shared display intervals for one chart window. Every chart presentation
+/// plots the same boundaries; missing observations stay empty and are never
+/// interpolated or shown as zero.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChartBucketPlan {
+    pub range: Range,
+    pub window: HistoryWindow,
+    pub resolution: HistoryResolution,
+    pub intervals: Vec<ChartBucketInterval>,
+}
+
+impl ChartBucketPlan {
+    /// Builds the plan for a range and window, choosing the finest retained
+    /// resolution that covers the window. The plan is recomputed from the
+    /// window on every call and never extends an earlier plan.
+    pub fn for_window(spec: ChartRangeSpec, window: HistoryWindow) -> Self {
+        Self::with_resolution(spec, window, HistoryResolution::for_window(window))
+    }
+
+    /// Builds the plan with an explicit requested resolution. The resolution
+    /// is coarsened when its retention cannot cover the window.
+    pub fn with_resolution(
+        spec: ChartRangeSpec,
+        window: HistoryWindow,
+        resolution: HistoryResolution,
+    ) -> Self {
+        let resolution = resolution.fit_to_window(window);
+        let intervals = chart_intervals(spec, window, resolution);
+        Self { range: spec.range, window, resolution, intervals }
+    }
+
+    pub fn len(&self) -> usize {
+        self.intervals.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.intervals.is_empty()
+    }
+
+    pub fn intervals(&self) -> &[ChartBucketInterval] {
+        &self.intervals
+    }
+}
+
+/// Picks equal-width intervals at the source resolution starting at
+/// `window.start`, widened by the smallest integer factor that keeps the count
+/// within the cap; a shorter final interval at `window.end` counts toward the
+/// cap. The 365-day Lifetime plan instead spreads five three-day buckets among
+/// 175 two-day buckets so every day is covered once within the cap.
+fn chart_intervals(
+    spec: ChartRangeSpec,
+    window: HistoryWindow,
+    resolution: HistoryResolution,
+) -> Vec<ChartBucketInterval> {
+    if window.is_empty() {
+        return Vec::new();
+    }
+    if spec.range == Range::Lifetime && window.duration_seconds() == CHART_LIFETIME_MAX_SECONDS {
+        return lifetime_chart_intervals(window);
+    }
+    let mut width = resolution.bucket_seconds().max(CHART_MIN_BUCKET_SECONDS);
+    let duration = window.duration_seconds();
+    let needed_width = duration.div_ceil(CHART_MAX_BUCKETS as i64);
+    if width < needed_width {
+        let factor = needed_width.div_ceil(width);
+        width = width.saturating_mul(factor);
+    }
+    let mut intervals = Vec::new();
+    let mut start = window.start;
+    while start < window.end {
+        let end = start.saturating_add(width).min(window.end);
+        intervals.push(ChartBucketInterval { start, end });
+        if end <= start {
+            break;
+        }
+        start = end;
+    }
+    intervals
+}
+
+fn lifetime_chart_intervals(window: HistoryWindow) -> Vec<ChartBucketInterval> {
+    let day = DAY_BUCKET_SECONDS;
+    let total = CHART_MAX_BUCKETS;
+    let extras = 5usize;
+    let mut intervals = Vec::with_capacity(total);
+    let mut start = window.start;
+    for index in 0..total {
+        let longer = (1..=extras).any(|k| index == (k * total) / (extras + 1));
+        let width = if longer { 3 * day } else { 2 * day };
+        let end = if index + 1 == total {
+            window.end
+        } else {
+            start.saturating_add(width)
+        };
+        intervals.push(ChartBucketInterval { start, end });
+        start = end;
+    }
+    intervals
+}
+
+/// One chart display bucket covering a half-open interval `[start, end)`.
+/// Empty buckets carry `None` values and zero observations, so a gap is never
+/// shown as a measured zero.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HistoryBucket {
+    pub start: i64,
+    pub end: i64,
+    pub average: Option<f64>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub observations: u64,
+    pub resolution: HistoryResolution,
+}
+
+impl HistoryBucket {
+    pub fn is_empty(&self) -> bool {
+        self.observations == 0
+    }
+
+    fn from_aggregate(
+        start: i64,
+        end: i64,
+        aggregate: RollupAggregate,
+        resolution: HistoryResolution,
+    ) -> Self {
+        if aggregate.is_empty() {
+            Self {
+                start,
+                end,
+                average: None,
+                min: None,
+                max: None,
+                observations: 0,
+                resolution,
+            }
+        } else {
+            Self {
+                start,
+                end,
+                average: Some(aggregate.average()),
+                min: Some(aggregate.min),
+                max: Some(aggregate.max),
+                observations: aggregate.count,
+                resolution,
+            }
+        }
+    }
+}
+
+/// Stored points selected from one resolution for an explicit window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HistoryWindowSeries {
+    pub metric: String,
+    pub unit: String,
+    pub window: HistoryWindow,
+    pub resolution: HistoryResolution,
+    pub provenance: Provenance,
+    pub points: Vec<HistoryPoint>,
+}
+
+impl HistoryWindowSeries {
+    pub fn len(&self) -> usize {
+        self.points.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.points.is_empty()
+    }
+
+    /// True when at least one point carries a real observation. Empty history
+    /// and zero-valued observations are distinguished by the aggregate counts.
+    pub fn has_observations(&self) -> bool {
+        self.points.iter().any(|point| point.aggregate.count > 0)
+    }
+}
+
 /// Public snapshot of one metric's stored history.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MetricSnapshot {
@@ -496,6 +849,74 @@ fn buckets_to_map(buckets: Vec<RollupBucket>) -> BTreeMap<i64, RollupAggregate> 
     map
 }
 
+fn push_window_bucket_points(
+    buckets: &BTreeMap<i64, RollupAggregate>,
+    window: HistoryWindow,
+    points: &mut Vec<HistoryPoint>,
+) {
+    for (&at, &aggregate) in buckets {
+        if !window.contains(at) {
+            continue;
+        }
+        points.push(HistoryPoint {
+            at,
+            value: aggregate.average(),
+            aggregate,
+        });
+    }
+}
+
+fn collect_window_points(
+    history: &MetricHistory,
+    window: HistoryWindow,
+    resolution: HistoryResolution,
+) -> Vec<HistoryPoint> {
+    let mut points = Vec::new();
+    match resolution {
+        HistoryResolution::Raw => {
+            for sample in &history.raw {
+                if window.contains(sample.at) {
+                    points.push(HistoryPoint {
+                        at: sample.at,
+                        value: sample.value,
+                        aggregate: RollupAggregate::single(sample.value),
+                    });
+                }
+            }
+        }
+        HistoryResolution::Minute => {
+            push_window_bucket_points(&history.minutes, window, &mut points);
+        }
+        HistoryResolution::Hour => {
+            push_window_bucket_points(&history.hours, window, &mut points);
+        }
+        HistoryResolution::Day => {
+            push_window_bucket_points(&history.days, window, &mut points);
+        }
+    }
+    points
+}
+
+fn merge_points_to_cap(points: Vec<HistoryPoint>) -> Vec<HistoryPoint> {
+    if points.len() <= CHART_MAX_BUCKETS {
+        return points;
+    }
+    let chunk_size = (points.len() + CHART_MAX_BUCKETS - 1) / CHART_MAX_BUCKETS;
+    let mut merged = Vec::with_capacity((points.len() + chunk_size - 1) / chunk_size);
+    for chunk in points.chunks(chunk_size) {
+        let mut aggregate = RollupAggregate::EMPTY;
+        for point in chunk {
+            aggregate.merge(&point.aggregate);
+        }
+        merged.push(HistoryPoint {
+            at: chunk[0].at,
+            value: aggregate.average(),
+            aggregate,
+        });
+    }
+    merged
+}
+
 fn points_in_window(
     buckets: &BTreeMap<i64, RollupAggregate>,
     latest_at: Option<i64>,
@@ -671,6 +1092,141 @@ impl History {
                 })
                 .collect(),
         )
+    }
+
+    /// Points for an explicit window at the requested resolution. The
+    /// resolution is coarsened when its retention cannot cover the window, and
+    /// further when the selected points would exceed [`CHART_MAX_BUCKETS`]. As
+    /// a last resort, day points are merged into weighted chunks so this query
+    /// never returns more than 180 points. Raw samples match `[start, end)`
+    /// exactly; rollup buckets are selected by their bucket start.
+    pub fn series_in_window(
+        &self,
+        metric: &str,
+        window: HistoryWindow,
+        resolution: HistoryResolution,
+    ) -> Option<HistoryWindowSeries> {
+        let history = self.metrics.get(metric)?;
+        let mut resolution = resolution.fit_to_window(window);
+        let make_series = |resolution: HistoryResolution, points: Vec<HistoryPoint>| {
+            HistoryWindowSeries {
+                metric: metric.to_string(),
+                unit: history.unit.clone(),
+                window,
+                resolution,
+                provenance: Provenance::History,
+                points,
+            }
+        };
+        loop {
+            let points = collect_window_points(history, window, resolution);
+            if points.len() <= CHART_MAX_BUCKETS {
+                return Some(make_series(resolution, points));
+            }
+            match resolution.coarser() {
+                Some(coarser) => resolution = coarser,
+                None => return Some(make_series(resolution, merge_points_to_cap(points))),
+            }
+        }
+    }
+
+    /// Shared bucket boundaries for a range and window, or `None` when the
+    /// metric is not stored. Every presentation should use this one plan.
+    pub fn chart_bucket_plan(
+        &self,
+        metric: &str,
+        range: Range,
+        window: HistoryWindow,
+    ) -> Option<ChartBucketPlan> {
+        self.metrics.get(metric)?;
+        Some(ChartBucketPlan::for_window(ChartRangeSpec::for_range(range), window))
+    }
+
+    /// Display buckets for a chart range across an explicit window. Empty
+    /// buckets are retained with `None` values. Boundaries come from the shared
+    /// [`ChartBucketPlan`], so every presentation uses identical timestamps.
+    pub fn aggregate_chart_buckets(
+        &self,
+        metric: &str,
+        spec: ChartRangeSpec,
+        window: HistoryWindow,
+    ) -> Option<Vec<HistoryBucket>> {
+        let plan = ChartBucketPlan::for_window(spec, window);
+        self.aggregate_chart_buckets_on_plan(metric, &plan)
+    }
+
+    /// As `aggregate_chart_buckets`, with an explicit source resolution. The
+    /// resolution is coarsened when its retention cannot cover `window`, and
+    /// the display width is widened as needed to keep [`CHART_MAX_BUCKETS`].
+    pub fn aggregate_chart_buckets_with_resolution(
+        &self,
+        metric: &str,
+        spec: ChartRangeSpec,
+        window: HistoryWindow,
+        resolution: HistoryResolution,
+    ) -> Option<Vec<HistoryBucket>> {
+        let plan = ChartBucketPlan::with_resolution(spec, window, resolution);
+        self.aggregate_chart_buckets_on_plan(metric, &plan)
+    }
+
+    /// Fills a shared bucket plan from stored history. Empty intervals keep
+    /// `None` values; gaps are never interpolated or treated as zero.
+    pub fn aggregate_chart_buckets_on_plan(
+        &self,
+        metric: &str,
+        plan: &ChartBucketPlan,
+    ) -> Option<Vec<HistoryBucket>> {
+        let history = self.metrics.get(metric)?;
+        let points = collect_window_points(history, plan.window, plan.resolution);
+        let mut aggregates = vec![RollupAggregate::EMPTY; plan.intervals.len()];
+        for point in &points {
+            let index = plan.intervals.partition_point(|interval| interval.end <= point.at);
+            let Some(interval) = plan.intervals.get(index) else {
+                continue;
+            };
+            if !(interval.start <= point.at && point.at < interval.end) {
+                continue;
+            }
+            if let Some(aggregate) = aggregates.get_mut(index) {
+                aggregate.merge(&point.aggregate);
+            }
+        }
+        Some(
+            plan.intervals
+                .iter()
+                .zip(aggregates)
+                .map(|(interval, aggregate)| {
+                    HistoryBucket::from_aggregate(
+                        interval.start,
+                        interval.end,
+                        aggregate,
+                        plan.resolution,
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    /// Chart buckets for a range using its approved defaults.
+    pub fn chart_buckets(
+        &self,
+        metric: &str,
+        range: Range,
+        window: HistoryWindow,
+    ) -> Option<Vec<HistoryBucket>> {
+        self.aggregate_chart_buckets(metric, ChartRangeSpec::for_range(range), window)
+    }
+
+    /// True when the chart query for `range` has an observation in `window`.
+    pub fn has_chart_observations(
+        &self,
+        metric: &str,
+        range: Range,
+        window: HistoryWindow,
+    ) -> bool {
+        self.chart_buckets(metric, range, window)
+            .map(|buckets| buckets.iter().any(|bucket| !bucket.is_empty()))
+            .unwrap_or(false)
     }
 
     /// Lifetime totals for a metric since tracking began, kept until Clear.
@@ -1229,5 +1785,499 @@ mod tests {
         assert_eq!(lifetime.min, 4.5);
         assert_eq!(lifetime.max, 6.5);
         assert_eq!(lifetime.last, 6.5);
+    }
+
+    #[test]
+    fn chart_range_specs_match_approved_defaults() {
+        assert_eq!(CHART_MAX_BUCKETS, 180);
+        assert_eq!(CHART_MIN_BUCKET_SECONDS, 1);
+        assert_eq!(HistoryResolution::Raw.bucket_seconds(), 1);
+        assert_eq!(HistoryResolution::Minute.bucket_seconds(), MINUTE_BUCKET_SECONDS);
+        assert_eq!(HistoryResolution::Hour.bucket_seconds(), HOUR_BUCKET_SECONDS);
+        assert_eq!(HistoryResolution::Day.bucket_seconds(), DAY_BUCKET_SECONDS);
+
+        let live = ChartRangeSpec::for_range(Range::Live);
+        assert_eq!(live.range, Range::Live);
+        assert_eq!(live.default_duration_seconds, 6 * HOUR_BUCKET_SECONDS);
+        assert_eq!(live.display_bucket_seconds, 2 * MINUTE_BUCKET_SECONDS);
+        assert_eq!(live.default_bucket_count(), 180);
+
+        let day = ChartRangeSpec::for_range(Range::Day);
+        assert_eq!(day.default_duration_seconds, DAY_RANGE_SECONDS);
+        assert_eq!(day.display_bucket_seconds, 8 * MINUTE_BUCKET_SECONDS);
+        assert_eq!(day.default_bucket_count(), 180);
+
+        let week = ChartRangeSpec::for_range(Range::Week);
+        assert_eq!(week.default_duration_seconds, WEEK_RANGE_SECONDS);
+        assert_eq!(week.display_bucket_seconds, HOUR_BUCKET_SECONDS);
+        assert_eq!(week.default_bucket_count(), 168);
+
+        let month = ChartRangeSpec::for_range(Range::Month);
+        assert_eq!(month.default_duration_seconds, MONTH_RANGE_SECONDS);
+        assert_eq!(month.display_bucket_seconds, 4 * HOUR_BUCKET_SECONDS);
+        assert_eq!(month.default_bucket_count(), 180);
+
+        let lifetime = ChartRangeSpec::for_range(Range::Lifetime);
+        assert_eq!(lifetime.default_duration_seconds, 365 * DAY_BUCKET_SECONDS);
+        assert_eq!(lifetime.display_bucket_seconds, 2 * DAY_BUCKET_SECONDS);
+        assert_eq!(lifetime.default_bucket_count(), 180);
+        assert_eq!(CHART_LIFETIME_MAX_SECONDS, 365 * DAY_BUCKET_SECONDS);
+        for range in Range::ALL {
+            assert!(ChartRangeSpec::for_range(range).default_bucket_count() <= CHART_MAX_BUCKETS);
+        }
+
+        let window = live.window_ending_at(21_600);
+        assert_eq!(window, HistoryWindow::new(0, 21_600));
+        assert_eq!(HistoryWindow::ending_at(21_600, 21_600), window);
+        assert_eq!(HistoryWindow::new(0, 10).duration_seconds(), 10);
+        assert_eq!(HistoryWindow::new(10, 0).duration_seconds(), 0);
+        assert!(HistoryWindow::new(10, 0).is_empty());
+        assert_eq!(live.aligned_window_ending_at(21_650), HistoryWindow::new(0, 21_600));
+    }
+
+    #[test]
+    fn chart_buckets_cover_each_default_window_with_exact_boundaries() {
+        let mut history = History::new();
+        assert!(history.record(sample(0, 1.0)));
+
+        for range in Range::ALL {
+            let spec = ChartRangeSpec::for_range(range);
+            let window = spec.window_ending_at(spec.default_duration_seconds);
+            assert_eq!(window.start, 0);
+            assert_eq!(window.end, spec.default_duration_seconds);
+            let plan = history.chart_bucket_plan("m", range, window).unwrap();
+            assert_eq!(plan, ChartBucketPlan::for_window(spec, window));
+            assert_eq!(plan.range, range);
+            assert_eq!(plan.window, window);
+            assert_eq!(plan.resolution, HistoryResolution::for_window(window));
+            assert_eq!(plan.len(), spec.default_bucket_count(), "{range:?}");
+            assert!(plan.len() <= CHART_MAX_BUCKETS, "{range:?}");
+            assert_eq!(plan.intervals()[0].start, window.start);
+            assert_eq!(plan.intervals()[plan.len() - 1].end, window.end);
+            for pair in plan.intervals().windows(2) {
+                assert_eq!(pair[0].end, pair[1].start, "{range:?}");
+            }
+            if range != Range::Lifetime {
+                for interval in plan.intervals() {
+                    assert_eq!(
+                        interval.end - interval.start,
+                        spec.display_bucket_seconds,
+                        "{range:?}"
+                    );
+                }
+            }
+            let buckets = history.chart_buckets("m", range, window).unwrap();
+            assert_eq!(buckets.len(), plan.len());
+            for (bucket, interval) in buckets.iter().zip(plan.intervals()) {
+                assert_eq!(bucket.start, interval.start);
+                assert_eq!(bucket.end, interval.end);
+                assert_eq!(bucket.resolution, plan.resolution);
+            }
+            assert_eq!(buckets[0].average, Some(1.0));
+            assert_eq!(buckets[0].min, Some(1.0));
+            assert_eq!(buckets[0].max, Some(1.0));
+            assert_eq!(buckets[0].observations, 1);
+            for bucket in &buckets[1..] {
+                assert!(bucket.is_empty());
+                assert_eq!(bucket.average, None);
+                assert_eq!(bucket.min, None);
+                assert_eq!(bucket.max, None);
+                assert_eq!(bucket.observations, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn chart_buckets_weight_averages_by_observation_counts() {
+        let mut history = History::new();
+        assert!(history.record(sample(0, 10.0)));
+        assert!(history.record(sample(60, 20.0)));
+        assert!(history.record(sample(61, 60.0)));
+        assert!(history.record(sample(62, 100.0)));
+        assert!(history.record(sample(300, 50.0)));
+        assert!(history.record(sample(1500, 7.0)));
+
+        let window = HistoryWindow::new(0, 6 * HOUR_BUCKET_SECONDS);
+        let buckets = history.chart_buckets("m", Range::Live, window).unwrap();
+        assert_eq!(buckets.len(), 180);
+        assert_eq!(buckets[0].start, 0);
+        assert_eq!(buckets[0].end, 120);
+        assert_eq!(buckets[0].average, Some(47.5));
+        assert_eq!(buckets[0].min, Some(10.0));
+        assert_eq!(buckets[0].max, Some(100.0));
+        assert_eq!(buckets[0].observations, 4);
+        assert!(buckets[1].is_empty());
+        assert_eq!(buckets[2].start, 240);
+        assert_eq!(buckets[2].end, 360);
+        assert_eq!(buckets[2].average, Some(50.0));
+        assert_eq!(buckets[2].min, Some(50.0));
+        assert_eq!(buckets[2].max, Some(50.0));
+        assert_eq!(buckets[2].observations, 1);
+        for bucket in &buckets[3..12] {
+            assert!(bucket.is_empty());
+            assert_eq!(bucket.average, None);
+        }
+        assert_eq!(buckets[12].start, 1440);
+        assert_eq!(buckets[12].end, 1560);
+        assert_eq!(buckets[12].average, Some(7.0));
+        assert_eq!(buckets[12].observations, 1);
+        assert_eq!(buckets[0].resolution, HistoryResolution::Minute);
+    }
+
+    #[test]
+    fn chart_buckets_keep_gaps_and_measured_zeros_distinct() {
+        let mut history = History::new();
+        let day = DAY_BUCKET_SECONDS;
+        assert!(history.record(sample(0, 0.0)));
+        assert!(history.record(sample(3 * day, 5.0)));
+
+        let window = HistoryWindow::new(0, 7 * day);
+        let buckets = history.chart_buckets("m", Range::Week, window).unwrap();
+        assert_eq!(buckets.len(), 168);
+        assert_eq!(buckets[0].average, Some(0.0));
+        assert_eq!(buckets[0].min, Some(0.0));
+        assert_eq!(buckets[0].max, Some(0.0));
+        assert_eq!(buckets[0].observations, 1);
+        assert!(!buckets[0].is_empty());
+
+        let observed = (3 * day / HOUR_BUCKET_SECONDS) as usize;
+        assert_eq!(buckets[observed].average, Some(5.0));
+        assert_eq!(buckets[observed].min, Some(5.0));
+        assert_eq!(buckets[observed].max, Some(5.0));
+        assert_eq!(buckets[observed].observations, 1);
+
+        for (index, bucket) in buckets.iter().enumerate() {
+            if index == 0 || index == observed {
+                continue;
+            }
+            assert!(bucket.is_empty());
+            assert_eq!(bucket.average, None);
+            assert_eq!(bucket.min, None);
+            assert_eq!(bucket.max, None);
+            assert_eq!(bucket.observations, 0);
+        }
+
+        assert!(history.has_chart_observations("m", Range::Week, window));
+        assert!(history
+            .aggregate_chart_buckets("missing", ChartRangeSpec::for_range(Range::Week), window)
+            .is_none());
+        assert!(!history.has_chart_observations("missing", Range::Week, window));
+        assert!(!history.has_chart_observations(
+            "m",
+            Range::Week,
+            HistoryWindow::new(10 * day, 11 * day)
+        ));
+    }
+
+    #[test]
+    fn chart_buckets_clip_partial_final_bucket_and_allow_empty_windows() {
+        let mut history = History::new();
+        assert!(history.record(sample(0, 10.0)));
+        assert!(history.record(sample(900, 20.0)));
+
+        let spec = ChartRangeSpec::for_range(Range::Day);
+        let window = HistoryWindow::new(0, 1000);
+        let buckets = history.aggregate_chart_buckets("m", spec, window).unwrap();
+        assert_eq!(buckets.len(), 17);
+        assert_eq!(buckets[0].start, 0);
+        assert_eq!(buckets[0].end, 60);
+        assert_eq!(buckets[0].average, Some(10.0));
+        assert_eq!(buckets[15].start, 900);
+        assert_eq!(buckets[15].end, 960);
+        assert_eq!(buckets[15].average, Some(20.0));
+        assert_eq!(buckets[15].observations, 1);
+        assert_eq!(buckets[16].start, 960);
+        assert_eq!(buckets[16].end, 1000);
+        assert!(buckets[16].is_empty());
+        assert!(buckets.len() <= CHART_MAX_BUCKETS);
+
+        let empty_window = HistoryWindow::new(1000, 1000);
+        let no_buckets = history.aggregate_chart_buckets("m", spec, empty_window).unwrap();
+        assert!(no_buckets.is_empty());
+        let empty_series = history
+            .series_in_window("m", empty_window, HistoryResolution::Minute)
+            .unwrap();
+        assert_eq!(empty_series.resolution, HistoryResolution::Minute);
+        assert!(empty_series.is_empty());
+        assert!(!empty_series.has_observations());
+    }
+
+    #[test]
+    fn resolution_selection_falls_back_by_window_length() {
+        assert_eq!(HistoryResolution::for_duration(RAW_RETENTION_SECONDS), HistoryResolution::Raw);
+        assert_eq!(
+            HistoryResolution::for_duration(RAW_RETENTION_SECONDS + 1),
+            HistoryResolution::Minute
+        );
+        assert_eq!(
+            HistoryResolution::for_duration(6 * HOUR_BUCKET_SECONDS),
+            HistoryResolution::Minute
+        );
+        assert_eq!(
+            HistoryResolution::for_duration(MINUTE_RETENTION_SECONDS),
+            HistoryResolution::Minute
+        );
+        assert_eq!(
+            HistoryResolution::for_duration(MINUTE_RETENTION_SECONDS + 1),
+            HistoryResolution::Hour
+        );
+        assert_eq!(HistoryResolution::for_duration(WEEK_RANGE_SECONDS), HistoryResolution::Hour);
+        assert_eq!(HistoryResolution::for_duration(MONTH_RANGE_SECONDS), HistoryResolution::Hour);
+        assert_eq!(
+            HistoryResolution::for_duration(HOURLY_RETENTION_SECONDS + 1),
+            HistoryResolution::Day
+        );
+        assert_eq!(
+            HistoryResolution::for_duration(CHART_LIFETIME_MAX_SECONDS),
+            HistoryResolution::Day
+        );
+        assert_eq!(HistoryResolution::Minute.retention_seconds(), Some(MINUTE_RETENTION_SECONDS));
+        assert_eq!(HistoryResolution::Day.retention_seconds(), None);
+
+        let live_window = HistoryWindow::new(0, 6 * HOUR_BUCKET_SECONDS);
+        assert_eq!(
+            HistoryResolution::fit_to_window(HistoryResolution::Raw, live_window),
+            HistoryResolution::Minute
+        );
+        let week_window = HistoryWindow::new(0, WEEK_RANGE_SECONDS);
+        assert_eq!(
+            HistoryResolution::fit_to_window(HistoryResolution::Minute, week_window),
+            HistoryResolution::Hour
+        );
+        let lifetime_window = HistoryWindow::new(0, CHART_LIFETIME_MAX_SECONDS);
+        assert_eq!(
+            HistoryResolution::fit_to_window(HistoryResolution::Hour, lifetime_window),
+            HistoryResolution::Day
+        );
+        assert_eq!(
+            HistoryResolution::fit_to_window(HistoryResolution::Day, live_window),
+            HistoryResolution::Day
+        );
+
+        let mut history = History::new();
+        assert!(history.record(sample(100, 1.0)));
+        assert!(history.record(sample(200, 2.0)));
+
+        let raw_window = HistoryWindow::new(150, 250);
+        let raw = history.series_in_window("m", raw_window, HistoryResolution::Raw).unwrap();
+        assert_eq!(raw.resolution, HistoryResolution::Raw);
+        assert_eq!(raw.points.len(), 1);
+        assert_eq!(raw.points[0].at, 200);
+        assert_eq!(raw.points[0].value, 2.0);
+        assert!(raw.has_observations());
+
+        assert!(history.record(sample(1000, 3.0)));
+        let fallback = history.series_in_window("m", live_window, HistoryResolution::Raw).unwrap();
+        assert_eq!(fallback.resolution, HistoryResolution::Minute);
+        assert_eq!(
+            fallback
+                .points
+                .iter()
+                .map(|point| point.at)
+                .collect::<Vec<_>>(),
+            vec![60, 180, 960]
+        );
+        assert!(fallback.has_observations());
+
+        let week = history.series_in_window("m", week_window, HistoryResolution::Minute).unwrap();
+        assert_eq!(week.resolution, HistoryResolution::Hour);
+        assert_eq!(week.points.iter().map(|point| point.at).collect::<Vec<_>>(), vec![0]);
+        assert_eq!(week.points[0].aggregate.count, 3);
+        assert_eq!(week.provenance, Provenance::History);
+        assert_eq!(week.unit, "count");
+        assert!(history
+            .series_in_window("missing", live_window, HistoryResolution::Minute)
+            .is_none());
+    }
+
+    #[test]
+    fn lifetime_chart_caps_the_window_but_keeps_older_rollups() {
+        let day = DAY_BUCKET_SECONDS;
+        let mut history = History::new();
+        assert!(history.record(sample(0, 1.0)));
+        assert!(history.record(sample(200 * day, 2.0)));
+        assert!(history.record(sample(490 * day, 3.0)));
+
+        let spec = ChartRangeSpec::for_range(Range::Lifetime);
+        assert_eq!(spec.default_duration_seconds, 365 * day);
+        assert_eq!(spec.default_bucket_count(), 180);
+
+        let end = 500 * day;
+        let window = spec.window_ending_at(end);
+        assert_eq!(window.start, 135 * day);
+        let buckets = history.aggregate_chart_buckets("m", spec, window).unwrap();
+        assert_eq!(buckets.len(), 180);
+        assert_eq!(buckets.first().unwrap().start, 135 * day);
+        assert_eq!(buckets.last().unwrap().end, end);
+        assert_eq!(buckets[32].average, Some(2.0));
+        assert_eq!(buckets[175].average, Some(3.0));
+        assert!(buckets.iter().all(|bucket| bucket.start != 0));
+
+        let snapshot = history.snapshot();
+        let metric = &snapshot.metrics[0];
+        assert_eq!(metric.days.len(), 3);
+        assert!(metric.days.iter().any(|bucket| bucket.at == 0));
+        assert_eq!(history.lifetime("m").unwrap().count, 3);
+    }
+
+    #[test]
+    fn lifetime_chart_plan_covers_each_day_once_within_the_cap() {
+        let day = DAY_BUCKET_SECONDS;
+        let spec = ChartRangeSpec::for_range(Range::Lifetime);
+        let window = HistoryWindow::new(0, 365 * day);
+        let plan = ChartBucketPlan::for_window(spec, window);
+        assert_eq!(plan.resolution, HistoryResolution::Day);
+        assert_eq!(plan.len(), 180);
+        assert!(plan.len() <= CHART_MAX_BUCKETS);
+        assert_eq!(plan.intervals()[0].start, 0);
+        assert_eq!(plan.intervals()[179].end, window.end);
+        let mut two_day = 0;
+        let mut three_day = 0;
+        let mut next_day = 0;
+        for interval in plan.intervals() {
+            assert_eq!(interval.start, next_day * day);
+            let width_days = (interval.end - interval.start) / day;
+            assert!(width_days == 2 || width_days == 3);
+            if width_days == 2 {
+                two_day += 1;
+            } else {
+                three_day += 1;
+            }
+            next_day += width_days;
+            assert_eq!(interval.end, next_day * day);
+        }
+        assert_eq!(two_day, 175);
+        assert_eq!(three_day, 5);
+        assert_eq!(next_day, 365);
+        let spreads: Vec<_> = plan
+            .intervals()
+            .iter()
+            .enumerate()
+            .filter(|(_, interval)| interval.end - interval.start == 3 * day)
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(spreads, vec![30, 60, 90, 120, 150]);
+    }
+
+    #[test]
+    fn chart_plans_are_shared_and_capped_for_wide_windows() {
+        let day = DAY_BUCKET_SECONDS;
+        let mut history = History::new();
+        assert!(history.record(sample(0, 1.0)));
+
+        for range in Range::ALL {
+            let spec = ChartRangeSpec::for_range(range);
+            let default_window = spec.window_ending_at(spec.default_duration_seconds);
+            let plan = history.chart_bucket_plan("m", range, default_window).unwrap();
+            assert!(plan.len() <= CHART_MAX_BUCKETS, "{range:?}");
+            assert_eq!(
+                history.chart_buckets("m", range, default_window).unwrap().len(),
+                plan.len()
+            );
+
+            let wide_window = HistoryWindow::new(0, 1_000 * day);
+            for resolution in [
+                HistoryResolution::Raw,
+                HistoryResolution::Minute,
+                HistoryResolution::Hour,
+                HistoryResolution::Day,
+            ] {
+                let wide_plan = ChartBucketPlan::with_resolution(spec, wide_window, resolution);
+                assert!(wide_plan.len() <= CHART_MAX_BUCKETS, "{range:?}");
+                assert_eq!(wide_plan.resolution, HistoryResolution::Day);
+                assert_eq!(wide_plan.intervals()[0].start, wide_window.start);
+                assert_eq!(wide_plan.intervals()[wide_plan.len() - 1].end, wide_window.end);
+                for pair in wide_plan.intervals().windows(2) {
+                    assert_eq!(pair[0].end, pair[1].start);
+                }
+                let buckets = history
+                    .aggregate_chart_buckets_with_resolution(
+                        "m",
+                        spec,
+                        wide_window,
+                        resolution,
+                    )
+                    .unwrap();
+                assert_eq!(buckets.len(), wide_plan.len());
+                assert!(buckets.len() <= CHART_MAX_BUCKETS);
+                for (bucket, interval) in buckets.iter().zip(wide_plan.intervals()) {
+                    assert_eq!(bucket.start, interval.start);
+                    assert_eq!(bucket.end, interval.end);
+                }
+            }
+        }
+
+        let live = ChartRangeSpec::for_range(Range::Live);
+        let full = ChartBucketPlan::for_window(live, live.window_ending_at(21_600));
+        assert_eq!(full.len(), 180);
+        let zoomed = ChartBucketPlan::for_window(live, HistoryWindow::new(0, 3_600));
+        assert_eq!(zoomed.resolution, HistoryResolution::Minute);
+        assert_eq!(zoomed.len(), 60);
+        assert!(zoomed.intervals().iter().all(|interval| interval.end - interval.start == 60));
+        let partial = ChartBucketPlan::for_window(
+            live,
+            HistoryWindow::new(0, 180 * MINUTE_BUCKET_SECONDS + 1),
+        );
+        assert!(partial.len() <= CHART_MAX_BUCKETS);
+        assert_eq!(partial.intervals()[partial.len() - 1].end, 180 * MINUTE_BUCKET_SECONDS + 1);
+    }
+
+    #[test]
+    fn series_in_window_caps_points_and_coarsens_resolution() {
+        let mut dense = History::new();
+        for second in 0..300 {
+            assert!(dense.record(sample(second, second as f64)));
+        }
+        let dense_series = dense
+            .series_in_window("m", HistoryWindow::new(0, 300), HistoryResolution::Raw)
+            .unwrap();
+        assert_eq!(dense_series.resolution, HistoryResolution::Minute);
+        assert_eq!(dense_series.len(), 5);
+        assert!(dense_series.len() <= CHART_MAX_BUCKETS);
+        assert_eq!(
+            dense_series
+                .points
+                .iter()
+                .map(|point| point.aggregate.count)
+                .sum::<u64>(),
+            300
+        );
+
+        let mut daily = History::new();
+        let day = DAY_BUCKET_SECONDS;
+        for day_index in 0..365 {
+            assert!(daily.record(sample(day_index * day, day_index as f64)));
+        }
+        let daily_series = daily
+            .series_in_window("m", HistoryWindow::new(0, 365 * day), HistoryResolution::Day)
+            .unwrap();
+        assert_eq!(daily_series.resolution, HistoryResolution::Day);
+        assert_eq!(daily_series.len(), 122);
+        assert!(daily_series.len() <= CHART_MAX_BUCKETS);
+        assert_eq!(
+            daily_series
+                .points
+                .iter()
+                .map(|point| point.aggregate.count)
+                .sum::<u64>(),
+            365
+        );
+
+        let mut minutes = History::new();
+        for minute in 0..360 {
+            assert!(minutes.record(sample(minute * MINUTE_BUCKET_SECONDS, minute as f64)));
+        }
+        let live_window = HistoryWindow::new(0, 6 * HOUR_BUCKET_SECONDS);
+        let buckets = minutes.chart_buckets("m", Range::Live, live_window).unwrap();
+        assert_eq!(buckets.len(), CHART_MAX_BUCKETS);
+        assert_eq!(buckets[0].average, Some(0.5));
+        assert_eq!(buckets[0].observations, 2);
+        assert_eq!(buckets[179].average, Some(358.5));
+        assert_eq!(buckets[179].observations, 2);
+        assert_eq!(buckets.iter().map(|bucket| bucket.observations).sum::<u64>(), 360);
+        let capped = minutes.series_in_window("m", live_window, HistoryResolution::Minute).unwrap();
+        assert_eq!(capped.resolution, HistoryResolution::Hour);
+        assert_eq!(capped.len(), 6);
+        assert!(capped.len() <= CHART_MAX_BUCKETS);
     }
 }
