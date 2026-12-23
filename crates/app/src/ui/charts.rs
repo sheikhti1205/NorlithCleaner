@@ -1778,12 +1778,7 @@ pub fn fit_text(value: &str, available_width: f32, font_size: f32) -> String {
 
 /// Like `fit_text`, with an explicit font size multiplier for the ambient text
 /// scale so truncation matches the scaled glyphs.
-pub fn fit_text_at_scale(
-    value: &str,
-    available_width: f32,
-    font_size: f32,
-    scale: f32,
-) -> String {
+pub fn fit_text_at_scale(value: &str, available_width: f32, font_size: f32, scale: f32) -> String {
     if value.is_empty() || !available_width.is_finite() || available_width <= 0.0 {
         return String::new();
     }
@@ -3872,8 +3867,7 @@ fn hit_tooltip_size_at_scale(hit: &ChartHit, bounds: D2D_RECT_F, scale: f32) -> 
     let rows = hit.entries.len().max(1) as f32;
     let header_height = TOOLTIP_HEADER_HEIGHT * scale;
     let row_height = TOOLTIP_ROW_HEIGHT * scale;
-    let desired_height =
-        SPACE_2 + header_height + SPACE_1 + rows * row_height + SPACE_2;
+    let desired_height = SPACE_2 + header_height + SPACE_1 + rows * row_height + SPACE_2;
     let bounds_height = height(bounds);
     let max_height = if bounds_height.is_finite() && bounds_height > 0.0 {
         (bounds_height - SPACE_2).max(0.0)
@@ -4092,8 +4086,7 @@ pub fn draw_tooltip(
         1.0,
     );
     let inner = inset(placed, SPACE_2, SPACE_1);
-    let (title_lines, detail_lines) =
-        tooltip_wrapped_at_scale(title, detail, width(placed), scale);
+    let (title_lines, detail_lines) = tooltip_wrapped_at_scale(title, detail, width(placed), scale);
     let mut top = inner.top;
     for line in &title_lines {
         let line_bottom = (top + 17.0 * scale).min(inner.bottom);
@@ -5675,16 +5668,16 @@ mod tests {
             at_default
         );
         assert!(
-            fit_text_at_scale("abcdefgh", 30.0, TYPE_SMALL, 1.0).chars().count()
+            fit_text_at_scale("abcdefgh", 30.0, TYPE_SMALL, 1.0)
+                .chars()
+                .count()
                 > fit_text_at_scale("abcdefgh", 30.0, TYPE_SMALL, 1.25)
                     .chars()
                     .count()
         );
 
         assert!(
-            (badge_width_at_scale("Live", 1.25)
-                - badge_width_at_scale("Live", 1.0) * 1.25)
-                .abs()
+            (badge_width_at_scale("Live", 1.25) - badge_width_at_scale("Live", 1.0) * 1.25).abs()
                 < 1e-4
         );
         assert_eq!(chars_for_width_at_scale(100.0, 10.0, 1.0), 10);
@@ -5731,13 +5724,8 @@ mod tests {
         let large_rows = tooltip_row_plan_at_scale(hit.entries.len(), height(inner), 1.25);
         assert!(large_rows.0 <= normal_rows.0);
         for entry in &hit.entries {
-            let (_label_bounds, value_bounds) = tooltip_row_columns_at_scale(
-                inner,
-                0.0,
-                TOOLTIP_ROW_HEIGHT * 1.25,
-                entry,
-                1.25,
-            );
+            let (_label_bounds, value_bounds) =
+                tooltip_row_columns_at_scale(inner, 0.0, TOOLTIP_ROW_HEIGHT * 1.25, entry, 1.25);
             let needed = tooltip_text_width_at_scale(&entry.value_text, TYPE_CAPTION, 1.25);
             assert!(width(value_bounds) + 1e-4 >= needed);
             assert_eq!(

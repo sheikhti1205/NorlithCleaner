@@ -1009,19 +1009,20 @@ impl SettingsStore for JsonSettingsStore {
                 clamp_app_ui_scale_percent(value.min(u64::from(APP_UI_SCALE_MAX_PERCENT)) as u32)
             })
             .unwrap_or(APP_UI_SCALE_DEFAULT_PERCENT);
-        let app_text_scale_percent = get_ci(&document, "appTextScalePercent")
-            .and_then(Value::as_u64)
-            .map(|value| {
-                clamp_app_text_scale_percent(
-                    value.min(u64::from(APP_TEXT_SCALE_MAX_PERCENT)) as u32,
-                )
-            })
-            .unwrap_or(APP_TEXT_SCALE_DEFAULT_PERCENT);
+        let app_text_scale_percent =
+            get_ci(&document, "appTextScalePercent")
+                .and_then(Value::as_u64)
+                .map(|value| {
+                    clamp_app_text_scale_percent(
+                        value.min(u64::from(APP_TEXT_SCALE_MAX_PERCENT)) as u32
+                    )
+                })
+                .unwrap_or(APP_TEXT_SCALE_DEFAULT_PERCENT);
         let rail_text_scale_percent = get_ci(&document, "railTextScalePercent")
             .and_then(Value::as_u64)
             .map(|value| {
                 clamp_rail_text_scale_percent(
-                    value.min(u64::from(RAIL_TEXT_SCALE_MAX_PERCENT)) as u32,
+                    value.min(u64::from(RAIL_TEXT_SCALE_MAX_PERCENT)) as u32
                 )
             })
             .unwrap_or(RAIL_TEXT_SCALE_DEFAULT_PERCENT);
@@ -1100,11 +1101,15 @@ impl SettingsStore for JsonSettingsStore {
         );
         document.insert(
             "appTextScalePercent".to_string(),
-            json!(clamp_app_text_scale_percent(settings.app_text_scale_percent)),
+            json!(clamp_app_text_scale_percent(
+                settings.app_text_scale_percent
+            )),
         );
         document.insert(
             "railTextScalePercent".to_string(),
-            json!(clamp_rail_text_scale_percent(settings.rail_text_scale_percent)),
+            json!(clamp_rail_text_scale_percent(
+                settings.rail_text_scale_percent
+            )),
         );
         document.insert("railEdge".to_string(), json!(settings.rail_edge.name()));
         document.insert(
@@ -2980,9 +2985,18 @@ mod tests {
         .unwrap();
         let store = JsonSettingsStore::new(dir.file());
         let result = store.load();
-        assert_eq!(result.settings.app_ui_scale_percent, APP_UI_SCALE_MAX_PERCENT);
-        assert_eq!(result.settings.app_text_scale_percent, APP_TEXT_SCALE_MIN_PERCENT);
-        assert_eq!(result.settings.rail_text_scale_percent, RAIL_TEXT_SCALE_MAX_PERCENT);
+        assert_eq!(
+            result.settings.app_ui_scale_percent,
+            APP_UI_SCALE_MAX_PERCENT
+        );
+        assert_eq!(
+            result.settings.app_text_scale_percent,
+            APP_TEXT_SCALE_MIN_PERCENT
+        );
+        assert_eq!(
+            result.settings.rail_text_scale_percent,
+            RAIL_TEXT_SCALE_MAX_PERCENT
+        );
     }
 
     #[test]

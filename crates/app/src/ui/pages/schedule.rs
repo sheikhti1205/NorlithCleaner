@@ -1314,7 +1314,10 @@ fn popup_right_height(metrics: &PopupMetrics, cooldown_stacked: bool, sub_cols: 
 }
 
 fn popup_button_text_width(label: &str) -> f32 {
-    label.chars().count() as f32 * TYPE_BODY * POPUP_BUTTON_TEXT_FACTOR * charts::text_scale_factor()
+    label.chars().count() as f32
+        * TYPE_BODY
+        * POPUP_BUTTON_TEXT_FACTOR
+        * charts::text_scale_factor()
 }
 
 fn popup_button_required_width(label: &str) -> f32 {

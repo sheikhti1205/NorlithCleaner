@@ -687,12 +687,8 @@ impl App {
             schedule_popup,
             schedule_name,
         };
-        let tree = build_a11y_tree_scaled(
-            &frame,
-            self.dpi,
-            client_origin(self.window),
-            self.ui_scale,
-        );
+        let tree =
+            build_a11y_tree_scaled(&frame, self.dpi, client_origin(self.window), self.ui_scale);
         self.a11y.replace_tree(tree);
     }
 
@@ -2580,8 +2576,7 @@ impl App {
             ScaleSlider::AppText => &crate::state::APP_TEXT_SCALE_STEPS,
             ScaleSlider::RailText => &crate::state::RAIL_TEXT_SCALE_STEPS,
         };
-        let fraction =
-            ((x - slider.left) / (slider.right - slider.left).max(1.0)).clamp(0.0, 1.0);
+        let fraction = ((x - slider.left) / (slider.right - slider.left).max(1.0)).clamp(0.0, 1.0);
         Some(steps[(fraction * (steps.len() - 1) as f32).round() as usize])
     }
 
@@ -5641,9 +5636,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
 
     let a11y = a11y::provider_for(Arc::new(Mutex::new(A11yTree::new())));
     let page_view = PageViewState::from_settings(&shell.current_settings());
-    crate::ui::charts::set_text_scale_percent(
-        shell.current_settings().app_text_scale_percent,
-    );
+    crate::ui::charts::set_text_scale_percent(shell.current_settings().app_text_scale_percent);
     let run_schedules_at_startup = options.self_check.is_none();
     #[cfg(feature = "product")]
     let process_audit = AuditLog::open_default();

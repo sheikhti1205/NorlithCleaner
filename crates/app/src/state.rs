@@ -372,8 +372,9 @@ impl Default for UsageSort {
 pub const RAIL_SIZE_STEPS: [u32; 7] = [34, 40, 46, 51, 57, 62, 68];
 
 /// Selectable App UI scale steps, in percent.
-pub const APP_UI_SCALE_STEPS: [u32; 15] =
-    [80, 85, 90, 95, 100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 150];
+pub const APP_UI_SCALE_STEPS: [u32; 15] = [
+    80, 85, 90, 95, 100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 150,
+];
 /// Selectable App text scale steps, in percent.
 pub const APP_TEXT_SCALE_STEPS: [u32; 10] = [80, 85, 90, 95, 100, 105, 110, 115, 120, 125];
 /// Selectable Rail text scale steps, in percent.

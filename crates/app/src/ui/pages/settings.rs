@@ -1340,10 +1340,9 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
                 rail_text_current,
                 &rail_text_steps,
             ))),
-            Action::Command(PageCommand::SetRailTextScale(crate::state::next_scale_step(
-                rail_text_current,
-                &rail_text_steps,
-            ))),
+            Action::Command(PageCommand::SetRailTextScale(
+                crate::state::next_scale_step(rail_text_current, &rail_text_steps),
+            )),
             |value| Action::Command(PageCommand::SetRailTextScale(value)),
             RAIL_TEXT_SCALE_FOCUS,
         );

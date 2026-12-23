@@ -6267,8 +6267,7 @@ mod tests {
         let shell = layout_shell();
         let telemetry = layout_telemetry();
         let history = crate::history_store::HistoryStore::new_in_memory();
-        let tokens =
-            crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
+        let tokens = crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
         let view = PageViewState::default();
         let mut motion = MotionState::new(true);
         motion.snap_all(0);
@@ -6300,10 +6299,8 @@ mod tests {
             let hits = settings::hit_regions(&context);
             let check = |focus_id: &'static str, steps: &[u32], make: fn(u32) -> PageCommand| {
                 let focus = FocusId::new(focus_id);
-                let regions: Vec<&HitRegion> = hits
-                    .iter()
-                    .filter(|hit| hit.focus == Some(focus))
-                    .collect();
+                let regions: Vec<&HitRegion> =
+                    hits.iter().filter(|hit| hit.focus == Some(focus)).collect();
                 assert_eq!(
                     regions.len(),
                     steps.len() + 2,

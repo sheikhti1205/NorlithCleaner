@@ -1215,8 +1215,7 @@ pub fn paint_toast(canvas: &Canvas, layout: &ShellLayout, text: &str, progress: 
         return;
     }
     let text_scale = charts::text_scale_factor();
-    let estimated =
-        text.chars().count() as f32 * (TYPE_SMALL * 0.58 * text_scale) + SPACE_4 * 2.0;
+    let estimated = text.chars().count() as f32 * (TYPE_SMALL * 0.58 * text_scale) + SPACE_4 * 2.0;
     let toast_width = estimated.clamp(max_width.min(120.0), max_width);
     let toast_height = 34.0_f32.min(height(content));
     let left = content.left + (width(content) - toast_width) / 2.0;
