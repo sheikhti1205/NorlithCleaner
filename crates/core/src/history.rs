@@ -2191,13 +2191,16 @@ mod tests {
             .expect("buckets");
         assert_eq!(buckets.len(), 180);
         assert_eq!(
-            buckets
-                .iter()
-                .filter(|bucket| !bucket.is_empty())
-                .count(),
+            buckets.iter().filter(|bucket| !bucket.is_empty()).count(),
             180
         );
-        assert_eq!(buckets.iter().map(|bucket| bucket.observations).sum::<u64>(), 365);
+        assert_eq!(
+            buckets
+                .iter()
+                .map(|bucket| bucket.observations)
+                .sum::<u64>(),
+            365
+        );
     }
 
     #[test]

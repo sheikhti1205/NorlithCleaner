@@ -6909,7 +6909,15 @@ mod tests {
     }
 
     fn bucket_series(points: &[(i64, f64)]) -> Series {
-        series(Provenance::History, points)
+        Series {
+            metric: MetricId("test.metric"),
+            unit: MetricUnit::Percent,
+            provenance: Provenance::History,
+            points: points
+                .iter()
+                .map(|&(at, value)| SeriesPoint { at, value })
+                .collect(),
+        }
     }
 
     #[test]

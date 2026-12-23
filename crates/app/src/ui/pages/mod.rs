@@ -9544,7 +9544,15 @@ mod tests {
         // Pan enters Inspecting; Resume returns to Following with the
         // remembered Live duration; reset restores 6 hours.
         state.set_live_window_seconds(Page::Overview, 3_600);
-        assert!(state.pan_chart_time(Page::Overview, now, -1.0));
+        assert!(!state.pan_chart_time(Page::Overview, now, -1.0));
+        assert!(!state.is_inspecting(Page::Overview));
+        assert!(state.inspect_chart_bucket(
+            Page::Overview,
+            now - 1_800,
+            now - 1_200,
+            now,
+            None
+        ));
         assert!(state.is_inspecting(Page::Overview));
         assert!(state.resume_chart_view(Page::Overview));
         assert!(!state.is_inspecting(Page::Overview));
@@ -9606,7 +9614,13 @@ mod tests {
 
         state.set_live_window_seconds(Page::Overview, 3_600);
         state.set_chart_height_dip(420);
-        assert!(state.pan_chart_time(Page::Overview, now, -1.0));
+        assert!(state.inspect_chart_bucket(
+            Page::Overview,
+            now - 1_800,
+            now - 1_200,
+            now,
+            None
+        ));
         assert!(state.is_inspecting(Page::Overview));
         state.clear_chart_viewports();
         assert!(!state.is_inspecting(Page::Overview));
