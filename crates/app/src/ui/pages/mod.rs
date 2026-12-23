@@ -2934,9 +2934,9 @@ pub fn draw_chart_resize_controls(
     context: &PageContext<'_>,
     resize: &ChartResizeLayout,
 ) {
-    let height = context.chart_height();
-    let decrease_enabled = height > CHART_CARD_MIN_HEIGHT;
-    let increase_enabled = height < CHART_CARD_MAX_HEIGHT;
+    let chart_height = context.chart_height();
+    let decrease_enabled = chart_height > CHART_CARD_MIN_HEIGHT;
+    let increase_enabled = chart_height < CHART_CARD_MAX_HEIGHT;
     let decrease_action =
         Action::Command(PageCommand::AdjustChartHeight(-(CHART_HEIGHT_STEP_DIP as i32)));
     let increase_action =
