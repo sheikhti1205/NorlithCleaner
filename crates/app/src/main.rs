@@ -818,11 +818,46 @@ fn capture_usage_archive() -> norlith_core::usage::UsageStore {
     let day_two = day_one + day_ms;
     let mut archive = UsageStore::new(day_one);
     let day_one_apps: [(&str, &str, i64, u64, u64, u64); 5] = [
-        ("C:\\Apps\\Browser.exe", "Browser", 9, 900_000, 640 * 1024 * 1024, 52_000),
-        ("C:\\Apps\\Editor.exe", "Editor", 10, 720_000, 320 * 1024 * 1024, 31_000),
-        ("C:\\Apps\\Terminal.exe", "Terminal", 11, 540_000, 96 * 1024 * 1024, 12_000),
-        ("C:\\Apps\\Music.exe", "Music", 12, 360_000, 210 * 1024 * 1024, 8_000),
-        ("C:\\Apps\\Notes.exe", "Notes", 13, 180_000, 72 * 1024 * 1024, 4_000),
+        (
+            "C:\\Apps\\Browser.exe",
+            "Browser",
+            9,
+            900_000,
+            640 * 1024 * 1024,
+            52_000,
+        ),
+        (
+            "C:\\Apps\\Editor.exe",
+            "Editor",
+            10,
+            720_000,
+            320 * 1024 * 1024,
+            31_000,
+        ),
+        (
+            "C:\\Apps\\Terminal.exe",
+            "Terminal",
+            11,
+            540_000,
+            96 * 1024 * 1024,
+            12_000,
+        ),
+        (
+            "C:\\Apps\\Music.exe",
+            "Music",
+            12,
+            360_000,
+            210 * 1024 * 1024,
+            8_000,
+        ),
+        (
+            "C:\\Apps\\Notes.exe",
+            "Notes",
+            13,
+            180_000,
+            72 * 1024 * 1024,
+            4_000,
+        ),
     ];
     for (path, name, hour, duration, memory, cpu) in day_one_apps {
         let start = day_one + hour * 3_600_000;
@@ -833,8 +868,22 @@ fn capture_usage_archive() -> norlith_core::usage::UsageStore {
         let _ = archive.finish_foreground_session(start + duration as i64);
     }
     let day_two_apps: [(&str, &str, i64, u64, u64, u64); 2] = [
-        ("C:\\Apps\\Browser.exe", "Browser", 10, 1_200_000, 700 * 1024 * 1024, 64_000),
-        ("C:\\Apps\\Editor.exe", "Editor", 11, 600_000, 300 * 1024 * 1024, 26_000),
+        (
+            "C:\\Apps\\Browser.exe",
+            "Browser",
+            10,
+            1_200_000,
+            700 * 1024 * 1024,
+            64_000,
+        ),
+        (
+            "C:\\Apps\\Editor.exe",
+            "Editor",
+            11,
+            600_000,
+            300 * 1024 * 1024,
+            26_000,
+        ),
     ];
     for (path, name, hour, duration, memory, cpu) in day_two_apps {
         let start = day_two + hour * 3_600_000;
