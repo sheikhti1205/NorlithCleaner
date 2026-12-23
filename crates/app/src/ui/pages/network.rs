@@ -13,9 +13,10 @@ use super::{
     chart_controls_layout, chart_resize_hits, chart_resize_layout, clamped_chart_height,
     composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
     draw_metric_card_entrance, draw_page_heading, grid_layout, metric_entry, page_header_layout,
-    screen_rect, timeline_series_for_metrics, unavailable_message, BarListRow, ChartControlsLayout,
-    ChartResizeLayout, CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput,
-    BOTTOM_PADDING, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    screen_rect, timeline_chart_for_metrics, timeline_metrics_for_page, unavailable_message,
+    BarListRow, ChartControlsLayout, ChartResizeLayout, CompositionLayout, GridLayout, HitRegion,
+    PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP, SUMMARY_CARD_HEIGHT,
+    SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -180,13 +181,8 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             None,
         );
     }
-    let series = timeline_series_for_metrics(
-        context,
-        &[
-            (ids::NETWORK_RECEIVE_RATE, MetricUnit::BytesPerSecond, 41),
-            (ids::NETWORK_SEND_RATE, MetricUnit::BytesPerSecond, 42),
-        ],
-    );
+    let metrics = timeline_metrics_for_page(Page::Network).unwrap_or(&[]);
+    let timeline = timeline_chart_for_metrics(context, metrics);
     let labels = ["Receive", "Send"];
     let colors = [SeriesColor::Blue, SeriesColor::Teal];
     let reason = metric_entry(context.telemetry, ids::NETWORK_RECEIVE_RATE)
@@ -196,7 +192,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         title: "Network transfer",
         unit: MetricUnit::BytesPerSecond,
         range: context.range(),
-        series: &series,
+        series: &timeline.series,
         labels: &labels,
         colors: &colors,
         presentation: context.presentation(),
@@ -206,6 +202,8 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         composition: false,
         time_window: context.chart_time_window(),
         combo_styles: &[],
+        buckets: &timeline.buckets,
+        inspecting: context.is_inspecting(),
     };
     draw_chart_card(
         canvas,

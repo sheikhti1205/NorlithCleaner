@@ -6,7 +6,7 @@
 //! by the host through `ui::motion::MotionState`; no timer is started here.
 
 use norlith_core::chart;
-use norlith_core::history::HistoryWindow;
+use norlith_core::history::{HistoryResolution, HistoryWindow};
 use norlith_core::metrics::{
     MetricUnit, Provenance, Range, Series, SeriesPoint, NO_VALUE_REASON, UNAVAILABLE_TEXT,
 };
@@ -268,6 +268,45 @@ impl ComboSeriesStyle {
     }
 }
 
+/// Aggregate metadata for one displayed timeline bucket, carried beside the
+/// series points from the shared history bucket plan.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChartBucketMeta {
+    pub start: i64,
+    pub end: i64,
+    pub average: Option<f64>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub observations: u64,
+    pub resolution: HistoryResolution,
+    /// True when this is a shorter final bucket at the window edge.
+    pub partial: bool,
+    /// True when this is the live right-edge bucket still accumulating.
+    pub current: bool,
+}
+
+impl ChartBucketMeta {
+    pub fn span(self) -> ChartBucketSpan {
+        ChartBucketSpan {
+            start: self.start,
+            end: self.end,
+            resolution: self.resolution,
+            partial: self.partial,
+            current: self.current,
+        }
+    }
+}
+
+/// Shared interval metadata of one timeline bucket hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChartBucketSpan {
+    pub start: i64,
+    pub end: i64,
+    pub resolution: HistoryResolution,
+    pub partial: bool,
+    pub current: bool,
+}
+
 /// Input for one shared chart card.
 #[derive(Clone, Copy, Debug)]
 pub struct ChartInput<'a> {
@@ -294,6 +333,11 @@ pub struct ChartInput<'a> {
     pub time_window: Option<HistoryWindow>,
     /// Per-series Combo layer styles; empty uses the page defaults.
     pub combo_styles: &'a [ComboSeriesStyle],
+    /// Per-series bucket metadata aligned to each series' points; empty for
+    /// preview or non-timeline series.
+    pub buckets: &'a [Vec<ChartBucketMeta>],
+    /// Whether the visible window is a frozen inspected interval.
+    pub inspecting: bool,
 }
 
 impl ChartInput<'_> {
@@ -325,6 +369,28 @@ impl ChartInput<'_> {
         (0..self.series.len())
             .map(|index| self.combo_style(index))
             .collect()
+    }
+
+    /// Bucket metadata for one series at a bucket midpoint timestamp.
+    pub fn bucket_at(&self, series_index: usize, at: i64) -> Option<(usize, ChartBucketMeta)> {
+        let row = self.buckets.get(series_index)?;
+        row.iter()
+            .enumerate()
+            .find(|(_, meta)| meta.start + (meta.end - meta.start) / 2 == at)
+            .or_else(|| {
+                row.iter()
+                    .enumerate()
+                    .find(|(_, meta)| meta.start <= at && at < meta.end)
+            })
+            .map(|(index, meta)| (index, *meta))
+    }
+
+    /// Bucket metadata from any series sharing a bucket at a midpoint.
+    pub fn any_bucket_at(&self, at: i64) -> Option<(usize, ChartBucketMeta)> {
+        self.buckets
+            .iter()
+            .enumerate()
+            .find_map(|(series_index, _)| self.bucket_at(series_index, at))
     }
 }
 
@@ -1540,6 +1606,12 @@ pub struct ChartHitEntry {
     pub pixel: chart::Point,
     /// Whether this series is drawn as bars in the active presentation.
     pub is_bar: bool,
+    /// Bucket aggregate metadata for this series at the hovered time.
+    pub bucket: Option<ChartBucketMeta>,
+    /// Secondary tooltip line with min/max/count or a gap message.
+    pub detail_text: String,
+    /// Drawing style label for this series in the active presentation.
+    pub style_text: Option<String>,
 }
 
 impl ChartHitEntry {
@@ -1571,6 +1643,8 @@ pub struct ChartHit {
     pub crosshair: chart::Point,
     /// Every series value at `at`, in series order.
     pub entries: Vec<ChartHitEntry>,
+    /// Shared timeline bucket interval metadata when this hit is a bucket.
+    pub bucket: Option<ChartBucketSpan>,
 }
 
 impl ChartHit {
@@ -1667,6 +1741,25 @@ fn nearest_visible_x_index(
     best.map(|(index, _)| index)
 }
 
+fn hit_time_text(input: &ChartInput<'_>, at: i64, bucket: Option<ChartBucketSpan>) -> String {
+    match bucket {
+        Some(span) => bucket_tooltip_text(input, span),
+        None => input_time_label(input, at),
+    }
+}
+
+fn hit_bucket_span(
+    input: &ChartInput<'_>,
+    series_index: usize,
+    at: i64,
+) -> Option<ChartBucketSpan> {
+    input
+        .bucket_at(series_index, at)
+        .map(|(_, meta)| meta)
+        .or_else(|| input.any_bucket_at(at).map(|(_, meta)| meta))
+        .map(ChartBucketMeta::span)
+}
+
 fn hit_line_with_domains(
     input: &ChartInput<'_>,
     plot: chart::Rect,
@@ -1706,6 +1799,7 @@ fn hit_line_with_domains(
     let (series_index, point_index, sample, pixel, _) = best?;
     let at = sample.at;
     let entries = line_entries(input, at, domains, plot);
+    let bucket = hit_bucket_span(input, series_index, at);
     Some(ChartHit {
         series_index,
         point_index: Some(point_index),
@@ -1713,10 +1807,11 @@ fn hit_line_with_domains(
         pixel,
         series_label: input.series_label(series_index).to_string(),
         value_text: input.unit.format_value(sample.value),
-        time_text: input_time_label(input, at),
+        time_text: hit_time_text(input, at, bucket),
         at,
         crosshair: pixel,
         entries,
+        bucket,
     })
 }
 
@@ -1739,6 +1834,7 @@ fn hit_combo_windowed(
             plot.width / geometry.categories.len() as f64
         };
         let category_x = plot.x + slot * (segment.category as f64 + 0.5);
+        let bucket = hit_bucket_span(input, segment.series, at);
         return Some(ChartHit {
             series_index: segment.series,
             point_index: None,
@@ -1749,13 +1845,14 @@ fn hit_combo_windowed(
             pixel: segment.rect.center(),
             series_label: input.series_label(segment.series).to_string(),
             value_text: input.unit.format_value(segment.value),
-            time_text: input_time_label(input, at),
+            time_text: hit_time_text(input, at, bucket),
             at,
             crosshair: chart::Point::new(
                 category_x,
                 chart::scale_y(domains.y, plot, segment.value),
             ),
             entries,
+            bucket,
         });
     }
     hit_line_with_domains(input, plot, cursor, domains, |series_index| {
@@ -1781,6 +1878,7 @@ fn hit_bar_windowed(
         plot.width / geometry.categories.len() as f64
     };
     let category_x = plot.x + slot * (segment.category as f64 + 0.5);
+    let bucket = hit_bucket_span(input, segment.series, at);
     Some(ChartHit {
         series_index: segment.series,
         point_index: None,
@@ -1791,14 +1889,49 @@ fn hit_bar_windowed(
         pixel: segment.rect.center(),
         series_label: input.series_label(segment.series).to_string(),
         value_text: input.unit.format_value(segment.value),
-        time_text: input_time_label(input, at),
+        time_text: hit_time_text(input, at, bucket),
         at,
         crosshair: chart::Point::new(
             category_x,
             chart::scale_y(geometry.domain, plot, segment.value),
         ),
         entries,
+        bucket,
     })
+}
+
+/// Finds the painted bar under a cursor and returns its bucket metadata.
+/// Line/area/dot marks, gaps, overlays and non-bar Combo layers return None.
+pub fn bar_bucket_at(
+    input: &ChartInput<'_>,
+    plot_bounds: D2D_RECT_F,
+    cursor_x: f32,
+    cursor_y: f32,
+) -> Option<ChartBucketMeta> {
+    if !cursor_x.is_finite() || !cursor_y.is_finite() {
+        return None;
+    }
+    let cursor = chart::Point::new(cursor_x as f64, cursor_y as f64);
+    let geometry = match input.presentation {
+        ChartPresentation::Bars
+        | ChartPresentation::GroupedBars
+        | ChartPresentation::StackedBars => {
+            bar_geometry_windowed(input, plot_bounds, ChartWindow::FULL)
+        }
+        ChartPresentation::Combo => {
+            combo_bar_geometry_windowed(input, plot_bounds, ChartWindow::FULL)
+        }
+        _ => return None,
+    };
+    let segment = bar_hit(&geometry.segments, cursor)?;
+    if segment.rect.width <= 0.0 || segment.rect.height <= 0.0 {
+        return None;
+    }
+    let category = geometry.categories.get(segment.category)?;
+    input
+        .bucket_at(segment.series, category.at)
+        .or_else(|| input.any_bucket_at(category.at))
+        .map(|(_, meta)| meta)
 }
 
 /// Whether a series is drawn as bars in this presentation.
@@ -1833,12 +1966,56 @@ fn entry_value(input: &ChartInput<'_>, series_index: usize, at: i64) -> Option<f
     series_value_at(series, at)
 }
 
+fn entry_style_label(input: &ChartInput<'_>, series_index: usize) -> String {
+    match input.presentation {
+        ChartPresentation::Combo => {
+            let style = input.combo_style(series_index);
+            match style.overlay {
+                Some(overlay) if overlay != style.style => {
+                    format!("{} + {}", style.style.label(), overlay.label())
+                }
+                _ => style.style.label().to_string(),
+            }
+        }
+        other => other.label().to_string(),
+    }
+}
+
+fn bucket_entry_detail(input: &ChartInput<'_>, bucket: &ChartBucketMeta) -> String {
+    if bucket.observations == 0 || bucket.average.is_none() {
+        return "No readings in this interval".to_string();
+    }
+    let min = bucket
+        .min
+        .map(|value| input.unit.format_value(value))
+        .unwrap_or_else(|| UNAVAILABLE_TEXT.to_string());
+    let max = bucket
+        .max
+        .map(|value| input.unit.format_value(value))
+        .unwrap_or_else(|| UNAVAILABLE_TEXT.to_string());
+    let count = if bucket.observations == 1 {
+        "1 reading".to_string()
+    } else {
+        format!("{} readings", bucket.observations)
+    };
+    format!("min {min} · max {max} · {count}")
+}
+
 fn chart_hit_entry(
     input: &ChartInput<'_>,
     series_index: usize,
     value: Option<f64>,
     pixel: chart::Point,
+    at: i64,
 ) -> ChartHitEntry {
+    let bucket = input.bucket_at(series_index, at).map(|(_, meta)| meta);
+    let detail_text = bucket
+        .as_ref()
+        .map(|meta| bucket_entry_detail(input, meta))
+        .unwrap_or_default();
+    let style_text = bucket
+        .is_some()
+        .then(|| entry_style_label(input, series_index));
     ChartHitEntry {
         series_index,
         label: input.series_label(series_index).to_string(),
@@ -1849,6 +2026,9 @@ fn chart_hit_entry(
         color: input.series_color(series_index),
         pixel,
         is_bar: entry_is_bar(input, series_index),
+        bucket,
+        detail_text,
+        style_text,
     }
 }
 
@@ -1868,7 +2048,7 @@ fn line_entries(
                 // Built directly so the NaN y survives; `Point::new` would zero it.
                 None => chart::Point { x, y: f64::NAN },
             };
-            chart_hit_entry(input, series_index, value, pixel)
+            chart_hit_entry(input, series_index, value, pixel, at)
         })
         .collect()
 }
@@ -1898,7 +2078,7 @@ fn bar_entries(
                 Some(value) => chart::Point::new(x, chart::scale_y(geometry.domain, plot, value)),
                 None => chart::Point { x, y: f64::NAN },
             };
-            chart_hit_entry(input, series_index, value, pixel)
+            chart_hit_entry(input, series_index, value, pixel, at)
         })
         .collect()
 }
@@ -1972,6 +2152,121 @@ pub fn input_time_label(input: &ChartInput<'_>, at: i64) -> String {
     match input_time_duration(input) {
         Some(duration) => format_time_label_for_duration(at, duration),
         None => format_time_label(at, input.range),
+    }
+}
+
+/// Human wording for one stored history resolution.
+pub fn resolution_phrase(resolution: HistoryResolution) -> &'static str {
+    match resolution {
+        HistoryResolution::Raw => "raw readings",
+        HistoryResolution::Minute => "minute averages",
+        HistoryResolution::Hour => "hourly averages",
+        HistoryResolution::Day => "daily averages",
+    }
+}
+
+fn format_interval_endpoint(at: i64, visible_duration: i64, span: i64) -> String {
+    let days = at.div_euclid(86_400);
+    let day_seconds = at.rem_euclid(86_400);
+    let hour = day_seconds / 3_600;
+    let minute = (day_seconds % 3_600) / 60;
+    let second = day_seconds % 60;
+    let (year, month, day) = civil_from_days(days);
+    if visible_duration <= 2 * 3_600 || span < 60 {
+        if visible_duration > 86_400 {
+            format!("{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}")
+        } else {
+            format!("{hour:02}:{minute:02}:{second:02}")
+        }
+    } else if visible_duration <= 2 * 86_400 || span < 3_600 {
+        if visible_duration > 86_400 {
+            format!("{month:02}-{day:02} {hour:02}:{minute:02}")
+        } else {
+            format!("{hour:02}:{minute:02}")
+        }
+    } else if visible_duration <= 120 * 86_400 {
+        if span < 86_400 {
+            format!("{month:02}-{day:02} {hour:02}:{minute:02}")
+        } else {
+            format!("{month:02}-{day:02}")
+        }
+    } else if span < 86_400 {
+        format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
+    } else if span < 28 * 86_400 {
+        format!("{year:04}-{month:02}-{day:02}")
+    } else {
+        format!("{year:04}-{month:02}")
+    }
+}
+
+/// Formats a half-open interval `[start, end)` for tooltip and inspection text,
+/// using precision suited to the visible duration and interval span.
+pub fn format_bucket_interval_label(
+    start: i64,
+    end: i64,
+    visible_duration: Option<i64>,
+) -> String {
+    let span = end.saturating_sub(start).max(0);
+    let visible = visible_duration.unwrap_or(span).max(0);
+    format!(
+        "{}–{}",
+        format_interval_endpoint(start, visible, span),
+        format_interval_endpoint(end, visible, span)
+    )
+}
+
+fn bucket_tooltip_suffix(span: ChartBucketSpan) -> &'static str {
+    match (span.partial, span.current) {
+        (true, true) => " · partial current",
+        (true, false) => " · partial",
+        (false, true) => " · current",
+        (false, false) => "",
+    }
+}
+
+/// Tooltip heading timestamp for a hit, widening to the bucket interval.
+pub fn bucket_tooltip_text(input: &ChartInput<'_>, span: ChartBucketSpan) -> String {
+    let duration = input_time_duration(input);
+    format!(
+        "{}{}",
+        format_bucket_interval_label(span.start, span.end, duration),
+        bucket_tooltip_suffix(span)
+    )
+}
+
+fn timeline_resolution(input: &ChartInput<'_>) -> Option<HistoryResolution> {
+    input
+        .buckets
+        .iter()
+        .find_map(|row| row.first().map(|meta| meta.resolution))
+        .or_else(|| input.time_window.map(HistoryResolution::for_window))
+}
+
+/// Header summary text while a frozen timeline window is being inspected,
+/// naming the absolute interval and its resolution; a single source bucket
+/// reports honestly that no finer detail is retained.
+pub fn inspection_status_text(input: &ChartInput<'_>) -> Option<String> {
+    if !input.inspecting {
+        return None;
+    }
+    let window = input.time_window?;
+    if window.is_empty() {
+        return None;
+    }
+    let interval = format_bucket_interval_label(
+        window.start,
+        window.end,
+        Some(window.duration_seconds()),
+    );
+    let resolution = timeline_resolution(input)?;
+    let phrase = resolution_phrase(resolution);
+    let single_source_bucket = input.buckets.iter().any(|row| {
+        row.len() == 1 && row[0].start == window.start && row[0].end == window.end
+    });
+    if single_source_bucket {
+        Some(format!("Viewing {interval} · Only {phrase} are available for this period."))
+    } else {
+        Some(format!("Viewing {interval} · {phrase}"))
     }
 }
 
@@ -3009,6 +3304,30 @@ fn draw_header(canvas: &Canvas<'_>, layout: &ChartLayout, input: &ChartInput<'_>
             canvas.chip(badge_rect, label, tone);
         }
         right -= badge + SPACE_1;
+    }
+    if let Some(status) = inspection_status_text(input) {
+        let available = (right - layout.header.left).max(0.0);
+        let width_text = estimated_text_width_at_scale(&status, TYPE_MICRO, text_scale_factor());
+        let status_width = width_text.min(available * 0.72).max(0.0);
+        if status_width > 0.0 {
+            let status_bounds = rect(
+                (right - status_width).max(layout.header.left),
+                layout.header.top + 2.0,
+                right,
+                layout.header.bottom - 2.0,
+            );
+            draw_text_fit(
+                canvas,
+                &status,
+                status_bounds,
+                TYPE_MICRO,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                TextAlign::Trailing,
+                true,
+                brush_ref(&canvas.brushes.muted),
+            );
+            right = status_bounds.left - SPACE_2;
+        }
     }
     let title_right = (right - SPACE_2).max(layout.header.left);
     let title_bounds = rect(
@@ -4129,6 +4448,8 @@ const TOOLTIP_MIN_WIDTH: f32 = 140.0;
 const TOOLTIP_COLUMN_SLACK: f32 = 10.0;
 /// Horizontal gap between the label and value columns, in DIPs.
 const TOOLTIP_COLUMN_GAP: f32 = SPACE_3;
+/// Extra height of one bucket detail line in the multi-series tooltip.
+const TOOLTIP_DETAIL_HEIGHT: f32 = 13.0;
 
 /// Estimated width of one tooltip text column plus its slack.
 #[cfg(test)]
@@ -4140,13 +4461,40 @@ fn tooltip_text_width_at_scale(value: &str, font_size: f32, scale: f32) -> f32 {
     estimated_text_width_at_scale(value, font_size, scale) + TOOLTIP_COLUMN_SLACK
 }
 
+/// Display label of one tooltip row, including the series drawing style.
+fn tooltip_entry_label(entry: &ChartHitEntry) -> String {
+    match entry.style_text.as_deref() {
+        Some(style) if !style.is_empty() => format!("{} · {}", entry.label, style),
+        _ => entry.label.clone(),
+    }
+}
+
+/// Height one tooltip entry needs, including its optional bucket detail line.
+fn tooltip_entry_height_at_scale(entry: &ChartHitEntry, scale: f32) -> f32 {
+    if entry.detail_text.is_empty() {
+        TOOLTIP_ROW_HEIGHT * scale
+    } else {
+        (TOOLTIP_ROW_HEIGHT + TOOLTIP_DETAIL_HEIGHT) * scale
+    }
+}
+
 /// Width one entry row needs: swatch, gap, label, gap and full value column.
 fn tooltip_row_width_at_scale(entry: &ChartHitEntry, scale: f32) -> f32 {
-    TOOLTIP_SWATCH_RADIUS * 2.0
+    let label = tooltip_entry_label(entry);
+    let label_width = tooltip_text_width_at_scale(&label, TYPE_CAPTION, scale);
+    let detail_width = if entry.detail_text.is_empty() {
+        0.0
+    } else {
+        TOOLTIP_SWATCH_RADIUS * 2.0
+            + SPACE_2
+            + tooltip_text_width_at_scale(&entry.detail_text, TYPE_MICRO, scale)
+    };
+    let row_width = TOOLTIP_SWATCH_RADIUS * 2.0
         + SPACE_2
-        + tooltip_text_width_at_scale(&entry.label, TYPE_CAPTION, scale)
+        + label_width
         + TOOLTIP_COLUMN_GAP
-        + tooltip_text_width_at_scale(&entry.value_text, TYPE_CAPTION, scale)
+        + tooltip_text_width_at_scale(&entry.value_text, TYPE_CAPTION, scale);
+    row_width.max(detail_width)
 }
 
 /// Label and value bounds for one tooltip row. The value column always gets
@@ -4212,10 +4560,18 @@ fn hit_tooltip_size_at_scale(hit: &ChartHit, bounds: D2D_RECT_F, scale: f32) -> 
     let min_width = TOOLTIP_MIN_WIDTH.min(max_width);
     let padded = content_width + SPACE_3 * 2.0;
     let width_value = padded.clamp(min_width, max_width);
-    let rows = hit.entries.len().max(1) as f32;
+    let entries_height: f32 = hit
+        .entries
+        .iter()
+        .map(|entry| tooltip_entry_height_at_scale(entry, scale))
+        .sum();
+    let rows_height = if hit.entries.is_empty() {
+        TOOLTIP_ROW_HEIGHT * scale
+    } else {
+        entries_height
+    };
     let header_height = TOOLTIP_HEADER_HEIGHT * scale;
-    let row_height = TOOLTIP_ROW_HEIGHT * scale;
-    let desired_height = SPACE_2 + header_height + SPACE_1 + rows * row_height + SPACE_2;
+    let desired_height = SPACE_2 + header_height + SPACE_1 + rows_height + SPACE_2;
     let bounds_height = height(bounds);
     let max_height = if bounds_height.is_finite() && bounds_height > 0.0 {
         (bounds_height - SPACE_2).max(0.0)
@@ -4256,6 +4612,50 @@ fn tooltip_row_plan_at_scale(entry_count: usize, inner_height: f32, scale: f32) 
     (shown, entry_count - shown)
 }
 
+/// Rows shown and rows hidden for a tooltip that may include bucket detail
+/// lines. The plan uses each entry's own height and reserves one standard row
+/// for the "+N more" line when not every entry fits.
+fn tooltip_entry_plan_at_scale(
+    entries: &[ChartHitEntry],
+    inner_height: f32,
+    scale: f32,
+) -> (usize, usize) {
+    if entries.is_empty() {
+        return (0, 0);
+    }
+    let scale = sanitize_text_scale(scale);
+    let usable = if inner_height.is_finite() {
+        (inner_height - TOOLTIP_HEADER_HEIGHT * scale - SPACE_1 * scale).max(0.0)
+    } else {
+        0.0
+    };
+    let mut shown = 0usize;
+    let mut used = 0.0_f32;
+    for entry in entries {
+        let step = tooltip_entry_height_at_scale(entry, scale);
+        if used + step > usable + 0.001 {
+            break;
+        }
+        used += step;
+        shown += 1;
+    }
+    if shown == entries.len() {
+        return (shown, 0);
+    }
+    if shown == 0 {
+        return (0, entries.len());
+    }
+    let more_height = TOOLTIP_ROW_HEIGHT * scale;
+    while shown > 0 && used + more_height > usable + 0.001 {
+        shown -= 1;
+        used -= tooltip_entry_height_at_scale(&entries[shown], scale);
+    }
+    if shown == 0 {
+        return (0, entries.len());
+    }
+    (shown, entries.len() - shown)
+}
+
 /// Draws the multi-series tooltip: the shared time once, then one colour-coded
 /// row per series. Missing samples show a hollow swatch and the unavailable
 /// marker instead of a fabricated zero.
@@ -4286,7 +4686,6 @@ pub fn draw_hit_tooltip(canvas: &Canvas<'_>, bounds: D2D_RECT_F, hit: &ChartHit)
         return;
     }
     let header_height = TOOLTIP_HEADER_HEIGHT * scale;
-    let row_height = TOOLTIP_ROW_HEIGHT * scale;
     let header_bottom = (inner.top + header_height).min(inner.bottom);
     draw_text_fit(
         canvas,
@@ -4299,15 +4698,17 @@ pub fn draw_hit_tooltip(canvas: &Canvas<'_>, bounds: D2D_RECT_F, hit: &ChartHit)
         brush_ref(&canvas.brushes.tooltip_ink),
     );
     let mut top = header_bottom + SPACE_1 * scale;
-    let (shown, hidden) = tooltip_row_plan_at_scale(hit.entries.len(), height(inner), scale);
+    let (shown, hidden) = tooltip_entry_plan_at_scale(&hit.entries, height(inner), scale);
     for entry in hit.entries.iter().take(shown) {
-        if top + row_height > inner.bottom + 0.5 {
+        let entry_height = tooltip_entry_height_at_scale(entry, scale);
+        if top + entry_height > inner.bottom + 0.5 {
             break;
         }
         draw_tooltip_entry_row(canvas, inner, top, entry, scale);
-        top += row_height;
+        top += entry_height;
     }
     if hidden > 0 {
+        let row_height = TOOLTIP_ROW_HEIGHT * scale;
         let more = format!("+{hidden} more");
         draw_text_fit(
             canvas,
@@ -4335,6 +4736,7 @@ fn draw_tooltip_entry_row(
     scale: f32,
 ) {
     let row_height = TOOLTIP_ROW_HEIGHT * scale;
+    let entry_height = tooltip_entry_height_at_scale(entry, scale);
     let row_bottom = (top + row_height).min(inner.bottom);
     if row_bottom <= top {
         return;
@@ -4364,9 +4766,10 @@ fn draw_tooltip_entry_row(
     } else {
         brush_ref(&canvas.brushes.tooltip_ink)
     };
+    let label = tooltip_entry_label(entry);
     draw_text_fit(
         canvas,
-        &entry.label,
+        &label,
         label_bounds,
         TYPE_CAPTION,
         DWRITE_FONT_WEIGHT_NORMAL,
@@ -4384,6 +4787,28 @@ fn draw_tooltip_entry_row(
         true,
         row_brush,
     );
+    if !entry.detail_text.is_empty() {
+        let detail_top = row_bottom;
+        let detail_bottom = (top + entry_height).min(inner.bottom);
+        if detail_bottom > detail_top {
+            let detail_bounds = rect(
+                inner.left + TOOLTIP_SWATCH_RADIUS * 2.0 + SPACE_2,
+                detail_top,
+                inner.right,
+                detail_bottom,
+            );
+            draw_text_fit(
+                canvas,
+                &entry.detail_text,
+                detail_bounds,
+                TYPE_MICRO,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                TextAlign::Leading,
+                true,
+                brush_ref(&canvas.brushes.muted),
+            );
+        }
+    }
 }
 
 /// Marks the hovered point on each non-bar series so every tooltip row is
@@ -4745,6 +5170,8 @@ mod tests {
             composition: false,
             time_window: None,
             combo_styles: &[],
+            buckets: &[],
+            inspecting: false,
         }
     }
 
@@ -5532,6 +5959,8 @@ mod tests {
             composition: false,
             time_window: None,
             combo_styles: &[],
+            buckets: &[],
+            inspecting: false,
         }
     }
 
@@ -5766,6 +6195,9 @@ mod tests {
             color: SeriesColor::Blue,
             pixel: chart::Point::new(100.0, 50.0),
             is_bar: false,
+            bucket: None,
+            detail_text: String::new(),
+            style_text: None,
         }
     }
 
@@ -5787,6 +6219,7 @@ mod tests {
             at: 0,
             crosshair: chart::Point::new(100.0, 50.0),
             entries,
+            bucket: None,
         }
     }
 
@@ -6129,6 +6562,8 @@ mod tests {
             composition: false,
             time_window: Some(window),
             combo_styles: &[],
+            buckets: &[],
+            inspecting: false,
         };
         assert_eq!(input_time_label(&spec, 86_400), "00:00:00");
         assert_eq!(input_time_duration(&spec), Some(300));
@@ -6178,6 +6613,8 @@ mod tests {
             composition: false,
             time_window: window,
             combo_styles: &[],
+            buckets: &[],
+            inspecting: false,
         };
         assert_eq!(chart_state(&input), chart::ChartState::Ready);
         let bounds = rect(0.0, 0.0, 240.0, 140.0);
@@ -6434,4 +6871,280 @@ mod tests {
         assert_eq!(combo_layers(&custom_spec).len(), 2);
     }
 
+    fn bucket_meta(
+        start: i64,
+        end: i64,
+        value: Option<f64>,
+        observations: u64,
+    ) -> ChartBucketMeta {
+        ChartBucketMeta {
+            start,
+            end,
+            average: value,
+            min: value,
+            max: value,
+            observations,
+            resolution: HistoryResolution::Minute,
+            partial: false,
+            current: false,
+        }
+    }
+
+    fn bucket_series(points: &[(i64, f64)]) -> Series {
+        series(Provenance::History, points)
+    }
+
+    #[test]
+    fn bar_bucket_hits_map_first_middle_last_and_short_final_intervals() {
+        let data = bucket_series(&[(30, 10.0), (90, 20.0), (150, 30.0), (190, 40.0)]);
+        let metas = vec![
+            bucket_meta(0, 60, Some(10.0), 4),
+            bucket_meta(60, 120, Some(20.0), 5),
+            bucket_meta(120, 180, Some(30.0), 6),
+            ChartBucketMeta {
+                partial: true,
+                ..bucket_meta(180, 200, Some(40.0), 1)
+            },
+        ];
+        let rows = vec![metas];
+        let mut spec = input(std::slice::from_ref(&data), ChartPresentation::Bars);
+        spec.buckets = &rows;
+        spec.time_window = Some(HistoryWindow::new(0, 200));
+        let bounds = rect(0.0, 0.0, 360.0, 180.0);
+        let geometry = bar_geometry(&spec, bounds);
+        assert_eq!(geometry.categories.len(), 4);
+        let expected = [(0, 60), (60, 120), (120, 180), (180, 200)];
+        for (category, (start, end)) in expected.into_iter().enumerate() {
+            let segment = geometry
+                .segments
+                .iter()
+                .find(|segment| segment.category == category)
+                .copied()
+                .expect("painted bar");
+            let center = segment.rect.center();
+            let meta = bar_bucket_at(&spec, bounds, center.x as f32, center.y as f32)
+                .expect("bar bucket hit");
+            assert_eq!(meta.start, start);
+            assert_eq!(meta.end, end);
+        }
+        let last = geometry
+            .segments
+            .iter()
+            .find(|segment| segment.category == 3)
+            .expect("short final bar");
+        let center = last.rect.center();
+        let hit = hit_test(&spec, bounds, center.x as f32, center.y as f32)
+            .expect("short final hit");
+        let span = hit.bucket.expect("bucket span");
+        assert_eq!((span.start, span.end), (180, 200));
+        assert!(span.partial);
+        assert!(hit.time_text.contains("00:03:00–00:03:20"));
+        assert!(hit.time_text.contains("partial"));
+    }
+
+    #[test]
+    fn grouped_and_combo_bar_layers_select_the_same_bucket() {
+        let first = bucket_series(&[(30, 10.0), (90, 20.0), (150, 30.0)]);
+        let second = bucket_series(&[(30, 4.0), (90, 8.0), (150, 12.0)]);
+        let rows = vec![
+            vec![
+                bucket_meta(0, 60, Some(10.0), 3),
+                bucket_meta(60, 120, Some(20.0), 3),
+                bucket_meta(120, 180, Some(30.0), 3),
+            ],
+            vec![
+                bucket_meta(0, 60, Some(4.0), 3),
+                bucket_meta(60, 120, Some(8.0), 3),
+                bucket_meta(120, 180, Some(12.0), 3),
+            ],
+        ];
+        let data = [first, second];
+        let labels = ["First", "Second"];
+        let bounds = rect(0.0, 0.0, 360.0, 180.0);
+        let mut grouped = input(&data, ChartPresentation::GroupedBars);
+        grouped.buckets = &rows;
+        grouped.labels = &labels;
+        let geometry = bar_geometry(&grouped, bounds);
+        let bucket_one: Vec<_> = geometry
+            .segments
+            .iter()
+            .filter(|segment| segment.category == 1)
+            .collect();
+        assert_eq!(bucket_one.len(), 2);
+        for segment in bucket_one {
+            let center = segment.rect.center();
+            let meta = bar_bucket_at(&grouped, bounds, center.x as f32, center.y as f32)
+                .expect("grouped bar hit");
+            assert_eq!((meta.start, meta.end), (60, 120));
+        }
+        let combo_styles = [
+            ComboSeriesStyle {
+                style: ComboLayerStyle::Bars,
+                overlay: None,
+            },
+            ComboSeriesStyle {
+                style: ComboLayerStyle::Bars,
+                overlay: None,
+            },
+        ];
+        let mut combo = input(&data, ChartPresentation::Combo);
+        combo.buckets = &rows;
+        combo.labels = &labels;
+        combo.combo_styles = &combo_styles;
+        let combo_geometry = combo_bar_geometry(&combo, bounds);
+        for segment in combo_geometry
+            .segments
+            .iter()
+            .filter(|segment| segment.category == 1)
+        {
+            let center = segment.rect.center();
+            let meta = bar_bucket_at(&combo, bounds, center.x as f32, center.y as f32)
+                .expect("combo bar hit");
+            assert_eq!((meta.start, meta.end), (60, 120));
+            let hit = hit_test(&combo, bounds, center.x as f32, center.y as f32)
+                .expect("combo bar hover");
+            assert_eq!(hit.bucket.map(|span| (span.start, span.end)), Some((60, 120)));
+            assert_eq!(
+                hit.entries[0].bucket.map(|meta| meta.observations),
+                Some(3)
+            );
+            assert_eq!(hit.entries[0].style_text.as_deref(), Some("Bars"));
+            assert!(hit.entries[0].detail_text.contains("min"));
+            assert!(hit.entries[0].detail_text.contains("max"));
+            assert!(hit.entries[0].detail_text.contains("readings"));
+        }
+        let line_styles = [
+            ComboSeriesStyle {
+                style: ComboLayerStyle::Line,
+                overlay: None,
+            },
+            ComboSeriesStyle {
+                style: ComboLayerStyle::Line,
+                overlay: None,
+            },
+        ];
+        let mut line_combo = input(&data, ChartPresentation::Combo);
+        line_combo.buckets = &rows;
+        line_combo.combo_styles = &line_styles;
+        let line_geometry = combo_bar_geometry(&line_combo, bounds);
+        assert!(line_geometry.segments.is_empty());
+        let plot_center = pad_d2d(bounds).center();
+        assert!(bar_bucket_at(
+            &line_combo,
+            bounds,
+            plot_center.x as f32,
+            plot_center.y as f32
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn gap_bucket_tooltip_reports_missing_and_inspection_status_is_honest() {
+        let first = bucket_series(&[(30, 10.0), (90, f64::NAN), (150, 30.0)]);
+        let second = bucket_series(&[(30, f64::NAN), (90, f64::NAN), (150, 12.0)]);
+        let data = [first, second];
+        let rows = vec![
+            vec![
+                bucket_meta(0, 60, Some(10.0), 3),
+                bucket_meta(60, 120, None, 0),
+                bucket_meta(120, 180, Some(30.0), 3),
+            ],
+            vec![
+                bucket_meta(0, 60, None, 0),
+                bucket_meta(60, 120, None, 0),
+                bucket_meta(120, 180, Some(12.0), 3),
+            ],
+        ];
+        let labels = ["First", "Second"];
+        let mut spec = input(&data, ChartPresentation::GroupedBars);
+        spec.buckets = &rows;
+        spec.labels = &labels;
+        spec.time_window = Some(HistoryWindow::new(0, 180));
+        let bounds = rect(0.0, 0.0, 360.0, 180.0);
+        let geometry = bar_geometry(&spec, bounds);
+        assert!(!geometry.segments.iter().any(|segment| segment.category == 1));
+        let first_segment = geometry
+            .segments
+            .iter()
+            .find(|segment| segment.category == 0)
+            .copied()
+            .expect("first bucket bar");
+        let center = first_segment.rect.center();
+        let hit = hit_test(&spec, bounds, center.x as f32, center.y as f32)
+            .expect("bucket hover");
+        assert_eq!(hit.bucket.map(|span| (span.start, span.end)), Some((0, 60)));
+        assert!(hit.entries[1].is_missing());
+        assert_eq!(hit.entries[1].value, None);
+        assert_eq!(hit.entries[1].value_text, UNAVAILABLE_TEXT);
+        assert_eq!(hit.entries[1].detail_text, "No readings in this interval");
+        assert_eq!(
+            hit.entries[1].bucket.map(|meta| meta.observations),
+            Some(0)
+        );
+
+        let raw_rows = vec![vec![
+            ChartBucketMeta {
+                resolution: HistoryResolution::Raw,
+                ..bucket_meta(0, 60, Some(10.0), 1)
+            },
+            ChartBucketMeta {
+                resolution: HistoryResolution::Raw,
+                ..bucket_meta(60, 120, Some(20.0), 1)
+            },
+        ]];
+        let mut inspecting = input(std::slice::from_ref(&data[0]), ChartPresentation::Bars);
+        inspecting.buckets = &raw_rows;
+        inspecting.time_window = Some(HistoryWindow::new(0, 120));
+        inspecting.inspecting = true;
+        let status = inspection_status_text(&inspecting).expect("inspection status");
+        assert!(status.starts_with("Viewing 00:00:00–00:02:00"));
+        assert!(status.contains("raw readings"));
+
+        let day_rows = vec![vec![ChartBucketMeta {
+            resolution: HistoryResolution::Day,
+            ..bucket_meta(0, 120, Some(10.0), 1)
+        }]];
+        let mut floor = input(std::slice::from_ref(&data[0]), ChartPresentation::Bars);
+        floor.buckets = &day_rows;
+        floor.time_window = Some(HistoryWindow::new(0, 120));
+        floor.inspecting = true;
+        let floor_status = inspection_status_text(&floor).expect("floor status");
+        assert!(floor_status.contains("Only daily averages are available for this period."));
+    }
+
+    #[test]
+    fn short_visible_windows_keep_second_precision_ticks_and_intervals() {
+        let window = HistoryWindow::new(0, 120);
+        let spec = ChartInput {
+            title: "Test",
+            unit: MetricUnit::Percent,
+            range: Range::Lifetime,
+            series: &[],
+            labels: &[],
+            colors: &[],
+            presentation: ChartPresentation::Line,
+            baseline: 0.0,
+            full_scale: None,
+            unavailable_reason: None,
+            composition: false,
+            time_window: Some(window),
+            combo_styles: &[],
+            buckets: &[],
+            inspecting: true,
+        };
+        assert_eq!(input_time_label(&spec, 65), "00:01:05");
+        assert_eq!(
+            format_bucket_interval_label(0, 120, Some(120)),
+            "00:00:00–00:02:00"
+        );
+        let five = HistoryWindow::new(0, 300);
+        assert_eq!(
+            format_bucket_interval_label(five.start, five.end, Some(300)),
+            "00:00:00–00:05:00"
+        );
+        assert_eq!(
+            format_time_label_for_duration(five.end, five.duration_seconds()),
+            "00:05:00"
+        );
+    }
 }

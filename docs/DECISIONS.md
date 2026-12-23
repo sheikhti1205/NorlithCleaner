@@ -406,6 +406,22 @@ single-series default is Bars with a Line overlay. All Combo layers share the ti
 buckets, x and y domains, and a single-series overlay shares one legend and tooltip row.
 Legacy Grouped and Stacked saved presentations load as Bars.
 
+Displayed timeline buckets carry their explicit `[start, end)` interval and aggregate metadata
+(average, min, max, observations and source resolution) from the shared bucket plan through
+drawing, hover and hit testing. Hover tooltips name the interval, series and presentation
+style, average, min, max and observation count, mark gaps as missing rather than zero, and
+distinguish partial and live current buckets. A primary single click on a painted bar
+(Bars/Grouped/Stacked or a Combo series drawn as Bars) drills into that bucket interval,
+clamped to the selected range window and available history; a deferred double-click interval
+cancels the drill so the reset gesture, resize handles, menus, popups, scrollbar drags and
+other controls keep precedence. Inspection recomputes the shared plan from stored history at
+the finest retained resolution that covers the interval (raw, minute, hourly, daily), so
+repeated finer-bar clicks drill further and a single remaining source bucket shows the
+available aggregate with a clear message such as "Only daily averages are available for this
+period." Inspection is transient (not saved to settings), freezes the absolute window while
+new telemetry records, shows the interval and resolution in the chart header and resumes to
+Following with the remembered Live duration, height, presentation and Combo styles intact.
+
 Three independent percentage scales are stored in the same file as `appUiScalePercent`
 (80-150%, default 100, step 5), `appTextScalePercent` (80-125%, default 100, step 5) and
 `railTextScalePercent` (80-140%, default 100, step 5). Loaded values are clamped to their

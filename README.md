@@ -42,6 +42,9 @@ until a stable release exists here.
   original Classic sets, and keeps chart range, presentation, remembered Live duration and
   chart height per page across navigation and restarts; timeline charts follow the newest
   reading, freeze into absolute-time inspection on pan, and offer Resume to follow again.
+  Clicking a painted timeline bar drills into that bucket's exact [start, end) interval at the
+  finest retained resolution, keeps the inspected timestamps fixed while telemetry continues,
+  and reports honestly when only the same aggregate resolution is retained.
   Time range and presentation are dropdowns; Combo opens a Customize Combo popup that
   assigns Bars, Line, Area, Dots or Dotted to each series (and an optional overlay for a
   single series), saved per page and keyed by metric id.

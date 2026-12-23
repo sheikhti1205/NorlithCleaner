@@ -15,8 +15,8 @@ use super::{
     chart_resize_layout, clamped_chart_height, control_hits, draw_chart_card,
     draw_nav_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
     page_header_layout, process_table_hits, process_table_layout_with_actions, screen_rect,
-    series_for_metric, timeline_series_for_metrics, visible_process_count, Action,
-    ChartControlsLayout, ChartResizeLayout, GridLayout, HitRegion, PageContext, PageOutput,
+    series_for_metric, timeline_chart_for_metrics, timeline_metrics_for_page, visible_process_count,
+    Action, ChartControlsLayout, ChartResizeLayout, GridLayout, HitRegion, PageContext, PageOutput,
     ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING, PAGE_HEADER_HEIGHT, SECTION_GAP,
     SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
@@ -287,14 +287,8 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         card_index += 1;
     }
 
-    let series = timeline_series_for_metrics(
-        context,
-        &[
-            (ids::CPU_TOTAL, MetricUnit::Percent, 11),
-            (ids::CPU_KERNEL, MetricUnit::Percent, 12),
-            (ids::CPU_USER, MetricUnit::Percent, 13),
-        ],
-    );
+    let metrics = timeline_metrics_for_page(Page::Overview).unwrap_or(&[]);
+    let timeline = timeline_chart_for_metrics(context, metrics);
     let labels = ["Total", "Kernel", "User"];
     let colors = [SeriesColor::Blue, SeriesColor::Mauve, SeriesColor::Teal];
     let reason = metric_entry(context.telemetry, ids::CPU_TOTAL)
@@ -304,7 +298,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         title: "CPU activity",
         unit: MetricUnit::Percent,
         range: context.range(),
-        series: &series,
+        series: &timeline.series,
         labels: &labels,
         colors: &colors,
         presentation: context.presentation(),
@@ -314,6 +308,8 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         composition: false,
         time_window: context.chart_time_window(),
         combo_styles: &[],
+        buckets: &timeline.buckets,
+        inspecting: context.is_inspecting(),
     };
     draw_chart_card(
         canvas,

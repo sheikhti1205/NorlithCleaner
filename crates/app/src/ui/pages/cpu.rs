@@ -5,7 +5,7 @@ use norlith_core::metrics::{MetricId, MetricUnit, Provenance, Range, Series, Ser
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use crate::sampler::telemetry::{ids, CoreReading, MetricEntry};
-use crate::ui::charts::{ChartInput, ChartPresentation, SeriesColor};
+use crate::ui::charts::{ChartBucketMeta, ChartInput, ChartPresentation, SeriesColor};
 use crate::ui::tokens::{SPACE_2, SPACE_3};
 use crate::ui::widgets::{rect, Canvas};
 
@@ -14,9 +14,10 @@ use super::{
     control_hits, core_section_layout, draw_chart_card, draw_core_section,
     draw_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
     page_header_layout, process_table_hits, process_table_layout_with_actions, screen_rect,
-    timeline_series_for_metrics, visible_process_count, ChartControlsLayout, ChartResizeLayout,
-    CoreSectionLayout, GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis,
-    ProcessTableLayout, BOTTOM_PADDING, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    timeline_chart_for_metrics, timeline_metrics_for_page, visible_process_count,
+    ChartControlsLayout, ChartResizeLayout, CoreSectionLayout, GridLayout, HitRegion, PageContext,
+    PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING, SECTION_GAP,
+    SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -156,16 +157,6 @@ fn petal_series(slices: &[PetalSlice], captured_at: i64) -> Vec<Series> {
         .collect()
 }
 
-fn chart_seed(metric: MetricId) -> u64 {
-    if metric == ids::CPU_TOTAL {
-        17
-    } else if metric == ids::CPU_KERNEL {
-        18
-    } else {
-        19
-    }
-}
-
 /// Measured content-space geometry of the CPU page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CpuLayout {
@@ -286,15 +277,12 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let petal_labels: Vec<String> = petals.iter().map(|slice| slice.label.clone()).collect();
     let petal_label_refs: Vec<&str> = petal_labels.iter().map(String::as_str).collect();
     let petal_colors: Vec<SeriesColor> = petals.iter().map(|slice| slice.color).collect();
-    let series: Vec<Series> = if is_petals {
-        petal_series(&petals, context.telemetry.captured_at)
+    let (series, buckets): (Vec<Series>, Vec<Vec<ChartBucketMeta>>) = if is_petals {
+        (petal_series(&petals, context.telemetry.captured_at), vec![Vec::new()])
     } else {
-        let (metrics, _, _) = timeline_series_plan();
-        let items: Vec<(MetricId, MetricUnit, u64)> = metrics
-            .iter()
-            .map(|&metric| (metric, MetricUnit::Percent, chart_seed(metric)))
-            .collect();
-        timeline_series_for_metrics(context, &items)
+        let metrics = timeline_metrics_for_page(Page::Cpu).unwrap_or(&[]);
+        let timeline = timeline_chart_for_metrics(context, metrics);
+        (timeline.series, timeline.buckets)
     };
     let (labels, colors): (&[&str], &[SeriesColor]) = if is_petals {
         (&petal_label_refs, &petal_colors)
@@ -341,6 +329,8 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         composition: true,
         time_window: context.chart_time_window(),
         combo_styles: &[],
+        buckets: &buckets,
+        inspecting: context.is_inspecting(),
     };
     draw_chart_card(
         canvas,
@@ -618,6 +608,8 @@ mod tests {
             composition: true,
             time_window: None,
             combo_styles: &[],
+            buckets: &[],
+            inspecting: false,
         };
         assert_eq!(crate::ui::charts::chart_state(&input), ChartState::Ready);
         assert_eq!(input.series_label(0), "Core 0");
@@ -642,6 +634,8 @@ mod tests {
             composition: true,
             time_window: None,
             combo_styles: &[],
+            buckets: &[],
+            inspecting: false,
         };
         assert_eq!(
             crate::ui::charts::chart_state(&empty_input),

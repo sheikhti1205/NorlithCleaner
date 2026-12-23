@@ -55,17 +55,17 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
-    IsChild, IsIconic, IsWindowVisible, KillTimer, LoadCursorW, LoadIconW, PostMessageW,
-    PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, TranslateMessage, WindowFromPoint, CS_DBLCLKS, IDC_ARROW,
-    IDI_APPLICATION, MINMAXINFO, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE,
-    SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE,
-    WM_TIMER, WNDCLASSW, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
-    WS_THICKFRAME,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
+    GetDoubleClickTime, GetMessageW, IsChild, IsIconic, IsWindowVisible, KillTimer, LoadCursorW,
+    LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer,
+    SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage, WindowFromPoint, CS_DBLCLKS,
+    IDC_ARROW, IDI_APPLICATION, MINMAXINFO, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOZORDER,
+    SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
+    WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    WS_OVERLAPPED, WS_SYSMENU, WS_THICKFRAME,
 };
 
 #[cfg(feature = "product")]
@@ -156,6 +156,11 @@ const TOAST_TIMER_ID: usize = 3;
 /// Timer id for the short live-value tween after a telemetry refresh.
 const VALUE_TIMER_ID: usize = 4;
 const RAIL_EDIT_TIMER_ID: usize = 5;
+/// One-shot delay before committing a single timeline-bar click, so a
+/// double-click reset can cancel it first.
+const CHART_DRILL_TIMER_ID: usize = 6;
+/// Pointer movement beyond this DIP distance cancels a pending bar click.
+const CHART_DRILL_MOVE_TOLERANCE_DIP: f32 = 4.0;
 /// Telemetry cadence defaults to one second and follows the saved update
 /// latency setting.
 /// Number of telemetry ticks between periodic history flushes; five ticks
@@ -322,6 +327,7 @@ struct A11yChartControls {
     range_value: String,
     presentation_value: String,
     open_menu: Option<pages::ChartMenuKind>,
+    inspection: Option<String>,
 }
 
 /// One open chart option list mirrored into the accessibility tree.
@@ -376,6 +382,35 @@ struct HoverState {
     page_action: Option<pages::Action>,
     schedule_popup: Option<pages::Action>,
     combo_popup: Option<pages::ComboPopupHover>,
+}
+
+/// One pending single-click drill-down on a timeline bar, held until the
+/// double-click interval has passed without a second press.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PendingChartDrill {
+    page: Page,
+    start: i64,
+    end: i64,
+    newest_at: i64,
+    earliest_at: Option<i64>,
+    down_x: f32,
+    down_y: f32,
+    released: bool,
+}
+
+impl PendingChartDrill {
+    fn moved_away(self, x: f32, y: f32) -> bool {
+        let dx = x - self.down_x;
+        let dy = y - self.down_y;
+        !dx.is_finite()
+            || !dy.is_finite()
+            || dx.hypot(dy) > CHART_DRILL_MOVE_TOLERANCE_DIP
+    }
+}
+
+/// Whether overlays, controls or an active drag block bar drill-down.
+fn chart_drill_blocked(overlay_open: bool, control_target: bool, dragging: bool) -> bool {
+    overlay_open || control_target || dragging
 }
 
 /// Transient pointer drag on a timeline chart's bottom resize handle.
@@ -583,6 +618,7 @@ struct App {
     dragging_app_text_scale: bool,
     dragging_rail_text_scale: bool,
     chart_resize_drag: Option<ChartResizeDrag>,
+    pending_chart_drill: Option<PendingChartDrill>,
     rail_preview_grab: f32,
     rail_identity: RailIdentity,
     focus: FocusState,
@@ -828,6 +864,7 @@ impl App {
     }
 
     fn open_chart_menu(&mut self, page: Page, kind: pages::ChartMenuKind) {
+        self.cancel_pending_chart_drill();
         if page != self.shell.current_page()
             || self.dialog.is_some()
             || self.shell.search_open()
@@ -905,6 +942,7 @@ impl App {
     }
 
     fn open_combo_customize(&mut self, page: Page) {
+        self.cancel_pending_chart_drill();
         if page != self.shell.current_page()
             || self.dialog.is_some()
             || self.shell.search_open()
@@ -1255,6 +1293,11 @@ impl App {
         } else {
             None
         };
+        let inspection = if pages::has_timeline_chart(page) {
+            pages::chart_inspection_text(page, &self.page_view, self.newest_chart_time())
+        } else {
+            None
+        };
         let chart_controls = if pages::has_timeline_chart(page) {
             Some(A11yChartControls {
                 range_value: pages::range_selector_label(
@@ -1267,6 +1310,7 @@ impl App {
                     .chart_menu()
                     .filter(|menu| menu.page == page)
                     .map(|menu| menu.kind),
+                inspection,
             })
         } else {
             None
@@ -3522,7 +3566,153 @@ impl App {
         Some((page, layout.plot, context.newest_chart_time()))
     }
 
+    fn chart_bar_bucket_at(&self, x: f32, y: f32) -> Option<crate::ui::charts::ChartBucketMeta> {
+        let page = self.shell.current_page();
+        if !pages::has_timeline_chart(page) {
+            return None;
+        }
+        let viewport = ui::content_viewport(&self.layout);
+        let system_light = theme::system_is_light();
+        let tokens = ui::tokens::for_settings(&self.shell.current_settings(), system_light);
+        let content_height = self.measured_content_height(page, &tokens);
+        let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+        let offset = ui::widgets::clamp_scroll_offset(
+            self.shell.scroll_offset(page),
+            content_height,
+            viewport_height,
+        );
+        let context = self.page_context(page, &tokens, &self.layout, viewport, offset);
+        pages::chart_bar_bucket_at(&context, x, y)
+    }
+
+    fn chart_bar_drill_blocked(&self, x: f32, y: f32) -> bool {
+        let overlay_open = self.dialog.is_some()
+            || self.shell.search_open()
+            || self.shell.schedule_draft_open()
+            || self.shell.combo_customize().is_some()
+            || self.shell.chart_menu().is_some()
+            || self.shell.schedule_name_editing()
+            || self.shell.usage_search_editing()
+            || self.shell.process_search_editing();
+        let dragging = self.dragging_scrollbar
+            || self.dragging_rail_size
+            || self.dragging_rail_position
+            || self.dragging_app_ui_scale
+            || self.dragging_app_text_scale
+            || self.dragging_rail_text_scale
+            || self.chart_resize_drag.is_some();
+        let control_target = self.scrollbar_hit(x, y)
+            || self.chart_resize_handle_at(x, y)
+            || self.page_hit_region(x, y).is_some();
+        chart_drill_blocked(overlay_open, control_target, dragging)
+    }
+
+    fn cancel_pending_chart_drill(&mut self) {
+        if self.pending_chart_drill.take().is_some() {
+            unsafe {
+                let _ = KillTimer(Some(self.window), CHART_DRILL_TIMER_ID);
+            }
+        }
+    }
+
+    fn begin_chart_bar_press(&mut self, px: f32, py: f32) -> bool {
+        self.cancel_pending_chart_drill();
+        self.sync_ui_scale();
+        self.sync_sidebar_layout();
+        let (x, y) = self.dip_point(px, py);
+        if self.chart_bar_drill_blocked(x, y) {
+            return false;
+        }
+        let Some(bucket) = self.chart_bar_bucket_at(x, y) else {
+            return false;
+        };
+        let page = self.shell.current_page();
+        let newest_at = self.newest_chart_time();
+        let earliest_at = self.history.tracking_started_at();
+        self.pending_chart_drill = Some(PendingChartDrill {
+            page,
+            start: bucket.start,
+            end: bucket.end,
+            newest_at,
+            earliest_at,
+            down_x: x,
+            down_y: y,
+            released: false,
+        });
+        self.pressed_action = None;
+        invalidate(self.window);
+        true
+    }
+
+    fn finish_chart_bar_press(&mut self, px: f32, py: f32) {
+        let Some(pending) = self.pending_chart_drill else {
+            return;
+        };
+        if pending.released {
+            return;
+        }
+        self.sync_ui_scale();
+        self.sync_sidebar_layout();
+        let (x, y) = self.dip_point(px, py);
+        if pending.moved_away(x, y) {
+            self.cancel_pending_chart_drill();
+            return;
+        }
+        let overlay_open = self.dialog.is_some()
+            || self.shell.search_open()
+            || self.shell.schedule_draft_open()
+            || self.shell.combo_customize().is_some()
+            || self.shell.chart_menu().is_some();
+        if chart_drill_blocked(overlay_open, false, self.chart_resize_drag.is_some()) {
+            self.cancel_pending_chart_drill();
+            return;
+        }
+        let delay = unsafe { GetDoubleClickTime() }.max(1);
+        let armed = unsafe { SetTimer(Some(self.window), CHART_DRILL_TIMER_ID, delay, None) };
+        if armed == 0 {
+            self.pending_chart_drill = None;
+            self.commit_pending_chart_drill(pending);
+        } else if let Some(slot) = self.pending_chart_drill.as_mut() {
+            slot.released = true;
+        }
+    }
+
+    fn commit_pending_chart_drill(&mut self, pending: PendingChartDrill) {
+        if self.shell.current_page() != pending.page
+            || self.dialog.is_some()
+            || self.shell.search_open()
+            || self.shell.schedule_draft_open()
+            || self.shell.combo_customize().is_some()
+            || self.shell.chart_menu().is_some()
+        {
+            return;
+        }
+        if self.page_view.inspect_chart_bucket(
+            pending.page,
+            pending.start,
+            pending.end,
+            pending.newest_at,
+            pending.earliest_at,
+        ) {
+            self.refresh_chart_focus_order();
+            self.hover.page_action = None;
+            self.sync_a11y();
+            invalidate(self.window);
+        }
+    }
+
+    fn on_chart_drill_timer(&mut self) {
+        unsafe {
+            let _ = KillTimer(Some(self.window), CHART_DRILL_TIMER_ID);
+        }
+        let Some(pending) = self.pending_chart_drill.take() else {
+            return;
+        };
+        self.commit_pending_chart_drill(pending);
+    }
+
     fn wheel(&mut self, delta: i32, ctrl: bool, shift: bool) {
+        self.cancel_pending_chart_drill();
         if self.dialog.is_some()
             || self.shell.search_open()
             || self.shell.schedule_draft_open()
@@ -3715,6 +3905,7 @@ impl App {
     }
 
     fn navigate(&mut self, page: Page) {
+        self.cancel_pending_chart_drill();
         let page = ui::resolve_visible_page(page, &self.sidebar_pages());
         if self.shell.combo_customize().is_some() {
             self.cancel_combo_customize();
@@ -3787,6 +3978,7 @@ impl App {
     }
 
     fn open_search(&mut self) {
+        self.cancel_pending_chart_drill();
         if self.dialog.is_some() || self.shell.search_open() {
             return;
         }
@@ -3860,6 +4052,7 @@ impl App {
     }
 
     fn open_dialog(&mut self, dialog: Dialog, action: DialogAction) {
+        self.cancel_pending_chart_drill();
         if self.dialog.is_some() {
             return;
         }
@@ -4486,6 +4679,7 @@ impl App {
     }
 
     fn key_down(&mut self, key: u16, ctrl: bool, shift: bool) {
+        self.cancel_pending_chart_drill();
         if key == VK_SNAPSHOT.0 {
             if let Err(error) = open_screen_clip() {
                 self.shell.set_status(error);
@@ -5032,6 +5226,11 @@ impl App {
         self.sync_ui_scale();
         self.sync_sidebar_layout();
         let (x, y) = self.dip_point(px, py);
+        if let Some(pending) = self.pending_chart_drill {
+            if !pending.released && pending.moved_away(x, y) {
+                self.cancel_pending_chart_drill();
+            }
+        }
         let previous_mouse = self.mouse;
         self.mouse = Some((x, y));
         if self.dragging_scrollbar {
@@ -5677,6 +5876,15 @@ fn build_a11y_tree_scaled(
                 .with_actions([A11yAction::Invoke, A11yAction::SetFocus, A11yAction::Select])
         };
         node.state.focused = focused(id);
+        if matches!(
+            entry.control,
+            pages::PageControl::Range | pages::PageControl::Presentation
+        ) {
+            node.help_text = frame
+                .chart_controls
+                .as_ref()
+                .and_then(|controls| controls.inspection.clone());
+        }
         base_order.push(tree.add_child(page_node, node));
     }
 
@@ -6184,8 +6392,10 @@ unsafe extern "system" fn window_proc(
             let y = y_from_lparam(lparam);
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
-                    app.pressed_action = app.hover.page_action;
-                    app.click(x, y);
+                    if !app.begin_chart_bar_press(x, y) {
+                        app.pressed_action = app.hover.page_action;
+                        app.click(x, y);
+                    }
                     invalidate(app.window);
                 }
             });
@@ -6196,6 +6406,7 @@ unsafe extern "system" fn window_proc(
             let y = y_from_lparam(lparam);
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
+                    app.cancel_pending_chart_drill();
                     let (dip_x, dip_y) = app.dip_point(x, y);
                     let transient_overlay = app.shell.combo_customize().is_some()
                         || app.shell.chart_menu().is_some();
@@ -6238,8 +6449,11 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_LBUTTONUP => {
+            let x = x_from_lparam(lparam);
+            let y = y_from_lparam(lparam);
             let release_capture = APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
+                    app.finish_chart_bar_press(x, y);
                     if app.pressed_action.take().is_some() {
                         invalidate(app.window);
                     }
@@ -6261,6 +6475,7 @@ unsafe extern "system" fn window_proc(
         WM_CAPTURECHANGED => {
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
+                    app.cancel_pending_chart_drill();
                     if app.pressed_action.take().is_some() {
                         invalidate(app.window);
                     }
@@ -6355,6 +6570,12 @@ unsafe extern "system" fn window_proc(
                 APP.with(|state| {
                     if let Some(app) = state.borrow_mut().as_mut() {
                         app.on_value_timer();
+                    }
+                });
+            } else if wparam.0 == CHART_DRILL_TIMER_ID {
+                APP.with(|state| {
+                    if let Some(app) = state.borrow_mut().as_mut() {
+                        app.on_chart_drill_timer();
                     }
                 });
             }
@@ -6560,6 +6781,9 @@ unsafe extern "system" fn window_proc(
                         unsafe {
                             let _ = KillTimer(Some(app.window), VALUE_TIMER_ID);
                         }
+                    }
+                    unsafe {
+                        let _ = KillTimer(Some(app.window), CHART_DRILL_TIMER_ID);
                     }
                     app.shutdown_history();
                 }
@@ -6837,6 +7061,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             dragging_app_text_scale: false,
             dragging_rail_text_scale: false,
             chart_resize_drag: None,
+            pending_chart_drill: None,
             rail_preview_grab: 0.0,
             rail_identity: identity.rail,
             focus,
@@ -8030,6 +8255,7 @@ mod tests {
                 range_value: "Live · 6 hours".to_string(),
                 presentation_value: "Combo".to_string(),
                 open_menu: Some(pages::ChartMenuKind::Range),
+                inspection: None,
             }),
             chart_menu: Some(menu),
             combo_popup: None,
@@ -8117,4 +8343,72 @@ mod tests {
         assert!(order.contains(&"page-combo-apply"));
     }
 
+    #[test]
+    fn chart_drill_precedence_and_pending_movement_rules() {
+        assert!(chart_drill_blocked(true, false, false));
+        assert!(chart_drill_blocked(false, true, false));
+        assert!(chart_drill_blocked(false, false, true));
+        assert!(!chart_drill_blocked(false, false, false));
+        let pending = PendingChartDrill {
+            page: Page::Overview,
+            start: 0,
+            end: 60,
+            newest_at: 100,
+            earliest_at: Some(0),
+            down_x: 10.0,
+            down_y: 20.0,
+            released: false,
+        };
+        assert!(!pending.moved_away(12.0, 22.0));
+        assert!(pending.moved_away(20.0, 20.0));
+        let released = PendingChartDrill {
+            released: true,
+            ..pending
+        };
+        assert!(released.moved_away(20.0, 20.0));
+    }
+
+    #[test]
+    fn a11y_tree_describes_inspected_chart_window() {
+        let layout = ui::shell_layout(1024.0, 700.0, false);
+        let sidebar = ui::SidebarPages::all_pages();
+        let range_focus = pages::range_focus_id(Page::Overview).expect("range focus");
+        let hits = vec![pages::HitRegion {
+            bounds: D2D_RECT_F {
+                left: 10.0,
+                top: 20.0,
+                right: 140.0,
+                bottom: 44.0,
+            },
+            action: pages::Action::OpenChartMenu(Page::Overview, pages::ChartMenuKind::Range),
+            focus: Some(range_focus),
+        }];
+        let frame = A11yFrame {
+            page: Page::Overview,
+            layout: &layout,
+            sidebar_pages: &sidebar,
+            sidebar_collapsed: false,
+            sidebar_scroll: 0.0,
+            active: Some(range_focus),
+            page_hits: &hits,
+            search: None,
+            dialog: None,
+            schedule_popup: None,
+            schedule_name: None,
+            chart_controls: Some(A11yChartControls {
+                range_value: "Live · 6 hours".to_string(),
+                presentation_value: "Combo".to_string(),
+                open_menu: None,
+                inspection: Some("Inspecting 00:00:00–00:01:00".to_string()),
+            }),
+            chart_menu: None,
+            combo_popup: None,
+        };
+        let tree = build_a11y_tree(&frame, 96, (0, 0));
+        let node = tree.node_by_id(range_focus.as_str()).expect("range node");
+        assert_eq!(
+            node.help_text.as_deref(),
+            Some("Inspecting 00:00:00–00:01:00")
+        );
+    }
 }

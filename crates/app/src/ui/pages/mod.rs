@@ -26,7 +26,9 @@ pub mod usage_history;
 
 use std::fmt::Write as _;
 
-use norlith_core::history::{ChartBucketPlan, ChartRangeSpec, HistoryBucket, HistoryWindow};
+use norlith_core::history::{
+    ChartBucketPlan, ChartRangeSpec, HistoryBucket, HistoryResolution, HistoryWindow,
+};
 use norlith_core::metrics::{MetricId, MetricUnit, Provenance, Range, Series, SeriesPoint};
 use norlith_core::motion::Easing;
 use norlith_core::preview::PreviewSpec;
@@ -51,7 +53,8 @@ use crate::sampler::telemetry::{
 };
 use crate::state::{Page, PageCommand, ProcessSort, ProcessSortKey, Shell};
 use crate::ui::charts::{
-    self, ChartInput, ChartMotion, ChartPresentation, ChartWindow, ComboSeriesStyle, SeriesColor,
+    self, ChartBucketMeta, ChartInput, ChartMotion, ChartPresentation, ChartWindow,
+    ComboSeriesStyle, SeriesColor,
 };
 use crate::ui::focus::FocusId;
 use crate::ui::icons::{self, Icon};
@@ -1044,6 +1047,37 @@ impl PageViewState {
         }
         if let Some(slot) = self.viewport.get_mut(page.index()) {
             *slot = ChartViewport::Following;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Drills one page's timeline chart into an exact bucket interval,
+    /// clamped to the selected range window and available history.
+    pub fn inspect_chart_bucket(
+        &mut self,
+        page: Page,
+        start: i64,
+        end: i64,
+        newest_at: i64,
+        earliest_at: Option<i64>,
+    ) -> bool {
+        let mut bounds = self.range_window(page, newest_at);
+        if let Some(earliest) = earliest_at {
+            bounds.start = bounds.start.max(earliest);
+        }
+        let start = start.max(bounds.start);
+        let end = end.min(bounds.end);
+        if end <= start {
+            return false;
+        }
+        let next = ChartViewport::Inspecting { start, end };
+        if self.viewport(page) == next {
+            return false;
+        }
+        if let Some(slot) = self.viewport.get_mut(page.index()) {
+            *slot = next;
             true
         } else {
             false
@@ -4458,6 +4492,65 @@ pub fn main_chart_bounds(context: &PageContext<'_>) -> Option<D2D_RECT_F> {
     }
 }
 
+/// Painted bar bucket under a timeline chart point, using the page's shared
+/// series plan and presentation styles. Non-bar presentations return None.
+pub fn chart_bar_bucket_at(
+    context: &PageContext<'_>,
+    x: f32,
+    y: f32,
+) -> Option<ChartBucketMeta> {
+    if !has_timeline_chart(context.page) || context.shell.preview_data() {
+        return None;
+    }
+    let presentation = context.presentation();
+    if !presentation.uses_axes() {
+        return None;
+    }
+    let metrics = timeline_metrics_for_page(context.page)?;
+    let timeline = timeline_chart_for_metrics(context, metrics);
+    let combo_styles = context.view.combo_layer_styles(context.page);
+    let unit = metrics
+        .first()
+        .map(|entry| entry.1)
+        .unwrap_or(MetricUnit::Percent);
+    let input = ChartInput {
+        title: "",
+        unit,
+        range: context.range(),
+        series: &timeline.series,
+        labels: &[],
+        colors: &[],
+        presentation,
+        baseline: 0.0,
+        full_scale: None,
+        unavailable_reason: None,
+        composition: false,
+        time_window: context.chart_time_window(),
+        combo_styles: &combo_styles,
+        buckets: &timeline.buckets,
+        inspecting: context.is_inspecting(),
+    };
+    let world = main_chart_bounds(context)?;
+    let card = screen_rect(context.viewport, world, context.scroll_offset);
+    let show_legend = timeline.series.len() > 1 && presentation.uses_legend();
+    let layout = charts::chart_layout(card, show_legend, presentation.uses_axes());
+    charts::bar_bucket_at(&input, layout.plot, x, y)
+}
+
+/// Accessibility description of a frozen inspected timeline window.
+pub fn chart_inspection_text(page: Page, view: &PageViewState, newest_at: i64) -> Option<String> {
+    if !view.is_inspecting(page) {
+        return None;
+    }
+    let window = view.chart_window(page, newest_at);
+    let interval = charts::format_bucket_interval_label(
+        window.start,
+        window.end,
+        Some(window.duration_seconds()),
+    );
+    Some(format!("Inspecting {interval}"))
+}
+
 /// Compact label and tone for the alert status card.
 pub fn alert_summary(status: &AlertStatus) -> (String, ChipTone) {
     let count = status.active.len();
@@ -6504,6 +6597,57 @@ pub fn preview_series(
         .series()
 }
 
+const OVERVIEW_TIMELINE_METRICS: [(MetricId, MetricUnit, u64); 3] = [
+    (ids::CPU_TOTAL, MetricUnit::Percent, 11),
+    (ids::CPU_KERNEL, MetricUnit::Percent, 12),
+    (ids::CPU_USER, MetricUnit::Percent, 13),
+];
+const CPU_TIMELINE_METRICS: [(MetricId, MetricUnit, u64); 3] = [
+    (ids::CPU_TOTAL, MetricUnit::Percent, 17),
+    (ids::CPU_KERNEL, MetricUnit::Percent, 18),
+    (ids::CPU_USER, MetricUnit::Percent, 19),
+];
+const MEMORY_TIMELINE_METRICS: [(MetricId, MetricUnit, u64); 2] = [
+    (ids::MEMORY_USED, MetricUnit::Bytes, 23),
+    (ids::MEMORY_AVAILABLE, MetricUnit::Bytes, 24),
+];
+const GPU_TIMELINE_METRICS: [(MetricId, MetricUnit, u64); 2] = [
+    (ids::GPU_ENGINE_MAX, MetricUnit::Percent, 29),
+    (ids::GPU_VRAM_SHARE, MetricUnit::Percent, 30),
+];
+const NPU_TIMELINE_METRICS: [(MetricId, MetricUnit, u64); 1] =
+    [(ids::NPU_UTILIZATION, MetricUnit::Percent, 31)];
+const STORAGE_TIMELINE_METRICS: [(MetricId, MetricUnit, u64); 1] =
+    [(ids::DISK_ACTIVITY, MetricUnit::Percent, 31)];
+const BATTERY_TIMELINE_METRICS: [(MetricId, MetricUnit, u64); 1] =
+    [(ids::BATTERY_PERCENT, MetricUnit::Percent, 37)];
+const NETWORK_TIMELINE_METRICS: [(MetricId, MetricUnit, u64); 2] = [
+    (ids::NETWORK_RECEIVE_RATE, MetricUnit::BytesPerSecond, 41),
+    (ids::NETWORK_SEND_RATE, MetricUnit::BytesPerSecond, 42),
+];
+
+/// Stored metric ids, units and preview seeds of one timeline page's chart.
+pub fn timeline_metrics_for_page(page: Page) -> Option<&'static [(MetricId, MetricUnit, u64)]> {
+    match page {
+        Page::Overview => Some(&OVERVIEW_TIMELINE_METRICS),
+        Page::Cpu => Some(&CPU_TIMELINE_METRICS),
+        Page::Memory => Some(&MEMORY_TIMELINE_METRICS),
+        Page::Gpu => Some(&GPU_TIMELINE_METRICS),
+        Page::Npu => Some(&NPU_TIMELINE_METRICS),
+        Page::Storage => Some(&STORAGE_TIMELINE_METRICS),
+        Page::Battery => Some(&BATTERY_TIMELINE_METRICS),
+        Page::Network => Some(&NETWORK_TIMELINE_METRICS),
+        _ => None,
+    }
+}
+
+/// Timeline chart series plus their explicit bucket metadata, from one plan.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimelineChartData {
+    pub series: Vec<Series>,
+    pub buckets: Vec<Vec<ChartBucketMeta>>,
+}
+
 /// Builds one chart series from stored history, the live reading, or preview,
 /// then tweens its newest live value over the 180 ms refresh window.
 ///
@@ -6524,7 +6668,7 @@ pub fn series_for_metric(
             context.telemetry.captured_at,
         )
     } else {
-        let plan = timeline_chart_plan(context);
+        let plan = timeline_chart_plan_for_metrics(context, &[(metric, unit, preview_seed)]);
         series_for_metric_on_plan(context, &plan, metric, unit)
     };
     tween_series_value(context, &mut series);
@@ -6535,12 +6679,12 @@ pub fn series_for_metric(
 /// all presentations share identical bucket timestamps and stay within 180
 /// buckets. Missing buckets are kept as non-finite gap markers rather than
 /// zeroes, and narrowed only by the shared plan; renderers split at the gaps.
-pub fn timeline_series_for_metrics(
+pub fn timeline_chart_for_metrics(
     context: &PageContext<'_>,
     metrics: &[(MetricId, MetricUnit, u64)],
-) -> Vec<Series> {
-    let mut series: Vec<Series> = if context.shell.preview_data() {
-        metrics
+) -> TimelineChartData {
+    if context.shell.preview_data() {
+        let mut series: Vec<Series> = metrics
             .iter()
             .map(|&(metric, unit, seed)| {
                 preview_series(
@@ -6551,47 +6695,165 @@ pub fn timeline_series_for_metrics(
                     context.telemetry.captured_at,
                 )
             })
-            .collect()
-    } else {
-        let plan = timeline_chart_plan(context);
-        metrics
-            .iter()
-            .map(|&(metric, unit, _)| series_for_metric_on_plan(context, &plan, metric, unit))
-            .collect()
-    };
+            .collect();
+        for item in &mut series {
+            tween_series_value(context, item);
+        }
+        return TimelineChartData {
+            series,
+            buckets: vec![Vec::new(); metrics.len()],
+        };
+    }
+    let plan = timeline_chart_plan_for_metrics(context, metrics);
+    let raw_buckets: Vec<Option<Vec<HistoryBucket>>> = metrics
+        .iter()
+        .map(|&(metric, _, _)| {
+            context
+                .history
+                .aggregate_chart_buckets_on_plan(metric.as_str(), &plan)
+        })
+        .collect();
+    let any_observations = raw_buckets.iter().any(|buckets| {
+        buckets
+            .as_ref()
+            .is_some_and(|buckets| buckets.iter().any(|bucket| !bucket.is_empty()))
+    });
+    if any_observations {
+        let following = !context.is_inspecting();
+        let mut series = Vec::with_capacity(metrics.len());
+        let mut buckets = Vec::with_capacity(metrics.len());
+        for (index, &(metric, unit, _)) in metrics.iter().enumerate() {
+            let observed = raw_buckets.get(index).cloned().flatten();
+            let (item, meta) = series_and_meta_from_plan(
+                &plan,
+                metric,
+                unit,
+                Provenance::History,
+                observed,
+                following,
+            );
+            series.push(item);
+            buckets.push(meta);
+        }
+        for item in &mut series {
+            tween_series_value(context, item);
+        }
+        return TimelineChartData { series, buckets };
+    }
+    let mut series: Vec<Series> = metrics
+        .iter()
+        .map(|&(metric, unit, _)| series_for_metric_on_plan(context, &plan, metric, unit))
+        .collect();
     for item in &mut series {
         tween_series_value(context, item);
     }
-    series
+    TimelineChartData {
+        series,
+        buckets: vec![Vec::new(); metrics.len()],
+    }
 }
 
-fn timeline_chart_plan(context: &PageContext<'_>) -> ChartBucketPlan {
-    ChartBucketPlan::for_window(
-        ChartRangeSpec::for_range(context.range()),
-        context.chart_window(),
-    )
+/// Backwards-compatible series-only view of the same shared bucket plan.
+pub fn timeline_series_for_metrics(
+    context: &PageContext<'_>,
+    metrics: &[(MetricId, MetricUnit, u64)],
+) -> Vec<Series> {
+    timeline_chart_for_metrics(context, metrics).series
 }
 
-fn series_from_buckets(
+/// Picks the finest retained resolution that actually returns observations
+/// for this window, starting from the duration-based choice and coarsening by
+/// stored retention without ever coarsening past day rollups.
+fn timeline_chart_plan_for_metrics(
+    context: &PageContext<'_>,
+    metrics: &[(MetricId, MetricUnit, u64)],
+) -> ChartBucketPlan {
+    let spec = ChartRangeSpec::for_range(context.range());
+    let window = context.chart_window();
+    let mut resolution = HistoryResolution::for_window(window);
+    loop {
+        let plan = ChartBucketPlan::with_resolution(spec, window, resolution);
+        let effective = plan.resolution;
+        let has_observations = metrics.iter().any(|&(metric, _, _)| {
+            context
+                .history
+                .aggregate_chart_buckets_on_plan(metric.as_str(), &plan)
+                .is_some_and(|buckets| buckets.iter().any(|bucket| !bucket.is_empty()))
+        });
+        if has_observations || effective == HistoryResolution::Day {
+            return plan;
+        }
+        match effective.coarser() {
+            Some(next) => resolution = next,
+            None => return plan,
+        }
+    }
+}
+
+fn bucket_metadata_from_plan(
+    plan: &ChartBucketPlan,
+    buckets: &[HistoryBucket],
+    following: bool,
+) -> Vec<ChartBucketMeta> {
+    let intervals = &plan.intervals;
+    let mut metas = Vec::with_capacity(intervals.len());
+    for (index, interval) in intervals.iter().enumerate() {
+        let width = interval.end.saturating_sub(interval.start);
+        let previous_width = index
+            .checked_sub(1)
+            .and_then(|previous| intervals.get(previous))
+            .map(|previous| previous.end.saturating_sub(previous.start))
+            .unwrap_or(width);
+        let partial = index + 1 == intervals.len() && width < previous_width;
+        let current = following
+            && index + 1 == intervals.len()
+            && interval.end == plan.window.end;
+        let observed = buckets.get(index).filter(|bucket| !bucket.is_empty());
+        let (average, min, max, observations) = match observed {
+            Some(bucket) => (bucket.average, bucket.min, bucket.max, bucket.observations),
+            None => (None, None, None, 0),
+        };
+        metas.push(ChartBucketMeta {
+            start: interval.start,
+            end: interval.end,
+            average,
+            min,
+            max,
+            observations,
+            resolution: plan.resolution,
+            partial,
+            current,
+        });
+    }
+    metas
+}
+
+fn series_and_meta_from_plan(
+    plan: &ChartBucketPlan,
     metric: MetricId,
     unit: MetricUnit,
     provenance: Provenance,
-    buckets: Vec<HistoryBucket>,
-) -> Series {
-    let points = buckets
-        .into_iter()
-        .map(|bucket| {
-            let at = bucket.start + (bucket.end - bucket.start) / 2;
-            let value = bucket.average.unwrap_or(f64::NAN);
-            SeriesPoint { at, value }
+    buckets: Option<Vec<HistoryBucket>>,
+    following: bool,
+) -> (Series, Vec<ChartBucketMeta>) {
+    let buckets = buckets.unwrap_or_default();
+    let metas = bucket_metadata_from_plan(plan, &buckets, following);
+    let points = metas
+        .iter()
+        .map(|meta| SeriesPoint {
+            at: meta.start + (meta.end - meta.start) / 2,
+            value: meta.average.unwrap_or(f64::NAN),
         })
         .collect();
-    Series {
-        metric,
-        unit,
-        provenance,
-        points,
-    }
+    (
+        Series {
+            metric,
+            unit,
+            provenance,
+            points,
+        },
+        metas,
+    )
 }
 
 fn series_for_metric_on_plan(
@@ -6605,10 +6867,18 @@ fn series_for_metric_on_plan(
         .aggregate_chart_buckets_on_plan(metric.as_str(), plan)
     {
         if buckets.iter().any(|bucket| bucket.average.is_some()) {
-            return series_from_buckets(metric, unit, Provenance::History, buckets);
+            return series_and_meta_from_plan(
+                plan,
+                metric,
+                unit,
+                Provenance::History,
+                Some(buckets),
+                !context.is_inspecting(),
+            )
+            .0;
         }
     }
-    if context.range() == Range::Live {
+    if context.range() == Range::Live && !context.is_inspecting() {
         if let Some(entry) = metric_entry(context.telemetry, metric) {
             if entry.is_live() && entry.value.value.is_finite() {
                 return Series::new(
@@ -8124,6 +8394,8 @@ mod tests {
                 composition: false,
                 time_window: None,
                 combo_styles: &[],
+                buckets: &[],
+                inspecting: false,
             };
             crate::ui::charts::chart_state(&input)
         };
@@ -9371,6 +9643,8 @@ mod tests {
                 composition: false,
                 time_window: Some(window),
                 combo_styles: &[],
+                buckets: &[],
+                inspecting: false,
             };
             assert_eq!(charts::chart_state(&input), norlith_core::chart::ChartState::Ready);
             if presentation.is_bar() {
@@ -9450,5 +9724,254 @@ mod tests {
             let chart_screen = screen_rect(inspecting.viewport, chart, inspecting.scroll_offset);
             assert!(resume[0].bounds.top >= chart_screen.bottom - 1e-3);
         }
+    }
+
+    #[test]
+    fn timeline_bucket_metadata_and_inspection_drill_use_finer_retained_resolution() {
+        let shell = layout_shell();
+        shell.set_preview_data(false);
+        let mut telemetry = layout_telemetry();
+        let tokens = crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
+        let shell_layout = crate::ui::shell_layout(1280.0, 900.0, false);
+        let viewport = crate::ui::content_viewport(&shell_layout);
+        let mut motion = MotionState::new(true);
+        motion.snap_all(0);
+        let base: i64 = 1_800_000_000 - (1_800_000_000 % 86_400);
+        let mut history = crate::history_store::HistoryStore::new_in_memory();
+        for minute in 0..60_i64 {
+            let at = base + 601_200 + minute * 60;
+            assert!(history.record_metric(
+                at * 1_000,
+                ids::CPU_TOTAL,
+                "percent",
+                10.0 + minute as f64
+            ));
+        }
+        assert!(history.record_metric(
+            (base + 604_799) * 1_000,
+            ids::CPU_TOTAL,
+            "percent",
+            99.0
+        ));
+        let mut view = PageViewState::default();
+        view.set_range(Page::Overview, Range::Week);
+        macro_rules! context_for {
+            ($history:expr, $telemetry:expr, $view:expr) => {
+                PageContext {
+                    page: Page::Overview,
+                    shell: &shell,
+                    telemetry: $telemetry,
+                    previous_telemetry: None,
+                    value_tween: 1.0,
+                    history: $history,
+                    tokens: &tokens,
+                    layout: &shell_layout,
+                    viewport,
+                    viewport_width: width(viewport),
+                    viewport_height: height(viewport),
+                    content_width: page_content_width(viewport),
+                    scroll_offset: 0.0,
+                    motion: &motion,
+                    now_ms: 0,
+                    hover: None,
+                    mouse: None,
+                    pressed_action: None,
+                    focused: None,
+                    view: $view,
+                }
+            };
+        }
+        let metrics = timeline_metrics_for_page(Page::Overview).expect("overview metrics");
+        let timeline = {
+            let context = context_for!(&history, &telemetry, &view);
+            timeline_chart_for_metrics(&context, metrics)
+        };
+        assert_eq!(timeline.series.len(), 3);
+        let metas = &timeline.buckets[0];
+        assert!(!metas.is_empty());
+        assert!(metas.len() <= norlith_core::history::CHART_MAX_BUCKETS);
+        assert_eq!(metas.first().expect("first bucket").start, base);
+        assert_eq!(metas.last().expect("last bucket").end, base + 604_800);
+        for pair in metas.windows(2) {
+            assert_eq!(pair[0].end, pair[1].start);
+        }
+        assert_eq!(metas[0].resolution, HistoryResolution::Hour);
+        assert!(metas.last().expect("last bucket").current);
+        let hour = metas
+            .iter()
+            .find(|meta| meta.start <= base + 601_200 && base + 601_200 < meta.end)
+            .copied()
+            .expect("last-hour bucket");
+        assert_eq!(hour.start, base + 601_200);
+        assert!(hour.observations >= 60);
+        assert!(metas.iter().any(|meta| meta.observations == 0));
+        assert_eq!(timeline.series[0].points.len(), metas.len());
+        assert!(timeline.series[0].points[0].value.is_nan());
+
+        let newest = newest_chart_time(telemetry.captured_at, &history);
+        assert_eq!(newest, base + 604_800);
+        assert!(view.inspect_chart_bucket(
+            Page::Overview,
+            hour.start,
+            hour.end,
+            newest,
+            history.tracking_started_at()
+        ));
+        assert_eq!(
+            view.viewport(Page::Overview),
+            ChartViewport::Inspecting {
+                start: hour.start,
+                end: hour.end,
+            }
+        );
+        let inspected = {
+            let context = context_for!(&history, &telemetry, &view);
+            timeline_chart_for_metrics(&context, metrics)
+        };
+        let minute_metas = &inspected.buckets[0];
+        assert_eq!(minute_metas.len(), 60);
+        assert_eq!(minute_metas[0].resolution, HistoryResolution::Minute);
+        assert_eq!(minute_metas[0].start, hour.start);
+        assert_eq!(minute_metas[59].end, hour.end);
+        let stamps_before: Vec<i64> = inspected.series[0]
+            .points
+            .iter()
+            .map(|point| point.at)
+            .collect();
+
+        assert!(history.record_metric(
+            (base + 605_000) * 1_000,
+            ids::CPU_TOTAL,
+            "percent",
+            55.0
+        ));
+        telemetry.captured_at = base + 605_000;
+        let after_telemetry = {
+            let context = context_for!(&history, &telemetry, &view);
+            timeline_chart_for_metrics(&context, metrics)
+        };
+        let stamps_after: Vec<i64> = after_telemetry.series[0]
+            .points
+            .iter()
+            .map(|point| point.at)
+            .collect();
+        assert_eq!(stamps_before, stamps_after);
+        assert_eq!(
+            view.viewport(Page::Overview),
+            ChartViewport::Inspecting {
+                start: hour.start,
+                end: hour.end,
+            }
+        );
+
+        let first_minute = minute_metas[0];
+        let newest_now = newest_chart_time(telemetry.captured_at, &history);
+        assert!(view.inspect_chart_bucket(
+            Page::Overview,
+            first_minute.start,
+            first_minute.end,
+            newest_now,
+            history.tracking_started_at()
+        ));
+        let floor = {
+            let context = context_for!(&history, &telemetry, &view);
+            timeline_chart_for_metrics(&context, metrics)
+        };
+        let floor_meta = &floor.buckets[0];
+        assert_eq!(floor_meta.len(), 1);
+        assert_eq!(floor_meta[0].resolution, HistoryResolution::Minute);
+        assert_eq!(floor_meta[0].start, first_minute.start);
+        assert_eq!(floor_meta[0].end, first_minute.end);
+        assert!(floor_meta[0].observations > 0);
+        assert_eq!(floor_meta[0].average, Some(10.0));
+        assert_eq!(floor.series[0].points.len(), 1);
+        assert_eq!(floor.series[0].points[0].value, 10.0);
+        let input = ChartInput {
+            title: "CPU",
+            unit: MetricUnit::Percent,
+            range: view.range(Page::Overview),
+            series: &floor.series,
+            labels: &[],
+            colors: &[],
+            presentation: ChartPresentation::Bars,
+            baseline: 0.0,
+            full_scale: None,
+            unavailable_reason: None,
+            composition: false,
+            time_window: Some(HistoryWindow::new(first_minute.start, first_minute.end)),
+            combo_styles: &[],
+            buckets: &floor.buckets,
+            inspecting: true,
+        };
+        let status = charts::inspection_status_text(&input).expect("inspection status");
+        assert!(status.contains("Only minute averages are available for this period."));
+    }
+
+    #[test]
+    fn inspection_clamps_to_bounds_and_preserves_transient_chart_state() {
+        let now = 1_000_000_i64;
+        let mut state = PageViewState::default();
+        state.set_range(Page::Cpu, Range::Day);
+        state.set_live_window_seconds(Page::Cpu, 5_400);
+        state.set_chart_height_dip(480);
+        let mut styles = state.combo_styles(Page::Cpu).to_vec();
+        styles[0].style = ComboLayerStyle::Line;
+        styles[0].overlay = None;
+        assert!(state.set_combo_styles(Page::Cpu, &styles));
+        state.set_presentation(Page::Cpu, ChartPresentation::Bars);
+        let bounds = state.range_window(Page::Cpu, now);
+        assert!(state.inspect_chart_bucket(
+            Page::Cpu,
+            bounds.start + 1_000,
+            bounds.end + 5_000,
+            now,
+            None
+        ));
+        let window = state.chart_window(Page::Cpu, now);
+        assert_eq!(window.start, bounds.start + 1_000);
+        assert_eq!(window.end, bounds.end);
+        let live = state.live_window_seconds(Page::Cpu);
+        let height = state.chart_height_dip();
+        let presentation = state.presentation(Page::Cpu);
+        let saved_styles = state.combo_styles(Page::Cpu).to_vec();
+        assert_eq!(live, 5_400);
+        assert_eq!(height, 480);
+
+        assert!(state.resume_chart_view(Page::Cpu));
+        assert_eq!(state.viewport(Page::Cpu), ChartViewport::Following);
+        assert_eq!(state.chart_window(Page::Cpu, now), bounds);
+        let earliest = bounds.start + 500;
+        assert!(state.inspect_chart_bucket(
+            Page::Cpu,
+            bounds.start - 100,
+            bounds.start + 1_000,
+            now,
+            Some(earliest)
+        ));
+        let clamped = state.chart_window(Page::Cpu, now);
+        assert_eq!(clamped.start, earliest);
+        assert_eq!(clamped.end, bounds.start + 1_000);
+        assert!(!state.inspect_chart_bucket(
+            Page::Cpu,
+            bounds.start + 2_000,
+            bounds.start + 2_000,
+            now,
+            None
+        ));
+        assert_eq!(state.live_window_seconds(Page::Cpu), live);
+        assert_eq!(state.chart_height_dip(), height);
+        assert_eq!(state.presentation(Page::Cpu), presentation);
+        assert_eq!(state.combo_styles(Page::Cpu), saved_styles.as_slice());
+        assert!(state.resume_chart_view(Page::Cpu));
+        assert!(state.inspect_chart_bucket(
+            Page::Cpu,
+            bounds.start + 1_000,
+            bounds.start + 2_000,
+            now,
+            None
+        ));
+        assert!(state.is_inspecting(Page::Cpu));
+        state.set_range(Page::Cpu, Range::Week);
+        assert!(!state.is_inspecting(Page::Cpu));
     }
 }

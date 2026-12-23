@@ -14,10 +14,11 @@ use super::{
     composition_layout, control_hits, draw_chart_card, draw_composition_card,
     draw_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
     page_header_layout, process_table_hits, process_table_layout_with_actions, screen_rect,
-    timeline_series_for_metrics, tweened_entry_text, tweened_ratio_fraction, visible_process_count,
-    BarRowData, ChartControlsLayout, ChartResizeLayout, CompositionLayout, GridLayout, HitRegion,
-    PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING, SECTION_GAP,
-    SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    timeline_chart_for_metrics, timeline_metrics_for_page, tweened_entry_text,
+    tweened_ratio_fraction, visible_process_count, BarRowData, ChartControlsLayout,
+    ChartResizeLayout, CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput,
+    ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING, SECTION_GAP, SUMMARY_CARD_HEIGHT,
+    SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -215,13 +216,8 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         card_index += 1;
     }
 
-    let series = timeline_series_for_metrics(
-        context,
-        &[
-            (ids::MEMORY_USED, MetricUnit::Bytes, 23),
-            (ids::MEMORY_AVAILABLE, MetricUnit::Bytes, 24),
-        ],
-    );
+    let metrics = timeline_metrics_for_page(Page::Memory).unwrap_or(&[]);
+    let timeline = timeline_chart_for_metrics(context, metrics);
     let labels = ["Used", "Available"];
     let colors = [SeriesColor::Blue, SeriesColor::Teal];
     let reason = metric_entry(context.telemetry, ids::MEMORY_AVAILABLE)
@@ -231,7 +227,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         title: "Memory used and available",
         unit: MetricUnit::Bytes,
         range: context.range(),
-        series: &series,
+        series: &timeline.series,
         labels: &labels,
         colors: &colors,
         presentation: context.presentation(),
@@ -241,6 +237,8 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         composition: true,
         time_window: context.chart_time_window(),
         combo_styles: &[],
+        buckets: &timeline.buckets,
+        inspecting: context.is_inspecting(),
     };
     draw_chart_card(
         canvas,
