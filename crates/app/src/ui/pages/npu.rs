@@ -13,6 +13,7 @@ use norlith_core::metrics::MetricUnit;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use crate::sampler::telemetry::{ids, MetricEntry, NpuDetailRow, NpuSection};
+use crate::state::Page;
 use crate::ui::charts::{chars_for_width, fit_text, wrap_lines, ChartInput, SeriesColor};
 use crate::ui::tokens::{
     SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SECTION, TYPE_SMALL,
@@ -534,7 +535,6 @@ fn draw_device_row(canvas: &Canvas<'_>, bounds: D2D_RECT_F, row: &NpuDetailRow) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Page;
 
     use norlith_core::metrics::{MetricId, MetricValue, Provenance};
 

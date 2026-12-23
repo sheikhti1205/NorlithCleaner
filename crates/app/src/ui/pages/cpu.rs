@@ -5,6 +5,7 @@ use norlith_core::metrics::{MetricId, MetricUnit, Provenance, Range, Series, Ser
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use crate::sampler::telemetry::{ids, CoreReading, MetricEntry};
+use crate::state::Page;
 use crate::ui::charts::{ChartBucketMeta, ChartInput, ChartPresentation, SeriesColor};
 use crate::ui::tokens::{SPACE_2, SPACE_3};
 use crate::ui::widgets::{rect, Canvas};
@@ -376,7 +377,6 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Page;
     use norlith_core::chart::ChartState;
     use norlith_core::metrics::MetricValue;
 
