@@ -10,11 +10,12 @@ use crate::ui::tokens::{SPACE_2, SPACE_3};
 use crate::ui::widgets::{rect, Canvas};
 
 use super::{
-    chart_controls_layout, composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
+    chart_controls_layout, chart_resize_hits, chart_resize_layout, clamped_chart_height,
+    composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
     draw_metric_card_entrance, draw_page_heading, grid_layout, metric_entry, page_header_layout,
     screen_rect, series_for_metric, tweened_entry_text, tweened_percent_fraction, BarListRow,
-    ChartControlsLayout, CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput,
-    BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    ChartControlsLayout, ChartResizeLayout, CompositionLayout, GridLayout, HitRegion, PageContext,
+    PageOutput, BOTTOM_PADDING, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -26,13 +27,15 @@ pub struct BatteryLayout {
     pub summary: GridLayout,
     pub controls: ChartControlsLayout,
     pub chart: D2D_RECT_F,
+    pub resize: ChartResizeLayout,
     pub details: CompositionLayout,
     pub content_height: f32,
 }
 
-/// Lays out the Battery page for a content width and detail row count.
-pub fn layout_for(width: f32, detail_count: usize) -> BatteryLayout {
+/// Lays out the Battery page for a content width, detail row count and chart height.
+pub fn layout_for(width: f32, detail_count: usize, chart_height: f32) -> BatteryLayout {
     let width = width.max(0.0);
+    let chart_height = clamped_chart_height(chart_height);
     let header = page_header_layout(width);
     let mut y = header.bottom + SECTION_GAP;
     let summary = grid_layout(
@@ -47,8 +50,9 @@ pub fn layout_for(width: f32, detail_count: usize) -> BatteryLayout {
     y += summary.height + SECTION_GAP;
     let controls = chart_controls_layout(width, y);
     y += controls.height + SPACE_2;
-    let chart = rect(0.0, y, width, y + CHART_CARD_HEIGHT);
-    y = chart.bottom + SECTION_GAP;
+    let chart = rect(0.0, y, width, y + chart_height);
+    let resize = chart_resize_layout(width, chart.bottom);
+    y = resize.bounds.bottom + SECTION_GAP;
     let details = composition_layout(width, y, detail_count);
     let content_height = details.card.bottom + BOTTOM_PADDING;
     BatteryLayout {
@@ -56,6 +60,7 @@ pub fn layout_for(width: f32, detail_count: usize) -> BatteryLayout {
         summary,
         controls,
         chart,
+        resize,
         details,
         content_height,
     }
@@ -122,17 +127,28 @@ pub fn detail_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
 
 /// Measures the Battery page from the active telemetry bundle.
 pub fn layout(context: &PageContext<'_>) -> BatteryLayout {
-    layout_for(context.content_width, detail_rows(context).len())
+    layout_for(
+        context.content_width,
+        detail_rows(context).len(),
+        context.chart_height(),
+    )
 }
 
 /// Interactive regions returned by the Battery page.
 pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
-    control_hits(
+    let measured = layout(context);
+    let mut hits = control_hits(
         context.page,
         context.viewport,
         context.scroll_offset,
-        &layout(context).controls,
-    )
+        &measured.controls,
+    );
+    hits.extend(chart_resize_hits(
+        context.page,
+        context,
+        &measured.resize,
+    ));
+    hits
 }
 
 /// Paints the Battery page and returns its content height and hit regions.
@@ -206,14 +222,20 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         false,
     );
 
+    let mut hits = control_hits(
+        context.page,
+        context.viewport,
+        context.scroll_offset,
+        &measured.controls,
+    );
+    hits.extend(chart_resize_hits(
+        context.page,
+        context,
+        &measured.resize,
+    ));
     PageOutput {
         content_height: measured.content_height,
-        hits: control_hits(
-            context.page,
-            context.viewport,
-            context.scroll_offset,
-            &measured.controls,
-        ),
+        hits,
     }
 }
 
@@ -223,10 +245,11 @@ mod tests {
 
     #[test]
     fn layout_reaches_detail_rows_after_chart() {
-        let layout = layout_for(720.0, 8);
+        let layout = layout_for(720.0, 8, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
         assert_eq!(layout.details.rows.len(), 8);
         assert!(layout.chart.top >= layout.controls.presentation.bottom);
+        assert!(layout.details.card.top >= layout.resize.bounds.bottom);
         assert!(layout.details.card.top > layout.chart.bottom);
         assert!(layout.content_height > layout.details.card.bottom);
         let last = layout.details.rows.last().expect("detail row");
@@ -236,7 +259,7 @@ mod tests {
 
     #[test]
     fn layout_keeps_message_space_when_details_are_missing() {
-        let layout = layout_for(720.0, 0);
+        let layout = layout_for(720.0, 0, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         let message = layout.details.message.expect("detail message");
         assert!(message.top >= layout.chart.bottom);
         assert!(layout.content_height > layout.details.card.bottom);
@@ -244,7 +267,7 @@ mod tests {
 
     #[test]
     fn narrow_layout_wraps_summary_cards_and_stacks_controls() {
-        let layout = layout_for(220.0, 8);
+        let layout = layout_for(220.0, 8, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
         for card in &layout.summary.cards {
             assert!(card.left >= 0.0);

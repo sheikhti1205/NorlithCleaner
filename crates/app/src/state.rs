@@ -29,13 +29,14 @@ use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 #[cfg(feature = "product")]
 use norlith_core::settings::JsonSettingsStore;
 use norlith_core::settings::{
-    clamp_rail_close_grace_ms, clamp_rail_dwell_ms, clamp_rail_position_percent,
-    clamp_rail_retract_ms, clamp_toast_duration_ms, clamp_update_latency_ms,
-    normalize_data_chart_mode_name, AppTheme, CleanerSettings, HealthAlertSettings, IconPack,
-    RailAccent, RailAccentSlot, RailEdge, RailTheme, SettingsSession, SettingsStore,
-    RAIL_CLOSE_GRACE_MAX_MS, RAIL_CLOSE_GRACE_MIN_MS, RAIL_DWELL_MAX_MS, RAIL_DWELL_MIN_MS,
-    RAIL_RETRACT_MAX_MS, RAIL_RETRACT_MIN_MS, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP,
-    TOAST_DURATION_MAX_MS, TOAST_DURATION_MIN_MS,
+    clamp_chart_height_dip, clamp_rail_close_grace_ms, clamp_rail_dwell_ms,
+    clamp_rail_position_percent, clamp_rail_retract_ms, clamp_toast_duration_ms,
+    clamp_update_latency_ms, normalize_data_chart_mode_name, AppTheme, CleanerSettings,
+    HealthAlertSettings, IconPack, RailAccent, RailAccentSlot, RailEdge, RailTheme,
+    SettingsSession, SettingsStore, CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP,
+    CHART_HEIGHT_MIN_DIP, RAIL_CLOSE_GRACE_MAX_MS, RAIL_CLOSE_GRACE_MIN_MS, RAIL_DWELL_MAX_MS,
+    RAIL_DWELL_MIN_MS, RAIL_RETRACT_MAX_MS, RAIL_RETRACT_MIN_MS,
+    RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP, TOAST_DURATION_MAX_MS, TOAST_DURATION_MIN_MS,
 };
 use norlith_core::startup::{
     capture_sign_in, reconcile_sign_in, AutoStartRegistration, AutoStartState,
@@ -429,6 +430,8 @@ pub enum PageCommand {
         mode: DataChartMode,
     },
     CycleDataChartMode(DataChartSection),
+    AdjustChartHeight(i32),
+    ResetChartHeight,
     SetTheme(AppTheme),
     SetIconPack(IconPack),
     CycleIconPack,
@@ -2661,6 +2664,12 @@ impl Shell {
                 let next = self.data_chart_mode(section).next();
                 self.set_data_chart_mode(section, next);
             }
+            PageCommand::AdjustChartHeight(delta_dip) => {
+                self.adjust_chart_height(delta_dip);
+            }
+            PageCommand::ResetChartHeight => {
+                self.reset_chart_height();
+            }
             PageCommand::Export { range, json } => {
                 let _ = (range, json);
                 self.set_status("Open Export from Activity to choose where to save the report.");
@@ -3130,6 +3139,39 @@ impl Shell {
             }
             Err(error) => self.set_status(format!("The change could not be saved: {error}")),
         }
+    }
+
+    /// Stores a clamped timeline chart height; returns whether it changed.
+    pub fn set_chart_height_dip(&self, dip: u32) -> bool {
+        let dip = clamp_chart_height_dip(dip);
+        if self.settings.current().chart_height_dip == dip {
+            return false;
+        }
+        match self.settings.change(|settings| CleanerSettings {
+            chart_height_dip: dip,
+            ..settings.clone()
+        }) {
+            Ok(()) => true,
+            Err(error) => {
+                self.set_status(format!("The change could not be saved: {error}"));
+                false
+            }
+        }
+    }
+
+    /// Steps the saved timeline chart height by a signed DIP delta, clamped.
+    pub fn adjust_chart_height(&self, delta_dip: i32) -> bool {
+        let current = i64::from(clamp_chart_height_dip(self.settings.current().chart_height_dip));
+        let next = (current + i64::from(delta_dip)).clamp(
+            i64::from(CHART_HEIGHT_MIN_DIP),
+            i64::from(CHART_HEIGHT_MAX_DIP),
+        ) as u32;
+        self.set_chart_height_dip(next)
+    }
+
+    /// Restores the default timeline chart height; returns whether it changed.
+    pub fn reset_chart_height(&self) -> bool {
+        self.set_chart_height_dip(CHART_HEIGHT_DEFAULT_DIP)
     }
 
     pub fn set_app_ui_scale(&self, percent: u32) {
@@ -4373,6 +4415,32 @@ mod tests {
         assert_eq!(state.current.lock().unwrap().icon_pack, IconPack::Classic);
         shell.apply_page_command(PageCommand::CycleIconPack);
         assert_eq!(shell.current_settings().icon_pack, IconPack::Lucide);
+    }
+
+    #[test]
+    fn chart_height_commands_step_clamp_persist_and_reset() {
+        let (shell, state) = draft_shell(Vec::new());
+        assert_eq!(shell.current_settings().chart_height_dip, 340);
+        shell.apply_page_command(PageCommand::AdjustChartHeight(20));
+        assert_eq!(shell.current_settings().chart_height_dip, 360);
+        assert_eq!(state.current.lock().unwrap().chart_height_dip, 360);
+        for _ in 0..40 {
+            shell.apply_page_command(PageCommand::AdjustChartHeight(20));
+        }
+        assert_eq!(shell.current_settings().chart_height_dip, 640);
+        let saves_at_max = state.saves.load(std::sync::atomic::Ordering::SeqCst);
+        shell.apply_page_command(PageCommand::AdjustChartHeight(20));
+        assert_eq!(state.saves.load(std::sync::atomic::Ordering::SeqCst), saves_at_max);
+        for _ in 0..40 {
+            shell.apply_page_command(PageCommand::AdjustChartHeight(-20));
+        }
+        assert_eq!(shell.current_settings().chart_height_dip, 278);
+        shell.apply_page_command(PageCommand::ResetChartHeight);
+        assert_eq!(shell.current_settings().chart_height_dip, 340);
+        assert_eq!(state.current.lock().unwrap().chart_height_dip, 340);
+        assert!(shell.set_chart_height_dip(9999));
+        assert_eq!(shell.current_settings().chart_height_dip, 640);
+        assert_eq!(state.current.lock().unwrap().chart_height_dip, 640);
     }
 
     #[test]

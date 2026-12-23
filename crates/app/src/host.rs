@@ -346,6 +346,73 @@ struct HoverState {
     schedule_popup: Option<pages::Action>,
 }
 
+/// Transient pointer drag on a timeline chart's bottom resize handle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ChartResizeDrag {
+    page: Page,
+    start_y: f32,
+    start_height_dip: u32,
+    current_height_dip: u32,
+}
+
+impl ChartResizeDrag {
+    fn begin(page: Page, start_y: f32, height_dip: u32) -> Self {
+        let height_dip = norlith_core::settings::clamp_chart_height_dip(height_dip);
+        Self {
+            page,
+            start_y,
+            start_height_dip: height_dip,
+            current_height_dip: height_dip,
+        }
+    }
+
+    fn advance(&mut self, y: f32, view: &mut PageViewState) -> bool {
+        let delta_y = if self.start_y.is_finite() && y.is_finite() {
+            y - self.start_y
+        } else {
+            0.0
+        };
+        let next = pages::chart_height_for_drag(self.start_height_dip, delta_y);
+        let drag_changed = next != self.current_height_dip;
+        self.current_height_dip = next;
+        view.set_chart_height_dip(next) || drag_changed
+    }
+}
+
+/// Whether a page hit region is a timeline chart's resize drag handle.
+fn chart_resize_handle_region(page: Page, region: &pages::HitRegion) -> bool {
+    pages::chart_height_handle_focus_id(page).is_some_and(|id| region.focus == Some(id))
+}
+
+/// Finishes an in-progress chart resize drag and returns the page and whether
+/// the released height differs from the persisted setting and needs a save.
+fn finish_chart_resize(
+    drag: &mut Option<ChartResizeDrag>,
+    view: &mut PageViewState,
+    persisted_height_dip: u32,
+) -> Option<(Page, bool)> {
+    let drag = drag.take()?;
+    let clamped = norlith_core::settings::clamp_chart_height_dip(drag.current_height_dip);
+    view.set_chart_height_dip(clamped);
+    Some((
+        drag.page,
+        clamped != norlith_core::settings::clamp_chart_height_dip(persisted_height_dip),
+    ))
+}
+
+/// Cancels an in-progress chart resize drag after lost capture, reverting the
+/// preview to the persisted height; returns the page whose drag was cancelled.
+fn cancel_chart_resize(
+    drag: &mut Option<ChartResizeDrag>,
+    view: &mut PageViewState,
+    persisted_height_dip: u32,
+) -> Option<Page> {
+    let drag = drag.take()?;
+    let persisted = norlith_core::settings::clamp_chart_height_dip(persisted_height_dip);
+    view.set_chart_height_dip(persisted);
+    Some(drag.page)
+}
+
 /// Process action requested from a process table row.
 #[cfg(feature = "product")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -429,6 +496,7 @@ struct App {
     dragging_app_ui_scale: bool,
     dragging_app_text_scale: bool,
     dragging_rail_text_scale: bool,
+    chart_resize_drag: Option<ChartResizeDrag>,
     rail_preview_grab: f32,
     rail_identity: RailIdentity,
     focus: FocusState,
@@ -588,9 +656,11 @@ impl App {
     fn persist_chart_view(&self) {
         let chart_selections = self.page_view.chart_selections();
         let chart_zooms = self.page_view.chart_zooms();
+        let chart_height_dip = self.page_view.chart_height_dip();
         if let Err(error) = self.shell.settings.change(|settings| CleanerSettings {
             chart_selections,
             chart_zooms,
+            chart_height_dip,
             ..settings.clone()
         }) {
             self.shell
@@ -1448,6 +1518,12 @@ impl App {
                 self.sync_a11y();
                 invalidate(self.window);
                 return;
+            }
+            PageCommand::AdjustChartHeight(_) | PageCommand::ResetChartHeight => {
+                self.shell.apply_page_command(command);
+                let height = self.shell.current_settings().chart_height_dip;
+                self.page_view.set_chart_height_dip(height);
+                self.hover.page_action = None;
             }
             PageCommand::ToggleRailEnabled
             | PageCommand::SetRailEdge(_)
@@ -2678,19 +2754,25 @@ impl App {
     /// its state borrow ends, because `ReleaseCapture` delivers
     /// `WM_CAPTURECHANGED` synchronously.
     fn release_drag(&mut self) -> bool {
-        if self.dragging_scrollbar
-            || self.dragging_rail_size
+        let persisted_height = self.shell.current_settings().chart_height_dip;
+        let chart_released = finish_chart_resize(
+            &mut self.chart_resize_drag,
+            &mut self.page_view,
+            persisted_height,
+        );
+        if let Some((_page, needs_persist)) = chart_released {
+            if needs_persist {
+                self.persist_chart_view();
+            }
+            self.sync_a11y();
+        }
+        let rail_drag = self.dragging_rail_size
             || self.dragging_rail_position
             || self.dragging_app_ui_scale
             || self.dragging_app_text_scale
-            || self.dragging_rail_text_scale
-        {
-            if self.dragging_rail_size
-                || self.dragging_rail_position
-                || self.dragging_app_ui_scale
-                || self.dragging_app_text_scale
-                || self.dragging_rail_text_scale
-            {
+            || self.dragging_rail_text_scale;
+        if self.dragging_scrollbar || rail_drag || chart_released.is_some() {
+            if rail_drag {
                 self.shell.finish_rail_preview(true);
                 self.flush_rail_edit();
             }
@@ -2705,6 +2787,24 @@ impl App {
         } else {
             false
         }
+    }
+
+    fn chart_resize_handle_at(&self, x: f32, y: f32) -> bool {
+        let page = self.shell.current_page();
+        if pages::chart_height_handle_focus_id(page).is_none() {
+            return false;
+        }
+        self.page_hit_region(x, y)
+            .is_some_and(|region| chart_resize_handle_region(page, &region))
+    }
+
+    fn begin_chart_resize_drag(&mut self, page: Page, y: f32) {
+        let height = self.page_view.chart_height_dip();
+        self.chart_resize_drag = Some(ChartResizeDrag::begin(page, y, height));
+        unsafe {
+            let _ = SetCapture(self.window);
+        }
+        self.hover.page_action = None;
     }
 
     fn chart_plot_at(&self, x: f32, y: f32) -> Option<(Page, D2D_RECT_F)> {
@@ -2746,7 +2846,11 @@ impl App {
     }
 
     fn wheel(&mut self, delta: i32, ctrl: bool, shift: bool) {
-        if self.dialog.is_some() || self.shell.search_open() || self.shell.schedule_draft_open() {
+        if self.dialog.is_some()
+            || self.shell.search_open()
+            || self.shell.schedule_draft_open()
+            || self.chart_resize_drag.is_some()
+        {
             return;
         }
         self.sync_sidebar_layout();
@@ -3204,6 +3308,7 @@ impl App {
                     self.reveal_process_search(page);
                 } else if pages::range_focus_id(page) == Some(active)
                     || pages::presentation_focus_id(page) == Some(active)
+                    || pages::is_chart_height_focus(page, active)
                 {
                     self.shell.set_scroll_offset(page, 0.0);
                 }
@@ -4020,6 +4125,11 @@ impl App {
                     self.sync_focus();
                 }
             }
+            let page = self.shell.current_page();
+            if chart_resize_handle_region(page, &region) {
+                self.begin_chart_resize_drag(page, y);
+                return;
+            }
             if self.point_in_rail_size_slider(x, y) {
                 self.dragging_rail_size = true;
                 unsafe {
@@ -4068,6 +4178,10 @@ impl App {
             self.drag_scale_slider_to(x, ScaleSlider::AppText);
         } else if self.dragging_rail_text_scale {
             self.drag_scale_slider_to(x, ScaleSlider::RailText);
+        } else if let Some(drag) = self.chart_resize_drag.as_mut() {
+            if drag.advance(y, &mut self.page_view) {
+                invalidate(self.window);
+            }
         }
         let previous = self.hover;
         let mut next = HoverState::default();
@@ -4118,7 +4232,7 @@ impl App {
             next.brand = ui::brand_hit(&self.layout, x, y);
             next.search = ui::search_button_hit(&self.layout, x, y);
             next.scrollbar = self.dragging_scrollbar || self.scrollbar_hit(x, y);
-            next.page_action = if self.dragging_scrollbar {
+            next.page_action = if self.dragging_scrollbar || self.chart_resize_drag.is_some() {
                 None
             } else {
                 self.page_hit_region(x, y).map(|region| region.action)
@@ -5039,7 +5153,10 @@ unsafe extern "system" fn window_proc(
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
                     let (dip_x, dip_y) = app.dip_point(x, y);
-                    if app.chart_plot_at(dip_x, dip_y).is_some() {
+                    if app.chart_resize_handle_at(dip_x, dip_y) {
+                        app.chart_resize_drag = None;
+                        app.apply_page_command(PageCommand::ResetChartHeight);
+                    } else if app.chart_plot_at(dip_x, dip_y).is_some() {
                         let page = app.shell.current_page();
                         if app.page_view.reset_zoom(page) {
                             app.persist_chart_view();
@@ -5112,6 +5229,16 @@ unsafe extern "system" fn window_proc(
                     app.dragging_app_ui_scale = false;
                     app.dragging_app_text_scale = false;
                     app.dragging_rail_text_scale = false;
+                    if app.chart_resize_drag.is_some() {
+                        let persisted = app.shell.current_settings().chart_height_dip;
+                        let _ = cancel_chart_resize(
+                            &mut app.chart_resize_drag,
+                            &mut app.page_view,
+                            persisted,
+                        );
+                        app.sync_a11y();
+                        invalidate(app.window);
+                    }
                 }
             });
             LRESULT(0)
@@ -5658,6 +5785,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             dragging_app_ui_scale: false,
             dragging_app_text_scale: false,
             dragging_rail_text_scale: false,
+            chart_resize_drag: None,
             rail_preview_grab: 0.0,
             rail_identity: identity.rail,
             focus,
@@ -5781,6 +5909,110 @@ mod tests {
         assert_ne!(style.0 & WS_MINIMIZEBOX.0, 0);
         assert_ne!(style.0 & WS_SYSMENU.0, 0);
         assert_ne!(style.0 & WS_CAPTION.0, 0);
+    }
+
+    #[test]
+    fn chart_resize_handle_region_matches_only_the_handle_focus_id() {
+        let bounds = D2D_RECT_F {
+            left: 0.0,
+            top: 0.0,
+            right: 10.0,
+            bottom: 10.0,
+        };
+        let handle = pages::chart_height_handle_focus_id(Page::Overview).expect("handle");
+        let range = pages::range_focus_id(Page::Overview).expect("range");
+        let handle_region = pages::HitRegion {
+            bounds,
+            action: pages::Action::Command(PageCommand::ResetChartHeight),
+            focus: Some(handle),
+        };
+        let range_region = pages::HitRegion {
+            bounds,
+            action: pages::Action::SetRange(Page::Overview, Range::Live),
+            focus: Some(range),
+        };
+        assert!(chart_resize_handle_region(Page::Overview, &handle_region));
+        assert!(!chart_resize_handle_region(Page::Overview, &range_region));
+        assert!(!chart_resize_handle_region(Page::Cpu, &handle_region));
+        assert!(!chart_resize_handle_region(Page::About, &handle_region));
+    }
+
+    #[test]
+    fn chart_resize_drag_previews_clamps_and_finishes_before_persisting() {
+        let mut view = pages::PageViewState::default();
+        let start_height = view.chart_height_dip();
+        let mut drag = Some(ChartResizeDrag::begin(Page::Overview, 100.0, start_height));
+        assert_eq!(drag.as_ref().expect("drag").current_height_dip, 340);
+        assert!(drag.as_mut().unwrap().advance(160.0, &mut view));
+        assert_eq!(drag.as_ref().expect("drag").current_height_dip, 400);
+        assert_eq!(view.chart_height_dip(), 400);
+        assert_eq!(finish_chart_resize(&mut drag, &mut view, 340), Some((Page::Overview, true)));
+        assert!(drag.is_none());
+        assert_eq!(view.chart_height_dip(), 400);
+
+        let mut unchanged = Some(ChartResizeDrag::begin(Page::Overview, 100.0, 400));
+        assert_eq!(
+            finish_chart_resize(&mut unchanged, &mut view, 400),
+            Some((Page::Overview, false))
+        );
+        assert_eq!(view.chart_height_dip(), 400);
+
+        let mut high = ChartResizeDrag::begin(Page::Overview, 100.0, 340);
+        assert!(high.advance(1000.0, &mut view));
+        assert_eq!(high.current_height_dip, 640);
+        let mut low = ChartResizeDrag::begin(Page::Overview, 100.0, 340);
+        assert!(low.advance(-1000.0, &mut view));
+        assert_eq!(low.current_height_dip, 278);
+    }
+
+    #[test]
+    fn chart_resize_capture_cancel_clears_drag_and_reverts_preview() {
+        let mut view = pages::PageViewState::default();
+        let mut drag = Some(ChartResizeDrag::begin(Page::Overview, 100.0, 340));
+        assert!(drag.as_mut().unwrap().advance(80.0, &mut view));
+        assert_eq!(view.chart_height_dip(), 420);
+        assert_eq!(cancel_chart_resize(&mut drag, &mut view, 340), Some(Page::Overview));
+        assert!(drag.is_none());
+        assert_eq!(view.chart_height_dip(), 340);
+        assert_eq!(cancel_chart_resize(&mut drag, &mut view, 340), None);
+        assert_eq!(view.chart_height_dip(), 340);
+    }
+
+    #[test]
+    fn a11y_tree_exposes_timeline_chart_resize_controls_with_accessible_names() {
+        let layout = ui::shell_layout(1024.0, 700.0, false);
+        let sidebar = ui::SidebarPages::all_pages();
+        let focus = pages::chart_height_increase_focus_id(Page::Overview).expect("focus");
+        let entry = pages::focus_entry(Page::Overview, focus).expect("entry");
+        let hits = vec![pages::HitRegion {
+            bounds: D2D_RECT_F {
+                left: 10.0,
+                top: 20.0,
+                right: 34.0,
+                bottom: 44.0,
+            },
+            action: pages::Action::Command(PageCommand::AdjustChartHeight(20)),
+            focus: Some(focus),
+        }];
+        let frame = A11yFrame {
+            page: Page::Overview,
+            layout: &layout,
+            sidebar_pages: &sidebar,
+            sidebar_collapsed: false,
+            sidebar_scroll: 0.0,
+            active: Some(focus),
+            page_hits: &hits,
+            search: None,
+            dialog: None,
+            schedule_popup: None,
+            schedule_name: None,
+        };
+        let tree = build_a11y_tree(&frame, 96, (0, 0));
+        let node = tree.node_by_id(focus.as_str()).expect("resize control");
+        assert_eq!(node.role, A11yRole::Button);
+        assert_eq!(node.name, entry.label);
+        assert!(node.actions.contains(&A11yAction::Invoke));
+        assert!(node.state.focused);
     }
 
     #[test]

@@ -10,11 +10,12 @@ use crate::ui::tokens::{SPACE_2, SPACE_3};
 use crate::ui::widgets::{rect, Canvas};
 
 use super::{
-    chart_controls_layout, composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
+    chart_controls_layout, chart_resize_hits, chart_resize_layout, clamped_chart_height,
+    composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
     draw_metric_card_entrance, draw_page_heading, grid_layout, metric_entry, page_header_layout,
     screen_rect, series_for_metric, unavailable_message, BarListRow, ChartControlsLayout,
-    CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput, BOTTOM_PADDING,
-    CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    ChartResizeLayout, CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput,
+    BOTTOM_PADDING, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -26,13 +27,15 @@ pub struct NetworkLayout {
     pub summary: GridLayout,
     pub controls: ChartControlsLayout,
     pub chart: D2D_RECT_F,
+    pub resize: ChartResizeLayout,
     pub adapters: CompositionLayout,
     pub content_height: f32,
 }
 
-/// Lays out the Network page for a content width and adapter count.
-pub fn layout_for(width: f32, adapter_count: usize) -> NetworkLayout {
+/// Lays out the Network page for a content width, adapter count and chart height.
+pub fn layout_for(width: f32, adapter_count: usize, chart_height: f32) -> NetworkLayout {
     let width = width.max(0.0);
+    let chart_height = clamped_chart_height(chart_height);
     let header = page_header_layout(width);
     let mut y = header.bottom + SECTION_GAP;
     let summary = grid_layout(
@@ -47,8 +50,9 @@ pub fn layout_for(width: f32, adapter_count: usize) -> NetworkLayout {
     y += summary.height + SECTION_GAP;
     let controls = chart_controls_layout(width, y);
     y += controls.height + SPACE_2;
-    let chart = rect(0.0, y, width, y + CHART_CARD_HEIGHT);
-    y = chart.bottom + SECTION_GAP;
+    let chart = rect(0.0, y, width, y + chart_height);
+    let resize = chart_resize_layout(width, chart.bottom);
+    y = resize.bounds.bottom + SECTION_GAP;
     let adapters = composition_layout(width, y, adapter_count);
     let content_height = adapters.card.bottom + BOTTOM_PADDING;
     NetworkLayout {
@@ -56,6 +60,7 @@ pub fn layout_for(width: f32, adapter_count: usize) -> NetworkLayout {
         summary,
         controls,
         chart,
+        resize,
         adapters,
         content_height,
     }
@@ -132,17 +137,25 @@ pub fn layout(context: &PageContext<'_>) -> NetworkLayout {
     layout_for(
         context.content_width,
         context.telemetry.network.adapters.len(),
+        context.chart_height(),
     )
 }
 
 /// Interactive regions returned by the Network page.
 pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
-    control_hits(
+    let measured = layout(context);
+    let mut hits = control_hits(
         context.page,
         context.viewport,
         context.scroll_offset,
-        &layout(context).controls,
-    )
+        &measured.controls,
+    );
+    hits.extend(chart_resize_hits(
+        context.page,
+        context,
+        &measured.resize,
+    ));
+    hits
 }
 
 /// Paints the Network page and returns its content height and hit regions.
@@ -226,14 +239,20 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         &empty_message,
         network.adapters_unavailable_reason.is_some(),
     );
+    let mut hits = control_hits(
+        context.page,
+        context.viewport,
+        context.scroll_offset,
+        &measured.controls,
+    );
+    hits.extend(chart_resize_hits(
+        context.page,
+        context,
+        &measured.resize,
+    ));
     PageOutput {
         content_height: measured.content_height,
-        hits: control_hits(
-            context.page,
-            context.viewport,
-            context.scroll_offset,
-            &measured.controls,
-        ),
+        hits,
     }
 }
 
@@ -243,10 +262,11 @@ mod tests {
 
     #[test]
     fn layout_reaches_adapter_rows_after_summary() {
-        let layout = layout_for(720.0, 2);
+        let layout = layout_for(720.0, 2, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
         assert_eq!(layout.adapters.rows.len(), 2);
         assert!(layout.chart.top >= layout.controls.presentation.bottom);
+        assert!(layout.adapters.card.top >= layout.resize.bounds.bottom);
         assert!(layout.adapters.card.top > layout.chart.bottom);
         assert!(layout.content_height > layout.adapters.card.bottom);
         let last = layout.adapters.rows.last().expect("adapter row");
@@ -255,7 +275,7 @@ mod tests {
 
     #[test]
     fn layout_keeps_message_space_when_adapters_are_missing() {
-        let layout = layout_for(720.0, 0);
+        let layout = layout_for(720.0, 0, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         let message = layout.adapters.message.expect("adapter message");
         assert!(message.top > layout.summary.cards[0].bottom);
         assert!(layout.content_height > layout.adapters.card.bottom);
@@ -263,7 +283,7 @@ mod tests {
 
     #[test]
     fn narrow_layout_wraps_summary_cards() {
-        let layout = layout_for(220.0, 2);
+        let layout = layout_for(220.0, 2, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
         for card in &layout.summary.cards {
             assert!(card.left >= 0.0);

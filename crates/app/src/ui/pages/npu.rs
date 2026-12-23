@@ -20,11 +20,12 @@ use crate::ui::tokens::{
 use crate::ui::widgets::{brush_ref, height, rect, width, Canvas};
 
 use super::{
-    chart_controls_layout, composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
+    chart_controls_layout, chart_resize_hits, chart_resize_layout, clamped_chart_height,
+    composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
     draw_metric_card_entrance, draw_page_heading, grid_layout, metric_entry, page_header_layout,
     screen_rect, series_for_metric, unavailable_message, BarListRow, ChartControlsLayout,
-    CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput, BOTTOM_PADDING,
-    CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    ChartResizeLayout, CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput,
+    BOTTOM_PADDING, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 3;
@@ -61,14 +62,15 @@ pub struct NpuLayout {
     pub summary: GridLayout,
     pub controls: ChartControlsLayout,
     pub chart: D2D_RECT_F,
+    pub resize: ChartResizeLayout,
     pub device: Option<DeviceSectionLayout>,
     pub memory: CompositionLayout,
     pub content_height: f32,
 }
 
-/// Lays out the NPU page for a content width and NPU memory row count.
-pub fn layout_for(width: f32, memory_row_count: usize) -> NpuLayout {
-    layout_page(width, 0, false, memory_row_count)
+/// Lays out the NPU page for a content width, NPU memory row count and chart height.
+pub fn layout_for(width: f32, memory_row_count: usize, chart_height: f32) -> NpuLayout {
+    layout_page(width, 0, false, memory_row_count, chart_height)
 }
 
 /// Lays out the NPU page, including an optional device details card and note.
@@ -77,8 +79,10 @@ pub fn layout_page(
     device_row_count: usize,
     device_note: bool,
     memory_row_count: usize,
+    chart_height: f32,
 ) -> NpuLayout {
     let width = width.max(0.0);
+    let chart_height = clamped_chart_height(chart_height);
     let header = page_header_layout(width);
     let mut y = header.bottom + SECTION_GAP;
     let summary = grid_layout(
@@ -93,8 +97,9 @@ pub fn layout_page(
     y += summary.height + SECTION_GAP;
     let controls = chart_controls_layout(width, y);
     y += controls.height + SPACE_2;
-    let chart = rect(0.0, y, width, y + CHART_CARD_HEIGHT);
-    y = chart.bottom + SECTION_GAP;
+    let chart = rect(0.0, y, width, y + chart_height);
+    let resize = chart_resize_layout(width, chart.bottom);
+    y = resize.bounds.bottom + SECTION_GAP;
     let device = device_section_layout(width, y, device_row_count, device_note);
     if let Some(device_layout) = &device {
         y = device_layout.card.bottom + SECTION_GAP;
@@ -106,6 +111,7 @@ pub fn layout_page(
         summary,
         controls,
         chart,
+        resize,
         device,
         memory,
         content_height,
@@ -297,17 +303,25 @@ pub fn layout(context: &PageContext<'_>) -> NpuLayout {
         device_detail_rows(context).len(),
         device_note(context).is_some(),
         memory_rows(context).len(),
+        context.chart_height(),
     )
 }
 
 /// Interactive regions returned by the NPU page.
 pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
-    control_hits(
+    let measured = layout(context);
+    let mut hits = control_hits(
         context.page,
         context.viewport,
         context.scroll_offset,
-        &layout(context).controls,
-    )
+        &measured.controls,
+    );
+    hits.extend(chart_resize_hits(
+        context.page,
+        context,
+        &measured.resize,
+    ));
+    hits
 }
 
 /// Paints the NPU page and returns its content height and hits.
@@ -406,14 +420,20 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         !npu.present || npu.unavailable_reason.is_some(),
     );
 
+    let mut hits = control_hits(
+        context.page,
+        context.viewport,
+        context.scroll_offset,
+        &measured.controls,
+    );
+    hits.extend(chart_resize_hits(
+        context.page,
+        context,
+        &measured.resize,
+    ));
     PageOutput {
         content_height: measured.content_height,
-        hits: control_hits(
-            context.page,
-            context.viewport,
-            context.scroll_offset,
-            &measured.controls,
-        ),
+        hits,
     }
 }
 
@@ -571,9 +591,10 @@ mod tests {
 
     #[test]
     fn layout_keeps_chart_and_memory_inside_content_and_page_height() {
-        let layout = layout_for(720.0, 2);
+        let layout = layout_for(720.0, 2, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
         assert!(layout.chart.top >= layout.controls.presentation.bottom);
+        assert!(layout.memory.card.top >= layout.resize.bounds.bottom);
         assert!(layout.memory.card.top > layout.chart.bottom);
         assert!(layout.device.is_none());
         assert_eq!(layout.memory.rows.len(), 2);
@@ -582,7 +603,7 @@ mod tests {
 
     #[test]
     fn absent_npu_layout_keeps_honest_message_area() {
-        let layout = layout_for(320.0, 0);
+        let layout = layout_for(320.0, 0, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert!(layout.memory.message.is_some());
         assert!(layout.content_height > layout.chart.bottom);
         assert!(NPU_UNAVAILABLE.contains("No NPU"));
@@ -596,7 +617,13 @@ mod tests {
     #[test]
     fn device_details_layout_fits_wide_and_narrow_widths_without_overlap() {
         for content_width in [760.0_f32, 360.0, 220.0] {
-            let layout = layout_page(content_width, 5, true, 2);
+            let layout = layout_page(
+                content_width,
+                5,
+                true,
+                2,
+                crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT,
+            );
             let device = layout.device.as_ref().expect("device details card");
             assert!(device.card.left >= 0.0);
             assert!(device.card.right <= content_width + 1e-3);
@@ -627,7 +654,14 @@ mod tests {
             assert!(layout.memory.card.top > device.card.bottom);
             assert!(layout.content_height > layout.memory.card.bottom);
         }
-        assert!(layout_page(760.0, 0, false, 2).device.is_none());
+        let without_device = layout_page(
+            760.0,
+            0,
+            false,
+            2,
+            crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT,
+        );
+        assert!(without_device.device.is_none());
     }
 
     #[test]

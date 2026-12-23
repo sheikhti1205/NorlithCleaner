@@ -10,12 +10,13 @@ use crate::ui::tokens::{SPACE_2, SPACE_3};
 use crate::ui::widgets::{rect, Canvas};
 
 use super::{
-    chart_controls_layout, control_hits, core_section_layout, draw_chart_card, draw_core_section,
+    chart_controls_layout, chart_resize_hits, chart_resize_layout, clamped_chart_height,
+    control_hits, core_section_layout, draw_chart_card, draw_core_section,
     draw_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
     page_header_layout, process_table_hits, process_table_layout_with_actions, screen_rect,
-    series_for_metric, visible_process_count, ChartControlsLayout, CoreSectionLayout, GridLayout,
-    HitRegion, PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING,
-    CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    series_for_metric, visible_process_count, ChartControlsLayout, ChartResizeLayout,
+    CoreSectionLayout, GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis,
+    ProcessTableLayout, BOTTOM_PADDING, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -172,14 +173,21 @@ pub struct CpuLayout {
     pub summary: GridLayout,
     pub controls: ChartControlsLayout,
     pub chart: D2D_RECT_F,
+    pub resize: ChartResizeLayout,
     pub cores: CoreSectionLayout,
     pub processes: ProcessTableLayout,
     pub content_height: f32,
 }
 
-/// Lays out the CPU page for a content width, core count and process count.
-pub fn layout_for(width: f32, core_count: usize, process_count: usize) -> CpuLayout {
+/// Lays out the CPU page for a content width, core count, process count and chart height.
+pub fn layout_for(
+    width: f32,
+    core_count: usize,
+    process_count: usize,
+    chart_height: f32,
+) -> CpuLayout {
     let width = width.max(0.0);
+    let chart_height = clamped_chart_height(chart_height);
     let header = page_header_layout(width);
     let mut y = header.bottom + SECTION_GAP;
     let summary = grid_layout(
@@ -194,8 +202,9 @@ pub fn layout_for(width: f32, core_count: usize, process_count: usize) -> CpuLay
     y += summary.height + SECTION_GAP;
     let controls = chart_controls_layout(width, y);
     y += controls.height + SPACE_2;
-    let chart = rect(0.0, y, width, y + CHART_CARD_HEIGHT);
-    y = chart.bottom + SECTION_GAP;
+    let chart = rect(0.0, y, width, y + chart_height);
+    let resize = chart_resize_layout(width, chart.bottom);
+    y = resize.bounds.bottom + SECTION_GAP;
     let cores = core_section_layout(width, y, core_count);
     y += cores.height + SECTION_GAP;
     let processes = process_table_layout_with_actions(width, y, process_count);
@@ -205,6 +214,7 @@ pub fn layout_for(width: f32, core_count: usize, process_count: usize) -> CpuLay
         summary,
         controls,
         chart,
+        resize,
         cores,
         processes,
         content_height,
@@ -217,6 +227,7 @@ pub fn layout(context: &PageContext<'_>) -> CpuLayout {
         context.content_width,
         context.telemetry.cpu.cores.len(),
         visible_process_count(context, &context.telemetry.cpu.top_processes),
+        context.chart_height(),
     )
 }
 
@@ -229,6 +240,11 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         context.scroll_offset,
         &measured.controls,
     );
+    hits.extend(chart_resize_hits(
+        context.page,
+        context,
+        &measured.resize,
+    ));
     process_table_hits(
         &mut hits,
         context,
@@ -375,10 +391,11 @@ mod tests {
 
     #[test]
     fn layout_reaches_process_rows_after_per_core_cards() {
-        let layout = layout_for(720.0, 8, 5);
+        let layout = layout_for(720.0, 8, 5, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
         assert_eq!(layout.cores.cards.len(), 8);
         assert_eq!(layout.processes.rows.len(), 5);
+        assert!(layout.cores.title.top >= layout.resize.bounds.bottom);
         assert!(layout.cores.title.top > layout.chart.bottom);
         assert!(layout.processes.card.top > layout.cores.cards[0].top);
         assert!(layout.content_height > layout.processes.card.bottom);
@@ -389,7 +406,7 @@ mod tests {
 
     #[test]
     fn layout_uses_an_honest_message_when_cores_are_missing() {
-        let layout = layout_for(720.0, 0, 0);
+        let layout = layout_for(720.0, 0, 0, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert!(layout.cores.cards.is_empty());
         let message = layout.cores.message.expect("core message");
         assert!(message.top >= layout.chart.bottom);
@@ -399,7 +416,7 @@ mod tests {
 
     #[test]
     fn narrow_layout_wraps_summary_cards_and_core_grid() {
-        let layout = layout_for(300.0, 6, 2);
+        let layout = layout_for(300.0, 6, 2, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
         for card in &layout.summary.cards {
             assert!(card.left >= 0.0);
@@ -655,7 +672,7 @@ mod tests {
     #[test]
     fn eight_core_cards_stay_inside_content_at_760_window_width() {
         let content_width = 520.0;
-        let layout = layout_for(content_width, 8, 4);
+        let layout = layout_for(content_width, 8, 4, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(layout.cores.cards.len(), 8);
         assert_eq!(
             layout

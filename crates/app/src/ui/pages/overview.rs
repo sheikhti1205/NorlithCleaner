@@ -11,12 +11,13 @@ use crate::ui::tokens::{SPACE_1, SPACE_2, SPACE_3, TYPE_CAPTION};
 use crate::ui::widgets::{brush_ref, height, inset, rect, width, Canvas};
 
 use super::{
-    add_hit, alert_detail, alert_summary, chart_controls_layout, control_hits, draw_chart_card,
+    add_hit, alert_detail, alert_summary, chart_controls_layout, chart_resize_hits,
+    chart_resize_layout, clamped_chart_height, control_hits, draw_chart_card,
     draw_nav_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout,
     metric_entry, page_header_layout, process_table_hits, process_table_layout_with_actions,
-    screen_rect, series_for_metric, visible_process_count, Action, ChartControlsLayout, GridLayout,
-    HitRegion, PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING,
-    CHART_CARD_HEIGHT, PAGE_HEADER_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
+    screen_rect, series_for_metric, visible_process_count, Action, ChartControlsLayout,
+    ChartResizeLayout, GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis,
+    ProcessTableLayout, BOTTOM_PADDING, PAGE_HEADER_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
     SUMMARY_CARD_MIN_WIDTH,
 };
 
@@ -38,13 +39,15 @@ pub struct OverviewLayout {
     pub summary: GridLayout,
     pub controls: ChartControlsLayout,
     pub chart: D2D_RECT_F,
+    pub resize: ChartResizeLayout,
     pub processes: ProcessTableLayout,
     pub content_height: f32,
 }
 
-/// Lays out the Overview page for a content width and process row count.
-pub fn layout_for(width: f32, process_count: usize) -> OverviewLayout {
+/// Lays out the Overview page for a content width, process row count and chart height.
+pub fn layout_for(width: f32, process_count: usize, chart_height: f32) -> OverviewLayout {
     let width = width.max(0.0);
+    let chart_height = clamped_chart_height(chart_height);
     let header = page_header_layout(width);
     let mut y = header.bottom + SECTION_GAP;
     if let Some(alert) = compact_alert_bounds(width) {
@@ -64,8 +67,9 @@ pub fn layout_for(width: f32, process_count: usize) -> OverviewLayout {
     y += summary.height + SECTION_GAP;
     let controls = chart_controls_layout(width, y);
     y += controls.height + SPACE_2;
-    let chart = rect(0.0, y, width, y + CHART_CARD_HEIGHT);
-    y = chart.bottom + SECTION_GAP;
+    let chart = rect(0.0, y, width, y + chart_height);
+    let resize = chart_resize_layout(width, chart.bottom);
+    y = resize.bounds.bottom + SECTION_GAP;
     let processes = process_table_layout_with_actions(width, y, process_count);
     let content_height = processes.card.bottom + BOTTOM_PADDING;
     OverviewLayout {
@@ -73,6 +77,7 @@ pub fn layout_for(width: f32, process_count: usize) -> OverviewLayout {
         summary,
         controls,
         chart,
+        resize,
         processes,
         content_height,
     }
@@ -83,6 +88,7 @@ pub fn layout(context: &PageContext<'_>) -> OverviewLayout {
     layout_for(
         context.content_width,
         visible_process_count(context, &context.telemetry.cpu.top_processes),
+        context.chart_height(),
     )
 }
 
@@ -178,6 +184,11 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         context.scroll_offset,
         &measured.controls,
     );
+    hits.extend(chart_resize_hits(
+        context.page,
+        context,
+        &measured.resize,
+    ));
     for (target, bounds) in CARD_PAGES.into_iter().zip(measured.summary.cards.iter()) {
         add_hit(&mut hits, context, *bounds, Action::Navigate(target), None);
     }
@@ -339,14 +350,36 @@ mod tests {
 
     #[test]
     fn layout_reaches_bottom_rows_and_keeps_chart_below_controls() {
-        let layout = layout_for(720.0, 4);
+        let layout = layout_for(720.0, 4, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
         assert!(layout.content_height > layout.processes.card.bottom);
         assert!(layout.chart.top >= layout.controls.presentation.bottom);
+        assert!(layout.processes.card.top >= layout.resize.bounds.bottom);
         assert_eq!(layout.processes.rows.len(), 4);
         let last = layout.processes.rows.last().expect("process row");
         assert!(last.bottom <= layout.processes.card.bottom);
         assert!(layout.content_height >= last.bottom);
+    }
+
+    #[test]
+    fn layout_applies_height_bounds_without_overlap() {
+        for (height, expected) in [
+            (crate::ui::pages::CHART_CARD_MIN_HEIGHT, 278.0),
+            (crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT, 340.0),
+            (crate::ui::pages::CHART_CARD_MAX_HEIGHT, 640.0),
+            (9999.0, 640.0),
+            (1.0, 278.0),
+        ] {
+            for width in [720.0_f32, 680.0] {
+                let layout = layout_for(width, 2, height);
+                assert!((layout.chart.bottom - layout.chart.top - expected).abs() < 1e-3);
+                assert!(layout.resize.bounds.top >= layout.chart.bottom);
+                assert!(layout.resize.decrease.left >= 0.0);
+                assert!(layout.resize.increase.right <= width + 1e-3);
+                assert!(layout.processes.card.top >= layout.resize.bounds.bottom);
+                assert!(layout.content_height > layout.processes.card.bottom);
+            }
+        }
     }
 
     #[test]
@@ -365,13 +398,13 @@ mod tests {
         assert_eq!(stacked.right, 426.0);
         assert!(stacked.top >= PAGE_HEADER_HEIGHT);
         assert!(stacked.bottom <= PAGE_HEADER_HEIGHT + COMPACT_ALERT_HEIGHT + SPACE_1 + 1e-3);
-        let narrow = layout_for(426.0, 0);
+        let narrow = layout_for(426.0, 0, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert!(narrow.summary.cards[0].top >= stacked.bottom + SPACE_2 - 1e-3);
     }
 
     #[test]
     fn narrow_layout_wraps_cards_and_stacks_controls() {
-        let layout = layout_for(220.3125, 0);
+        let layout = layout_for(220.3125, 0, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
         for card in &layout.summary.cards {
             assert!(card.left >= 0.0);
@@ -386,7 +419,7 @@ mod tests {
 
     #[test]
     fn overview_process_table_uses_action_rows_at_wide_and_narrow_widths() {
-        let wide = layout_for(720.0, 3);
+        let wide = layout_for(720.0, 3, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(
             wide.processes.action_mode,
             crate::ui::pages::ProcessActionMode::Inline
@@ -396,7 +429,7 @@ mod tests {
             .rows
             .iter()
             .all(|row| row.bottom <= wide.processes.card.bottom + 1e-3));
-        let narrow = layout_for(220.3125, 3);
+        let narrow = layout_for(220.3125, 3, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(
             narrow.processes.action_mode,
             crate::ui::pages::ProcessActionMode::Stacked

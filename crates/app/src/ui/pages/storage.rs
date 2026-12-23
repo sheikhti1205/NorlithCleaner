@@ -10,12 +10,13 @@ use crate::ui::tokens::{SPACE_2, SPACE_3};
 use crate::ui::widgets::{rect, Canvas};
 
 use super::{
-    chart_controls_layout, composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
+    chart_controls_layout, chart_resize_hits, chart_resize_layout, clamped_chart_height,
+    composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
     draw_metric_card_entrance, draw_page_heading, grid_layout, metric_entry, page_header_layout,
     screen_rect, series_for_metric, tweened_entry_text, tweened_percent_fraction,
-    tweened_ratio_fraction, unavailable_message, BarListRow, ChartControlsLayout,
-    CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput, BOTTOM_PADDING,
-    CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    tweened_ratio_fraction, unavailable_message, BarListRow, ChartControlsLayout, ChartResizeLayout,
+    CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
+    SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -28,15 +29,17 @@ pub struct StorageLayout {
     pub summary: GridLayout,
     pub controls: ChartControlsLayout,
     pub chart: D2D_RECT_F,
+    pub resize: ChartResizeLayout,
     pub drives: CompositionLayout,
     pub capacity: CompositionLayout,
     pub health: CompositionLayout,
     pub content_height: f32,
 }
 
-/// Lays out the Storage page for a content width and drive count.
-pub fn layout_for(width: f32, drive_count: usize) -> StorageLayout {
+/// Lays out the Storage page for a content width, drive count and chart height.
+pub fn layout_for(width: f32, drive_count: usize, chart_height: f32) -> StorageLayout {
     let width = width.max(0.0);
+    let chart_height = clamped_chart_height(chart_height);
     let header = page_header_layout(width);
     let mut y = header.bottom + SECTION_GAP;
     let summary = grid_layout(
@@ -51,8 +54,9 @@ pub fn layout_for(width: f32, drive_count: usize) -> StorageLayout {
     y += summary.height + SECTION_GAP;
     let controls = chart_controls_layout(width, y);
     y += controls.height + SPACE_2;
-    let chart = rect(0.0, y, width, y + CHART_CARD_HEIGHT);
-    y = chart.bottom + SECTION_GAP;
+    let chart = rect(0.0, y, width, y + chart_height);
+    let resize = chart_resize_layout(width, chart.bottom);
+    y = resize.bounds.bottom + SECTION_GAP;
     let drives = composition_layout(width, y, drive_count);
     y = drives.card.bottom + SECTION_GAP;
     let capacity = composition_layout(width, y, if drive_count > 0 { CAPACITY_ROWS } else { 0 });
@@ -64,6 +68,7 @@ pub fn layout_for(width: f32, drive_count: usize) -> StorageLayout {
         summary,
         controls,
         chart,
+        resize,
         drives,
         capacity,
         health,
@@ -253,17 +258,24 @@ pub fn layout(context: &PageContext<'_>) -> StorageLayout {
     } else {
         storage.physical_disks.len()
     };
-    layout_for(context.content_width, disk_count)
+    layout_for(context.content_width, disk_count, context.chart_height())
 }
 
 /// Interactive regions returned by the Storage page.
 pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
-    control_hits(
+    let measured = layout(context);
+    let mut hits = control_hits(
         context.page,
         context.viewport,
         context.scroll_offset,
-        &layout(context).controls,
-    )
+        &measured.controls,
+    );
+    hits.extend(chart_resize_hits(
+        context.page,
+        context,
+        &measured.resize,
+    ));
+    hits
 }
 
 /// Paints the Storage page and returns its content height and hit regions.
@@ -361,14 +373,20 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         empty_reason.is_some(),
     );
 
+    let mut hits = control_hits(
+        context.page,
+        context.viewport,
+        context.scroll_offset,
+        &measured.controls,
+    );
+    hits.extend(chart_resize_hits(
+        context.page,
+        context,
+        &measured.resize,
+    ));
     PageOutput {
         content_height: measured.content_height,
-        hits: control_hits(
-            context.page,
-            context.viewport,
-            context.scroll_offset,
-            &measured.controls,
-        ),
+        hits,
     }
 }
 
@@ -378,12 +396,13 @@ mod tests {
 
     #[test]
     fn layout_reaches_health_rows_after_drive_and_capacity_cards() {
-        let layout = layout_for(720.0, 2);
+        let layout = layout_for(720.0, 2, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
         assert_eq!(layout.drives.rows.len(), 2);
         assert_eq!(layout.capacity.rows.len(), CAPACITY_ROWS);
         assert_eq!(layout.health.rows.len(), 4);
         assert!(layout.chart.top >= layout.controls.presentation.bottom);
+        assert!(layout.drives.card.top >= layout.resize.bounds.bottom);
         assert!(layout.drives.card.top > layout.chart.bottom);
         assert!(layout.capacity.card.top > layout.drives.card.bottom);
         assert!(layout.health.card.top > layout.capacity.card.bottom);
@@ -395,7 +414,7 @@ mod tests {
 
     #[test]
     fn layout_keeps_honest_messages_when_drives_are_missing() {
-        let layout = layout_for(720.0, 0);
+        let layout = layout_for(720.0, 0, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         let drives_message = layout.drives.message.expect("drive message");
         let capacity_message = layout.capacity.message.expect("capacity message");
         let health_message = layout.health.message.expect("health message");
@@ -407,7 +426,7 @@ mod tests {
 
     #[test]
     fn narrow_layout_wraps_summary_cards_and_stacks_controls() {
-        let layout = layout_for(220.0, 1);
+        let layout = layout_for(220.0, 1, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
         for card in &layout.summary.cards {
             assert!(card.left >= 0.0);

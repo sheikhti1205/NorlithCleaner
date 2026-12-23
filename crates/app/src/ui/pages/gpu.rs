@@ -11,13 +11,14 @@ use crate::ui::tokens::{SPACE_2, SPACE_3};
 use crate::ui::widgets::{rect, Canvas};
 
 use super::{
-    chart_controls_layout, composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
+    chart_controls_layout, chart_resize_hits, chart_resize_layout, clamped_chart_height,
+    composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
     draw_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
     page_header_layout, process_table_hits, process_table_layout_with_actions, screen_rect,
     series_for_metric, tweened_entry_text, tweened_percent_fraction, unavailable_message,
-    visible_process_count, BarListRow, ChartControlsLayout, CompositionLayout, GridLayout,
-    HitRegion, PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING,
-    CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    visible_process_count, BarListRow, ChartControlsLayout, ChartResizeLayout, CompositionLayout,
+    GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout,
+    BOTTOM_PADDING, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -32,6 +33,7 @@ pub struct GpuLayout {
     pub summary: GridLayout,
     pub controls: ChartControlsLayout,
     pub chart: D2D_RECT_F,
+    pub resize: ChartResizeLayout,
     pub engines: CompositionLayout,
     pub devices: CompositionLayout,
     pub processes: ProcessTableLayout,
@@ -39,14 +41,16 @@ pub struct GpuLayout {
 }
 
 /// Lays out the GPU & devices page for a content width, engine count,
-/// adapter count and process count.
+/// adapter count, process count and chart height.
 pub fn layout_for(
     width: f32,
     engine_count: usize,
     adapter_count: usize,
     process_count: usize,
+    chart_height: f32,
 ) -> GpuLayout {
     let width = width.max(0.0);
+    let chart_height = clamped_chart_height(chart_height);
     let header = page_header_layout(width);
     let mut y = header.bottom + SECTION_GAP;
     let summary = grid_layout(
@@ -61,8 +65,9 @@ pub fn layout_for(
     y += summary.height + SECTION_GAP;
     let controls = chart_controls_layout(width, y);
     y += controls.height + SPACE_2;
-    let chart = rect(0.0, y, width, y + CHART_CARD_HEIGHT);
-    y = chart.bottom + SECTION_GAP;
+    let chart = rect(0.0, y, width, y + chart_height);
+    let resize = chart_resize_layout(width, chart.bottom);
+    y = resize.bounds.bottom + SECTION_GAP;
     let engines = composition_layout(width, y, engine_count);
     y = engines.card.bottom + SECTION_GAP;
     let devices = composition_layout(width, y, adapter_count);
@@ -74,6 +79,7 @@ pub fn layout_for(
         summary,
         controls,
         chart,
+        resize,
         engines,
         devices,
         processes,
@@ -151,6 +157,7 @@ pub fn layout(context: &PageContext<'_>) -> GpuLayout {
         context.telemetry.gpu.engines.len(),
         context.telemetry.gpu.adapters.len(),
         visible_process_count(context, &context.telemetry.gpu.top_processes),
+        context.chart_height(),
     )
 }
 
@@ -163,6 +170,11 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         context.scroll_offset,
         &measured.controls,
     );
+    hits.extend(chart_resize_hits(
+        context.page,
+        context,
+        &measured.resize,
+    ));
     process_table_hits(
         &mut hits,
         context,
@@ -286,13 +298,14 @@ mod tests {
 
     #[test]
     fn layout_reaches_process_rows_after_engine_and_device_sections() {
-        let layout = layout_for(720.0, 4, 1, 3);
+        let layout = layout_for(720.0, 4, 1, 3, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
         assert_eq!(layout.engines.rows.len(), 4);
         assert_eq!(layout.devices.rows.len(), 1);
         assert!(layout.devices.message.is_none());
         assert_eq!(layout.processes.rows.len(), 3);
         assert!(layout.chart.top >= layout.controls.presentation.bottom);
+        assert!(layout.engines.card.top >= layout.resize.bounds.bottom);
         assert!(layout.engines.card.top > layout.chart.bottom);
         assert!(layout.devices.card.top > layout.engines.card.bottom);
         assert!(layout.processes.card.top > layout.devices.card.bottom);
@@ -304,7 +317,7 @@ mod tests {
 
     #[test]
     fn layout_keeps_honest_messages_when_engines_and_devices_are_missing() {
-        let layout = layout_for(720.0, 0, 0, 0);
+        let layout = layout_for(720.0, 0, 0, 0, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         let engines_message = layout.engines.message.expect("engine message");
         let devices_message = layout.devices.message.expect("device message");
         assert!(engines_message.top >= layout.chart.bottom);
@@ -316,7 +329,7 @@ mod tests {
 
     #[test]
     fn narrow_layout_wraps_summary_cards_and_stacks_controls() {
-        let layout = layout_for(220.0, 2, 0, 0);
+        let layout = layout_for(220.0, 2, 0, 0, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
         for card in &layout.summary.cards {
             assert!(card.left >= 0.0);

@@ -383,7 +383,11 @@ rather than mathematical constants. Their licenses are recorded in `NOTICE`, and
 the generated tables match the named constants in enum order and every point is finite and
 normalized. Chart range, presentation and zoom state are stored per page (and per Usage
 and Activity section) in the same settings file so returning to a page or restarting the app
-keeps the view until it is changed or reset; invalid stored values fall back silently.
+keeps the view until it is changed or reset; invalid stored values fall back silently. The
+main timeline charts on the eight dashboard pages share a persisted `chartHeightDip` height
+(default 340 DIP, clamped to 278-640), resized from a bottom drag handle or 20 DIP minus/plus
+buttons; drag changes preview live and save on release, button changes save immediately, and
+double-clicking the handle resets to the default.
 
 Three independent percentage scales are stored in the same file as `appUiScalePercent`
 (80-150%, default 100, step 5), `appTextScalePercent` (80-125%, default 100, step 5) and

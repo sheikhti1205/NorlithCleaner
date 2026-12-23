@@ -31,7 +31,9 @@ use norlith_core::motion::Easing;
 use norlith_core::preview::PreviewSpec;
 use norlith_core::rail::{RailMetric, RailVisualStyle};
 use norlith_core::settings::{
-    ChartSelectionSetting, ChartWindowSetting, CleanerSettings, CHART_PAGE_COUNT,
+    clamp_chart_height_dip, ChartSelectionSetting, ChartWindowSetting, CleanerSettings,
+    CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP, CHART_HEIGHT_MIN_DIP, CHART_HEIGHT_STEP_DIP,
+    CHART_PAGE_COUNT,
 };
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
@@ -72,7 +74,37 @@ pub const SUMMARY_CARD_MIN_WIDTH: f32 = 176.0;
 
 /// Chart controls and chart card measurements.
 pub const CONTROL_HEIGHT: f32 = 32.0;
-pub const CHART_CARD_HEIGHT: f32 = 278.0;
+/// Minimum, default and maximum height of a timeline chart card, in DIPs.
+pub const CHART_CARD_MIN_HEIGHT: f32 = CHART_HEIGHT_MIN_DIP as f32;
+pub const CHART_CARD_DEFAULT_HEIGHT: f32 = CHART_HEIGHT_DEFAULT_DIP as f32;
+pub const CHART_CARD_MAX_HEIGHT: f32 = CHART_HEIGHT_MAX_DIP as f32;
+/// Timeline chart resize strip measurements.
+pub const CHART_RESIZE_BAR_HEIGHT: f32 = 26.0;
+pub const CHART_RESIZE_GAP: f32 = SPACE_1;
+pub const CHART_RESIZE_BUTTON_SIZE: f32 = 24.0;
+pub const CHART_RESIZE_HANDLE_MIN_WIDTH: f32 = 48.0;
+pub const CHART_RESIZE_HANDLE_MAX_WIDTH: f32 = 140.0;
+pub const CHART_RESIZE_CONTROL_GAP: f32 = SPACE_2;
+
+/// Clamps a requested timeline chart height to the supported range.
+pub fn clamped_chart_height(height: f32) -> f32 {
+    if height.is_finite() {
+        height.clamp(CHART_CARD_MIN_HEIGHT, CHART_CARD_MAX_HEIGHT)
+    } else {
+        CHART_CARD_DEFAULT_HEIGHT
+    }
+}
+
+/// Height after dragging a chart resize handle by `delta_y` client DIPs.
+pub fn chart_height_for_drag(start_height_dip: u32, delta_y: f32) -> u32 {
+    let start = clamp_chart_height_dip(start_height_dip);
+    let delta = if delta_y.is_finite() { delta_y } else { 0.0 };
+    let raw = start as f32 + delta;
+    if !raw.is_finite() {
+        return start;
+    }
+    clamp_chart_height_dip(raw.round().clamp(0.0, f32::MAX) as u32)
+}
 
 /// Process table measurements.
 pub const PROCESS_ROW_HEIGHT: f32 = 34.0;
@@ -140,6 +172,8 @@ pub struct PageViewState {
     /// right-anchored zoom stays on the newest data; they reset on range or
     /// presentation changes and when history is cleared.
     zoom: [Option<ChartWindow>; Page::COUNT],
+    /// Saved height of the main timeline chart card, in DIPs.
+    chart_height_dip: u32,
 }
 
 /// Pages whose chart has genuine multiple series and therefore opens on Combo.
@@ -195,6 +229,7 @@ impl Default for PageViewState {
                 PageViewState::default_selection(Page::from_u8(index as u8))
             }),
             zoom: [None; Page::COUNT],
+            chart_height_dip: CHART_HEIGHT_DEFAULT_DIP,
         }
     }
 }
@@ -203,6 +238,7 @@ impl PageViewState {
     /// Builds the saved per-page chart range, presentation and zoom windows.
     pub fn from_settings(settings: &CleanerSettings) -> Self {
         let mut state = Self::default();
+        state.chart_height_dip = clamp_chart_height_dip(settings.chart_height_dip);
         for page in Page::ALL {
             let index = page.index();
             if let Some(setting) = settings.chart_selections.get(index) {
@@ -280,6 +316,41 @@ impl PageViewState {
 
     pub fn presentation(&self, page: Page) -> ChartPresentation {
         self.selection(page).presentation
+    }
+
+    /// Saved timeline chart height after clamping, in DIPs.
+    pub fn chart_height(&self) -> f32 {
+        clamp_chart_height_dip(self.chart_height_dip) as f32
+    }
+
+    /// Saved timeline chart height after clamping, in integer DIPs.
+    pub fn chart_height_dip(&self) -> u32 {
+        clamp_chart_height_dip(self.chart_height_dip)
+    }
+
+    /// Sets the timeline chart height after clamping; returns whether it changed.
+    pub fn set_chart_height_dip(&mut self, dip: u32) -> bool {
+        let dip = clamp_chart_height_dip(dip);
+        if self.chart_height_dip == dip {
+            return false;
+        }
+        self.chart_height_dip = dip;
+        true
+    }
+
+    /// Steps the chart height by a signed DIP delta, clamped to its range.
+    pub fn adjust_chart_height(&mut self, delta_dip: i32) -> bool {
+        let current = i64::from(self.chart_height_dip());
+        let next = (current + i64::from(delta_dip)).clamp(
+            i64::from(CHART_HEIGHT_MIN_DIP),
+            i64::from(CHART_HEIGHT_MAX_DIP),
+        ) as u32;
+        self.set_chart_height_dip(next)
+    }
+
+    /// Restores the default chart height; returns whether it changed.
+    pub fn reset_chart_height(&mut self) -> bool {
+        self.set_chart_height_dip(CHART_HEIGHT_DEFAULT_DIP)
     }
 
     pub fn set_range(&mut self, page: Page, range: Range) {
@@ -611,7 +682,7 @@ pub struct FocusEntry {
     pub label: &'static str,
 }
 
-pub const OVERVIEW_FOCUS: [FocusEntry; 4] = [
+pub const OVERVIEW_FOCUS: [FocusEntry; 7] = [
     FocusEntry {
         focus: FocusId::new("page-overview-range"),
         page: Page::Overview,
@@ -623,6 +694,28 @@ pub const OVERVIEW_FOCUS: [FocusEntry; 4] = [
         page: Page::Overview,
         control: PageControl::Presentation,
         label: "Overview chart presentation",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-overview-chart-height-decrease"),
+        page: Page::Overview,
+        control: PageControl::Command(PageCommand::AdjustChartHeight(
+            -(CHART_HEIGHT_STEP_DIP as i32),
+        )),
+        label: "Decrease Overview chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-overview-chart-height-handle"),
+        page: Page::Overview,
+        control: PageControl::Command(PageCommand::ResetChartHeight),
+        label: "Reset Overview chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-overview-chart-height-increase"),
+        page: Page::Overview,
+        control: PageControl::Command(PageCommand::AdjustChartHeight(
+            CHART_HEIGHT_STEP_DIP as i32,
+        )),
+        label: "Increase Overview chart height",
     },
     FocusEntry {
         focus: FocusId::new("page-overview-process-search"),
@@ -638,7 +731,7 @@ pub const OVERVIEW_FOCUS: [FocusEntry; 4] = [
     },
 ];
 
-pub const CPU_FOCUS: [FocusEntry; 4] = [
+pub const CPU_FOCUS: [FocusEntry; 7] = [
     FocusEntry {
         focus: FocusId::new("page-cpu-range"),
         page: Page::Cpu,
@@ -650,6 +743,28 @@ pub const CPU_FOCUS: [FocusEntry; 4] = [
         page: Page::Cpu,
         control: PageControl::Presentation,
         label: "CPU chart presentation",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-cpu-chart-height-decrease"),
+        page: Page::Cpu,
+        control: PageControl::Command(PageCommand::AdjustChartHeight(
+            -(CHART_HEIGHT_STEP_DIP as i32),
+        )),
+        label: "Decrease CPU chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-cpu-chart-height-handle"),
+        page: Page::Cpu,
+        control: PageControl::Command(PageCommand::ResetChartHeight),
+        label: "Reset CPU chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-cpu-chart-height-increase"),
+        page: Page::Cpu,
+        control: PageControl::Command(PageCommand::AdjustChartHeight(
+            CHART_HEIGHT_STEP_DIP as i32,
+        )),
+        label: "Increase CPU chart height",
     },
     FocusEntry {
         focus: FocusId::new("page-cpu-process-search"),
@@ -665,7 +780,7 @@ pub const CPU_FOCUS: [FocusEntry; 4] = [
     },
 ];
 
-pub const MEMORY_FOCUS: [FocusEntry; 4] = [
+pub const MEMORY_FOCUS: [FocusEntry; 7] = [
     FocusEntry {
         focus: FocusId::new("page-memory-range"),
         page: Page::Memory,
@@ -677,6 +792,28 @@ pub const MEMORY_FOCUS: [FocusEntry; 4] = [
         page: Page::Memory,
         control: PageControl::Presentation,
         label: "Memory chart presentation",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-memory-chart-height-decrease"),
+        page: Page::Memory,
+        control: PageControl::Command(PageCommand::AdjustChartHeight(
+            -(CHART_HEIGHT_STEP_DIP as i32),
+        )),
+        label: "Decrease Memory chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-memory-chart-height-handle"),
+        page: Page::Memory,
+        control: PageControl::Command(PageCommand::ResetChartHeight),
+        label: "Reset Memory chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-memory-chart-height-increase"),
+        page: Page::Memory,
+        control: PageControl::Command(PageCommand::AdjustChartHeight(
+            CHART_HEIGHT_STEP_DIP as i32,
+        )),
+        label: "Increase Memory chart height",
     },
     FocusEntry {
         focus: FocusId::new("page-memory-process-search"),
@@ -692,7 +829,7 @@ pub const MEMORY_FOCUS: [FocusEntry; 4] = [
     },
 ];
 
-pub const GPU_FOCUS: [FocusEntry; 4] = [
+pub const GPU_FOCUS: [FocusEntry; 7] = [
     FocusEntry {
         focus: FocusId::new("page-gpu-range"),
         page: Page::Gpu,
@@ -704,6 +841,28 @@ pub const GPU_FOCUS: [FocusEntry; 4] = [
         page: Page::Gpu,
         control: PageControl::Presentation,
         label: "GPU chart presentation",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-gpu-chart-height-decrease"),
+        page: Page::Gpu,
+        control: PageControl::Command(PageCommand::AdjustChartHeight(
+            -(CHART_HEIGHT_STEP_DIP as i32),
+        )),
+        label: "Decrease GPU chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-gpu-chart-height-handle"),
+        page: Page::Gpu,
+        control: PageControl::Command(PageCommand::ResetChartHeight),
+        label: "Reset GPU chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-gpu-chart-height-increase"),
+        page: Page::Gpu,
+        control: PageControl::Command(PageCommand::AdjustChartHeight(
+            CHART_HEIGHT_STEP_DIP as i32,
+        )),
+        label: "Increase GPU chart height",
     },
     FocusEntry {
         focus: FocusId::new("page-gpu-process-search"),
@@ -719,7 +878,7 @@ pub const GPU_FOCUS: [FocusEntry; 4] = [
     },
 ];
 
-pub const NPU_FOCUS: [FocusEntry; 2] = [
+pub const NPU_FOCUS: [FocusEntry; 5] = [
     FocusEntry {
         focus: FocusId::new("page-npu-range"),
         page: Page::Npu,
@@ -732,9 +891,31 @@ pub const NPU_FOCUS: [FocusEntry; 2] = [
         control: PageControl::Presentation,
         label: "NPU chart presentation",
     },
+    FocusEntry {
+        focus: FocusId::new("page-npu-chart-height-decrease"),
+        page: Page::Npu,
+        control: PageControl::Command(PageCommand::AdjustChartHeight(
+            -(CHART_HEIGHT_STEP_DIP as i32),
+        )),
+        label: "Decrease NPU chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-npu-chart-height-handle"),
+        page: Page::Npu,
+        control: PageControl::Command(PageCommand::ResetChartHeight),
+        label: "Reset NPU chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-npu-chart-height-increase"),
+        page: Page::Npu,
+        control: PageControl::Command(PageCommand::AdjustChartHeight(
+            CHART_HEIGHT_STEP_DIP as i32,
+        )),
+        label: "Increase NPU chart height",
+    },
 ];
 
-pub const STORAGE_FOCUS: [FocusEntry; 2] = [
+pub const STORAGE_FOCUS: [FocusEntry; 5] = [
     FocusEntry {
         focus: FocusId::new("page-storage-range"),
         page: Page::Storage,
@@ -747,9 +928,31 @@ pub const STORAGE_FOCUS: [FocusEntry; 2] = [
         control: PageControl::Presentation,
         label: "Storage chart presentation",
     },
+    FocusEntry {
+        focus: FocusId::new("page-storage-chart-height-decrease"),
+        page: Page::Storage,
+        control: PageControl::Command(PageCommand::AdjustChartHeight(
+            -(CHART_HEIGHT_STEP_DIP as i32),
+        )),
+        label: "Decrease Storage chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-storage-chart-height-handle"),
+        page: Page::Storage,
+        control: PageControl::Command(PageCommand::ResetChartHeight),
+        label: "Reset Storage chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-storage-chart-height-increase"),
+        page: Page::Storage,
+        control: PageControl::Command(PageCommand::AdjustChartHeight(
+            CHART_HEIGHT_STEP_DIP as i32,
+        )),
+        label: "Increase Storage chart height",
+    },
 ];
 
-pub const BATTERY_FOCUS: [FocusEntry; 2] = [
+pub const BATTERY_FOCUS: [FocusEntry; 5] = [
     FocusEntry {
         focus: FocusId::new("page-battery-range"),
         page: Page::Battery,
@@ -762,9 +965,31 @@ pub const BATTERY_FOCUS: [FocusEntry; 2] = [
         control: PageControl::Presentation,
         label: "Battery chart presentation",
     },
+    FocusEntry {
+        focus: FocusId::new("page-battery-chart-height-decrease"),
+        page: Page::Battery,
+        control: PageControl::Command(PageCommand::AdjustChartHeight(
+            -(CHART_HEIGHT_STEP_DIP as i32),
+        )),
+        label: "Decrease Battery chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-battery-chart-height-handle"),
+        page: Page::Battery,
+        control: PageControl::Command(PageCommand::ResetChartHeight),
+        label: "Reset Battery chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-battery-chart-height-increase"),
+        page: Page::Battery,
+        control: PageControl::Command(PageCommand::AdjustChartHeight(
+            CHART_HEIGHT_STEP_DIP as i32,
+        )),
+        label: "Increase Battery chart height",
+    },
 ];
 
-pub const NETWORK_FOCUS: [FocusEntry; 2] = [
+pub const NETWORK_FOCUS: [FocusEntry; 5] = [
     FocusEntry {
         focus: FocusId::new("page-network-range"),
         page: Page::Network,
@@ -776,6 +1001,28 @@ pub const NETWORK_FOCUS: [FocusEntry; 2] = [
         page: Page::Network,
         control: PageControl::Presentation,
         label: "Network chart presentation",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-network-chart-height-decrease"),
+        page: Page::Network,
+        control: PageControl::Command(PageCommand::AdjustChartHeight(
+            -(CHART_HEIGHT_STEP_DIP as i32),
+        )),
+        label: "Decrease Network chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-network-chart-height-handle"),
+        page: Page::Network,
+        control: PageControl::Command(PageCommand::ResetChartHeight),
+        label: "Reset Network chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-network-chart-height-increase"),
+        page: Page::Network,
+        control: PageControl::Command(PageCommand::AdjustChartHeight(
+            CHART_HEIGHT_STEP_DIP as i32,
+        )),
+        label: "Increase Network chart height",
     },
 ];
 
@@ -1827,6 +2074,61 @@ pub fn presentation_focus_id(page: Page) -> Option<FocusId> {
         .map(|entry| entry.focus)
 }
 
+/// Focus id of a timeline page's chart height decrease button.
+pub fn chart_height_decrease_focus_id(page: Page) -> Option<FocusId> {
+    let focus = match page {
+        Page::Overview => FocusId::new("page-overview-chart-height-decrease"),
+        Page::Cpu => FocusId::new("page-cpu-chart-height-decrease"),
+        Page::Memory => FocusId::new("page-memory-chart-height-decrease"),
+        Page::Gpu => FocusId::new("page-gpu-chart-height-decrease"),
+        Page::Npu => FocusId::new("page-npu-chart-height-decrease"),
+        Page::Storage => FocusId::new("page-storage-chart-height-decrease"),
+        Page::Battery => FocusId::new("page-battery-chart-height-decrease"),
+        Page::Network => FocusId::new("page-network-chart-height-decrease"),
+        _ => return None,
+    };
+    Some(focus)
+}
+
+/// Focus id of a timeline page's chart height drag handle.
+pub fn chart_height_handle_focus_id(page: Page) -> Option<FocusId> {
+    let focus = match page {
+        Page::Overview => FocusId::new("page-overview-chart-height-handle"),
+        Page::Cpu => FocusId::new("page-cpu-chart-height-handle"),
+        Page::Memory => FocusId::new("page-memory-chart-height-handle"),
+        Page::Gpu => FocusId::new("page-gpu-chart-height-handle"),
+        Page::Npu => FocusId::new("page-npu-chart-height-handle"),
+        Page::Storage => FocusId::new("page-storage-chart-height-handle"),
+        Page::Battery => FocusId::new("page-battery-chart-height-handle"),
+        Page::Network => FocusId::new("page-network-chart-height-handle"),
+        _ => return None,
+    };
+    Some(focus)
+}
+
+/// Focus id of a timeline page's chart height increase button.
+pub fn chart_height_increase_focus_id(page: Page) -> Option<FocusId> {
+    let focus = match page {
+        Page::Overview => FocusId::new("page-overview-chart-height-increase"),
+        Page::Cpu => FocusId::new("page-cpu-chart-height-increase"),
+        Page::Memory => FocusId::new("page-memory-chart-height-increase"),
+        Page::Gpu => FocusId::new("page-gpu-chart-height-increase"),
+        Page::Npu => FocusId::new("page-npu-chart-height-increase"),
+        Page::Storage => FocusId::new("page-storage-chart-height-increase"),
+        Page::Battery => FocusId::new("page-battery-chart-height-increase"),
+        Page::Network => FocusId::new("page-network-chart-height-increase"),
+        _ => return None,
+    };
+    Some(focus)
+}
+
+/// Whether a focus id belongs to a timeline page's chart height controls.
+pub fn is_chart_height_focus(page: Page, focus: FocusId) -> bool {
+    chart_height_decrease_focus_id(page) == Some(focus)
+        || chart_height_handle_focus_id(page) == Some(focus)
+        || chart_height_increase_focus_id(page) == Some(focus)
+}
+
 /// Action produced by activating a focused page control with the keyboard.
 pub fn focus_action(page: Page, focus: FocusId, state: &PageViewState) -> Option<Action> {
     let entry = focus_entry(page, focus)?;
@@ -1899,6 +2201,15 @@ impl PageContext<'_> {
     /// Active zoom window for this page's chart.
     pub fn zoom(&self) -> ChartWindow {
         self.view.zoom(self.page)
+    }
+
+    /// Saved timeline chart height after clamping, in DIPs.
+    pub fn chart_height(&self) -> f32 {
+        self.view.chart_height()
+    }
+
+    pub fn chart_height_handle_focused(&self) -> bool {
+        chart_height_handle_focus_id(self.page).map_or(false, |id| Some(id) == self.focused)
     }
 
     pub fn hovered_range(&self) -> Option<Range> {
@@ -2147,6 +2458,154 @@ pub fn chart_controls_layout(width: f32, y: f32) -> ChartControlsLayout {
     }
 }
 
+/// Bounds of one timeline chart's resize strip in content space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChartResizeLayout {
+    pub bounds: D2D_RECT_F,
+    pub decrease: D2D_RECT_F,
+    pub handle: D2D_RECT_F,
+    pub increase: D2D_RECT_F,
+}
+
+/// Lays out the compact decrease/handle/increase controls below a chart card.
+pub fn chart_resize_layout(width: f32, chart_bottom: f32) -> ChartResizeLayout {
+    let width = width.max(0.0);
+    let top = chart_bottom + CHART_RESIZE_GAP;
+    let bottom = top + CHART_RESIZE_BAR_HEIGHT;
+    let bounds = rect(0.0, top, width, bottom);
+    let gap = if width
+        >= CHART_RESIZE_BUTTON_SIZE * 2.0
+            + CHART_RESIZE_CONTROL_GAP * 2.0
+            + CHART_RESIZE_HANDLE_MIN_WIDTH
+    {
+        CHART_RESIZE_CONTROL_GAP
+    } else {
+        0.0
+    };
+    let button = if width >= CHART_RESIZE_BUTTON_SIZE * 2.0 + gap * 2.0 {
+        CHART_RESIZE_BUTTON_SIZE
+    } else {
+        ((width - gap * 2.0) / 2.0).clamp(0.0, CHART_RESIZE_BUTTON_SIZE)
+    };
+    let fixed = button * 2.0 + gap * 2.0;
+    let handle_width = (width - fixed).clamp(0.0, CHART_RESIZE_HANDLE_MAX_WIDTH);
+    let total = fixed + handle_width;
+    let left = ((width - total) * 0.5).max(0.0);
+    let button_top = top + (CHART_RESIZE_BAR_HEIGHT - button) * 0.5;
+    let decrease = rect(left, button_top, left + button, button_top + button);
+    let handle_left = decrease.right + gap;
+    let handle = rect(handle_left, top, handle_left + handle_width, bottom);
+    let increase_left = handle.right + gap;
+    let increase = rect(
+        increase_left,
+        button_top,
+        increase_left + button,
+        button_top + button,
+    );
+    ChartResizeLayout {
+        bounds,
+        decrease,
+        handle,
+        increase,
+    }
+}
+
+/// Hit regions for one timeline chart's resize controls, clipped to the viewport.
+pub fn chart_resize_hits(
+    page: Page,
+    context: &PageContext<'_>,
+    resize: &ChartResizeLayout,
+) -> Vec<HitRegion> {
+    let height = context.chart_height();
+    let mut hits = Vec::new();
+    let decrease_enabled = height > CHART_CARD_MIN_HEIGHT;
+    let increase_enabled = height < CHART_CARD_MAX_HEIGHT;
+    command_hit(
+        &mut hits,
+        context,
+        resize.decrease,
+        Action::Command(PageCommand::AdjustChartHeight(-(CHART_HEIGHT_STEP_DIP as i32))),
+        chart_height_decrease_focus_id(page),
+        decrease_enabled,
+    );
+    add_hit(
+        &mut hits,
+        context,
+        resize.handle,
+        Action::Command(PageCommand::ResetChartHeight),
+        chart_height_handle_focus_id(page),
+    );
+    command_hit(
+        &mut hits,
+        context,
+        resize.increase,
+        Action::Command(PageCommand::AdjustChartHeight(CHART_HEIGHT_STEP_DIP as i32)),
+        chart_height_increase_focus_id(page),
+        increase_enabled,
+    );
+    hits
+}
+
+/// Paints one timeline chart's compact resize controls.
+pub fn draw_chart_resize_controls(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    resize: &ChartResizeLayout,
+) {
+    let height = context.chart_height();
+    let decrease_enabled = height > CHART_CARD_MIN_HEIGHT;
+    let increase_enabled = height < CHART_CARD_MAX_HEIGHT;
+    let decrease_action =
+        Action::Command(PageCommand::AdjustChartHeight(-(CHART_HEIGHT_STEP_DIP as i32)));
+    let increase_action =
+        Action::Command(PageCommand::AdjustChartHeight(CHART_HEIGHT_STEP_DIP as i32));
+    let handle_action = Action::Command(PageCommand::ResetChartHeight);
+    let decrease_bounds = screen_rect(context.viewport, resize.decrease, context.scroll_offset);
+    paint_icon_button_feedback(
+        canvas,
+        context,
+        decrease_bounds,
+        Icon::Minus,
+        ButtonKind::Ghost,
+        decrease_action,
+        chart_height_decrease_focus_id(context.page),
+        decrease_enabled,
+    );
+    let increase_bounds = screen_rect(context.viewport, resize.increase, context.scroll_offset);
+    paint_icon_button_feedback(
+        canvas,
+        context,
+        increase_bounds,
+        Icon::Plus,
+        ButtonKind::Ghost,
+        increase_action,
+        chart_height_increase_focus_id(context.page),
+        increase_enabled,
+    );
+    let handle_bounds = screen_rect(context.viewport, resize.handle, context.scroll_offset);
+    if width(handle_bounds) <= 0.0 || height(handle_bounds) <= 0.0 {
+        return;
+    }
+    let center_x = (handle_bounds.left + handle_bounds.right) * 0.5;
+    let center_y = (handle_bounds.top + handle_bounds.bottom) * 0.5;
+    let pill_half = (width(handle_bounds) * 0.22).clamp(14.0, 28.0);
+    let pill = rect(
+        center_x - pill_half,
+        center_y - 2.0,
+        center_x + pill_half,
+        center_y + 2.0,
+    );
+    let pill_brush = if context.hover == Some(handle_action) {
+        brush_ref(&canvas.brushes.muted)
+    } else {
+        brush_ref(&canvas.brushes.border_strong)
+    };
+    canvas.fill_round(pill, 2.0, pill_brush);
+    if context.chart_height_handle_focused() {
+        canvas.focus_ring(handle_bounds, RADIUS_SMALL);
+    }
+}
+
 /// Segment hit regions for the chart controls, clipped to the viewport.
 pub fn control_hits(
     page: Page,
@@ -2244,6 +2703,11 @@ pub fn draw_chart_card(
     input: &ChartInput<'_>,
 ) {
     draw_chart_controls(canvas, context, controls);
+    let resize = chart_resize_layout(
+        (chart_world.right - chart_world.left).max(0.0),
+        chart_world.bottom,
+    );
+    draw_chart_resize_controls(canvas, context, &resize);
     let progress = card_entrance(context, card_index);
     if progress <= 0.001 {
         return;
@@ -5117,6 +5581,248 @@ mod tests {
     }
 
     #[test]
+    fn page_view_state_hydrates_and_manages_chart_height() {
+        let mut settings = CleanerSettings::default_settings();
+        assert_eq!(settings.chart_height_dip, 340);
+        settings.chart_height_dip = 9999;
+        let mut state = PageViewState::from_settings(&settings);
+        assert_eq!(state.chart_height_dip(), 640);
+        assert_eq!(state.chart_height(), 640.0);
+        assert!(state.reset_chart_height());
+        assert_eq!(state.chart_height_dip(), 340);
+        assert!(!state.reset_chart_height());
+        assert!(state.adjust_chart_height(20));
+        assert_eq!(state.chart_height_dip(), 360);
+        for _ in 0..30 {
+            state.adjust_chart_height(20);
+        }
+        assert_eq!(state.chart_height_dip(), 640);
+        assert!(!state.adjust_chart_height(20));
+        for _ in 0..30 {
+            state.adjust_chart_height(-20);
+        }
+        assert_eq!(state.chart_height_dip(), 278);
+        assert!(!state.adjust_chart_height(-1));
+        assert!(state.set_chart_height_dip(500));
+        assert_eq!(state.chart_height(), 500.0);
+        assert_eq!(state.chart_height_dip(), 500);
+        assert!(!state.set_chart_height_dip(500));
+        settings.chart_height_dip = 10;
+        assert_eq!(PageViewState::from_settings(&settings).chart_height_dip(), 278);
+        settings.chart_height_dip = 0;
+        assert_eq!(
+            PageViewState::from_settings(&settings).chart_height_dip(),
+            CHART_CARD_MIN_HEIGHT as u32
+        );
+    }
+
+    #[test]
+    fn chart_height_for_drag_clamps_and_ignores_non_finite_deltas() {
+        assert_eq!(chart_height_for_drag(340, 0.0), 340);
+        assert_eq!(chart_height_for_drag(340, 120.4), 460);
+        assert_eq!(chart_height_for_drag(340, -500.0), 278);
+        assert_eq!(chart_height_for_drag(340, 500.0), 640);
+        assert_eq!(chart_height_for_drag(340, f32::NAN), 340);
+        assert_eq!(chart_height_for_drag(340, f32::INFINITY), 340);
+        assert_eq!(chart_height_for_drag(9999, 0.0), 640);
+    }
+
+    #[test]
+    fn timeline_chart_layouts_respect_saved_height_and_keep_following_cards_below() {
+        let timeline_layout = |page: Page, content_width: f32, chart_height: f32| {
+            match page {
+                Page::Overview => {
+                    let l = overview::layout_for(content_width, 3, chart_height);
+                    (l.chart, l.resize, l.processes.card.top, l.content_height)
+                }
+                Page::Cpu => {
+                    let l = cpu::layout_for(content_width, 8, 4, chart_height);
+                    (l.chart, l.resize, l.cores.title.top, l.content_height)
+                }
+                Page::Memory => {
+                    let l = memory::layout_for(content_width, 4, 3, chart_height);
+                    (l.chart, l.resize, l.composition.card.top, l.content_height)
+                }
+                Page::Gpu => {
+                    let l = gpu::layout_for(content_width, 2, 1, 3, chart_height);
+                    (l.chart, l.resize, l.engines.card.top, l.content_height)
+                }
+                Page::Npu => {
+                    let l = npu::layout_for(content_width, 2, chart_height);
+                    (l.chart, l.resize, l.memory.card.top, l.content_height)
+                }
+                Page::Storage => {
+                    let l = storage::layout_for(content_width, 2, chart_height);
+                    (l.chart, l.resize, l.drives.card.top, l.content_height)
+                }
+                Page::Battery => {
+                    let l = battery::layout_for(content_width, 8, chart_height);
+                    (l.chart, l.resize, l.details.card.top, l.content_height)
+                }
+                Page::Network => {
+                    let l = network::layout_for(content_width, 2, chart_height);
+                    (l.chart, l.resize, l.adapters.card.top, l.content_height)
+                }
+                _ => unreachable!("not a timeline page"),
+            }
+        };
+        for saved_height in [
+            CHART_CARD_MIN_HEIGHT,
+            CHART_CARD_DEFAULT_HEIGHT,
+            CHART_CARD_MAX_HEIGHT,
+        ] {
+            for content_width in [680.0_f32, 720.0] {
+                for page in [
+                    Page::Overview,
+                    Page::Cpu,
+                    Page::Memory,
+                    Page::Gpu,
+                    Page::Npu,
+                    Page::Storage,
+                    Page::Battery,
+                    Page::Network,
+                ] {
+                    let (chart, resize, next_top, content_height) =
+                        timeline_layout(page, content_width, saved_height);
+                    assert!(
+                        (height(chart) - saved_height).abs() < 1e-3,
+                        "{page:?} chart height at {content_width}"
+                    );
+                    assert!(width(chart) <= content_width + 1e-3);
+                    assert!(resize.bounds.top >= chart.bottom - 1e-3);
+                    for part in [resize.decrease, resize.handle, resize.increase] {
+                        assert!(part.left >= -1e-3);
+                        assert!(part.right <= content_width + 1e-3);
+                        assert!(part.top >= resize.bounds.top - 1e-3);
+                        assert!(part.bottom <= resize.bounds.bottom + 1e-3);
+                    }
+                    assert!(resize.decrease.right <= resize.handle.left + 1e-3);
+                    assert!(resize.handle.right <= resize.increase.left + 1e-3);
+                    assert!(
+                        next_top >= resize.bounds.bottom - 1e-3,
+                        "{page:?} following section overlaps resize controls"
+                    );
+                    assert!(content_height >= next_top);
+                    let chart_layout = charts::chart_layout(chart, true, true);
+                    assert!(chart_layout.plot.top >= chart.top - 1e-3);
+                    assert!(chart_layout.plot.bottom <= chart.bottom + 1e-3);
+                    assert!(chart_layout.plot.left >= chart.left - 1e-3);
+                    assert!(chart_layout.plot.right <= chart.right + 1e-3);
+                    assert!(chart_layout.plot.bottom > chart_layout.plot.top);
+                }
+            }
+        }
+        let small = charts::chart_layout(
+            overview::layout_for(720.0, 3, CHART_CARD_MIN_HEIGHT).chart,
+            true,
+            true,
+        );
+        let large = charts::chart_layout(
+            overview::layout_for(720.0, 3, CHART_CARD_MAX_HEIGHT).chart,
+            true,
+            true,
+        );
+        assert!(
+            (large.plot.bottom - large.plot.top) > (small.plot.bottom - small.plot.top),
+            "chart plot must grow with the saved height"
+        );
+        assert_eq!(clamped_chart_height(f32::NAN), CHART_CARD_DEFAULT_HEIGHT);
+    }
+
+    #[test]
+    fn timeline_chart_resize_controls_hit_and_disable_at_bounds() {
+        let shell = layout_shell();
+        let telemetry = layout_telemetry();
+        let history = crate::history_store::HistoryStore::new_in_memory();
+        let tokens = crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
+        let mut motion = MotionState::new(true);
+        motion.snap_all(0);
+        let shell_layout = crate::ui::shell_layout(1280.0, 900.0, false);
+        let viewport = rect(0.0, 0.0, 680.0, 4000.0);
+        for page in [
+            Page::Overview,
+            Page::Cpu,
+            Page::Memory,
+            Page::Gpu,
+            Page::Npu,
+            Page::Storage,
+            Page::Battery,
+            Page::Network,
+        ] {
+            let decrease_focus = chart_height_decrease_focus_id(page).expect("decrease focus");
+            let handle_focus = chart_height_handle_focus_id(page).expect("handle focus");
+            let increase_focus = chart_height_increase_focus_id(page).expect("increase focus");
+            let focus_order = focus_order(page);
+            for focus in [decrease_focus, handle_focus, increase_focus] {
+                assert!(focus_order.contains(&focus));
+            }
+            for saved_height in [
+                CHART_CARD_MIN_HEIGHT as u32,
+                CHART_CARD_DEFAULT_HEIGHT as u32,
+                CHART_CARD_MAX_HEIGHT as u32,
+            ] {
+                let mut view = PageViewState::default();
+                view.set_chart_height_dip(saved_height);
+                let context = PageContext {
+                    page,
+                    shell: &shell,
+                    telemetry: &telemetry,
+                    previous_telemetry: None,
+                    value_tween: 1.0,
+                    history: &history,
+                    tokens: &tokens,
+                    layout: &shell_layout,
+                    viewport,
+                    viewport_width: width(viewport),
+                    viewport_height: height(viewport),
+                    content_width: 680.0,
+                    scroll_offset: 0.0,
+                    motion: &motion,
+                    now_ms: 0,
+                    hover: None,
+                    mouse: None,
+                    pressed_action: None,
+                    focused: None,
+                    view: &view,
+                };
+                let hits = hit_regions(&context);
+                let decrease: Vec<&HitRegion> =
+                    hits.iter().filter(|hit| hit.focus == Some(decrease_focus)).collect();
+                let increase: Vec<&HitRegion> =
+                    hits.iter().filter(|hit| hit.focus == Some(increase_focus)).collect();
+                let handle: Vec<&HitRegion> =
+                    hits.iter().filter(|hit| hit.focus == Some(handle_focus)).collect();
+                if saved_height > CHART_CARD_MIN_HEIGHT as u32 {
+                    assert_eq!(decrease.len(), 1, "{page:?} decrease at {saved_height}");
+                    assert_eq!(
+                        decrease[0].action,
+                        Action::Command(PageCommand::AdjustChartHeight(-20))
+                    );
+                } else {
+                    assert!(decrease.is_empty(), "{page:?} decrease disabled at min");
+                }
+                if saved_height < CHART_CARD_MAX_HEIGHT as u32 {
+                    assert_eq!(increase.len(), 1, "{page:?} increase at {saved_height}");
+                    assert_eq!(
+                        increase[0].action,
+                        Action::Command(PageCommand::AdjustChartHeight(20))
+                    );
+                } else {
+                    assert!(increase.is_empty(), "{page:?} increase disabled at max");
+                }
+                assert_eq!(handle.len(), 1, "{page:?} handle at {saved_height}");
+                assert_eq!(handle[0].action, Action::Command(PageCommand::ResetChartHeight));
+                let chart = main_chart_bounds(&context).expect("main chart");
+                let chart_screen = screen_rect(context.viewport, chart, context.scroll_offset);
+                assert!(
+                    handle[0].bounds.top >= chart_screen.bottom - 1e-3,
+                    "{page:?} handle overlaps the chart plot"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn saved_chart_presentation_names_match_selector_labels() {
         assert_eq!(Page::COUNT, CHART_PAGE_COUNT);
         for presentation in ChartPresentation::ALL {
@@ -5205,10 +5911,30 @@ mod tests {
     #[test]
     fn focus_metadata_lists_controls_for_every_rich_page() {
         let state = PageViewState::default();
+        assert_eq!(state.chart_height(), CHART_CARD_DEFAULT_HEIGHT);
         for page in [Page::Overview, Page::Cpu, Page::Memory, Page::Gpu] {
-            assert_eq!(focus_order(page).len(), 4);
+            assert_eq!(focus_order(page).len(), 7);
             assert!(range_focus_id(page).is_some());
             assert!(presentation_focus_id(page).is_some());
+            let decrease = chart_height_decrease_focus_id(page).expect("chart height decrease");
+            assert_eq!(
+                focus_action(page, decrease, &state),
+                Some(Action::Command(PageCommand::AdjustChartHeight(-20)))
+            );
+            let handle = chart_height_handle_focus_id(page).expect("chart height handle");
+            assert_eq!(
+                focus_action(page, handle, &state),
+                Some(Action::Command(PageCommand::ResetChartHeight))
+            );
+            let increase = chart_height_increase_focus_id(page).expect("chart height increase");
+            assert_eq!(
+                focus_action(page, increase, &state),
+                Some(Action::Command(PageCommand::AdjustChartHeight(20)))
+            );
+            for focus in [decrease, handle, increase] {
+                let entry = focus_entry(page, focus).expect("chart height entry");
+                assert!(!entry.label.is_empty());
+            }
             let search = process_search_focus_id(page).expect("process search focus");
             assert_eq!(
                 focus_action(page, search, &state),
@@ -5222,13 +5948,16 @@ mod tests {
             assert_eq!(surface(page), PageSurface::Rich);
         }
         for page in [Page::Npu, Page::Storage, Page::Battery] {
-            assert_eq!(focus_order(page).len(), 2);
+            assert_eq!(focus_order(page).len(), 5);
             assert!(range_focus_id(page).is_some());
             assert!(presentation_focus_id(page).is_some());
+            assert!(chart_height_decrease_focus_id(page).is_some());
+            assert!(chart_height_handle_focus_id(page).is_some());
+            assert!(chart_height_increase_focus_id(page).is_some());
             assert_eq!(surface(page), PageSurface::Rich);
         }
         for (page, len) in [
-            (Page::Network, 2),
+            (Page::Network, 5),
             (Page::Usage, 22),
             (Page::Cleanup, 10),
             (Page::Schedule, 4),
@@ -5934,7 +6663,11 @@ mod tests {
         let layout = crate::ui::shell_layout(1280.0, 900.0, false);
         let viewport = crate::ui::content_viewport(&layout);
         let content_width = page_content_width(viewport);
-        let scroll_offset = overview::layout_for(content_width, 3)
+        let scroll_offset = overview::layout_for(
+            content_width,
+            3,
+            crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT,
+        )
             .processes
             .card
             .top

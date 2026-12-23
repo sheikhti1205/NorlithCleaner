@@ -426,6 +426,17 @@ pub const CHART_PAGE_COUNT: usize = 15;
 /// Number of Usage history and Activity sections whose presentation is remembered.
 pub const DATA_CHART_SECTION_COUNT: usize = 11;
 
+/// Timeline chart card height bounds, default and button step, in DIPs.
+pub const CHART_HEIGHT_MIN_DIP: u32 = 278;
+pub const CHART_HEIGHT_MAX_DIP: u32 = 640;
+pub const CHART_HEIGHT_DEFAULT_DIP: u32 = 340;
+pub const CHART_HEIGHT_STEP_DIP: u32 = 20;
+
+/// Clamps a persisted or requested timeline chart height to the supported range.
+pub fn clamp_chart_height_dip(value: u32) -> u32 {
+    value.clamp(CHART_HEIGHT_MIN_DIP, CHART_HEIGHT_MAX_DIP)
+}
+
 /// Saved range and presentation for one dashboard page's chart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChartSelectionSetting {
@@ -639,6 +650,8 @@ pub struct CleanerSettings {
     pub chart_selections: [ChartSelectionSetting; CHART_PAGE_COUNT],
     /// Per-page chart zoom windows, in `Page::ALL` order; `None` is unzoomed.
     pub chart_zooms: [Option<ChartWindowSetting>; CHART_PAGE_COUNT],
+    /// Height of the main timeline chart card, in DIPs.
+    pub chart_height_dip: u32,
     /// Per-section Usage history and Activity presentation, in
     /// `DataChartSection::ALL` order; `None` uses the section default.
     pub data_chart_modes: [Option<String>; DATA_CHART_SECTION_COUNT],
@@ -683,6 +696,7 @@ impl CleanerSettings {
             protected_process_names: Vec::new(),
             chart_selections: std::array::from_fn(|_| ChartSelectionSetting::default()),
             chart_zooms: [None; CHART_PAGE_COUNT],
+            chart_height_dip: CHART_HEIGHT_DEFAULT_DIP,
             data_chart_modes: std::array::from_fn(|_| None),
             icon_pack: IconPack::Lucide,
             app_ui_scale_percent: APP_UI_SCALE_DEFAULT_PERCENT,
@@ -997,6 +1011,12 @@ impl SettingsStore for JsonSettingsStore {
         );
         let chart_selections = parse_chart_selections(&document);
         let chart_zooms = parse_chart_zooms(&document);
+        let chart_height_dip = get_ci(&document, "chartHeightDip")
+            .and_then(Value::as_u64)
+            .map(|value| {
+                clamp_chart_height_dip(value.min(u64::from(CHART_HEIGHT_MAX_DIP)) as u32)
+            })
+            .unwrap_or(CHART_HEIGHT_DEFAULT_DIP);
         let data_chart_modes = parse_data_chart_modes(&document);
         let icon_pack = get_ci(&document, "iconPack")
             .and_then(Value::as_str)
@@ -1057,6 +1077,7 @@ impl SettingsStore for JsonSettingsStore {
                 protected_process_names,
                 chart_selections,
                 chart_zooms,
+                chart_height_dip,
                 data_chart_modes,
                 icon_pack,
                 app_ui_scale_percent,
@@ -1226,6 +1247,10 @@ impl SettingsStore for JsonSettingsStore {
                     .map(|window| chart_window_to_value(*window))
                     .collect(),
             ),
+        );
+        document.insert(
+            "chartHeightDip".to_string(),
+            json!(clamp_chart_height_dip(settings.chart_height_dip)),
         );
         document.insert(
             "dataChartModes".to_string(),
@@ -2328,6 +2353,70 @@ mod tests {
         .expect("tiny window clamps to the minimum span");
         assert!((tiny.end - tiny.start - CHART_WINDOW_MIN_SPAN).abs() < 1e-9);
         assert!(tiny.start >= 0.0 && tiny.end <= 1.0);
+    }
+
+    #[test]
+    fn chart_height_defaults_to_340_and_round_trips() {
+        let defaults = CleanerSettings::default_settings();
+        assert_eq!(defaults.chart_height_dip, CHART_HEIGHT_DEFAULT_DIP);
+        assert_eq!(CHART_HEIGHT_DEFAULT_DIP, 340);
+        let dir = TempDir::new();
+        let store = JsonSettingsStore::new(dir.file());
+        store
+            .save(&CleanerSettings {
+                chart_height_dip: 460,
+                ..CleanerSettings::default_settings()
+            })
+            .unwrap();
+        let result = store.load();
+        assert!(result.warning.is_none());
+        assert_eq!(result.settings.chart_height_dip, 460);
+        let json = fs::read_to_string(dir.file()).unwrap();
+        assert!(json.contains("\"chartHeightDip\": 460"));
+    }
+
+    #[test]
+    fn chart_height_clamps_and_missing_or_invalid_values_use_the_default() {
+        let dir = TempDir::new();
+        let store = JsonSettingsStore::new(dir.file());
+        store
+            .save(&CleanerSettings {
+                chart_height_dip: 9999,
+                ..CleanerSettings::default_settings()
+            })
+            .unwrap();
+        let json = fs::read_to_string(dir.file()).unwrap();
+        assert!(json.contains("\"chartHeightDip\": 640"));
+        let saved_clamped = store.load();
+        assert_eq!(saved_clamped.settings.chart_height_dip, CHART_HEIGHT_MAX_DIP);
+
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["LowPriorityStandbyList"], "chartHeightDip": 10 }"#,
+        )
+        .unwrap();
+        assert_eq!(store.load().settings.chart_height_dip, CHART_HEIGHT_MIN_DIP);
+
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["LowPriorityStandbyList"], "chartHeightDip": 9999 }"#,
+        )
+        .unwrap();
+        assert_eq!(store.load().settings.chart_height_dip, CHART_HEIGHT_MAX_DIP);
+
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["LowPriorityStandbyList"], "chartHeightDip": "tall" }"#,
+        )
+        .unwrap();
+        assert_eq!(store.load().settings.chart_height_dip, CHART_HEIGHT_DEFAULT_DIP);
+
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["LowPriorityStandbyList"] }"#,
+        )
+        .unwrap();
+        assert_eq!(store.load().settings.chart_height_dip, CHART_HEIGHT_DEFAULT_DIP);
     }
 
     #[test]

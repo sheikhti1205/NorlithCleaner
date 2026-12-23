@@ -10,14 +10,14 @@ use crate::ui::tokens::{SPACE_2, SPACE_3};
 use crate::ui::widgets::{rect, Canvas};
 
 use super::{
-    chart_controls_layout, composition_layout, control_hits, draw_chart_card,
-    draw_composition_card, draw_metric_card_entrance, draw_page_heading, draw_process_table,
-    grid_layout, metric_entry, page_header_layout, process_table_hits,
-    process_table_layout_with_actions, screen_rect, series_for_metric, tweened_entry_text,
-    tweened_ratio_fraction, visible_process_count, BarRowData, ChartControlsLayout,
-    CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis,
-    ProcessTableLayout, BOTTOM_PADDING, CHART_CARD_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
-    SUMMARY_CARD_MIN_WIDTH,
+    chart_controls_layout, chart_resize_hits, chart_resize_layout, clamped_chart_height,
+    composition_layout, control_hits, draw_chart_card, draw_composition_card,
+    draw_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
+    page_header_layout, process_table_hits, process_table_layout_with_actions, screen_rect,
+    series_for_metric, tweened_entry_text, tweened_ratio_fraction, visible_process_count,
+    BarRowData, ChartControlsLayout, ChartResizeLayout, CompositionLayout, GridLayout, HitRegion,
+    PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING, SECTION_GAP,
+    SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 4;
@@ -29,14 +29,21 @@ pub struct MemoryLayout {
     pub summary: GridLayout,
     pub controls: ChartControlsLayout,
     pub chart: D2D_RECT_F,
+    pub resize: ChartResizeLayout,
     pub composition: CompositionLayout,
     pub processes: ProcessTableLayout,
     pub content_height: f32,
 }
 
-/// Lays out the Memory page for a content width, composition rows and process count.
-pub fn layout_for(width: f32, composition_rows: usize, process_count: usize) -> MemoryLayout {
+/// Lays out the Memory page for a content width, composition rows, process count and chart height.
+pub fn layout_for(
+    width: f32,
+    composition_rows: usize,
+    process_count: usize,
+    chart_height: f32,
+) -> MemoryLayout {
     let width = width.max(0.0);
+    let chart_height = clamped_chart_height(chart_height);
     let header = page_header_layout(width);
     let mut y = header.bottom + SECTION_GAP;
     let summary = grid_layout(
@@ -51,8 +58,9 @@ pub fn layout_for(width: f32, composition_rows: usize, process_count: usize) -> 
     y += summary.height + SECTION_GAP;
     let controls = chart_controls_layout(width, y);
     y += controls.height + SPACE_2;
-    let chart = rect(0.0, y, width, y + CHART_CARD_HEIGHT);
-    y = chart.bottom + SECTION_GAP;
+    let chart = rect(0.0, y, width, y + chart_height);
+    let resize = chart_resize_layout(width, chart.bottom);
+    y = resize.bounds.bottom + SECTION_GAP;
     let composition = composition_layout(width, y, composition_rows);
     y = composition.card.bottom + SECTION_GAP;
     let processes = process_table_layout_with_actions(width, y, process_count);
@@ -62,6 +70,7 @@ pub fn layout_for(width: f32, composition_rows: usize, process_count: usize) -> 
         summary,
         controls,
         chart,
+        resize,
         composition,
         processes,
         content_height,
@@ -157,6 +166,7 @@ pub fn layout(context: &PageContext<'_>) -> MemoryLayout {
         context.content_width,
         composition_rows(context).len(),
         visible_process_count(context, &context.telemetry.memory.top_processes),
+        context.chart_height(),
     )
 }
 
@@ -169,6 +179,11 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         context.scroll_offset,
         &measured.controls,
     );
+    hits.extend(chart_resize_hits(
+        context.page,
+        context,
+        &measured.resize,
+    ));
     process_table_hits(
         &mut hits,
         context,
@@ -272,10 +287,11 @@ mod tests {
 
     #[test]
     fn layout_reaches_process_rows_after_composition_card() {
-        let layout = layout_for(720.0, 6, 4);
+        let layout = layout_for(720.0, 6, 4, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
         assert_eq!(layout.composition.rows.len(), 6);
         assert_eq!(layout.processes.rows.len(), 4);
+        assert!(layout.composition.card.top >= layout.resize.bounds.bottom);
         assert!(layout.composition.card.top > layout.chart.bottom);
         assert!(layout.processes.card.top > layout.composition.card.bottom);
         assert!(layout.content_height > layout.processes.card.bottom);
@@ -286,7 +302,7 @@ mod tests {
 
     #[test]
     fn narrow_layout_wraps_summary_cards_and_stacks_controls() {
-        let layout = layout_for(220.0, 6, 0);
+        let layout = layout_for(220.0, 6, 0, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
         for card in &layout.summary.cards {
             assert!(card.left >= 0.0);
