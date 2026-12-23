@@ -13,12 +13,12 @@ use crate::ui::widgets::{brush_ref, height, inset, rect, width, Canvas};
 use super::{
     add_hit, alert_detail, alert_summary, chart_controls_layout, chart_resize_hits,
     chart_resize_layout, clamped_chart_height, control_hits, draw_chart_card,
-    draw_nav_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout,
-    metric_entry, page_header_layout, process_table_hits, process_table_layout_with_actions,
-    screen_rect, series_for_metric, visible_process_count, Action, ChartControlsLayout,
-    ChartResizeLayout, GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis,
-    ProcessTableLayout, BOTTOM_PADDING, PAGE_HEADER_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
-    SUMMARY_CARD_MIN_WIDTH,
+    draw_nav_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
+    page_header_layout, process_table_hits, process_table_layout_with_actions, screen_rect,
+    series_for_metric, timeline_series_for_metrics, visible_process_count, Action,
+    ChartControlsLayout, ChartResizeLayout, GridLayout, HitRegion, PageContext, PageOutput,
+    ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING, PAGE_HEADER_HEIGHT, SECTION_GAP,
+    SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 7;
@@ -291,11 +291,14 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         card_index += 1;
     }
 
-    let series = [
-        series_for_metric(context, ids::CPU_TOTAL, MetricUnit::Percent, 11),
-        series_for_metric(context, ids::CPU_KERNEL, MetricUnit::Percent, 12),
-        series_for_metric(context, ids::CPU_USER, MetricUnit::Percent, 13),
-    ];
+    let series = timeline_series_for_metrics(
+        context,
+        &[
+            (ids::CPU_TOTAL, MetricUnit::Percent, 11),
+            (ids::CPU_KERNEL, MetricUnit::Percent, 12),
+            (ids::CPU_USER, MetricUnit::Percent, 13),
+        ],
+    );
     let labels = ["Total", "Kernel", "User"];
     let colors = [SeriesColor::Blue, SeriesColor::Mauve, SeriesColor::Teal];
     let reason = metric_entry(context.telemetry, ids::CPU_TOTAL)
@@ -313,6 +316,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         full_scale: Some(100.0),
         unavailable_reason: Some(reason),
         composition: false,
+        time_window: context.chart_time_window(),
     };
     draw_chart_card(
         canvas,

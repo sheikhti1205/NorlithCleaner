@@ -297,6 +297,10 @@ impl HistoryStore {
         self.history.record(sample)
     }
 
+    pub fn latest_at(&self) -> Option<i64> {
+        self.history.latest_at()
+    }
+
     pub fn series(&self, metric: &str, range: Range) -> Option<HistorySeries> {
         self.history.series(metric, range)
     }

@@ -432,6 +432,7 @@ pub enum PageCommand {
     CycleDataChartMode(DataChartSection),
     AdjustChartHeight(i32),
     ResetChartHeight,
+    ResumeChartView,
     SetTheme(AppTheme),
     SetIconPack(IconPack),
     CycleIconPack,
@@ -2670,6 +2671,7 @@ impl Shell {
             PageCommand::ResetChartHeight => {
                 self.reset_chart_height();
             }
+            PageCommand::ResumeChartView => {}
             PageCommand::Export { range, json } => {
                 let _ = (range, json);
                 self.set_status("Open Export from Activity to choose where to save the report.");

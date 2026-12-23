@@ -387,7 +387,13 @@ keeps the view until it is changed or reset; invalid stored values fall back sil
 main timeline charts on the eight dashboard pages share a persisted `chartHeightDip` height
 (default 340 DIP, clamped to 278-640), resized from a bottom drag handle or 20 DIP minus/plus
 buttons; drag changes preview live and save on release, button changes save immediately, and
-double-clicking the handle resets to the default.
+double-clicking the handle resets to the default. Their viewports are absolute Unix-second
+windows built from one shared 180-bucket plan per visible window: Following keeps the rolling
+range ending at the newest reading (`Live` uses persisted `chartLiveWindowSeconds`, default
+6 hours, clamped 60 seconds to 24 hours per page), while pan freezes `Inspecting` and Resume,
+Ctrl+0 or double-click on the plot returns to Following. Missing buckets stay non-finite gap
+markers instead of zero, and axis labels follow the visible duration rather than the range
+name. Legacy fractional `chartZooms` still load without becoming a saved Live duration.
 
 Three independent percentage scales are stored in the same file as `appUiScalePercent`
 (80-150%, default 100, step 5), `appTextScalePercent` (80-125%, default 100, step 5) and

@@ -14,7 +14,7 @@ use super::{
     control_hits, core_section_layout, draw_chart_card, draw_core_section,
     draw_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
     page_header_layout, process_table_hits, process_table_layout_with_actions, screen_rect,
-    series_for_metric, visible_process_count, ChartControlsLayout, ChartResizeLayout,
+    timeline_series_for_metrics, visible_process_count, ChartControlsLayout, ChartResizeLayout,
     CoreSectionLayout, GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis,
     ProcessTableLayout, BOTTOM_PADDING, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
@@ -294,12 +294,11 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         petal_series(&petals, context.telemetry.captured_at)
     } else {
         let (metrics, _, _) = timeline_series_plan();
-        metrics
+        let items: Vec<(MetricId, MetricUnit, u64)> = metrics
             .iter()
-            .map(|&metric| {
-                series_for_metric(context, metric, MetricUnit::Percent, chart_seed(metric))
-            })
-            .collect()
+            .map(|&metric| (metric, MetricUnit::Percent, chart_seed(metric)))
+            .collect();
+        timeline_series_for_metrics(context, &items)
     };
     let (labels, colors): (&[&str], &[SeriesColor]) = if is_petals {
         (&petal_label_refs, &petal_colors)
@@ -344,6 +343,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         // CPU Petals is a genuine composition of per-core shares; timeline
         // presentations show Total/Kernel/User as before.
         composition: true,
+        time_window: context.chart_time_window(),
     };
     draw_chart_card(
         canvas,
@@ -619,6 +619,7 @@ mod tests {
             full_scale: Some(100.0),
             unavailable_reason: None,
             composition: true,
+            time_window: None,
         };
         assert_eq!(crate::ui::charts::chart_state(&input), ChartState::Ready);
         assert_eq!(input.series_label(0), "Core 0");
@@ -641,6 +642,7 @@ mod tests {
             full_scale: Some(100.0),
             unavailable_reason: None,
             composition: true,
+            time_window: None,
         };
         assert_eq!(
             crate::ui::charts::chart_state(&empty_input),

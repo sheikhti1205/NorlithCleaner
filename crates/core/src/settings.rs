@@ -437,6 +437,16 @@ pub fn clamp_chart_height_dip(value: u32) -> u32 {
     value.clamp(CHART_HEIGHT_MIN_DIP, CHART_HEIGHT_MAX_DIP)
 }
 
+/// Live timeline window bounds and default, in seconds.
+pub const CHART_LIVE_WINDOW_MIN_SECONDS: u32 = 60;
+pub const CHART_LIVE_WINDOW_MAX_SECONDS: u32 = 86_400;
+pub const CHART_LIVE_WINDOW_DEFAULT_SECONDS: u32 = 21_600;
+
+/// Clamps a persisted or requested Live timeline window to the supported range.
+pub fn clamp_chart_live_window_seconds(value: u32) -> u32 {
+    value.clamp(CHART_LIVE_WINDOW_MIN_SECONDS, CHART_LIVE_WINDOW_MAX_SECONDS)
+}
+
 /// Saved range and presentation for one dashboard page's chart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChartSelectionSetting {
@@ -650,6 +660,8 @@ pub struct CleanerSettings {
     pub chart_selections: [ChartSelectionSetting; CHART_PAGE_COUNT],
     /// Per-page chart zoom windows, in `Page::ALL` order; `None` is unzoomed.
     pub chart_zooms: [Option<ChartWindowSetting>; CHART_PAGE_COUNT],
+    /// Per-page remembered Live window length in seconds, in `Page::ALL` order.
+    pub chart_live_window_seconds: [u32; CHART_PAGE_COUNT],
     /// Height of the main timeline chart card, in DIPs.
     pub chart_height_dip: u32,
     /// Per-section Usage history and Activity presentation, in
@@ -696,6 +708,7 @@ impl CleanerSettings {
             protected_process_names: Vec::new(),
             chart_selections: std::array::from_fn(|_| ChartSelectionSetting::default()),
             chart_zooms: [None; CHART_PAGE_COUNT],
+            chart_live_window_seconds: [CHART_LIVE_WINDOW_DEFAULT_SECONDS; CHART_PAGE_COUNT],
             chart_height_dip: CHART_HEIGHT_DEFAULT_DIP,
             data_chart_modes: std::array::from_fn(|_| None),
             icon_pack: IconPack::Lucide,
@@ -1011,6 +1024,7 @@ impl SettingsStore for JsonSettingsStore {
         );
         let chart_selections = parse_chart_selections(&document);
         let chart_zooms = parse_chart_zooms(&document);
+        let chart_live_window_seconds = parse_chart_live_windows(&document);
         let chart_height_dip = get_ci(&document, "chartHeightDip")
             .and_then(Value::as_u64)
             .map(|value| {
@@ -1077,6 +1091,7 @@ impl SettingsStore for JsonSettingsStore {
                 protected_process_names,
                 chart_selections,
                 chart_zooms,
+                chart_live_window_seconds,
                 chart_height_dip,
                 data_chart_modes,
                 icon_pack,
@@ -1245,6 +1260,16 @@ impl SettingsStore for JsonSettingsStore {
                     .chart_zooms
                     .iter()
                     .map(|window| chart_window_to_value(*window))
+                    .collect(),
+            ),
+        );
+        document.insert(
+            "chartLiveWindowSeconds".to_string(),
+            Value::Array(
+                settings
+                    .chart_live_window_seconds
+                    .iter()
+                    .map(|seconds| json!(clamp_chart_live_window_seconds(*seconds)))
                     .collect(),
             ),
         );
@@ -1876,6 +1901,20 @@ fn parse_chart_zooms(document: &Value) -> [Option<ChartWindowSetting>; CHART_PAG
     zooms
 }
 
+fn parse_chart_live_windows(document: &Value) -> [u32; CHART_PAGE_COUNT] {
+    let mut windows = [CHART_LIVE_WINDOW_DEFAULT_SECONDS; CHART_PAGE_COUNT];
+    let Some(entries) = get_ci(document, "chartLiveWindowSeconds").and_then(Value::as_array) else {
+        return windows;
+    };
+    for (index, slot) in windows.iter_mut().enumerate() {
+        if let Some(value) = entries.get(index).and_then(Value::as_u64) {
+            let seconds = value.min(u64::from(CHART_LIVE_WINDOW_MAX_SECONDS)) as u32;
+            *slot = clamp_chart_live_window_seconds(seconds);
+        }
+    }
+    windows
+}
+
 fn parse_chart_window(value: &Value) -> Option<ChartWindowSetting> {
     if !value.is_object() {
         return None;
@@ -2417,6 +2456,89 @@ mod tests {
         )
         .unwrap();
         assert_eq!(store.load().settings.chart_height_dip, CHART_HEIGHT_DEFAULT_DIP);
+    }
+
+    #[test]
+    fn chart_live_window_seconds_round_trip_clamp_and_fallback() {
+        let defaults = CleanerSettings::default_settings();
+        assert_eq!(
+            defaults.chart_live_window_seconds,
+            [CHART_LIVE_WINDOW_DEFAULT_SECONDS; CHART_PAGE_COUNT]
+        );
+        assert_eq!(CHART_LIVE_WINDOW_DEFAULT_SECONDS, 21_600);
+        assert_eq!(CHART_LIVE_WINDOW_MIN_SECONDS, 60);
+        assert_eq!(CHART_LIVE_WINDOW_MAX_SECONDS, 86_400);
+
+        let dir = TempDir::new();
+        let store = JsonSettingsStore::new(dir.file());
+        let mut saved = CleanerSettings::default_settings();
+        saved.chart_live_window_seconds[0] = 3_600;
+        saved.chart_live_window_seconds[2] = 86_400;
+        saved.chart_live_window_seconds[7] = 60;
+        store.save(&saved).unwrap();
+        let json = fs::read_to_string(dir.file()).unwrap();
+        assert!(json.contains(
+            "\"chartLiveWindowSeconds\": [\n    3600,\n    21600,\n    86400"
+        ));
+        let loaded = store.load();
+        assert!(loaded.warning.is_none());
+        assert_eq!(loaded.settings.chart_live_window_seconds, saved.chart_live_window_seconds);
+
+        store
+            .save(&CleanerSettings {
+                chart_live_window_seconds: [999_999; CHART_PAGE_COUNT],
+                ..CleanerSettings::default_settings()
+            })
+            .unwrap();
+        let json = fs::read_to_string(dir.file()).unwrap();
+        assert!(json.contains("\"chartLiveWindowSeconds\""));
+        assert!(json.contains("86400"));
+        assert_eq!(
+            store.load().settings.chart_live_window_seconds,
+            [CHART_LIVE_WINDOW_MAX_SECONDS; CHART_PAGE_COUNT]
+        );
+
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["LowPriorityStandbyList"], "chartLiveWindowSeconds": [10, -5, "bad", 120, 999999] }"#,
+        )
+        .unwrap();
+        let loaded = store.load();
+        assert!(loaded.warning.is_none());
+        assert_eq!(loaded.settings.chart_live_window_seconds[0], CHART_LIVE_WINDOW_MIN_SECONDS);
+        assert_eq!(
+            loaded.settings.chart_live_window_seconds[1],
+            CHART_LIVE_WINDOW_DEFAULT_SECONDS
+        );
+        assert_eq!(
+            loaded.settings.chart_live_window_seconds[2],
+            CHART_LIVE_WINDOW_DEFAULT_SECONDS
+        );
+        assert_eq!(loaded.settings.chart_live_window_seconds[3], 120);
+        assert_eq!(loaded.settings.chart_live_window_seconds[4], CHART_LIVE_WINDOW_MAX_SECONDS);
+        assert_eq!(
+            loaded.settings.chart_live_window_seconds[5],
+            CHART_LIVE_WINDOW_DEFAULT_SECONDS
+        );
+
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["LowPriorityStandbyList"] }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            store.load().settings.chart_live_window_seconds,
+            [CHART_LIVE_WINDOW_DEFAULT_SECONDS; CHART_PAGE_COUNT]
+        );
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["LowPriorityStandbyList"], "chartLiveWindowSeconds": "bad" }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            store.load().settings.chart_live_window_seconds,
+            [CHART_LIVE_WINDOW_DEFAULT_SECONDS; CHART_PAGE_COUNT]
+        );
     }
 
     #[test]

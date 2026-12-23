@@ -39,8 +39,9 @@ until a stable release exists here.
 - Shows dedicated Overview, CPU, Memory, GPU, NPU, Storage, Battery, Network, Usage history,
   Cleanup, Schedule, Activity, Settings and About pages, with honest unavailable states.
 - Switches the app's vector icon style between the bundled Lucide (default), Tabler and
-  original Classic sets, and keeps chart range, presentation, zoom and chart height per page
-  across navigation and restarts.
+  original Classic sets, and keeps chart range, presentation, remembered Live duration and
+  chart height per page across navigation and restarts; timeline charts follow the newest
+  reading, freeze into absolute-time inspection on pan, and offer Resume to follow again.
 - Scales the app interface (App UI scale, 80-150%), app text (80-125%) and rail text
   (Rail text scale, 80-140%) independently from Settings, remembered separately from
   the rail size.

@@ -23,7 +23,7 @@ use super::{
     chart_controls_layout, chart_resize_hits, chart_resize_layout, clamped_chart_height,
     composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
     draw_metric_card_entrance, draw_page_heading, grid_layout, metric_entry, page_header_layout,
-    screen_rect, series_for_metric, unavailable_message, BarListRow, ChartControlsLayout,
+    screen_rect, timeline_series_for_metrics, unavailable_message, BarListRow, ChartControlsLayout,
     ChartResizeLayout, CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput,
     BOTTOM_PADDING, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
 };
@@ -361,12 +361,10 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         );
     }
 
-    let series = [series_for_metric(
+    let series = timeline_series_for_metrics(
         context,
-        ids::NPU_UTILIZATION,
-        MetricUnit::Percent,
-        31,
-    )];
+        &[(ids::NPU_UTILIZATION, MetricUnit::Percent, 31)],
+    );
     let labels = ["NPU utilization"];
     let colors = [SeriesColor::Teal];
     let reason = metric_entry(context.telemetry, ids::NPU_UTILIZATION)
@@ -384,6 +382,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         full_scale: Some(100.0),
         unavailable_reason: Some(reason),
         composition: false,
+        time_window: context.chart_time_window(),
     };
     draw_chart_card(
         canvas,

@@ -14,7 +14,7 @@ use super::{
     composition_layout, control_hits, draw_chart_card, draw_composition_card,
     draw_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
     page_header_layout, process_table_hits, process_table_layout_with_actions, screen_rect,
-    series_for_metric, tweened_entry_text, tweened_ratio_fraction, visible_process_count,
+    timeline_series_for_metrics, tweened_entry_text, tweened_ratio_fraction, visible_process_count,
     BarRowData, ChartControlsLayout, ChartResizeLayout, CompositionLayout, GridLayout, HitRegion,
     PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING, SECTION_GAP,
     SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
@@ -219,10 +219,13 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         card_index += 1;
     }
 
-    let series = [
-        series_for_metric(context, ids::MEMORY_USED, MetricUnit::Bytes, 23),
-        series_for_metric(context, ids::MEMORY_AVAILABLE, MetricUnit::Bytes, 24),
-    ];
+    let series = timeline_series_for_metrics(
+        context,
+        &[
+            (ids::MEMORY_USED, MetricUnit::Bytes, 23),
+            (ids::MEMORY_AVAILABLE, MetricUnit::Bytes, 24),
+        ],
+    );
     let labels = ["Used", "Available"];
     let colors = [SeriesColor::Blue, SeriesColor::Teal];
     let reason = metric_entry(context.telemetry, ids::MEMORY_AVAILABLE)
@@ -240,6 +243,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         full_scale: None,
         unavailable_reason: Some(reason),
         composition: true,
+        time_window: context.chart_time_window(),
     };
     draw_chart_card(
         canvas,

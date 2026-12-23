@@ -1230,6 +1230,14 @@ impl History {
             .unwrap_or(false)
     }
 
+    /// Most recent recorded sample time across stored metrics, in Unix seconds.
+    pub fn latest_at(&self) -> Option<i64> {
+        self.metrics
+            .values()
+            .filter_map(|history| history.latest_at)
+            .max()
+    }
+
     /// Lifetime totals for a metric since tracking began, kept until Clear.
     pub fn lifetime(&self, metric: &str) -> Option<RollupAggregate> {
         let aggregate = self.metrics.get(metric)?.lifetime;

@@ -26,14 +26,16 @@ pub mod usage_history;
 
 use std::fmt::Write as _;
 
+use norlith_core::history::{ChartBucketPlan, ChartRangeSpec, HistoryBucket, HistoryWindow};
 use norlith_core::metrics::{MetricId, MetricUnit, Provenance, Range, Series, SeriesPoint};
 use norlith_core::motion::Easing;
 use norlith_core::preview::PreviewSpec;
 use norlith_core::rail::{RailMetric, RailVisualStyle};
 use norlith_core::settings::{
-    clamp_chart_height_dip, ChartSelectionSetting, ChartWindowSetting, CleanerSettings,
-    CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP, CHART_HEIGHT_MIN_DIP, CHART_HEIGHT_STEP_DIP,
-    CHART_PAGE_COUNT,
+    clamp_chart_height_dip, clamp_chart_live_window_seconds, ChartSelectionSetting,
+    ChartWindowSetting, CleanerSettings, CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP,
+    CHART_HEIGHT_MIN_DIP, CHART_HEIGHT_STEP_DIP, CHART_LIVE_WINDOW_DEFAULT_SECONDS,
+    CHART_LIVE_WINDOW_MAX_SECONDS, CHART_LIVE_WINDOW_MIN_SECONDS, CHART_PAGE_COUNT,
 };
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
@@ -163,15 +165,34 @@ impl Default for ChartSelection {
     }
 }
 
+/// Absolute time viewport of one dashboard timeline chart.
+///
+/// `Following` keeps the selected range's rolling window ending at the newest
+/// reading. `Inspecting` freezes an absolute Unix-second window until the user
+/// resumes, resets, changes range or clears history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChartViewport {
+    Following,
+    Inspecting { start: i64, end: i64 },
+}
+
+impl ChartViewport {
+    pub fn is_inspecting(self) -> bool {
+        matches!(self, ChartViewport::Inspecting { .. })
+    }
+}
+
 /// Session state for page controls, owned by the host but pure enough for tests.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PageViewState {
     selections: [ChartSelection; Page::COUNT],
-    /// Per-page chart zoom window. `None` is the full unzoomed range. Windows
-    /// are fractional so live appends keep the same relative slice and a
-    /// right-anchored zoom stays on the newest data; they reset on range or
-    /// presentation changes and when history is cleared.
+    /// Legacy fractional chart zoom windows, kept so saved `chartZooms` load
+    /// and save without breaking. Timeline charts use the absolute `viewport`.
     zoom: [Option<ChartWindow>; Page::COUNT],
+    /// Per-page absolute time viewport; `Following` uses the rolling range window.
+    viewport: [ChartViewport; Page::COUNT],
+    /// Per-page remembered Live window length in seconds.
+    live_window_seconds: [u32; Page::COUNT],
     /// Saved height of the main timeline chart card, in DIPs.
     chart_height_dip: u32,
 }
@@ -229,6 +250,8 @@ impl Default for PageViewState {
                 PageViewState::default_selection(Page::from_u8(index as u8))
             }),
             zoom: [None; Page::COUNT],
+            viewport: [ChartViewport::Following; Page::COUNT],
+            live_window_seconds: [CHART_LIVE_WINDOW_DEFAULT_SECONDS; Page::COUNT],
             chart_height_dip: CHART_HEIGHT_DEFAULT_DIP,
         }
     }
@@ -241,6 +264,9 @@ impl PageViewState {
         state.chart_height_dip = clamp_chart_height_dip(settings.chart_height_dip);
         for page in Page::ALL {
             let index = page.index();
+            if let Some(seconds) = settings.chart_live_window_seconds.get(index) {
+                state.set_live_window_seconds(page, *seconds);
+            }
             if let Some(setting) = settings.chart_selections.get(index) {
                 state.set_range(page, setting.range);
                 if let Some(presentation) = setting
@@ -298,6 +324,17 @@ impl PageViewState {
                     }
                     .normalized()
                 })
+        })
+    }
+
+    /// Per-page remembered Live window lengths ready to store, in page order.
+    pub fn chart_live_windows(&self) -> [u32; CHART_PAGE_COUNT] {
+        std::array::from_fn(|index| {
+            self.live_window_seconds
+                .get(index)
+                .copied()
+                .map(clamp_chart_live_window_seconds)
+                .unwrap_or(CHART_LIVE_WINDOW_DEFAULT_SECONDS)
         })
     }
 }
@@ -360,6 +397,9 @@ impl PageViewState {
                 if let Some(window) = self.zoom.get_mut(page.index()) {
                     *window = None;
                 }
+                if let Some(viewport) = self.viewport.get_mut(page.index()) {
+                    *viewport = ChartViewport::Following;
+                }
             }
         }
     }
@@ -373,11 +413,214 @@ impl PageViewState {
         if let Some(selection) = self.selections.get_mut(page.index()) {
             if selection.presentation != presentation {
                 selection.presentation = presentation;
-                if let Some(window) = self.zoom.get_mut(page.index()) {
-                    *window = None;
-                }
             }
         }
+    }
+
+    /// Absolute time viewport of one page's timeline chart.
+    pub fn viewport(&self, page: Page) -> ChartViewport {
+        self.viewport
+            .get(page.index())
+            .copied()
+            .unwrap_or(ChartViewport::Following)
+    }
+
+    /// Whether one page's chart is frozen at an inspected time window.
+    pub fn is_inspecting(&self, page: Page) -> bool {
+        self.viewport(page).is_inspecting()
+    }
+
+    /// Remembered Live window length after clamping, in seconds.
+    pub fn live_window_seconds(&self, page: Page) -> u32 {
+        self.live_window_seconds
+            .get(page.index())
+            .copied()
+            .map(clamp_chart_live_window_seconds)
+            .unwrap_or(CHART_LIVE_WINDOW_DEFAULT_SECONDS)
+    }
+
+    /// Replaces one page's remembered Live duration; returns whether it changed.
+    pub fn set_live_window_seconds(&mut self, page: Page, seconds: u32) -> bool {
+        let seconds = clamp_chart_live_window_seconds(seconds);
+        if let Some(slot) = self.live_window_seconds.get_mut(page.index()) {
+            if *slot != seconds {
+                *slot = seconds;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The selected range's rolling window ending at `newest_at`.
+    pub fn range_window(&self, page: Page, newest_at: i64) -> HistoryWindow {
+        let range = self.range(page);
+        if range == Range::Live {
+            HistoryWindow::ending_at(newest_at, i64::from(self.live_window_seconds(page)))
+        } else {
+            ChartRangeSpec::for_range(range).window_ending_at(newest_at)
+        }
+    }
+
+    /// The visible absolute window for one page's chart.
+    pub fn chart_window(&self, page: Page, newest_at: i64) -> HistoryWindow {
+        match self.viewport(page) {
+            ChartViewport::Inspecting { start, end } if end > start => {
+                HistoryWindow::new(start, end)
+            }
+            _ => self.range_window(page, newest_at),
+        }
+    }
+
+    /// Zooms a Following Live chart by changing its remembered window duration
+    /// while keeping the newest reading at the right edge.
+    pub fn zoom_live_window(&mut self, page: Page, zoom_in: bool) -> bool {
+        if self.range(page) != Range::Live || self.is_inspecting(page) {
+            return false;
+        }
+        let current = f64::from(self.live_window_seconds(page));
+        let factor = if zoom_in {
+            ChartWindow::ZOOM_FACTOR
+        } else {
+            1.0 / ChartWindow::ZOOM_FACTOR
+        };
+        let next = (current * factor)
+            .round()
+            .clamp(
+                f64::from(CHART_LIVE_WINDOW_MIN_SECONDS),
+                f64::from(CHART_LIVE_WINDOW_MAX_SECONDS),
+            ) as u32;
+        self.set_live_window_seconds(page, next)
+    }
+
+    /// Zooms around `fraction_x` in absolute time. Following Live changes the
+    /// remembered Live duration; other cases enter or stay in `Inspecting`.
+    pub fn zoom_chart_time(
+        &mut self,
+        page: Page,
+        newest_at: i64,
+        fraction_x: f64,
+        zoom_in: bool,
+    ) -> bool {
+        if self.range(page) == Range::Live && !self.is_inspecting(page) {
+            return self.zoom_live_window(page, zoom_in);
+        }
+        let bounds = self.range_window(page, newest_at);
+        let max_duration = bounds.duration_seconds();
+        if max_duration <= 0 {
+            return false;
+        }
+        let min_duration = i64::from(CHART_LIVE_WINDOW_MIN_SECONDS).min(max_duration);
+        let base = self.chart_window(page, newest_at);
+        let duration = base.duration_seconds().clamp(min_duration, max_duration);
+        let factor = if zoom_in {
+            ChartWindow::ZOOM_FACTOR
+        } else {
+            1.0 / ChartWindow::ZOOM_FACTOR
+        };
+        let next_duration = ((duration as f64 * factor).round() as i64)
+            .clamp(min_duration, max_duration);
+        if next_duration == duration && !self.is_inspecting(page) {
+            return false;
+        }
+        let fraction = if fraction_x.is_finite() {
+            fraction_x.clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        let anchor = base.start as f64 + fraction * duration as f64;
+        let start = (anchor - fraction * next_duration as f64).round() as i64;
+        let start = clamp_inspection_start(start, next_duration, bounds);
+        let next = ChartViewport::Inspecting {
+            start,
+            end: start + next_duration,
+        };
+        if next == self.viewport(page) {
+            return false;
+        }
+        if let Some(slot) = self.viewport.get_mut(page.index()) {
+            *slot = next;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Pans by wheel notches in absolute time, entering `Inspecting` and
+    /// keeping the visible duration, clamped inside the selected range window.
+    pub fn pan_chart_time(&mut self, page: Page, newest_at: i64, notches: f64) -> bool {
+        if !notches.is_finite() || notches == 0.0 {
+            return false;
+        }
+        let bounds = self.range_window(page, newest_at);
+        let max_duration = bounds.duration_seconds();
+        if max_duration <= 0 {
+            return false;
+        }
+        let base = self.chart_window(page, newest_at);
+        let duration = base.duration_seconds().clamp(1, max_duration);
+        let delta = (notches * duration as f64 * 0.12).round() as i64;
+        if delta == 0 {
+            return false;
+        }
+        let start = clamp_inspection_start(base.start.saturating_add(delta), duration, bounds);
+        let next = ChartViewport::Inspecting {
+            start,
+            end: start + duration,
+        };
+        if next == self.viewport(page) {
+            return false;
+        }
+        if let Some(slot) = self.viewport.get_mut(page.index()) {
+            *slot = next;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Returns one page to `Following`; Live keeps its remembered duration and
+    /// other ranges use their standard range window ending at the newest time.
+    pub fn resume_chart_view(&mut self, page: Page) -> bool {
+        if !self.is_inspecting(page) {
+            return false;
+        }
+        if let Some(slot) = self.viewport.get_mut(page.index()) {
+            *slot = ChartViewport::Following;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Resets one page to Following, the selected range's default duration and
+    /// the default Live window (6 hours).
+    pub fn reset_chart_view(&mut self, page: Page) -> bool {
+        let mut changed = false;
+        if self.is_inspecting(page) {
+            if let Some(slot) = self.viewport.get_mut(page.index()) {
+                *slot = ChartViewport::Following;
+                changed = true;
+            }
+        }
+        if self.range(page) == Range::Live
+            && self.live_window_seconds(page) != CHART_LIVE_WINDOW_DEFAULT_SECONDS
+        {
+            changed = self.set_live_window_seconds(page, CHART_LIVE_WINDOW_DEFAULT_SECONDS);
+        }
+        if let Some(slot) = self.zoom.get_mut(page.index()) {
+            if slot.is_some() {
+                *slot = None;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Clears inspected viewports and legacy zoom windows after clearing
+    /// history, keeping the remembered Live duration and chart height.
+    pub fn clear_chart_viewports(&mut self) {
+        self.viewport = [ChartViewport::Following; Page::COUNT];
+        self.zoom = [None; Page::COUNT];
     }
 
     /// Active zoom window for one page; the unzoomed range when none is set.
@@ -434,6 +677,13 @@ impl PageViewState {
         self.set_zoom(page, next);
         true
     }
+}
+
+fn clamp_inspection_start(start: i64, duration: i64, bounds: HistoryWindow) -> i64 {
+    if bounds.duration_seconds() <= duration {
+        return bounds.start;
+    }
+    start.clamp(bounds.start, bounds.end.saturating_sub(duration))
 }
 
 /// Chart presentations the page selectors expose.
@@ -682,7 +932,7 @@ pub struct FocusEntry {
     pub label: &'static str,
 }
 
-pub const OVERVIEW_FOCUS: [FocusEntry; 7] = [
+pub const OVERVIEW_FOCUS: [FocusEntry; 8] = [
     FocusEntry {
         focus: FocusId::new("page-overview-range"),
         page: Page::Overview,
@@ -729,9 +979,15 @@ pub const OVERVIEW_FOCUS: [FocusEntry; 7] = [
         control: PageControl::Command(PageCommand::ClearProcessSearch),
         label: "Clear process search",
     },
+    FocusEntry {
+        focus: FocusId::new("page-overview-chart-resume"),
+        page: Page::Overview,
+        control: PageControl::Command(PageCommand::ResumeChartView),
+        label: "Resume chart view",
+    },
 ];
 
-pub const CPU_FOCUS: [FocusEntry; 7] = [
+pub const CPU_FOCUS: [FocusEntry; 8] = [
     FocusEntry {
         focus: FocusId::new("page-cpu-range"),
         page: Page::Cpu,
@@ -778,9 +1034,15 @@ pub const CPU_FOCUS: [FocusEntry; 7] = [
         control: PageControl::Command(PageCommand::ClearProcessSearch),
         label: "Clear process search",
     },
+    FocusEntry {
+        focus: FocusId::new("page-cpu-chart-resume"),
+        page: Page::Cpu,
+        control: PageControl::Command(PageCommand::ResumeChartView),
+        label: "Resume chart view",
+    },
 ];
 
-pub const MEMORY_FOCUS: [FocusEntry; 7] = [
+pub const MEMORY_FOCUS: [FocusEntry; 8] = [
     FocusEntry {
         focus: FocusId::new("page-memory-range"),
         page: Page::Memory,
@@ -827,9 +1089,15 @@ pub const MEMORY_FOCUS: [FocusEntry; 7] = [
         control: PageControl::Command(PageCommand::ClearProcessSearch),
         label: "Clear process search",
     },
+    FocusEntry {
+        focus: FocusId::new("page-memory-chart-resume"),
+        page: Page::Memory,
+        control: PageControl::Command(PageCommand::ResumeChartView),
+        label: "Resume chart view",
+    },
 ];
 
-pub const GPU_FOCUS: [FocusEntry; 7] = [
+pub const GPU_FOCUS: [FocusEntry; 8] = [
     FocusEntry {
         focus: FocusId::new("page-gpu-range"),
         page: Page::Gpu,
@@ -876,9 +1144,15 @@ pub const GPU_FOCUS: [FocusEntry; 7] = [
         control: PageControl::Command(PageCommand::ClearProcessSearch),
         label: "Clear process search",
     },
+    FocusEntry {
+        focus: FocusId::new("page-gpu-chart-resume"),
+        page: Page::Gpu,
+        control: PageControl::Command(PageCommand::ResumeChartView),
+        label: "Resume chart view",
+    },
 ];
 
-pub const NPU_FOCUS: [FocusEntry; 5] = [
+pub const NPU_FOCUS: [FocusEntry; 6] = [
     FocusEntry {
         focus: FocusId::new("page-npu-range"),
         page: Page::Npu,
@@ -913,9 +1187,15 @@ pub const NPU_FOCUS: [FocusEntry; 5] = [
         )),
         label: "Increase NPU chart height",
     },
+    FocusEntry {
+        focus: FocusId::new("page-npu-chart-resume"),
+        page: Page::Npu,
+        control: PageControl::Command(PageCommand::ResumeChartView),
+        label: "Resume chart view",
+    },
 ];
 
-pub const STORAGE_FOCUS: [FocusEntry; 5] = [
+pub const STORAGE_FOCUS: [FocusEntry; 6] = [
     FocusEntry {
         focus: FocusId::new("page-storage-range"),
         page: Page::Storage,
@@ -950,9 +1230,15 @@ pub const STORAGE_FOCUS: [FocusEntry; 5] = [
         )),
         label: "Increase Storage chart height",
     },
+    FocusEntry {
+        focus: FocusId::new("page-storage-chart-resume"),
+        page: Page::Storage,
+        control: PageControl::Command(PageCommand::ResumeChartView),
+        label: "Resume chart view",
+    },
 ];
 
-pub const BATTERY_FOCUS: [FocusEntry; 5] = [
+pub const BATTERY_FOCUS: [FocusEntry; 6] = [
     FocusEntry {
         focus: FocusId::new("page-battery-range"),
         page: Page::Battery,
@@ -987,9 +1273,15 @@ pub const BATTERY_FOCUS: [FocusEntry; 5] = [
         )),
         label: "Increase Battery chart height",
     },
+    FocusEntry {
+        focus: FocusId::new("page-battery-chart-resume"),
+        page: Page::Battery,
+        control: PageControl::Command(PageCommand::ResumeChartView),
+        label: "Resume chart view",
+    },
 ];
 
-pub const NETWORK_FOCUS: [FocusEntry; 5] = [
+pub const NETWORK_FOCUS: [FocusEntry; 6] = [
     FocusEntry {
         focus: FocusId::new("page-network-range"),
         page: Page::Network,
@@ -1023,6 +1315,12 @@ pub const NETWORK_FOCUS: [FocusEntry; 5] = [
             CHART_HEIGHT_STEP_DIP as i32,
         )),
         label: "Increase Network chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-network-chart-resume"),
+        page: Page::Network,
+        control: PageControl::Command(PageCommand::ResumeChartView),
+        label: "Resume chart view",
     },
 ];
 
@@ -2129,6 +2427,27 @@ pub fn is_chart_height_focus(page: Page, focus: FocusId) -> bool {
         || chart_height_increase_focus_id(page) == Some(focus)
 }
 
+/// Focus id of a timeline page's Resume chart view control.
+pub fn chart_resume_focus_id(page: Page) -> Option<FocusId> {
+    let focus = match page {
+        Page::Overview => FocusId::new("page-overview-chart-resume"),
+        Page::Cpu => FocusId::new("page-cpu-chart-resume"),
+        Page::Memory => FocusId::new("page-memory-chart-resume"),
+        Page::Gpu => FocusId::new("page-gpu-chart-resume"),
+        Page::Npu => FocusId::new("page-npu-chart-resume"),
+        Page::Storage => FocusId::new("page-storage-chart-resume"),
+        Page::Battery => FocusId::new("page-battery-chart-resume"),
+        Page::Network => FocusId::new("page-network-chart-resume"),
+        _ => return None,
+    };
+    Some(focus)
+}
+
+/// Whether a focus id belongs to a timeline page's Resume chart view control.
+pub fn is_chart_resume_focus(page: Page, focus: FocusId) -> bool {
+    chart_resume_focus_id(page) == Some(focus)
+}
+
 /// Action produced by activating a focused page control with the keyboard.
 pub fn focus_action(page: Page, focus: FocusId, state: &PageViewState) -> Option<Action> {
     let entry = focus_entry(page, focus)?;
@@ -2185,6 +2504,16 @@ pub struct PageContext<'a> {
     pub view: &'a PageViewState,
 }
 
+/// Exclusive end of a rolling chart window: one second past the later of the
+/// live capture time and the newest stored observation, so the newest sample
+/// falls inside the half-open window.
+pub fn newest_chart_time(telemetry_captured_at: i64, history: &HistoryStore) -> i64 {
+    let newest = history
+        .latest_at()
+        .map_or(telemetry_captured_at, |latest| latest.max(telemetry_captured_at));
+    newest.saturating_add(1)
+}
+
 impl PageContext<'_> {
     pub fn selection(&self) -> ChartSelection {
         self.view.selection(self.page)
@@ -2201,6 +2530,36 @@ impl PageContext<'_> {
     /// Active zoom window for this page's chart.
     pub fn zoom(&self) -> ChartWindow {
         self.view.zoom(self.page)
+    }
+
+    /// Newest reading time the chart's rolling window ends at.
+    pub fn newest_chart_time(&self) -> i64 {
+        newest_chart_time(self.telemetry.captured_at, self.history)
+    }
+
+    /// Absolute visible window of this page's timeline chart.
+    pub fn chart_window(&self) -> HistoryWindow {
+        self.view.chart_window(self.page, self.newest_chart_time())
+    }
+
+    /// Chart time window for rendering; preview data keeps its generated span
+    /// instead of being placed in a measured window.
+    pub fn chart_time_window(&self) -> Option<HistoryWindow> {
+        if self.shell.preview_data() {
+            None
+        } else {
+            Some(self.chart_window())
+        }
+    }
+
+    /// Whether this page's chart is frozen at an inspected window.
+    pub fn is_inspecting(&self) -> bool {
+        self.view.is_inspecting(self.page)
+    }
+
+    /// Remembered Live chart window length in seconds.
+    pub fn live_window_seconds(&self) -> u32 {
+        self.view.live_window_seconds(self.page)
     }
 
     /// Saved timeline chart height after clamping, in DIPs.
@@ -2462,6 +2821,7 @@ pub fn chart_controls_layout(width: f32, y: f32) -> ChartControlsLayout {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChartResizeLayout {
     pub bounds: D2D_RECT_F,
+    pub resume: D2D_RECT_F,
     pub decrease: D2D_RECT_F,
     pub handle: D2D_RECT_F,
     pub increase: D2D_RECT_F,
@@ -2502,8 +2862,21 @@ pub fn chart_resize_layout(width: f32, chart_bottom: f32) -> ChartResizeLayout {
         increase_left + button,
         button_top + button,
     );
+    let left_space = (left - gap - SPACE_1).max(0.0);
+    let resume_width = left_space.min(96.0);
+    let resume = if resume_width >= 24.0 {
+        rect(
+            SPACE_1,
+            button_top,
+            SPACE_1 + resume_width,
+            button_top + button,
+        )
+    } else {
+        rect(left, top, left, top)
+    };
     ChartResizeLayout {
         bounds,
+        resume,
         decrease,
         handle,
         increase,
@@ -2543,6 +2916,15 @@ pub fn chart_resize_hits(
         chart_height_increase_focus_id(page),
         increase_enabled,
     );
+    if context.is_inspecting() && width(resize.resume) > 0.0 {
+        add_hit(
+            &mut hits,
+            context,
+            resize.resume,
+            Action::Command(PageCommand::ResumeChartView),
+            chart_resume_focus_id(page),
+        );
+    }
     hits
 }
 
@@ -2582,6 +2964,19 @@ pub fn draw_chart_resize_controls(
         chart_height_increase_focus_id(context.page),
         increase_enabled,
     );
+    if context.is_inspecting() && width(resize.resume) > 0.0 {
+        let resume_bounds = screen_rect(context.viewport, resize.resume, context.scroll_offset);
+        paint_button_feedback(
+            canvas,
+            context,
+            resume_bounds,
+            "Resume",
+            ButtonKind::Secondary,
+            Action::Command(PageCommand::ResumeChartView),
+            chart_resume_focus_id(context.page),
+            true,
+        );
+    }
     let handle_bounds = screen_rect(context.viewport, resize.handle, context.scroll_offset);
     if width(handle_bounds) <= 0.0 || height(handle_bounds) <= 0.0 {
         return;
@@ -2721,7 +3116,7 @@ pub fn draw_chart_card(
         raw_bounds.bottom + rise,
     );
     let motion = ChartMotion::from_state(context.motion, context.now_ms, input.presentation);
-    let window = context.zoom();
+    let window = ChartWindow::FULL;
     let hover = context.mouse.and_then(|(x, y)| {
         let show_legend = input.series.len() > 1 && input.presentation.uses_legend();
         let show_axes = input.presentation.uses_axes();
@@ -2759,6 +3154,21 @@ pub fn draw_chart_card(
         );
         Ok(())
     });
+}
+
+/// Whether a route has one of the eight shared timeline charts.
+pub fn has_timeline_chart(page: Page) -> bool {
+    matches!(
+        page,
+        Page::Overview
+            | Page::Cpu
+            | Page::Memory
+            | Page::Gpu
+            | Page::Npu
+            | Page::Storage
+            | Page::Battery
+            | Page::Network
+    )
 }
 
 /// Content-space bounds of the active page's main chart card, for host wheel,
@@ -4834,9 +5244,116 @@ pub fn series_for_metric(
     unit: MetricUnit,
     preview_seed: u64,
 ) -> Series {
-    let mut series = series_for_metric_raw(context, metric, unit, preview_seed);
+    let mut series = if context.shell.preview_data() {
+        preview_series(
+            metric,
+            unit,
+            context.range(),
+            preview_seed,
+            context.telemetry.captured_at,
+        )
+    } else {
+        let plan = timeline_chart_plan(context);
+        series_for_metric_on_plan(context, &plan, metric, unit)
+    };
     tween_series_value(context, &mut series);
     series
+}
+
+/// Builds every series of one timeline chart from one shared bucket plan, so
+/// all presentations share identical bucket timestamps and stay within 180
+/// buckets. Missing buckets are kept as non-finite gap markers rather than
+/// zeroes, and narrowed only by the shared plan; renderers split at the gaps.
+pub fn timeline_series_for_metrics(
+    context: &PageContext<'_>,
+    metrics: &[(MetricId, MetricUnit, u64)],
+) -> Vec<Series> {
+    let mut series: Vec<Series> = if context.shell.preview_data() {
+        metrics
+            .iter()
+            .map(|&(metric, unit, seed)| {
+                preview_series(
+                    metric,
+                    unit,
+                    context.range(),
+                    seed,
+                    context.telemetry.captured_at,
+                )
+            })
+            .collect()
+    } else {
+        let plan = timeline_chart_plan(context);
+        metrics
+            .iter()
+            .map(|&(metric, unit, _)| series_for_metric_on_plan(context, &plan, metric, unit))
+            .collect()
+    };
+    for item in &mut series {
+        tween_series_value(context, item);
+    }
+    series
+}
+
+fn timeline_chart_plan(context: &PageContext<'_>) -> ChartBucketPlan {
+    ChartBucketPlan::for_window(
+        ChartRangeSpec::for_range(context.range()),
+        context.chart_window(),
+    )
+}
+
+fn series_from_buckets(
+    metric: MetricId,
+    unit: MetricUnit,
+    provenance: Provenance,
+    buckets: Vec<HistoryBucket>,
+) -> Series {
+    let points = buckets
+        .into_iter()
+        .map(|bucket| {
+            let at = bucket.start + (bucket.end - bucket.start) / 2;
+            let value = bucket.average.unwrap_or(f64::NAN);
+            SeriesPoint { at, value }
+        })
+        .collect();
+    Series {
+        metric,
+        unit,
+        provenance,
+        points,
+    }
+}
+
+fn series_for_metric_on_plan(
+    context: &PageContext<'_>,
+    plan: &ChartBucketPlan,
+    metric: MetricId,
+    unit: MetricUnit,
+) -> Series {
+    if let Some(buckets) = context
+        .history
+        .aggregate_chart_buckets_on_plan(metric.as_str(), plan)
+    {
+        if buckets.iter().any(|bucket| bucket.average.is_some()) {
+            return series_from_buckets(metric, unit, Provenance::History, buckets);
+        }
+    }
+    if context.range() == Range::Live {
+        if let Some(entry) = metric_entry(context.telemetry, metric) {
+            if entry.is_live() && entry.value.value.is_finite() {
+                return Series::new(
+                    metric,
+                    unit,
+                    Provenance::Live,
+                    vec![SeriesPoint {
+                        at: entry.captured_at,
+                        value: entry.value.value,
+                    }],
+                );
+            }
+            return Series::new(metric, unit, Provenance::Unavailable, Vec::new());
+        }
+    }
+    Series::new(metric, unit, Provenance::History, Vec::new())
 }
 
 fn tween_series_value(context: &PageContext<'_>, series: &mut Series) {
@@ -4902,54 +5419,6 @@ fn tween_series_point(series: &mut Series, previous: f64, factor: f32) {
         return;
     };
     last.value = previous + (last.value - previous) * f64::from(factor);
-}
-
-fn series_for_metric_raw(
-    context: &PageContext<'_>,
-    metric: MetricId,
-    unit: MetricUnit,
-    preview_seed: u64,
-) -> Series {
-    let range = context.range();
-    if context.shell.preview_data() {
-        return preview_series(
-            metric,
-            unit,
-            range,
-            preview_seed,
-            context.telemetry.captured_at,
-        );
-    }
-    if let Some(history) = context.history.series(metric.as_str(), range) {
-        if !history.is_empty() {
-            let points = history
-                .points
-                .into_iter()
-                .map(|point| SeriesPoint {
-                    at: point.at,
-                    value: point.value,
-                })
-                .collect();
-            return Series::new(metric, unit, history.provenance, points);
-        }
-    }
-    if range == Range::Live {
-        if let Some(entry) = metric_entry(context.telemetry, metric) {
-            if entry.is_live() && entry.value.value.is_finite() {
-                return Series::new(
-                    metric,
-                    unit,
-                    Provenance::Live,
-                    vec![SeriesPoint {
-                        at: entry.captured_at,
-                        value: entry.value.value,
-                    }],
-                );
-            }
-            return Series::new(metric, unit, Provenance::Unavailable, Vec::new());
-        }
-    }
-    Series::new(metric, unit, Provenance::History, Vec::new())
 }
 
 /// Formats a row's value, naming an unavailable reading explicitly.
@@ -5497,12 +5966,14 @@ mod tests {
         assert!(state.pan_chart(Page::Overview, -100.0));
         // Other pages keep their own zoom.
         assert!(state.zoom(Page::Cpu).is_full());
-        // Range and presentation changes reset the affected page.
+        // Range changes reset the affected page; presentation changes keep the
+        // current time window.
         state.set_range(Page::Overview, Range::Day);
         assert!(state.zoom(Page::Overview).is_full());
         assert!(state.zoom_chart(Page::Overview, 0.5, true));
+        let before_presentation = state.zoom(Page::Overview);
         state.set_presentation(Page::Overview, ChartPresentation::Area);
-        assert!(state.zoom(Page::Overview).is_full());
+        assert_eq!(state.zoom(Page::Overview), before_presentation);
         assert!(state.zoom_chart(Page::Overview, 0.5, true));
         assert!(state.reset_zoom(Page::Overview));
         assert!(state.zoom(Page::Overview).is_full());
@@ -5913,7 +6384,7 @@ mod tests {
         let state = PageViewState::default();
         assert_eq!(state.chart_height(), CHART_CARD_DEFAULT_HEIGHT);
         for page in [Page::Overview, Page::Cpu, Page::Memory, Page::Gpu] {
-            assert_eq!(focus_order(page).len(), 7);
+            assert_eq!(focus_order(page).len(), 8);
             assert!(range_focus_id(page).is_some());
             assert!(presentation_focus_id(page).is_some());
             let decrease = chart_height_decrease_focus_id(page).expect("chart height decrease");
@@ -5935,6 +6406,13 @@ mod tests {
                 let entry = focus_entry(page, focus).expect("chart height entry");
                 assert!(!entry.label.is_empty());
             }
+            let resume = chart_resume_focus_id(page).expect("chart resume focus");
+            let resume_entry = focus_entry(page, resume).expect("chart resume entry");
+            assert_eq!(resume_entry.label, "Resume chart view");
+            assert_eq!(
+                focus_action(page, resume, &state),
+                Some(Action::Command(PageCommand::ResumeChartView))
+            );
             let search = process_search_focus_id(page).expect("process search focus");
             assert_eq!(
                 focus_action(page, search, &state),
@@ -5948,7 +6426,7 @@ mod tests {
             assert_eq!(surface(page), PageSurface::Rich);
         }
         for page in [Page::Npu, Page::Storage, Page::Battery] {
-            assert_eq!(focus_order(page).len(), 5);
+            assert_eq!(focus_order(page).len(), 6);
             assert!(range_focus_id(page).is_some());
             assert!(presentation_focus_id(page).is_some());
             assert!(chart_height_decrease_focus_id(page).is_some());
@@ -5957,7 +6435,7 @@ mod tests {
             assert_eq!(surface(page), PageSurface::Rich);
         }
         for (page, len) in [
-            (Page::Network, 5),
+            (Page::Network, 6),
             (Page::Usage, 22),
             (Page::Cleanup, 10),
             (Page::Schedule, 4),
@@ -6048,12 +6526,12 @@ mod tests {
             ));
         }
         let mut long_history = crate::history_store::HistoryStore::new_in_memory();
-        for day in 0..=45 {
+        for step in 0..=90 {
             assert!(long_history.record_live(
-                (base + day * 86_400) * 1000,
+                (base + step * 43_200) * 1000,
                 "cpu.total",
                 "percent",
-                20.0 + day as f64
+                20.0 + step as f64
             ));
         }
 
@@ -6097,6 +6575,7 @@ mod tests {
                 full_scale: Some(100.0),
                 unavailable_reason: None,
                 composition: false,
+                time_window: None,
             };
             crate::ui::charts::chart_state(&input)
         };
@@ -6114,14 +6593,21 @@ mod tests {
             norlith_core::chart::ChartState::Ready
         );
         assert!(short_week.len() >= 2);
+        let finite_count = |series: &Series| {
+            series
+                .points
+                .iter()
+                .filter(|point| point.value.is_finite())
+                .count()
+        };
         let short_month = series_for(&short_history, Range::Month);
-        assert!(short_month.len() < 2);
+        assert!(finite_count(&short_month) < 2);
         assert_eq!(
             state_for(&short_month, Range::Month),
             norlith_core::chart::ChartState::Empty
         );
         let short_all = series_for(&short_history, Range::Lifetime);
-        assert!(short_all.len() < 2);
+        assert!(finite_count(&short_all) < 2);
         assert_eq!(
             state_for(&short_all, Range::Lifetime),
             norlith_core::chart::ChartState::Empty
@@ -7094,6 +7580,322 @@ mod tests {
                 &crate::state::RAIL_TEXT_SCALE_STEPS,
                 PageCommand::SetRailTextScale,
             );
+        }
+    }
+
+    #[test]
+    fn chart_viewport_defaults_zoom_live_duration_pan_resume_and_reset() {
+        let now = 1_000_000_i64;
+        let mut state = PageViewState::default();
+        assert_eq!(state.live_window_seconds(Page::Overview), 21_600);
+        assert_eq!(state.viewport(Page::Overview), ChartViewport::Following);
+        assert_eq!(
+            state.chart_window(Page::Overview, now),
+            HistoryWindow::new(now - 21_600, now)
+        );
+        for (range, duration) in [
+            (Range::Day, 24 * 3_600_i64),
+            (Range::Week, 7 * 24 * 3_600),
+            (Range::Month, 30 * 24 * 3_600),
+            (Range::Lifetime, 365 * 24 * 3_600),
+        ] {
+            state.set_range(Page::Cpu, range);
+            assert_eq!(
+                state.chart_window(Page::Cpu, now),
+                HistoryWindow::new(now - duration, now)
+            );
+        }
+
+        // Following Live zoom changes and remembers the window duration,
+        // keeping the newest time at the right edge.
+        state.set_range(Page::Overview, Range::Live);
+        assert!(state.zoom_chart_time(Page::Overview, now, 0.5, true));
+        assert_eq!(state.live_window_seconds(Page::Overview), 17_280);
+        assert!(!state.is_inspecting(Page::Overview));
+        assert_eq!(state.chart_window(Page::Overview, now).end, now);
+        for _ in 0..64 {
+            state.zoom_live_window(Page::Overview, true);
+        }
+        assert_eq!(state.live_window_seconds(Page::Overview), 60);
+        for _ in 0..128 {
+            state.zoom_live_window(Page::Overview, false);
+        }
+        assert_eq!(state.live_window_seconds(Page::Overview), 86_400);
+
+        // Pan enters Inspecting; Resume returns to Following with the
+        // remembered Live duration; reset restores 6 hours.
+        state.set_live_window_seconds(Page::Overview, 3_600);
+        assert!(state.pan_chart_time(Page::Overview, now, -1.0));
+        assert!(state.is_inspecting(Page::Overview));
+        assert!(state.resume_chart_view(Page::Overview));
+        assert!(!state.is_inspecting(Page::Overview));
+        assert_eq!(
+            state.chart_window(Page::Overview, now),
+            HistoryWindow::new(now - 3_600, now)
+        );
+        assert!(!state.resume_chart_view(Page::Overview));
+        assert!(state.pan_chart_time(Page::Overview, now, -1.0));
+        assert!(state.reset_chart_view(Page::Overview));
+        assert!(!state.is_inspecting(Page::Overview));
+        assert_eq!(state.live_window_seconds(Page::Overview), 21_600);
+        assert_eq!(
+            state.chart_window(Page::Overview, now),
+            HistoryWindow::new(now - 21_600, now)
+        );
+    }
+
+    #[test]
+    fn inspecting_viewport_zooms_pans_clamps_preserves_on_presentation_and_clears() {
+        let now = 2_000_000_i64;
+        let mut state = PageViewState::default();
+        state.set_range(Page::Cpu, Range::Day);
+        let range = state.chart_window(Page::Cpu, now);
+        assert!(state.pan_chart_time(Page::Cpu, now, 1.0));
+        assert!(state.is_inspecting(Page::Cpu));
+        assert_eq!(state.chart_window(Page::Cpu, now), range);
+
+        assert!(state.zoom_chart_time(Page::Cpu, now, 0.25, true));
+        let zoomed = state.chart_window(Page::Cpu, now);
+        assert!(zoomed.duration_seconds() < range.duration_seconds());
+        assert!(zoomed.start >= range.start && zoomed.end <= range.end);
+        assert_eq!(zoomed.duration_seconds(), 69_120);
+        assert!(state.pan_chart_time(Page::Cpu, now, -100.0));
+        let panned = state.chart_window(Page::Cpu, now);
+        assert_eq!(panned.start, range.start);
+        assert_eq!(panned.end, range.start + zoomed.duration_seconds());
+        assert!(state.pan_chart_time(Page::Cpu, now, 100.0));
+        let right = state.chart_window(Page::Cpu, now);
+        assert_eq!(right.end, range.end);
+        assert_eq!(right.start, range.end - zoomed.duration_seconds());
+
+        state.set_presentation(Page::Cpu, ChartPresentation::Area);
+        assert_eq!(state.chart_window(Page::Cpu, now), right);
+        assert!(state.is_inspecting(Page::Cpu));
+
+        assert!(state.resume_chart_view(Page::Cpu));
+        assert_eq!(state.chart_window(Page::Cpu, now), range);
+
+        assert!(state.pan_chart_time(Page::Cpu, now, 1.0));
+        assert!(state.is_inspecting(Page::Cpu));
+        state.set_range(Page::Cpu, Range::Week);
+        assert!(!state.is_inspecting(Page::Cpu));
+        assert_eq!(
+            state.chart_window(Page::Cpu, now).duration_seconds(),
+            7 * 24 * 3_600
+        );
+
+        state.set_live_window_seconds(Page::Overview, 3_600);
+        state.set_chart_height_dip(420);
+        assert!(state.pan_chart_time(Page::Overview, now, -1.0));
+        assert!(state.is_inspecting(Page::Overview));
+        state.clear_chart_viewports();
+        assert!(!state.is_inspecting(Page::Overview));
+        assert_eq!(state.live_window_seconds(Page::Overview), 3_600);
+        assert_eq!(state.chart_height_dip(), 420);
+    }
+
+    #[test]
+    fn page_view_hydrates_live_duration_without_reinterpreting_legacy_zoom() {
+        let mut settings = CleanerSettings::default_settings();
+        settings.chart_live_window_seconds[Page::Cpu.index()] = 10;
+        settings.chart_zooms[Page::Cpu.index()] = Some(ChartWindowSetting {
+            start: 0.25,
+            end: 0.75,
+        });
+        let state = PageViewState::from_settings(&settings);
+        assert_eq!(state.live_window_seconds(Page::Cpu), 60);
+        assert_eq!(state.chart_window(Page::Cpu, 1_000_000).duration_seconds(), 60);
+        assert_eq!(state.live_window_seconds(Page::Memory), 21_600);
+        assert!((state.zoom(Page::Cpu).start - 0.25).abs() < 1e-9);
+        assert!((state.zoom(Page::Cpu).end - 0.75).abs() < 1e-9);
+
+        let mut state = PageViewState::default();
+        state.set_live_window_seconds(Page::Gpu, 7_200);
+        let saved = state.chart_live_windows();
+        assert_eq!(saved[Page::Gpu.index()], 7_200);
+        assert_eq!(saved[Page::Cpu.index()], 21_600);
+        let mut settings = CleanerSettings::default_settings();
+        settings.chart_live_window_seconds = saved;
+        let hydrated = PageViewState::from_settings(&settings);
+        assert_eq!(hydrated.live_window_seconds(Page::Gpu), 7_200);
+    }
+
+    #[test]
+    fn timeline_series_share_buckets_keep_gaps_and_cover_full_window() {
+        use crate::sampler::telemetry::ids;
+        let shell = layout_shell();
+        shell.set_preview_data(false);
+        let telemetry = layout_telemetry();
+        let tokens = crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
+        let layout = crate::ui::shell_layout(760.0, 620.0, false);
+        let viewport = crate::ui::content_viewport(&layout);
+        let mut motion = MotionState::new(true);
+        motion.snap_all(0);
+        let base: i64 = 1_800_000_000;
+        let mut history = crate::history_store::HistoryStore::new_in_memory();
+        assert!(history.record_metric((base + 60) * 1_000, ids::CPU_TOTAL, "percent", 10.0));
+        assert!(history.record_metric((base + 86_400) * 1_000, ids::CPU_TOTAL, "percent", 30.0));
+        assert!(history.record_metric((base + 60) * 1_000, ids::CPU_KERNEL, "percent", 5.0));
+        assert!(history.record_metric((base + 86_400) * 1_000, ids::CPU_KERNEL, "percent", 15.0));
+        assert!(history.record_metric((base + 60) * 1_000, ids::CPU_USER, "percent", 5.0));
+
+        let mut view = PageViewState::default();
+        view.set_range(Page::Overview, Range::Day);
+        let context = PageContext {
+            page: Page::Overview,
+            shell: &shell,
+            telemetry: &telemetry,
+            previous_telemetry: None,
+            value_tween: 1.0,
+            history: &history,
+            tokens: &tokens,
+            layout: &layout,
+            viewport,
+            viewport_width: width(viewport),
+            viewport_height: height(viewport),
+            content_width: page_content_width(viewport),
+            scroll_offset: 0.0,
+            motion: &motion,
+            now_ms: 0,
+            hover: None,
+            mouse: None,
+            pressed_action: None,
+            focused: None,
+            view: &view,
+        };
+        let series = timeline_series_for_metrics(
+            &context,
+            &[
+                (ids::CPU_TOTAL, MetricUnit::Percent, 11),
+                (ids::CPU_KERNEL, MetricUnit::Percent, 12),
+                (ids::CPU_USER, MetricUnit::Percent, 13),
+            ],
+        );
+        assert_eq!(series.len(), 3);
+        let timestamps: Vec<i64> = series[0].points.iter().map(|point| point.at).collect();
+        assert!(!timestamps.is_empty());
+        assert!(timestamps.len() <= norlith_core::history::CHART_MAX_BUCKETS);
+        for item in &series {
+            assert_eq!(item.provenance, Provenance::History);
+            assert_eq!(item.points.len(), timestamps.len());
+            assert_eq!(
+                item.points.iter().map(|point| point.at).collect::<Vec<_>>(),
+                timestamps
+            );
+        }
+        let window = context.chart_window();
+        assert_eq!(window, HistoryWindow::new(base + 1, base + 86_401));
+        let domains = charts::line_domains_with_time(&series, Some(window));
+        assert_eq!(domains.x.min, window.start as f64);
+        assert_eq!(domains.x.max, window.end as f64);
+        assert!(series[0].points.first().is_some_and(|point| point.value.is_finite()));
+        assert!(series[0].points.last().is_some_and(|point| point.value.is_finite()));
+        assert!(series[0]
+            .points
+            .get(series[0].points.len() / 2)
+            .is_some_and(|point| !point.value.is_finite()));
+        assert_eq!(charts::bar_categories(&series).len(), timestamps.len());
+
+        let finite_total = series[0]
+            .points
+            .iter()
+            .filter(|point| point.value.is_finite())
+            .count();
+        let finite_user = series[2]
+            .points
+            .iter()
+            .filter(|point| point.value.is_finite())
+            .count();
+        assert_eq!(finite_total, 2);
+        assert_eq!(finite_user, 1);
+        for presentation in PAGE_PRESENTATIONS {
+            let input = ChartInput {
+                title: "CPU",
+                unit: MetricUnit::Percent,
+                range: Range::Day,
+                series: &series,
+                labels: &["Total", "Kernel", "User"],
+                colors: &[SeriesColor::Blue, SeriesColor::Mauve, SeriesColor::Teal],
+                presentation,
+                baseline: 0.0,
+                full_scale: Some(100.0),
+                unavailable_reason: None,
+                composition: false,
+                time_window: Some(window),
+            };
+            assert_eq!(charts::chart_state(&input), norlith_core::chart::ChartState::Ready);
+            if presentation.is_bar() {
+                let bounds = rect(0.0, 0.0, 640.0, 300.0);
+                let geometry = charts::bar_geometry(&input, bounds);
+                assert!(geometry.categories.len() <= norlith_core::history::CHART_MAX_BUCKETS);
+            }
+        }
+    }
+
+    #[test]
+    fn resume_chart_view_hit_is_only_present_while_inspecting() {
+        let shell = layout_shell();
+        let telemetry = layout_telemetry();
+        let history = crate::history_store::HistoryStore::new_in_memory();
+        let tokens = crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
+        let mut motion = MotionState::new(true);
+        motion.snap_all(0);
+        let shell_layout = crate::ui::shell_layout(1280.0, 900.0, false);
+        let viewport = rect(0.0, 0.0, 680.0, 4000.0);
+        let pages = [
+            Page::Overview,
+            Page::Cpu,
+            Page::Memory,
+            Page::Gpu,
+            Page::Npu,
+            Page::Storage,
+            Page::Battery,
+            Page::Network,
+        ];
+        for page in pages {
+            let resume_focus = chart_resume_focus_id(page).expect("resume focus");
+            let mut view = PageViewState::default();
+            view.set_range(page, Range::Day);
+            let context_for = |view: &PageViewState| PageContext {
+                page,
+                shell: &shell,
+                telemetry: &telemetry,
+                previous_telemetry: None,
+                value_tween: 1.0,
+                history: &history,
+                tokens: &tokens,
+                layout: &shell_layout,
+                viewport,
+                viewport_width: width(viewport),
+                viewport_height: height(viewport),
+                content_width: 680.0,
+                scroll_offset: 0.0,
+                motion: &motion,
+                now_ms: 0,
+                hover: None,
+                mouse: None,
+                pressed_action: None,
+                focused: None,
+                view,
+            };
+            let following = context_for(&view);
+            assert!(!hit_regions(&following)
+                .iter()
+                .any(|hit| hit.focus == Some(resume_focus)));
+
+            assert!(view.pan_chart_time(page, 1_000_000, 1.0));
+            let inspecting = context_for(&view);
+            let hits = hit_regions(&inspecting);
+            let resume: Vec<&HitRegion> =
+                hits.iter().filter(|hit| hit.focus == Some(resume_focus)).collect();
+            assert_eq!(resume.len(), 1, "{page:?} resume hit");
+            assert_eq!(
+                resume[0].action,
+                Action::Command(PageCommand::ResumeChartView)
+            );
+            let chart = main_chart_bounds(&inspecting).expect("main chart");
+            let chart_screen = screen_rect(inspecting.viewport, chart, inspecting.scroll_offset);
+            assert!(resume[0].bounds.top >= chart_screen.bottom - 1e-3);
         }
     }
 }

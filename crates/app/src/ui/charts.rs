@@ -6,6 +6,7 @@
 //! by the host through `ui::motion::MotionState`; no timer is started here.
 
 use norlith_core::chart;
+use norlith_core::history::HistoryWindow;
 use norlith_core::metrics::{
     MetricUnit, Provenance, Range, Series, SeriesPoint, NO_VALUE_REASON, UNAVAILABLE_TEXT,
 };
@@ -252,6 +253,9 @@ pub struct ChartInput<'a> {
     /// Whether the series are disjoint parts of one whole, so Petals can
     /// honestly show composition instead of double-counted or unrelated values.
     pub composition: bool,
+    /// Absolute visible time window for bucket-aligned timeline charts; when
+    /// set, the x domain is this window even if history covers only part of it.
+    pub time_window: Option<HistoryWindow>,
 }
 
 impl ChartInput<'_> {
@@ -750,6 +754,85 @@ pub fn line_domains_windowed(series: &[Series], window: ChartWindow) -> LineDoma
     }
 }
 
+fn time_window_domain(time_window: Option<HistoryWindow>) -> Option<chart::Domain> {
+    let window = time_window?;
+    if window.is_empty() {
+        return None;
+    }
+    Some(chart::Domain::new(window.start as f64, window.end as f64))
+}
+
+/// Domains for line, area and dotted charts over an absolute time window: the
+/// x domain is the full selected window even when history covers only part of
+/// it, while y is computed from finite samples.
+pub fn line_domains_with_time(
+    series: &[Series],
+    time_window: Option<HistoryWindow>,
+) -> LineDomains {
+    let base = line_domains(series);
+    match time_window_domain(time_window) {
+        Some(x) if !base.y.is_empty() => LineDomains { x, y: base.y },
+        _ => base,
+    }
+}
+
+fn input_line_domains(input: &ChartInput<'_>, window: ChartWindow) -> LineDomains {
+    if input.time_window.is_some() {
+        line_domains_with_time(input.series, input.time_window)
+    } else {
+        line_domains_windowed(input.series, window)
+    }
+}
+
+/// Splits a series at non-finite gap markers so lines, dots and areas never
+/// bridge a missing bucket.
+fn finite_point_runs(points: &[SeriesPoint]) -> Vec<Vec<SeriesPoint>> {
+    let mut runs = Vec::new();
+    let mut current = Vec::new();
+    for point in points {
+        if point.value.is_finite() {
+            current.push(*point);
+        } else if !current.is_empty() {
+            runs.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        runs.push(current);
+    }
+    runs
+}
+
+fn chart_render_runs(
+    input: &ChartInput<'_>,
+    series: &Series,
+    domains: LineDomains,
+    window: ChartWindow,
+    max_points: usize,
+) -> Vec<Vec<SeriesPoint>> {
+    if input.time_window.is_some() {
+        return finite_point_runs(&series.points)
+            .into_iter()
+            .map(|run| {
+                run.into_iter()
+                    .filter(|point| domains.x.contains(point.at as f64))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|run| !run.is_empty())
+            .collect();
+    }
+    let zoomed = !window.is_full();
+    let sampled = if zoomed {
+        chart::downsample(&points_in_domain(&series.points, domains.x), max_points)
+    } else {
+        chart::downsample_series(series, max_points)
+    };
+    if sampled.is_empty() {
+        Vec::new()
+    } else {
+        vec![sampled]
+    }
+}
+
 /// Scales finite samples into plot pixels, preserving order.
 pub fn scaled_points(
     points: &[SeriesPoint],
@@ -856,30 +939,46 @@ pub fn bar_categories(series: &[Series]) -> Vec<BarCategory> {
     if series.is_empty() {
         return Vec::new();
     }
-    let aligned = chart::align_series(series);
-    if aligned.is_empty() {
+    let mut timestamps: Vec<i64> = Vec::new();
+    for item in series {
+        for point in &item.points {
+            timestamps.push(point.at);
+        }
+    }
+    timestamps.sort_unstable();
+    timestamps.dedup();
+    if timestamps.is_empty() {
         return Vec::new();
     }
+    let preserve_empty = series
+        .iter()
+        .any(|item| item.points.iter().any(|point| !point.value.is_finite()));
     let usable: Vec<bool> = series
         .iter()
         .map(|item| !matches!(item.provenance, Provenance::Unavailable))
         .collect();
+    let mut values: Vec<Vec<Option<f64>>> = vec![vec![None; timestamps.len()]; series.len()];
+    for (series_index, item) in series.iter().enumerate() {
+        if !usable[series_index] {
+            continue;
+        }
+        for point in &item.points {
+            if !point.value.is_finite() {
+                continue;
+            }
+            if let Ok(index) = timestamps.binary_search(&point.at) {
+                values[series_index][index] = Some(point.value);
+            }
+        }
+    }
     let mut categories = Vec::new();
-    for (timestamp_index, &at) in aligned.timestamps.iter().enumerate() {
-        let values: Vec<Option<f64>> = aligned
-            .values
+    for (timestamp_index, &at) in timestamps.iter().enumerate() {
+        let row: Vec<Option<f64>> = values
             .iter()
-            .enumerate()
-            .map(|(series_index, per_series)| {
-                if usable[series_index] {
-                    per_series[timestamp_index]
-                } else {
-                    None
-                }
-            })
+            .map(|per_series| per_series[timestamp_index])
             .collect();
-        if values.iter().any(|value| value.is_some()) {
-            categories.push(BarCategory { at, values });
+        if preserve_empty || row.iter().any(|value| value.is_some()) {
+            categories.push(BarCategory { at, values: row });
         }
     }
     categories
@@ -962,7 +1061,7 @@ pub fn bar_geometry_windowed(
     plot_bounds: D2D_RECT_F,
     window: ChartWindow,
 ) -> BarGeometry {
-    if window.is_full() {
+    if input.time_window.is_some() || window.is_full() {
         return bar_geometry(input, plot_bounds);
     }
     let categories = visible_bar_categories(&bar_categories(input.series), window);
@@ -1075,7 +1174,7 @@ pub fn combo_domains(series: &[Series]) -> LineDomains {
 /// domain so bars and line series read against one scale.
 pub fn combo_bar_geometry(input: &ChartInput<'_>, plot_bounds: D2D_RECT_F) -> BarGeometry {
     let categories = bar_categories(input.series);
-    let domain = combo_domains(input.series).y;
+    let domain = input_combo_domains(input, ChartWindow::FULL).y;
     combo_bar_geometry_for_categories(input, plot_bounds, categories, domain)
 }
 
@@ -1104,7 +1203,7 @@ pub fn combo_bar_geometry_windowed(
     plot_bounds: D2D_RECT_F,
     window: ChartWindow,
 ) -> BarGeometry {
-    if window.is_full() {
+    if input.time_window.is_some() || window.is_full() {
         return combo_bar_geometry(input, plot_bounds);
     }
     let all = bar_categories(input.series);
@@ -1228,6 +1327,27 @@ pub fn combo_domains_windowed(series: &[Series], window: ChartWindow) -> LineDom
     LineDomains {
         x,
         y: if y.is_empty() { full.y } else { y },
+    }
+}
+
+/// Combo domains over an absolute time window: x is the selected window and y
+/// keeps the Combo zero baseline and rounded extent.
+pub fn combo_domains_with_time(
+    series: &[Series],
+    time_window: Option<HistoryWindow>,
+) -> LineDomains {
+    let base = combo_domains(series);
+    match time_window_domain(time_window) {
+        Some(x) if !base.y.is_empty() => LineDomains { x, y: base.y },
+        _ => base,
+    }
+}
+
+fn input_combo_domains(input: &ChartInput<'_>, window: ChartWindow) -> LineDomains {
+    if input.time_window.is_some() {
+        combo_domains_with_time(input.series, input.time_window)
+    } else {
+        combo_domains_windowed(input.series, window)
     }
 }
 
@@ -1391,7 +1511,7 @@ fn hit_line_windowed(
     cursor: chart::Point,
     window: ChartWindow,
 ) -> Option<ChartHit> {
-    let domains = line_domains_windowed(input.series, window);
+    let domains = input_line_domains(input, window);
     hit_line_with_domains(input, plot, cursor, domains, false)
 }
 
@@ -1472,7 +1592,7 @@ fn hit_line_with_domains(
         pixel,
         series_label: input.series_label(series_index).to_string(),
         value_text: input.unit.format_value(sample.value),
-        time_text: format_time_label(at, input.range),
+        time_text: input_time_label(input, at),
         at,
         crosshair: pixel,
         entries,
@@ -1487,7 +1607,7 @@ fn hit_combo_windowed(
     window: ChartWindow,
 ) -> Option<ChartHit> {
     let geometry = combo_bar_geometry_windowed(input, plot_bounds, window);
-    let domains = combo_domains_windowed(input.series, window);
+    let domains = input_combo_domains(input, window);
     if let Some(segment) = bar_hit(&geometry.segments, cursor) {
         let category = geometry.categories.get(segment.category)?;
         let at = category.at;
@@ -1508,7 +1628,7 @@ fn hit_combo_windowed(
             pixel: segment.rect.center(),
             series_label: input.series_label(segment.series).to_string(),
             value_text: input.unit.format_value(segment.value),
-            time_text: format_time_label(at, input.range),
+            time_text: input_time_label(input, at),
             at,
             crosshair: chart::Point::new(
                 category_x,
@@ -1548,7 +1668,7 @@ fn hit_bar_windowed(
         pixel: segment.rect.center(),
         series_label: input.series_label(segment.series).to_string(),
         value_text: input.unit.format_value(segment.value),
-        time_text: format_time_label(at, input.range),
+        time_text: input_time_label(input, at),
         at,
         crosshair: chart::Point::new(
             category_x,
@@ -1690,6 +1810,43 @@ pub fn format_time_label(at: i64, range: Range) -> String {
         Range::Day => format!("{hour:02}:{minute:02}"),
         Range::Week => format!("{month:02}-{day:02}"),
         Range::Month | Range::Lifetime => format!("{year:04}-{month:02}"),
+    }
+}
+
+/// Formats a timestamp for the visible duration, independent of the range
+/// name: short connected windows show clock time, multi-day windows dates and
+/// year-scale windows months.
+pub fn format_time_label_for_duration(at: i64, duration_seconds: i64) -> String {
+    let days = at.div_euclid(86_400);
+    let day_seconds = at.rem_euclid(86_400);
+    let hour = day_seconds / 3_600;
+    let minute = (day_seconds % 3_600) / 60;
+    let second = day_seconds % 60;
+    let (year, month, day) = civil_from_days(days);
+    let duration = duration_seconds.max(0);
+    if duration <= 2 * 3_600 {
+        format!("{hour:02}:{minute:02}:{second:02}")
+    } else if duration <= 2 * 86_400 {
+        format!("{hour:02}:{minute:02}")
+    } else if duration <= 120 * 86_400 {
+        format!("{month:02}-{day:02}")
+    } else {
+        format!("{year:04}-{month:02}")
+    }
+}
+
+fn input_time_duration(input: &ChartInput<'_>) -> Option<i64> {
+    input
+        .time_window
+        .map(HistoryWindow::duration_seconds)
+        .filter(|duration| *duration > 0)
+}
+
+/// Tooltip and axis timestamp text for this chart input.
+pub fn input_time_label(input: &ChartInput<'_>, at: i64) -> String {
+    match input_time_duration(input) {
+        Some(duration) => format_time_label_for_duration(at, duration),
+        None => format_time_label(at, input.range),
     }
 }
 
@@ -2812,7 +2969,7 @@ fn draw_line_x_axis(
             continue;
         }
         last_right = bounds.right;
-        let label = format_time_label(tick.round() as i64, input.range);
+        let label = input_time_label(input, tick.round() as i64);
         draw_text_fit(
             canvas,
             &label,
@@ -2849,7 +3006,7 @@ fn draw_bar_x_axis(
             continue;
         }
         last_right = bounds.right;
-        let label = format_time_label(categories[index].at, input.range);
+        let label = input_time_label(input, categories[index].at);
         draw_text_fit(
             canvas,
             &label,
@@ -2875,7 +3032,7 @@ fn draw_line_body(
     if plot.is_empty() {
         return;
     }
-    let domains = line_domains_windowed(input.series, window);
+    let domains = input_line_domains(input, window);
     if domains.x.is_empty() || domains.y.is_empty() {
         draw_empty_state(canvas, plot_bounds, empty_range_message(input.range));
         return;
@@ -2890,57 +3047,58 @@ fn draw_line_body(
     let max_points = (width(plot_bounds) as usize).clamp(2, 1024);
     let area_mode = matches!(input.presentation, ChartPresentation::Area);
     let dotted_mode = matches!(input.presentation, ChartPresentation::Dotted);
-    let zoomed = !window.is_full();
     for (series_index, series) in input.series.iter().enumerate() {
         if !series_drawable(series) {
             continue;
         }
         let color = input.series_color(series_index);
-        let sampled = if zoomed {
-            chart::downsample(&points_in_domain(&series.points, domains.x), max_points)
-        } else {
-            chart::downsample_series(series, max_points)
-        };
-        if sampled.is_empty() {
+        let runs = chart_render_runs(input, series, domains, window, max_points);
+        if runs.is_empty() {
             continue;
         }
-        if area_mode {
-            let polygon = chart::area_polygon(&sampled, domains.x, domains.y, plot, input.baseline);
-            if polygon.len() >= 3 {
-                let clipped = if reveal >= 1.0 {
-                    polygon
-                } else {
-                    clip_polygon_x(&polygon, cutoff_x)
-                };
-                if clipped.len() >= 3 {
-                    let fill = with_alpha(token_color(canvas.tokens, color), 0.18);
-                    if let Ok(brush) = canvas.brush(fill) {
-                        fill_polygon(canvas, &clipped, brush_ref(&brush));
+        let brush = series_brush(canvas, color);
+        let mut last_drawn: Option<chart::Point> = None;
+        for run in &runs {
+            if area_mode {
+                let polygon = chart::area_polygon(run, domains.x, domains.y, plot, input.baseline);
+                if polygon.len() >= 3 {
+                    let clipped = if reveal >= 1.0 {
+                        polygon
+                    } else {
+                        clip_polygon_x(&polygon, cutoff_x)
+                    };
+                    if clipped.len() >= 3 {
+                        let fill = with_alpha(token_color(canvas.tokens, color), 0.18);
+                        if let Ok(fill_brush) = canvas.brush(fill) {
+                            fill_polygon(canvas, &clipped, brush_ref(&fill_brush));
+                        }
                     }
                 }
             }
-        }
-        let line_points = scaled_points(&sampled, domains.x, domains.y, plot);
-        let shown = if reveal >= 1.0 {
-            line_points.clone()
-        } else {
-            clip_polyline_x(&line_points, cutoff_x)
-        };
-        let brush = series_brush(canvas, color);
-        if dotted_mode {
-            draw_dotted_polyline(canvas, &shown, brush, 2.1);
-        } else {
-            for pair in shown.windows(2) {
-                canvas.line(
-                    pair[0].x as f32,
-                    pair[0].y as f32,
-                    pair[1].x as f32,
-                    pair[1].y as f32,
-                    2.0,
-                    brush,
-                );
+            let line_points = scaled_points(run, domains.x, domains.y, plot);
+            let shown = if reveal >= 1.0 {
+                line_points.clone()
+            } else {
+                clip_polyline_x(&line_points, cutoff_x)
+            };
+            if dotted_mode {
+                draw_dotted_polyline(canvas, &shown, brush, 2.1);
+            } else {
+                for pair in shown.windows(2) {
+                    canvas.line(
+                        pair[0].x as f32,
+                        pair[0].y as f32,
+                        pair[1].x as f32,
+                        pair[1].y as f32,
+                        2.0,
+                        brush,
+                    );
+                }
+                last_drawn = line_points.last().copied();
             }
-            if let Some(last) = line_points.last().filter(|_| reveal >= 1.0) {
+        }
+        if !dotted_mode && reveal >= 1.0 {
+            if let Some(last) = last_drawn {
                 canvas.fill_circle(last.x as f32, last.y as f32, 2.5, brush);
             }
         }
@@ -3051,7 +3209,7 @@ fn draw_combo_body(
     if plot.is_empty() {
         return;
     }
-    let domains = combo_domains_windowed(input.series, window);
+    let domains = input_combo_domains(input, window);
     if domains.x.is_empty() || domains.y.is_empty() {
         draw_empty_state(canvas, plot_bounds, empty_range_message(input.range));
         return;
@@ -3084,94 +3242,99 @@ fn draw_combo_body(
         draw_rounded_bar(canvas, grown, radius, color);
     }
     if input.series.len() == 1 {
-        let markers: Vec<chart::Point> = geometry
-            .segments
-            .iter()
-            .map(|segment| {
-                chart::Point::new(
-                    segment.rect.x + segment.rect.width * 0.5,
-                    chart::scale_y(domains.y, plot, segment.value),
-                )
-            })
-            .collect();
-        if markers.is_empty() {
-            return;
+        let mut runs: Vec<Vec<chart::Point>> = Vec::new();
+        let mut current: Vec<chart::Point> = Vec::new();
+        let mut previous_category: Option<usize> = None;
+        for segment in &geometry.segments {
+            let category = segment.category;
+            if previous_category.is_some_and(|previous| category != previous + 1)
+                && !current.is_empty()
+            {
+                runs.push(std::mem::take(&mut current));
+            }
+            previous_category = Some(category);
+            current.push(chart::Point::new(
+                segment.rect.x + segment.rect.width * 0.5,
+                chart::scale_y(domains.y, plot, segment.value),
+            ));
         }
-        let shown = if reveal >= 1.0 {
-            markers
-        } else {
-            clip_polyline_x(&markers, cutoff_x)
-        };
+        if !current.is_empty() {
+            runs.push(current);
+        }
         let color = input.series_color(0);
         let brush = series_brush(canvas, color);
-        for pair in shown.windows(2) {
-            canvas.line(
-                pair[0].x as f32,
-                pair[0].y as f32,
-                pair[1].x as f32,
-                pair[1].y as f32,
-                2.0,
-                brush,
-            );
-        }
-        for point in &shown {
-            canvas.fill_circle(point.x as f32, point.y as f32, 2.6, brush);
-        }
-        return;
-    }
-    let max_points = (width(plot_bounds) as usize).clamp(2, 1024);
-    let zoomed = !window.is_full();
-    for (series_index, series) in input.series.iter().enumerate().skip(1) {
-        if !series_drawable(series) {
-            continue;
-        }
-        let color = input.series_color(series_index);
-        let sampled = if zoomed {
-            chart::downsample(&points_in_domain(&series.points, domains.x), max_points)
-        } else {
-            chart::downsample_series(series, max_points)
-        };
-        if sampled.is_empty() {
-            continue;
-        }
-        if series_index == 1 {
-            let polygon = chart::area_polygon(&sampled, domains.x, domains.y, plot, input.baseline);
-            if polygon.len() >= 3 {
-                let clipped = if reveal >= 1.0 {
-                    polygon
-                } else {
-                    clip_polygon_x(&polygon, cutoff_x)
-                };
-                if clipped.len() >= 3 {
-                    let fill = with_alpha(token_color(canvas.tokens, color), 0.14);
-                    if let Ok(brush) = canvas.brush(fill) {
-                        fill_polygon(canvas, &clipped, brush_ref(&brush));
-                    }
-                }
-            }
-        }
-        let line_points = scaled_points(&sampled, domains.x, domains.y, plot);
-        let shown = if reveal >= 1.0 {
-            line_points.clone()
-        } else {
-            clip_polyline_x(&line_points, cutoff_x)
-        };
-        let brush = series_brush(canvas, color);
-        if series_index % 2 == 0 {
-            draw_dotted_polyline(canvas, &shown, brush, 2.0);
-        } else {
+        for run in &runs {
+            let shown = if reveal >= 1.0 {
+                run.clone()
+            } else {
+                clip_polyline_x(run, cutoff_x)
+            };
             for pair in shown.windows(2) {
                 canvas.line(
                     pair[0].x as f32,
                     pair[0].y as f32,
                     pair[1].x as f32,
                     pair[1].y as f32,
-                    2.2,
+                    2.0,
                     brush,
                 );
             }
             for point in &shown {
-                canvas.fill_circle(point.x as f32, point.y as f32, 2.4, brush);
+                canvas.fill_circle(point.x as f32, point.y as f32, 2.6, brush);
+            }
+        }
+        return;
+    }
+    let max_points = (width(plot_bounds) as usize).clamp(2, 1024);
+    for (series_index, series) in input.series.iter().enumerate().skip(1) {
+        if !series_drawable(series) {
+            continue;
+        }
+        let color = input.series_color(series_index);
+        let runs = chart_render_runs(input, series, domains, window, max_points);
+        if runs.is_empty() {
+            continue;
+        }
+        let brush = series_brush(canvas, color);
+        for run in &runs {
+            if series_index == 1 {
+                let polygon = chart::area_polygon(run, domains.x, domains.y, plot, input.baseline);
+                if polygon.len() >= 3 {
+                    let clipped = if reveal >= 1.0 {
+                        polygon
+                    } else {
+                        clip_polygon_x(&polygon, cutoff_x)
+                    };
+                    if clipped.len() >= 3 {
+                        let fill = with_alpha(token_color(canvas.tokens, color), 0.14);
+                        if let Ok(fill_brush) = canvas.brush(fill) {
+                            fill_polygon(canvas, &clipped, brush_ref(&fill_brush));
+                        }
+                    }
+                }
+            }
+            let line_points = scaled_points(run, domains.x, domains.y, plot);
+            let shown = if reveal >= 1.0 {
+                line_points.clone()
+            } else {
+                clip_polyline_x(&line_points, cutoff_x)
+            };
+            if series_index % 2 == 0 {
+                draw_dotted_polyline(canvas, &shown, brush, 2.0);
+            } else {
+                for pair in shown.windows(2) {
+                    canvas.line(
+                        pair[0].x as f32,
+                        pair[0].y as f32,
+                        pair[1].x as f32,
+                        pair[1].y as f32,
+                        2.2,
+                        brush,
+                    );
+                }
+                for point in &shown {
+                    canvas.fill_circle(point.x as f32, point.y as f32, 2.4, brush);
+                }
             }
         }
     }
@@ -3582,7 +3745,8 @@ pub fn draw_donut_chart(
     }
 }
 
-/// Draws a line sparkline scaled into `bounds`.
+/// Draws a line sparkline scaled into `bounds`. Gap markers keep full-window
+/// timing and split the line instead of connecting across missing buckets.
 pub fn draw_sparkline(
     canvas: &Canvas<'_>,
     bounds: D2D_RECT_F,
@@ -3593,53 +3757,96 @@ pub fn draw_sparkline(
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return;
     }
-    let plot = pad_d2d(bounds);
-    let max_points = (width(bounds) as usize).clamp(2, 512);
-    let points = chart::sparkline_points(&series.points, plot, max_points);
-    if points.is_empty() {
-        return;
-    }
     let progress = clamp01(reveal);
     if progress <= 0.0 {
         return;
     }
+    let plot = pad_d2d(bounds);
     let cutoff_x = bounds.left as f64 + width(bounds) as f64 * progress as f64;
-    if points.len() >= 2 {
-        let baseline = plot.bottom();
-        let mut polygon = Vec::with_capacity(points.len() + 2);
-        polygon.push(chart::Point::new(points[0].x, baseline));
-        polygon.extend_from_slice(&points);
-        polygon.push(chart::Point::new(points[points.len() - 1].x, baseline));
-        let clipped = if progress >= 1.0 {
-            polygon
-        } else {
-            clip_polygon_x(&polygon, cutoff_x)
+    let has_gaps = series
+        .points
+        .iter()
+        .any(|point| !point.value.is_finite());
+    let runs: Vec<Vec<chart::Point>> = if has_gaps {
+        let Some(x_min) = series.points.iter().map(|point| point.at).min() else {
+            return;
         };
-        if clipped.len() >= 3 {
-            let fill = with_alpha(token_color(canvas.tokens, color), 0.15);
-            if let Ok(brush) = canvas.brush(fill) {
-                fill_polygon(canvas, &clipped, brush_ref(&brush));
+        let Some(x_max) = series.points.iter().map(|point| point.at).max() else {
+            return;
+        };
+        let mut y_min = f64::INFINITY;
+        let mut y_max = f64::NEG_INFINITY;
+        for point in &series.points {
+            if !point.value.is_finite() {
+                continue;
+            }
+            y_min = y_min.min(point.value);
+            y_max = y_max.max(point.value);
+        }
+        if !y_min.is_finite() || !y_max.is_finite() {
+            return;
+        }
+        let x_domain = chart::Domain::new(x_min as f64, x_max as f64);
+        let y_domain = chart::Domain::new(y_min, y_max);
+        finite_point_runs(&series.points)
+            .into_iter()
+            .map(|run| scaled_points(&run, x_domain, y_domain, plot))
+            .filter(|run| !run.is_empty())
+            .collect()
+    } else {
+        let max_points = (width(bounds) as usize).clamp(2, 512);
+        let points = chart::sparkline_points(&series.points, plot, max_points);
+        if points.is_empty() {
+            Vec::new()
+        } else {
+            vec![points]
+        }
+    };
+    if runs.is_empty() {
+        return;
+    }
+    for points in &runs {
+        if points.len() >= 2 {
+            let baseline = plot.bottom();
+            let mut polygon = Vec::with_capacity(points.len() + 2);
+            polygon.push(chart::Point::new(points[0].x, baseline));
+            polygon.extend_from_slice(points);
+            polygon.push(chart::Point::new(points[points.len() - 1].x, baseline));
+            let clipped = if progress >= 1.0 {
+                polygon
+            } else {
+                clip_polygon_x(&polygon, cutoff_x)
+            };
+            if clipped.len() >= 3 {
+                let fill = with_alpha(token_color(canvas.tokens, color), 0.15);
+                if let Ok(brush) = canvas.brush(fill) {
+                    fill_polygon(canvas, &clipped, brush_ref(&brush));
+                }
             }
         }
     }
-    let shown = if progress >= 1.0 {
-        points.clone()
-    } else {
-        clip_polyline_x(&points, cutoff_x)
-    };
     let brush = series_brush(canvas, color);
-    for pair in shown.windows(2) {
-        canvas.line(
-            pair[0].x as f32,
-            pair[0].y as f32,
-            pair[1].x as f32,
-            pair[1].y as f32,
-            1.5,
-            brush,
-        );
+    for points in &runs {
+        let shown = if progress >= 1.0 {
+            points.clone()
+        } else {
+            clip_polyline_x(points, cutoff_x)
+        };
+        for pair in shown.windows(2) {
+            canvas.line(
+                pair[0].x as f32,
+                pair[0].y as f32,
+                pair[1].x as f32,
+                pair[1].y as f32,
+                1.5,
+                brush,
+            );
+        }
     }
-    if let Some(last) = points.last().filter(|_| progress >= 1.0) {
-        canvas.fill_circle(last.x as f32, last.y as f32, 2.0, brush);
+    if progress >= 1.0 {
+        if let Some(last) = runs.iter().rev().find_map(|points| points.last()) {
+            canvas.fill_circle(last.x as f32, last.y as f32, 2.0, brush);
+        }
     }
 }
 
@@ -4397,6 +4604,7 @@ mod tests {
             full_scale: None,
             unavailable_reason: None,
             composition: false,
+            time_window: None,
         }
     }
 
@@ -5182,6 +5390,7 @@ mod tests {
             full_scale: None,
             unavailable_reason: None,
             composition: false,
+            time_window: None,
         }
     }
 
@@ -5753,5 +5962,88 @@ mod tests {
                 assert!(smaller.show_label);
             }
         }
+    }
+
+    #[test]
+    fn duration_time_labels_follow_visible_window_not_range_name() {
+        assert_eq!(format_time_label_for_duration(0, 300), "00:00:00");
+        assert_eq!(format_time_label_for_duration(3_661, 300), "01:01:01");
+        assert_eq!(format_time_label_for_duration(3_661, 2 * 3_600), "01:01:01");
+        assert_eq!(format_time_label_for_duration(7_200, 24 * 3_600), "02:00");
+        assert_eq!(format_time_label_for_duration(86_400, 7 * 86_400), "01-02");
+        assert_eq!(format_time_label_for_duration(31_536_000, 365 * 86_400), "1971-01");
+        assert_eq!(format_time_label_for_duration(31_536_000, 2 * 86_400), "00:00");
+        let window = HistoryWindow::new(86_400, 86_700);
+        let spec = ChartInput {
+            title: "Test",
+            unit: MetricUnit::Percent,
+            range: Range::Lifetime,
+            series: &[],
+            labels: &[],
+            colors: &[],
+            presentation: ChartPresentation::Line,
+            baseline: 0.0,
+            full_scale: None,
+            unavailable_reason: None,
+            composition: false,
+            time_window: Some(window),
+        };
+        assert_eq!(input_time_label(&spec, 86_400), "00:00:00");
+        assert_eq!(input_time_duration(&spec), Some(300));
+    }
+
+    #[test]
+    fn time_window_domain_and_gap_markers_keep_positions_without_stretching() {
+        let points = vec![
+            SeriesPoint { at: 100, value: 10.0 },
+            SeriesPoint { at: 200, value: f64::NAN },
+            SeriesPoint { at: 300, value: 30.0 },
+        ];
+        let gapped = Series {
+            metric: MetricId("test.metric"),
+            unit: MetricUnit::Percent,
+            provenance: Provenance::History,
+            points,
+        };
+        let window = Some(HistoryWindow::new(0, 600));
+        let domains = line_domains_with_time(std::slice::from_ref(&gapped), window);
+        close(domains.x.min, 0.0);
+        close(domains.x.max, 600.0);
+        assert!(domains.y.min <= 10.0 && domains.y.max >= 30.0);
+        let runs = finite_point_runs(&gapped.points);
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].len(), 1);
+        assert_eq!(runs[1].len(), 1);
+        let categories = bar_categories(&[gapped.clone()]);
+        assert_eq!(categories.len(), 3);
+        assert_eq!(categories[1].at, 200);
+        assert!(categories[1].values[0].is_none());
+        let combo_domains = combo_domains_with_time(std::slice::from_ref(&gapped), window);
+        close(combo_domains.x.min, 0.0);
+        close(combo_domains.x.max, 600.0);
+        assert!(combo_domains.y.contains(0.0));
+        let input = ChartInput {
+            title: "Test",
+            unit: MetricUnit::Percent,
+            range: Range::Lifetime,
+            series: std::slice::from_ref(&gapped),
+            labels: &[],
+            colors: &[],
+            presentation: ChartPresentation::Line,
+            baseline: 0.0,
+            full_scale: None,
+            unavailable_reason: None,
+            composition: false,
+            time_window: window,
+        };
+        assert_eq!(chart_state(&input), chart::ChartState::Ready);
+        let bounds = rect(0.0, 0.0, 240.0, 140.0);
+        let plot = pad_d2d(bounds);
+        let x = chart::scale_x(domains.x, plot, 100.0) as f32;
+        let y = chart::scale_y(domains.y, plot, 10.0) as f32;
+        let hit = hit_test(&input, bounds, x, y).expect("gap chart hit");
+        assert_eq!(hit.at, 100);
+        assert_eq!(hit.entries[0].value, Some(10.0));
+        assert_eq!(hit.time_text, "00:01:40");
     }
 }

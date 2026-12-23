@@ -652,19 +652,38 @@ impl App {
         }
     }
 
-    /// Writes the per-page chart selections and zoom windows to settings.
+    /// Writes the per-page chart selections, Live durations and height to settings.
     fn persist_chart_view(&self) {
         let chart_selections = self.page_view.chart_selections();
         let chart_zooms = self.page_view.chart_zooms();
+        let chart_live_window_seconds = self.page_view.chart_live_windows();
         let chart_height_dip = self.page_view.chart_height_dip();
         if let Err(error) = self.shell.settings.change(|settings| CleanerSettings {
             chart_selections,
             chart_zooms,
+            chart_live_window_seconds,
             chart_height_dip,
             ..settings.clone()
         }) {
             self.shell
                 .set_status(format!("The change could not be saved: {error}"));
+        }
+    }
+
+    fn newest_chart_time(&self) -> i64 {
+        pages::newest_chart_time(self.telemetry.captured_at, &self.history)
+    }
+
+    /// Keeps the page focus order aligned with the Resume control's presence.
+    fn refresh_chart_focus_order(&mut self) {
+        if self.focus.overlay_depth() == 0 {
+            let page = self.shell.current_page();
+            let sidebar_pages = self.sidebar_pages();
+            self.focus.set_order(base_focus_order_for(
+                page,
+                &sidebar_pages,
+                self.page_view.is_inspecting(page),
+            ));
         }
     }
 
@@ -1318,6 +1337,7 @@ impl App {
                 if self.page_view.selection(page) != previous {
                     self.persist_chart_view();
                 }
+                self.refresh_chart_focus_order();
                 self.restart_chart_motion();
                 self.hover.page_action = None;
                 self.sync_a11y();
@@ -1519,6 +1539,14 @@ impl App {
                 invalidate(self.window);
                 return;
             }
+            PageCommand::ResumeChartView => {
+                let page = self.shell.current_page();
+                if self.page_view.resume_chart_view(page) {
+                    self.persist_chart_view();
+                    self.refresh_chart_focus_order();
+                    self.hover.page_action = None;
+                }
+            }
             PageCommand::AdjustChartHeight(_) | PageCommand::ResetChartHeight => {
                 self.shell.apply_page_command(command);
                 let height = self.shell.current_settings().chart_height_dip;
@@ -1621,7 +1649,10 @@ impl App {
         let page = self.shell.current_page();
         if self.focus.overlay_kind() == Some(OverlayKind::Dialog) {
             let sidebar_pages = self.sidebar_pages();
-            let _ = dialogs::restore_focus(&mut self.focus, base_focus_order(page, &sidebar_pages));
+            let _ = dialogs::restore_focus(
+                &mut self.focus,
+                base_focus_order_for(page, &sidebar_pages, self.page_view.is_inspecting(page)),
+            );
         }
         self.hover = HoverState::default();
         self.sync_focus();
@@ -1641,9 +1672,10 @@ impl App {
                 let page = self.shell.current_page();
                 if self.focus.overlay_kind() == Some(OverlayKind::Dialog) {
                     let sidebar_pages = self.sidebar_pages();
+                    let inspecting = self.page_view.is_inspecting(page);
                     let _ = dialogs::restore_focus(
                         &mut self.focus,
-                        base_focus_order(page, &sidebar_pages),
+                        base_focus_order_for(page, &sidebar_pages, inspecting),
                     );
                 }
                 self.hover = HoverState::default();
@@ -2807,7 +2839,7 @@ impl App {
         self.hover.page_action = None;
     }
 
-    fn chart_plot_at(&self, x: f32, y: f32) -> Option<(Page, D2D_RECT_F)> {
+    fn chart_plot_at(&self, x: f32, y: f32) -> Option<(Page, D2D_RECT_F, i64)> {
         let page = self.shell.current_page();
         if !matches!(
             page,
@@ -2842,7 +2874,14 @@ impl App {
         let show_axes = presentation.uses_axes();
         let show_legend = pages::page_has_multi_series(page) && presentation.uses_legend();
         let layout = crate::ui::charts::chart_layout(card, show_legend, show_axes);
-        Some((page, layout.plot))
+        if x < layout.plot.left
+            || x > layout.plot.right
+            || y < layout.plot.top
+            || y > layout.plot.bottom
+        {
+            return None;
+        }
+        Some((page, layout.plot, context.newest_chart_time()))
     }
 
     fn wheel(&mut self, delta: i32, ctrl: bool, shift: bool) {
@@ -2869,19 +2908,28 @@ impl App {
                 return;
             }
             if (ctrl || shift) && delta != 0 {
-                if let Some((page, plot)) = self.chart_plot_at(x, y) {
+                if let Some((page, plot, newest)) = self.chart_plot_at(x, y) {
                     let changed = if ctrl {
                         let fraction = if plot.right > plot.left {
                             ((x - plot.left) / (plot.right - plot.left)).clamp(0.0, 1.0) as f64
                         } else {
                             0.5
                         };
-                        self.page_view.zoom_chart(page, fraction, delta > 0)
+                        if self.page_view.range(page) == Range::Live
+                            && !self.page_view.is_inspecting(page)
+                        {
+                            self.page_view.zoom_live_window(page, delta > 0)
+                        } else {
+                            self.page_view
+                                .zoom_chart_time(page, newest, fraction, delta > 0)
+                        }
                     } else {
-                        self.page_view.pan_chart(page, notches as f64)
+                        self.page_view
+                            .pan_chart_time(page, newest, notches as f64)
                     };
                     if changed {
                         self.persist_chart_view();
+                        self.refresh_chart_focus_order();
                         self.hover.page_action = None;
                         self.sync_a11y();
                         invalidate(self.window);
@@ -3012,7 +3060,9 @@ impl App {
         self.reveal_sidebar_page(page);
         if self.focus.overlay_depth() == 0 {
             let pages = self.sidebar_pages();
-            self.focus.set_order(base_focus_order(page, &pages));
+            let inspecting = self.page_view.is_inspecting(page);
+            self.focus
+                .set_order(base_focus_order_for(page, &pages, inspecting));
         }
         self.focus.focus(ui::page_entry(page).focus);
         self.sync_focus();
@@ -3118,8 +3168,10 @@ impl App {
         self.search_caret = 0;
         let _ = self.focus.close_overlay_of(OverlayKind::Search);
         let sidebar_pages = self.sidebar_pages();
+        let page = self.shell.current_page();
+        let inspecting = self.page_view.is_inspecting(page);
         self.focus
-            .set_order(base_focus_order(self.shell.current_page(), &sidebar_pages));
+            .set_order(base_focus_order_for(page, &sidebar_pages, inspecting));
         self.sync_focus();
         self.hover = HoverState::default();
         self.start_motion(
@@ -3193,7 +3245,11 @@ impl App {
         let effect = dialog_effect(choice, open.action, open.dialog.kind);
         let page = self.shell.current_page();
         let sidebar_pages = self.sidebar_pages();
-        let _ = dialogs::restore_focus(&mut self.focus, base_focus_order(page, &sidebar_pages));
+        let inspecting = self.page_view.is_inspecting(page);
+        let _ = dialogs::restore_focus(
+            &mut self.focus,
+            base_focus_order_for(page, &sidebar_pages, inspecting),
+        );
         self.sync_focus();
         self.closing_dialog = Some(open.dialog);
         self.start_motion(
@@ -3206,8 +3262,12 @@ impl App {
             DialogEffect::None => {}
             DialogEffect::StartCleanup => {
                 self.shell.navigate(Page::Overview);
-                self.focus
-                    .set_order(base_focus_order(Page::Overview, &sidebar_pages));
+                let inspecting = self.page_view.is_inspecting(Page::Overview);
+                self.focus.set_order(base_focus_order_for(
+                    Page::Overview,
+                    &sidebar_pages,
+                    inspecting,
+                ));
                 self.focus.focus(ui::page_entry(Page::Overview).focus);
                 self.sync_focus();
                 self.shell.start_cleanup();
@@ -3219,8 +3279,9 @@ impl App {
             }
             DialogEffect::ClearHistory => {
                 let _ = self.history.clear();
-                self.page_view.reset_all_zooms();
+                self.page_view.clear_chart_viewports();
                 self.persist_chart_view();
+                self.refresh_chart_focus_order();
                 self.history_dirty = false;
                 self.shell.set_status("Metric history cleared.");
                 self.refresh_tooltip();
@@ -3309,6 +3370,7 @@ impl App {
                 } else if pages::range_focus_id(page) == Some(active)
                     || pages::presentation_focus_id(page) == Some(active)
                     || pages::is_chart_height_focus(page, active)
+                    || pages::is_chart_resume_focus(page, active)
                 {
                     self.shell.set_scroll_offset(page, 0.0);
                 }
@@ -3890,13 +3952,26 @@ impl App {
         let zoom_reset_key = key == b'0' as u16 || key == VK_NUMPAD0.0;
         if ctrl && (zoom_in_key || zoom_out_key || zoom_reset_key) {
             let page = self.shell.current_page();
+            if !pages::has_timeline_chart(page) {
+                return;
+            }
             let changed = if zoom_reset_key {
-                self.page_view.reset_zoom(page)
+                self.page_view.reset_chart_view(page)
             } else {
-                self.page_view.zoom_chart(page, 0.5, zoom_in_key)
+                let newest = self.newest_chart_time();
+                if self.page_view.range(page) == Range::Live
+                    && !self.page_view.is_inspecting(page)
+                {
+                    self.page_view.zoom_live_window(page, zoom_in_key)
+                } else {
+                    self.page_view
+                        .zoom_chart_time(page, newest, 0.5, zoom_in_key)
+                }
             };
             if changed {
                 self.persist_chart_view();
+                self.refresh_chart_focus_order();
+                self.sync_a11y();
                 invalidate(self.window);
             }
             return;
@@ -4913,8 +4988,22 @@ thread_local! {
 
 /// Shell focus order plus the current page's focusable controls.
 fn base_focus_order(page: Page, sidebar_pages: &ui::SidebarPages) -> Vec<FocusId> {
+    base_focus_order_for(page, sidebar_pages, true)
+}
+
+fn base_focus_order_for(
+    page: Page,
+    sidebar_pages: &ui::SidebarPages,
+    inspecting: bool,
+) -> Vec<FocusId> {
     let mut order = ui::shell_focus_order_for(sidebar_pages);
-    order.extend(pages::focus_order(page));
+    let mut page_order = pages::focus_order(page);
+    if !inspecting {
+        if let Some(resume) = pages::chart_resume_focus_id(page) {
+            page_order.retain(|focus| *focus != resume);
+        }
+    }
+    order.extend(page_order);
     order
 }
 
@@ -5158,8 +5247,9 @@ unsafe extern "system" fn window_proc(
                         app.apply_page_command(PageCommand::ResetChartHeight);
                     } else if app.chart_plot_at(dip_x, dip_y).is_some() {
                         let page = app.shell.current_page();
-                        if app.page_view.reset_zoom(page) {
+                        if app.page_view.reset_chart_view(page) {
                             app.persist_chart_view();
+                            app.refresh_chart_focus_order();
                             app.hover.page_action = None;
                             app.sync_a11y();
                             invalidate(app.window);
@@ -5713,9 +5803,10 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
     let initial_sidebar_pages =
         ui::SidebarPages::from_discrete_name(telemetry.discrete_gpu.primary_name());
     let mut focus = FocusState::new();
-    focus.set_order(base_focus_order(
+    focus.set_order(base_focus_order_for(
         shell.current_page(),
         &initial_sidebar_pages,
+        false,
     ));
     let initial_focus = focus.active().map(|id| id.as_str().to_string());
     shell.set_focused_control(initial_focus);
@@ -6016,6 +6107,51 @@ mod tests {
     }
 
     #[test]
+    fn a11y_tree_exposes_resume_chart_view_only_with_its_hit() {
+        let layout = ui::shell_layout(1024.0, 700.0, false);
+        let sidebar = ui::SidebarPages::all_pages();
+        let focus = pages::chart_resume_focus_id(Page::Overview).expect("resume focus");
+        let entry = pages::focus_entry(Page::Overview, focus).expect("resume entry");
+        assert_eq!(entry.label, "Resume chart view");
+        let hits = vec![pages::HitRegion {
+            bounds: D2D_RECT_F {
+                left: 10.0,
+                top: 20.0,
+                right: 90.0,
+                bottom: 44.0,
+            },
+            action: pages::Action::Command(PageCommand::ResumeChartView),
+            focus: Some(focus),
+        }];
+        let frame = A11yFrame {
+            page: Page::Overview,
+            layout: &layout,
+            sidebar_pages: &sidebar,
+            sidebar_collapsed: false,
+            sidebar_scroll: 0.0,
+            active: Some(focus),
+            page_hits: &hits,
+            search: None,
+            dialog: None,
+            schedule_popup: None,
+            schedule_name: None,
+        };
+        let tree = build_a11y_tree(&frame, 96, (0, 0));
+        let node = tree.node_by_id(focus.as_str()).expect("resume control");
+        assert_eq!(node.role, A11yRole::Button);
+        assert_eq!(node.name, "Resume chart view");
+        assert!(node.actions.contains(&A11yAction::Invoke));
+        assert!(node.state.focused);
+
+        let hidden = A11yFrame {
+            page_hits: &[],
+            ..frame
+        };
+        let hidden_tree = build_a11y_tree(&hidden, 96, (0, 0));
+        assert!(hidden_tree.node_by_id(focus.as_str()).is_none());
+    }
+
+    #[test]
     fn base_focus_order_keeps_shell_order_and_appends_page_controls() {
         let sidebar = ui::SidebarPages::all_pages();
         let shell_order = ui::shell_focus_order_for(&sidebar);
@@ -6026,6 +6162,12 @@ mod tests {
             &overview[shell_order.len()..],
             pages::focus_order(Page::Overview).as_slice()
         );
+        let following = base_focus_order_for(Page::Overview, &sidebar, false);
+        let resume = pages::chart_resume_focus_id(Page::Overview).expect("resume focus");
+        assert!(!following.contains(&resume));
+        let inspecting = base_focus_order_for(Page::Overview, &sidebar, true);
+        assert!(inspecting.contains(&resume));
+        assert_eq!(inspecting, overview);
         let cleanup = base_focus_order(Page::Cleanup, &sidebar);
         assert_eq!(&cleanup[..shell_order.len()], shell_order.as_slice());
         assert_eq!(

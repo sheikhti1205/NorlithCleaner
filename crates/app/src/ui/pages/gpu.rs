@@ -15,7 +15,7 @@ use super::{
     composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
     draw_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
     page_header_layout, process_table_hits, process_table_layout_with_actions, screen_rect,
-    series_for_metric, tweened_entry_text, tweened_percent_fraction, unavailable_message,
+    timeline_series_for_metrics, tweened_entry_text, tweened_percent_fraction, unavailable_message,
     visible_process_count, BarListRow, ChartControlsLayout, ChartResizeLayout, CompositionLayout,
     GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout,
     BOTTOM_PADDING, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
@@ -213,10 +213,13 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         );
     }
 
-    let series = [
-        series_for_metric(context, ids::GPU_ENGINE_MAX, MetricUnit::Percent, 29),
-        series_for_metric(context, ids::GPU_VRAM_SHARE, MetricUnit::Percent, 30),
-    ];
+    let series = timeline_series_for_metrics(
+        context,
+        &[
+            (ids::GPU_ENGINE_MAX, MetricUnit::Percent, 29),
+            (ids::GPU_VRAM_SHARE, MetricUnit::Percent, 30),
+        ],
+    );
     let labels = ["Max engine", "VRAM share"];
     let colors = [SeriesColor::Mauve, SeriesColor::Blue];
     let reason = metric_entry(context.telemetry, ids::GPU_ENGINE_MAX)
@@ -234,6 +237,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         full_scale: Some(100.0),
         unavailable_reason: Some(reason),
         composition: false,
+        time_window: context.chart_time_window(),
     };
     draw_chart_card(
         canvas,
