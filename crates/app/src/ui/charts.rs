@@ -2452,8 +2452,10 @@ fn petal_text_fit_at_scale(
     let value_width = value_text.chars().count() as f32 * TYPE_SMALL * 0.68 * scale;
     let label_width = label.chars().count() as f32 * TYPE_MICRO * 0.68 * scale;
     PetalTextFit {
-        show_value: thickness >= 14.0 * scale && chord >= value_width,
-        show_label: thickness >= 26.0 * scale && chord >= label_width && chord > 12.0 * scale,
+        show_value: thickness >= 14.0 * f64::from(scale) && chord >= value_width,
+        show_label: thickness >= 26.0 * f64::from(scale)
+            && chord >= label_width
+            && chord > 12.0 * scale,
     }
 }
 

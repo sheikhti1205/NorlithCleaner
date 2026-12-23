@@ -366,9 +366,7 @@ pub fn capture_page_with_options(
             m31: 0.0,
             m32: window_offset * ui_scale,
         };
-        unsafe {
-            base.SetTransform(&matrix);
-        }
+        base.SetTransform(&matrix);
         let context = PageContext {
             page,
             shell,
@@ -421,9 +419,7 @@ pub fn capture_page_with_options(
                 Ok(())
             })
         })();
-        unsafe {
-            base.SetTransform(&windows::Foundation::Numerics::Matrix3x2::identity());
-        }
+        base.SetTransform(&windows::Foundation::Numerics::Matrix3x2::identity());
         let end_result = target.EndDraw(None, None);
         crate::ui::charts::set_text_scale_percent(previous_text_scale);
         if let Err(error) = draw_result {
