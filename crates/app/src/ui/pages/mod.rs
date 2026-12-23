@@ -891,7 +891,7 @@ pub const ACTIVITY_FOCUS: [FocusEntry; 7] = [
     },
 ];
 
-pub const SETTINGS_FOCUS: [FocusEntry; 83] = [
+pub const SETTINGS_FOCUS: [FocusEntry; 86] = [
     FocusEntry {
         focus: FocusId::new("settings-theme"),
         page: Page::Settings,
@@ -921,6 +921,18 @@ pub const SETTINGS_FOCUS: [FocusEntry; 83] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::ToggleCloseToTray),
         label: "Close to tray",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-app-ui-scale"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleAppUiScale),
+        label: "App UI scale",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-app-text-scale"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleAppTextScale),
+        label: "App text scale",
     },
     FocusEntry {
         focus: FocusId::new("settings-rail"),
@@ -1095,6 +1107,12 @@ pub const SETTINGS_FOCUS: [FocusEntry; 83] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::CycleRailSize),
         label: "Rail size",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-rail-text-scale"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CycleRailTextScale),
+        label: "Rail text scale",
     },
     FocusEntry {
         focus: FocusId::new("settings-update-latency"),
@@ -2947,7 +2965,7 @@ pub fn draw_message(canvas: &Canvas<'_>, bounds: D2D_RECT_F, message: &str, unav
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return;
     }
-    let max_chars = ((width(bounds) / (TYPE_SMALL * 0.55)).floor() as usize).max(8);
+    let max_chars = charts::chars_for_width(width(bounds), TYPE_SMALL * 0.55).max(8);
     let lines = charts::wrap_lines(message, max_chars, 2);
     let line_height = 16.0_f32;
     for (index, line) in lines.iter().enumerate() {
@@ -6241,6 +6259,111 @@ mod tests {
                     "{page:?} still exposes hit regions past its content height"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn settings_scale_rows_expose_hits_for_every_step_at_min_and_review_widths() {
+        let shell = layout_shell();
+        let telemetry = layout_telemetry();
+        let history = crate::history_store::HistoryStore::new_in_memory();
+        let tokens =
+            crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
+        let view = PageViewState::default();
+        let mut motion = MotionState::new(true);
+        motion.snap_all(0);
+        let layout = crate::ui::shell_layout(1024.0, 900.0, false);
+        for content_width in [680.0_f32, 760.0] {
+            let viewport = rect(0.0, 0.0, content_width, 4000.0);
+            let context = PageContext {
+                page: Page::Settings,
+                shell: &shell,
+                telemetry: &telemetry,
+                previous_telemetry: None,
+                value_tween: 1.0,
+                history: &history,
+                tokens: &tokens,
+                layout: &layout,
+                viewport,
+                viewport_width: width(viewport),
+                viewport_height: height(viewport),
+                content_width,
+                scroll_offset: 0.0,
+                motion: &motion,
+                now_ms: 0,
+                hover: None,
+                mouse: None,
+                pressed_action: None,
+                focused: None,
+                view: &view,
+            };
+            let hits = settings::hit_regions(&context);
+            let check = |focus_id: &'static str, steps: &[u32], make: fn(u32) -> PageCommand| {
+                let focus = FocusId::new(focus_id);
+                let regions: Vec<&HitRegion> = hits
+                    .iter()
+                    .filter(|hit| hit.focus == Some(focus))
+                    .collect();
+                assert_eq!(
+                    regions.len(),
+                    steps.len() + 2,
+                    "{focus_id} hit count at width {content_width}"
+                );
+                for region in &regions {
+                    let b = region.bounds;
+                    assert!(b.left >= viewport.left - 0.01);
+                    assert!(b.top >= viewport.top - 0.01);
+                    assert!(b.right <= viewport.right + 0.01);
+                    assert!(b.bottom <= viewport.bottom + 0.01);
+                    assert!(b.right - b.left > 0.5 && b.bottom - b.top > 0.5);
+                }
+                for step in steps {
+                    assert!(
+                        regions
+                            .iter()
+                            .any(|hit| hit.action == Action::Command(make(*step))),
+                        "{focus_id} missing action for step {step}"
+                    );
+                }
+                let actions: Vec<PageCommand> = regions
+                    .iter()
+                    .filter_map(|hit| match hit.action {
+                        Action::Command(command) => Some(command),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(
+                    actions
+                        .iter()
+                        .filter(|command| **command == make(95))
+                        .count(),
+                    2,
+                    "{focus_id} minus and slider step at 95"
+                );
+                assert_eq!(
+                    actions
+                        .iter()
+                        .filter(|command| **command == make(105))
+                        .count(),
+                    2,
+                    "{focus_id} plus and slider step at 105"
+                );
+            };
+            check(
+                "settings-app-ui-scale",
+                &crate::state::APP_UI_SCALE_STEPS,
+                PageCommand::SetAppUiScale,
+            );
+            check(
+                "settings-app-text-scale",
+                &crate::state::APP_TEXT_SCALE_STEPS,
+                PageCommand::SetAppTextScale,
+            );
+            check(
+                "settings-rail-text-scale",
+                &crate::state::RAIL_TEXT_SCALE_STEPS,
+                PageCommand::SetRailTextScale,
+            );
         }
     }
 }

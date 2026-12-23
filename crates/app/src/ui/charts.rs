@@ -1725,16 +1725,72 @@ fn estimated_glyph_width(character: char, font_size: f32) -> f32 {
     factor * font_size
 }
 
+static TEXT_SCALE_PERCENT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
+
+/// Sets the ambient app text scale used by text fitting and measurement.
+pub fn set_text_scale_percent(percent: u32) {
+    let percent = norlith_core::settings::clamp_app_text_scale_percent(percent);
+    TEXT_SCALE_PERCENT.store(percent, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The ambient app text scale in percent.
+pub fn text_scale_percent() -> u32 {
+    TEXT_SCALE_PERCENT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The ambient app text scale as a multiplier.
+pub fn text_scale_factor() -> f32 {
+    text_scale_percent() as f32 / 100.0
+}
+
+fn sanitize_text_scale(scale: f32) -> f32 {
+    if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    }
+}
+
+/// Number of characters of `char_width` that fit in `available_width` at the
+/// ambient text scale. Returns zero for non-positive or non-finite inputs.
+pub fn chars_for_width(available_width: f32, char_width: f32) -> usize {
+    chars_for_width_at_scale(available_width, char_width, text_scale_factor())
+}
+
+fn chars_for_width_at_scale(available_width: f32, char_width: f32, scale: f32) -> usize {
+    let char_width = char_width * sanitize_text_scale(scale);
+    if !available_width.is_finite()
+        || available_width <= 0.0
+        || !char_width.is_finite()
+        || char_width <= 0.0
+    {
+        return 0;
+    }
+    (available_width / char_width).floor() as usize
+}
+
 /// Fits a label to an estimated pixel width for the given font size, using
 /// narrower estimates for lowercase and punctuation than wide capitals and
 /// digits so ordinary values are not truncated early.
 pub fn fit_text(value: &str, available_width: f32, font_size: f32) -> String {
+    fit_text_at_scale(value, available_width, font_size, text_scale_factor())
+}
+
+/// Like `fit_text`, with an explicit font size multiplier for the ambient text
+/// scale so truncation matches the scaled glyphs.
+pub fn fit_text_at_scale(
+    value: &str,
+    available_width: f32,
+    font_size: f32,
+    scale: f32,
+) -> String {
     if value.is_empty() || !available_width.is_finite() || available_width <= 0.0 {
         return String::new();
     }
     if !font_size.is_finite() || font_size <= 0.0 {
         return String::new();
     }
+    let font_size = font_size * sanitize_text_scale(scale);
     let total = value.chars().count();
     let mut width = 0.0_f32;
     let mut fitting = 0usize;
@@ -1948,7 +2004,11 @@ pub fn draw_presentation_selector(
 
 /// Default badge width estimate for a short provenance label.
 pub fn badge_width(label: &str) -> f32 {
-    label.chars().count() as f32 * 7.0 + SPACE_3 + SPACE_2
+    badge_width_at_scale(label, text_scale_factor())
+}
+
+fn badge_width_at_scale(label: &str, scale: f32) -> f32 {
+    (label.chars().count() as f32 * 7.0 + SPACE_3 + SPACE_2) * sanitize_text_scale(scale)
 }
 
 /// A legend entry with an optional formatted value.
@@ -2361,25 +2421,44 @@ pub fn petal_text_fit(
     inner_radius: f64,
     fill_outer_radius: f64,
 ) -> PetalTextFit {
+    petal_text_fit_at_scale(
+        value_text,
+        label,
+        span_radians,
+        inner_radius,
+        fill_outer_radius,
+        text_scale_factor(),
+    )
+}
+
+fn petal_text_fit_at_scale(
+    value_text: &str,
+    label: &str,
+    span_radians: f64,
+    inner_radius: f64,
+    fill_outer_radius: f64,
+    scale: f32,
+) -> PetalTextFit {
     if !inner_radius.is_finite() || !fill_outer_radius.is_finite() || !span_radians.is_finite() {
         return PetalTextFit {
             show_value: false,
             show_label: false,
         };
     }
+    let scale = sanitize_text_scale(scale);
     let thickness = (fill_outer_radius - inner_radius).max(0.0);
     let chord = petal_chord_width(inner_radius, fill_outer_radius, span_radians);
-    if thickness <= 0.0 || chord <= 6.0 {
+    if thickness <= 0.0 || chord <= 6.0 * scale {
         return PetalTextFit {
             show_value: false,
             show_label: false,
         };
     }
-    let value_width = value_text.chars().count() as f32 * TYPE_SMALL * 0.68;
-    let label_width = label.chars().count() as f32 * TYPE_MICRO * 0.68;
+    let value_width = value_text.chars().count() as f32 * TYPE_SMALL * 0.68 * scale;
+    let label_width = label.chars().count() as f32 * TYPE_MICRO * 0.68 * scale;
     PetalTextFit {
-        show_value: thickness >= 14.0 && chord >= value_width,
-        show_label: thickness >= 26.0 && chord >= label_width && chord > 12.0,
+        show_value: thickness >= 14.0 * scale && chord >= value_width,
+        show_label: thickness >= 26.0 * scale && chord >= label_width && chord > 12.0 * scale,
     }
 }
 
@@ -2455,7 +2534,13 @@ pub struct RingSpec<'a> {
 }
 
 /// Estimated pixel width of one line using the shared glyph estimate.
+#[cfg(test)]
 fn estimated_text_width(value: &str, font_size: f32) -> f32 {
+    estimated_text_width_at_scale(value, font_size, text_scale_factor())
+}
+
+fn estimated_text_width_at_scale(value: &str, font_size: f32, scale: f32) -> f32 {
+    let font_size = font_size * sanitize_text_scale(scale);
     value
         .chars()
         .map(|character| estimated_glyph_width(character, font_size))
@@ -2467,12 +2552,22 @@ fn estimated_text_width(value: &str, font_size: f32) -> f32 {
 /// lines and details allow up to sixteen, enough for the longest Cleanup and
 /// About hover copy at narrow widths while still bounding a tooltip inside a
 /// chart or page viewport.
+#[cfg(test)]
 fn tooltip_wrapped(title: &str, detail: &str, tooltip_width: f32) -> (Vec<String>, Vec<String>) {
+    tooltip_wrapped_at_scale(title, detail, tooltip_width, text_scale_factor())
+}
+
+fn tooltip_wrapped_at_scale(
+    title: &str,
+    detail: &str,
+    tooltip_width: f32,
+    scale: f32,
+) -> (Vec<String>, Vec<String>) {
     const TOOLTIP_TITLE_LINES: usize = 4;
     const TOOLTIP_DETAIL_LINES: usize = 16;
     let inner = (tooltip_width - SPACE_4).max(40.0);
-    let title_chars = ((inner / (TYPE_SMALL * 0.72)).floor() as usize).max(8);
-    let detail_chars = ((inner / (TYPE_CAPTION * 0.72)).floor() as usize).max(8);
+    let title_chars = chars_for_width_at_scale(inner, TYPE_SMALL * 0.72, scale).max(8);
+    let detail_chars = chars_for_width_at_scale(inner, TYPE_CAPTION * 0.72, scale).max(8);
     let title_lines = if title.is_empty() {
         Vec::new()
     } else {
@@ -2489,17 +2584,22 @@ fn tooltip_wrapped(title: &str, detail: &str, tooltip_width: f32) -> (Vec<String
 /// Tooltip size from its two lines. Width grows up to 360 DIP and then wraps;
 /// height grows with the wrapped line count so nothing is cut off.
 pub fn tooltip_size(title: &str, detail: &str) -> (f32, f32) {
-    let title_width = estimated_text_width(title, TYPE_SMALL);
-    let detail_width = estimated_text_width(detail, TYPE_CAPTION);
+    tooltip_size_at_scale(title, detail, text_scale_factor())
+}
+
+fn tooltip_size_at_scale(title: &str, detail: &str, scale: f32) -> (f32, f32) {
+    let scale = sanitize_text_scale(scale);
+    let title_width = estimated_text_width_at_scale(title, TYPE_SMALL, scale);
+    let detail_width = estimated_text_width_at_scale(detail, TYPE_CAPTION, scale);
     let width = (title_width.max(detail_width) + SPACE_4).clamp(104.0, 360.0);
-    let (title_lines, detail_lines) = tooltip_wrapped(title, detail, width);
-    let title_height = title_lines.len().max(1) as f32 * 18.0;
+    let (title_lines, detail_lines) = tooltip_wrapped_at_scale(title, detail, width, scale);
+    let title_height = title_lines.len().max(1) as f32 * 18.0 * scale;
     let detail_height = if detail_lines.is_empty() {
         0.0
     } else {
-        2.0 + detail_lines.len() as f32 * 16.0
+        2.0 * scale + detail_lines.len() as f32 * 16.0 * scale
     };
-    let height = (SPACE_2 + title_height + detail_height).max(32.0);
+    let height = (SPACE_2 + title_height + detail_height).max(32.0 * scale);
     (width, height)
 }
 /// Places a tooltip near an anchor, flipping and clamping inside `bounds`.
@@ -3591,12 +3691,12 @@ pub fn draw_unavailable_state(canvas: &Canvas<'_>, bounds: D2D_RECT_F, reason: &
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return;
     }
-    let line_height = TYPE_SMALL + 5.0;
-    let char_width = TYPE_SMALL * 0.62;
-    let max_chars = ((width(bounds) / char_width).floor() as usize).max(1);
+    let scale = text_scale_factor();
+    let line_height = (TYPE_SMALL + 5.0) * scale;
+    let max_chars = chars_for_width(width(bounds), TYPE_SMALL * 0.62).max(1);
     let available_lines = ((height(bounds) / line_height).floor() as usize).max(1);
     let reason_lines = wrap_lines(reason, max_chars, available_lines.saturating_sub(1).max(1));
-    let heading_height = 18.0_f32.min(height(bounds));
+    let heading_height = (18.0 * scale).min(height(bounds));
     let total_height = heading_height + reason_lines.len() as f32 * line_height;
     let top = bounds.top + ((height(bounds) - total_height) * 0.5).max(0.0);
     let heading_bounds = rect(
@@ -3688,32 +3788,48 @@ const TOOLTIP_COLUMN_SLACK: f32 = 10.0;
 const TOOLTIP_COLUMN_GAP: f32 = SPACE_3;
 
 /// Estimated width of one tooltip text column plus its slack.
+#[cfg(test)]
 fn tooltip_text_width(value: &str, font_size: f32) -> f32 {
-    estimated_text_width(value, font_size) + TOOLTIP_COLUMN_SLACK
+    tooltip_text_width_at_scale(value, font_size, text_scale_factor())
+}
+
+fn tooltip_text_width_at_scale(value: &str, font_size: f32, scale: f32) -> f32 {
+    estimated_text_width_at_scale(value, font_size, scale) + TOOLTIP_COLUMN_SLACK
 }
 
 /// Width one entry row needs: swatch, gap, label, gap and full value column.
-fn tooltip_row_width(entry: &ChartHitEntry) -> f32 {
+fn tooltip_row_width_at_scale(entry: &ChartHitEntry, scale: f32) -> f32 {
     TOOLTIP_SWATCH_RADIUS * 2.0
         + SPACE_2
-        + tooltip_text_width(&entry.label, TYPE_CAPTION)
+        + tooltip_text_width_at_scale(&entry.label, TYPE_CAPTION, scale)
         + TOOLTIP_COLUMN_GAP
-        + tooltip_text_width(&entry.value_text, TYPE_CAPTION)
+        + tooltip_text_width_at_scale(&entry.value_text, TYPE_CAPTION, scale)
 }
 
 /// Label and value bounds for one tooltip row. The value column always gets
 /// its full measured width plus slack; only the remaining width goes to the
 /// label, so values stay on one line and labels truncate only when space is
 /// genuinely insufficient.
+#[cfg(test)]
 fn tooltip_row_columns(
     inner: D2D_RECT_F,
     top: f32,
     row_bottom: f32,
     entry: &ChartHitEntry,
 ) -> (D2D_RECT_F, D2D_RECT_F) {
+    tooltip_row_columns_at_scale(inner, top, row_bottom, entry, text_scale_factor())
+}
+
+fn tooltip_row_columns_at_scale(
+    inner: D2D_RECT_F,
+    top: f32,
+    row_bottom: f32,
+    entry: &ChartHitEntry,
+    scale: f32,
+) -> (D2D_RECT_F, D2D_RECT_F) {
     let text_left = (inner.left + TOOLTIP_SWATCH_RADIUS * 2.0 + SPACE_2).min(inner.right);
     let available = (inner.right - text_left).max(0.0);
-    let value_needed = tooltip_text_width(&entry.value_text, TYPE_CAPTION);
+    let value_needed = tooltip_text_width_at_scale(&entry.value_text, TYPE_CAPTION, scale);
     let value_width = value_needed.min(available);
     let value_left = (inner.right - value_width).max(text_left);
     let label_right = (value_left - TOOLTIP_COLUMN_GAP).max(text_left);
@@ -3731,10 +3847,16 @@ fn tooltip_row_columns(
 /// the row count and clamps to the bounds so placement never leaves the card.
 /// Rows that do not fit are reported by [`tooltip_row_plan`] and drawn as a
 /// single "+N more" line instead of being clipped.
+#[cfg(test)]
 pub fn hit_tooltip_size(hit: &ChartHit, bounds: D2D_RECT_F) -> (f32, f32) {
-    let mut content_width = tooltip_text_width(&hit.time_text, TYPE_SMALL);
+    hit_tooltip_size_at_scale(hit, bounds, text_scale_factor())
+}
+
+fn hit_tooltip_size_at_scale(hit: &ChartHit, bounds: D2D_RECT_F, scale: f32) -> (f32, f32) {
+    let scale = sanitize_text_scale(scale);
+    let mut content_width = tooltip_text_width_at_scale(&hit.time_text, TYPE_SMALL, scale);
     for entry in &hit.entries {
-        content_width = content_width.max(tooltip_row_width(entry));
+        content_width = content_width.max(tooltip_row_width_at_scale(entry, scale));
     }
     let bounds_width = width(bounds);
     let max_width = if bounds_width.is_finite() && bounds_width > 0.0 {
@@ -3748,8 +3870,10 @@ pub fn hit_tooltip_size(hit: &ChartHit, bounds: D2D_RECT_F) -> (f32, f32) {
     let padded = content_width + SPACE_3 * 2.0;
     let width_value = padded.clamp(min_width, max_width);
     let rows = hit.entries.len().max(1) as f32;
+    let header_height = TOOLTIP_HEADER_HEIGHT * scale;
+    let row_height = TOOLTIP_ROW_HEIGHT * scale;
     let desired_height =
-        SPACE_2 + TOOLTIP_HEADER_HEIGHT + SPACE_1 + rows * TOOLTIP_ROW_HEIGHT + SPACE_2;
+        SPACE_2 + header_height + SPACE_1 + rows * row_height + SPACE_2;
     let bounds_height = height(bounds);
     let max_height = if bounds_height.is_finite() && bounds_height > 0.0 {
         (bounds_height - SPACE_2).max(0.0)
@@ -3764,16 +3888,22 @@ pub fn hit_tooltip_size(hit: &ChartHit, bounds: D2D_RECT_F) -> (f32, f32) {
 ///
 /// The header and padding come out first; when not every series row fits, one
 /// slot is reserved for a "+N more" line, so a tooltip never clips a row.
+#[cfg(test)]
 pub fn tooltip_row_plan(entry_count: usize, inner_height: f32) -> (usize, usize) {
+    tooltip_row_plan_at_scale(entry_count, inner_height, text_scale_factor())
+}
+
+fn tooltip_row_plan_at_scale(entry_count: usize, inner_height: f32, scale: f32) -> (usize, usize) {
     if entry_count == 0 {
         return (0, 0);
     }
+    let scale = sanitize_text_scale(scale);
     let usable = if inner_height.is_finite() {
-        (inner_height - TOOLTIP_HEADER_HEIGHT - SPACE_1).max(0.0)
+        (inner_height - TOOLTIP_HEADER_HEIGHT * scale - SPACE_1 * scale).max(0.0)
     } else {
         0.0
     };
-    let available = (usable / TOOLTIP_ROW_HEIGHT).floor().max(0.0) as usize;
+    let available = (usable / (TOOLTIP_ROW_HEIGHT * scale)).floor().max(0.0) as usize;
     if entry_count <= available {
         return (entry_count, 0);
     }
@@ -3796,7 +3926,8 @@ pub fn draw_hit_tooltip(canvas: &Canvas<'_>, bounds: D2D_RECT_F, hit: &ChartHit)
         draw_tooltip(canvas, bounds, hit.pixel, &title, &detail);
         return;
     }
-    let size = hit_tooltip_size(hit, bounds);
+    let scale = text_scale_factor();
+    let size = hit_tooltip_size_at_scale(hit, bounds, scale);
     let placed = place_tooltip(bounds, hit.pixel, size);
     if width(placed) <= 0.0 || height(placed) <= 0.0 {
         return;
@@ -3812,7 +3943,9 @@ pub fn draw_hit_tooltip(canvas: &Canvas<'_>, bounds: D2D_RECT_F, hit: &ChartHit)
     if width(inner) <= 0.0 || height(inner) <= 0.0 {
         return;
     }
-    let header_bottom = (inner.top + TOOLTIP_HEADER_HEIGHT).min(inner.bottom);
+    let header_height = TOOLTIP_HEADER_HEIGHT * scale;
+    let row_height = TOOLTIP_ROW_HEIGHT * scale;
+    let header_bottom = (inner.top + header_height).min(inner.bottom);
     draw_text_fit(
         canvas,
         &hit.time_text,
@@ -3823,14 +3956,14 @@ pub fn draw_hit_tooltip(canvas: &Canvas<'_>, bounds: D2D_RECT_F, hit: &ChartHit)
         true,
         brush_ref(&canvas.brushes.tooltip_ink),
     );
-    let mut top = header_bottom + SPACE_1;
-    let (shown, hidden) = tooltip_row_plan(hit.entries.len(), height(inner));
+    let mut top = header_bottom + SPACE_1 * scale;
+    let (shown, hidden) = tooltip_row_plan_at_scale(hit.entries.len(), height(inner), scale);
     for entry in hit.entries.iter().take(shown) {
-        if top + TOOLTIP_ROW_HEIGHT > inner.bottom + 0.5 {
+        if top + row_height > inner.bottom + 0.5 {
             break;
         }
-        draw_tooltip_entry_row(canvas, inner, top, entry);
-        top += TOOLTIP_ROW_HEIGHT;
+        draw_tooltip_entry_row(canvas, inner, top, entry, scale);
+        top += row_height;
     }
     if hidden > 0 {
         let more = format!("+{hidden} more");
@@ -3841,7 +3974,7 @@ pub fn draw_hit_tooltip(canvas: &Canvas<'_>, bounds: D2D_RECT_F, hit: &ChartHit)
                 inner.left,
                 top,
                 inner.right,
-                (top + TOOLTIP_ROW_HEIGHT).min(inner.bottom),
+                (top + row_height).min(inner.bottom),
             ),
             TYPE_CAPTION,
             DWRITE_FONT_WEIGHT_NORMAL,
@@ -3852,12 +3985,19 @@ pub fn draw_hit_tooltip(canvas: &Canvas<'_>, bounds: D2D_RECT_F, hit: &ChartHit)
     }
 }
 
-fn draw_tooltip_entry_row(canvas: &Canvas<'_>, inner: D2D_RECT_F, top: f32, entry: &ChartHitEntry) {
-    let row_bottom = (top + TOOLTIP_ROW_HEIGHT).min(inner.bottom);
+fn draw_tooltip_entry_row(
+    canvas: &Canvas<'_>,
+    inner: D2D_RECT_F,
+    top: f32,
+    entry: &ChartHitEntry,
+    scale: f32,
+) {
+    let row_height = TOOLTIP_ROW_HEIGHT * scale;
+    let row_bottom = (top + row_height).min(inner.bottom);
     if row_bottom <= top {
         return;
     }
-    let center_y = top + TOOLTIP_ROW_HEIGHT * 0.5;
+    let center_y = top + row_height * 0.5;
     let dot_x = inner.left + TOOLTIP_SWATCH_RADIUS;
     if entry.is_missing() {
         canvas.stroke_circle(
@@ -3875,7 +4015,8 @@ fn draw_tooltip_entry_row(canvas: &Canvas<'_>, inner: D2D_RECT_F, top: f32, entr
             series_brush(canvas, entry.color),
         );
     }
-    let (label_bounds, value_bounds) = tooltip_row_columns(inner, top, row_bottom, entry);
+    let (label_bounds, value_bounds) =
+        tooltip_row_columns_at_scale(inner, top, row_bottom, entry, scale);
     let row_brush = if entry.is_missing() {
         brush_ref(&canvas.brushes.faint)
     } else {
@@ -3937,7 +4078,8 @@ pub fn draw_tooltip(
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return;
     }
-    let size = tooltip_size(title, detail);
+    let scale = text_scale_factor();
+    let size = tooltip_size_at_scale(title, detail, scale);
     let placed = place_tooltip(bounds, anchor, size);
     if width(placed) <= 0.0 || height(placed) <= 0.0 {
         return;
@@ -3950,10 +4092,11 @@ pub fn draw_tooltip(
         1.0,
     );
     let inner = inset(placed, SPACE_2, SPACE_1);
-    let (title_lines, detail_lines) = tooltip_wrapped(title, detail, width(placed));
+    let (title_lines, detail_lines) =
+        tooltip_wrapped_at_scale(title, detail, width(placed), scale);
     let mut top = inner.top;
     for line in &title_lines {
-        let line_bottom = (top + 17.0).min(inner.bottom);
+        let line_bottom = (top + 17.0 * scale).min(inner.bottom);
         if line_bottom <= top {
             break;
         }
@@ -3970,10 +4113,10 @@ pub fn draw_tooltip(
         top = line_bottom;
     }
     if !detail_lines.is_empty() {
-        top += 2.0;
+        top += 2.0 * scale;
     }
     for line in &detail_lines {
-        let line_bottom = (top + 15.0).min(inner.bottom);
+        let line_bottom = (top + 15.0 * scale).min(inner.bottom);
         if line_bottom <= top {
             break;
         }
@@ -5516,5 +5659,109 @@ mod tests {
                 .len()
                 < bar_categories(&data).len()
         );
+    }
+
+    #[test]
+    fn app_text_scale_helpers_fit_and_measure_at_range_ends() {
+        let label = "Memory  75.97%";
+        let at_small = fit_text_at_scale(label, 80.0, TYPE_SMALL, 0.8);
+        let at_default = fit_text_at_scale(label, 80.0, TYPE_SMALL, 1.0);
+        let at_large = fit_text_at_scale(label, 80.0, TYPE_SMALL, 1.25);
+        assert!(at_small.chars().count() >= at_default.chars().count());
+        assert!(at_default.chars().count() >= at_large.chars().count());
+        assert_eq!(fit_text_at_scale(label, 1000.0, TYPE_SMALL, 1.25), label);
+        assert_eq!(
+            fit_text_at_scale(label, 80.0, TYPE_SMALL, f32::NAN),
+            at_default
+        );
+        assert!(
+            fit_text_at_scale("abcdefgh", 30.0, TYPE_SMALL, 1.0).chars().count()
+                > fit_text_at_scale("abcdefgh", 30.0, TYPE_SMALL, 1.25)
+                    .chars()
+                    .count()
+        );
+
+        assert!(
+            (badge_width_at_scale("Live", 1.25)
+                - badge_width_at_scale("Live", 1.0) * 1.25)
+                .abs()
+                < 1e-4
+        );
+        assert_eq!(chars_for_width_at_scale(100.0, 10.0, 1.0), 10);
+        assert_eq!(chars_for_width_at_scale(100.0, 10.0, 1.25), 8);
+        assert_eq!(chars_for_width_at_scale(100.0, 10.0, 0.8), 12);
+        assert_eq!(chars_for_width_at_scale(0.0, 10.0, 1.0), 0);
+        assert_eq!(chars_for_width_at_scale(100.0, 0.0, 1.0), 0);
+        assert_eq!(chars_for_width_at_scale(100.0, 10.0, f32::NAN), 10);
+    }
+
+    #[test]
+    fn tooltip_and_petal_measurements_follow_text_scale() {
+        let detail = "Ask Windows to drop the cached pages it would give up first. Cost: Files that were just read may need to be read again.";
+        let small = tooltip_size_at_scale("Standby list", detail, 0.8);
+        let normal = tooltip_size_at_scale("Standby list", detail, 1.0);
+        let large = tooltip_size_at_scale("Standby list", detail, 1.25);
+        assert!(small.1 <= normal.1);
+        assert!(large.1 > normal.1);
+        let (normal_lines, _) = tooltip_wrapped_at_scale("Standby list", detail, normal.0, 1.0);
+        let (large_lines, _) = tooltip_wrapped_at_scale("Standby list", detail, normal.0, 1.25);
+        assert!(large_lines.len() >= normal_lines.len());
+
+        let entries = vec![
+            tooltip_entry("Total", "5.2%", Some(5.2)),
+            tooltip_entry("Committed", "407.3 MB", Some(407.3)),
+            tooltip_entry(
+                "Very long series label that needs space",
+                "12.4%",
+                Some(12.4),
+            ),
+        ];
+        let hit = tooltip_hit(entries, "18:41:41");
+        let bounds = rect(0.0, 0.0, 520.0, 260.0);
+        let normal_size = hit_tooltip_size_at_scale(&hit, bounds, 1.0);
+        let large_size = hit_tooltip_size_at_scale(&hit, bounds, 1.25);
+        assert!(large_size.0 > normal_size.0);
+        assert!(large_size.1 > normal_size.1);
+        let inner = inset(
+            rect(0.0, 0.0, normal_size.0, normal_size.1),
+            SPACE_3,
+            SPACE_2,
+        );
+        let normal_rows = tooltip_row_plan_at_scale(hit.entries.len(), height(inner), 1.0);
+        let large_rows = tooltip_row_plan_at_scale(hit.entries.len(), height(inner), 1.25);
+        assert!(large_rows.0 <= normal_rows.0);
+        for entry in &hit.entries {
+            let (_label_bounds, value_bounds) = tooltip_row_columns_at_scale(
+                inner,
+                0.0,
+                TOOLTIP_ROW_HEIGHT * 1.25,
+                entry,
+                1.25,
+            );
+            let needed = tooltip_text_width_at_scale(&entry.value_text, TYPE_CAPTION, 1.25);
+            assert!(width(value_bounds) + 1e-4 >= needed);
+            assert_eq!(
+                fit_text_at_scale(&entry.value_text, width(value_bounds), TYPE_CAPTION, 1.25),
+                entry.value_text
+            );
+        }
+
+        for span in [0.05, 0.1, 0.2, 0.4, 0.7] {
+            let smaller = petal_text_fit_at_scale("4", "Used", span, 24.0, 100.0, 0.8);
+            let normal = petal_text_fit_at_scale("4", "Used", span, 24.0, 100.0, 1.0);
+            let larger = petal_text_fit_at_scale("4", "Used", span, 24.0, 100.0, 1.25);
+            if larger.show_value {
+                assert!(normal.show_value);
+            }
+            if larger.show_label {
+                assert!(normal.show_label);
+            }
+            if normal.show_value {
+                assert!(smaller.show_value);
+            }
+            if normal.show_label {
+                assert!(smaller.show_label);
+            }
+        }
     }
 }

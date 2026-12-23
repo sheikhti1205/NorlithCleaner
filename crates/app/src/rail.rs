@@ -201,6 +201,7 @@ struct SettingsKey {
     rail_metric_accents: [RailAccent; RailMetric::COUNT],
     rail_music_accent: RailAccent,
     rail_settings_accent: RailAccent,
+    rail_text_scale_percent: u32,
 }
 
 fn settings_key(settings: &CleanerSettings) -> SettingsKey {
@@ -218,6 +219,7 @@ fn settings_key(settings: &CleanerSettings) -> SettingsKey {
         rail_metric_accents: settings.rail_metric_accents,
         rail_music_accent: settings.rail_music_accent,
         rail_settings_accent: settings.rail_settings_accent,
+        rail_text_scale_percent: settings.rail_text_scale_percent,
     }
 }
 
@@ -1367,7 +1369,7 @@ impl RailRuntime {
     }
 
     fn draw(&mut self) {
-        let settings = self.shell.current_settings();
+        let settings = self.shell.rail_settings();
         let system_light = theme::system_is_light();
         let resolved = theme::resolved_theme(&settings, system_light);
         let visible_slots = settings.rail_items.len().min(RING_COUNT);
@@ -1393,6 +1395,7 @@ impl RailRuntime {
             theme: resolved,
             look: crate::rail_paint::RailLook::from_settings(&settings),
             variant: settings.rail_variant,
+            rail_text_scale_percent: settings.rail_text_scale_percent,
             elapsed_ms: self.reveal_ms,
             entry_fraction: self.entry_fraction,
             armed: self.machine.phase() == Phase::Armed,

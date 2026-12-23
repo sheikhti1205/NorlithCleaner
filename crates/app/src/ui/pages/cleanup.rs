@@ -651,7 +651,7 @@ fn draw_preview_rows(
         } else {
             row.impact.to_string()
         };
-        let detail_chars = ((width(line_two) / (TYPE_CAPTION * 0.58)).floor() as usize).max(8);
+        let detail_chars = charts::chars_for_width(width(line_two), TYPE_CAPTION * 0.58).max(8);
         for (line_index, line) in charts::wrap_lines(&detail, detail_chars, 4)
             .iter()
             .enumerate()

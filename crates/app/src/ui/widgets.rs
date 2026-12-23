@@ -302,6 +302,7 @@ impl<'a> Canvas<'a> {
         if value.is_empty() || width(bounds) <= 0.0 || height(bounds) <= 0.0 {
             return Ok(());
         }
+        let size = size * crate::ui::charts::text_scale_factor();
         let format = text_format(self.write, size, weight, align, vertical_center)?;
         let units: Vec<u16> = value.encode_utf16().collect();
         unsafe {
@@ -673,7 +674,8 @@ impl<'a> Canvas<'a> {
         }
         if let Some(content_brush) = self.resolve_button_brush(colors.1) {
             let icon_size = 16.0_f32.min(height(bounds) * 0.5);
-            let text_width = (label.chars().count() as f32 * TYPE_BODY * 0.56)
+            let text_scale = crate::ui::charts::text_scale_factor();
+            let text_width = (label.chars().count() as f32 * TYPE_BODY * 0.56 * text_scale)
                 .min(width(bounds) - icon_size - SPACE_2 - SPACE_3);
             let text_width = text_width.max(0.0);
             let total = icon_size + SPACE_2 + text_width;
@@ -838,7 +840,14 @@ impl<'a> Canvas<'a> {
         pill_position: Option<f32>,
         hovered: Option<usize>,
     ) {
-        self.paint_segmented(bounds, labels, Some(previews), selected, pill_position, hovered);
+        self.paint_segmented(
+            bounds,
+            labels,
+            Some(previews),
+            selected,
+            pill_position,
+            hovered,
+        );
     }
 
     fn paint_segmented(
@@ -1129,7 +1138,8 @@ fn segment_preview_layout(
     let icon_size = icon_size.clamp(0.0, available);
     let gap = if icon_size > 0.0 { SPACE_1 } else { 0.0 };
     let max_text = (available - icon_size - gap).max(0.0);
-    let text_width = (label.chars().count() as f32 * TYPE_SMALL * 0.56).min(max_text);
+    let text_scale = crate::ui::charts::text_scale_factor();
+    let text_width = (label.chars().count() as f32 * TYPE_SMALL * 0.56 * text_scale).min(max_text);
     let total = icon_size + gap + text_width;
     let start = slot.left + (width(slot) - total) * 0.5;
     let icon = rect(
@@ -1142,7 +1152,9 @@ fn segment_preview_layout(
     let label = rect(
         label_left,
         slot.top,
-        (label_left + text_width).min(slot.right - SPACE_1).max(label_left),
+        (label_left + text_width)
+            .min(slot.right - SPACE_1)
+            .max(label_left),
         slot.bottom,
     );
     (icon, label)
@@ -1426,8 +1438,7 @@ mod tests {
                 ButtonKind::Danger,
             ] {
                 let (_, rest_content, _) = button_colors(&tokens, kind, ButtonVisual::Rest);
-                let (_, disabled_content, _) =
-                    button_colors(&tokens, kind, ButtonVisual::Disabled);
+                let (_, disabled_content, _) = button_colors(&tokens, kind, ButtonVisual::Disabled);
                 assert_ne!(
                     disabled_content, rest_content,
                     "{name} {kind:?} disabled content must differ from enabled content"

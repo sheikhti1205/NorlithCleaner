@@ -254,7 +254,12 @@ fn section_card_layout(
     } else {
         selector_h.max(0.0)
     };
-    let selector = rect(inner_left, y + 62.0, inner_right, y + 62.0 + selector_height);
+    let selector = rect(
+        inner_left,
+        y + 62.0,
+        inner_right,
+        y + 62.0 + selector_height,
+    );
     let body_top = selector.bottom + 6.0;
     let body = rect(
         inner_left,

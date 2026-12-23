@@ -13,7 +13,7 @@ use norlith_core::metrics::MetricUnit;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use crate::sampler::telemetry::{ids, MetricEntry, NpuDetailRow, NpuSection};
-use crate::ui::charts::{fit_text, wrap_lines, ChartInput, SeriesColor};
+use crate::ui::charts::{chars_for_width, fit_text, wrap_lines, ChartInput, SeriesColor};
 use crate::ui::tokens::{
     SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SECTION, TYPE_SMALL,
 };
@@ -442,8 +442,7 @@ fn draw_device_card(
     if let (Some(note), Some(note_rect)) = (note, layout.note) {
         let note_bounds = screen_rect(context.viewport, note_rect, context.scroll_offset);
         if width(note_bounds) > 0.0 && height(note_bounds) > 0.0 {
-            let chars = (width(note_bounds) / (TYPE_SMALL * 0.55)).floor() as usize;
-            let max_chars = chars.max(8);
+            let max_chars = chars_for_width(width(note_bounds), TYPE_SMALL * 0.55).max(8);
             let lines = wrap_lines(note, max_chars, 2);
             let line_height = 15.0_f32;
             for (index, line) in lines.iter().enumerate() {

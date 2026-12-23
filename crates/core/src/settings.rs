@@ -391,6 +391,36 @@ pub fn clamp_rail_position_percent(value: u32) -> u8 {
     value.min(100) as u8
 }
 
+/// App UI layout and rendering scale bounds, in percent.
+pub const APP_UI_SCALE_MIN_PERCENT: u32 = 80;
+pub const APP_UI_SCALE_MAX_PERCENT: u32 = 150;
+pub const APP_UI_SCALE_DEFAULT_PERCENT: u32 = 100;
+pub const APP_UI_SCALE_STEP_PERCENT: u32 = 5;
+
+/// Main app text scale bounds, in percent.
+pub const APP_TEXT_SCALE_MIN_PERCENT: u32 = 80;
+pub const APP_TEXT_SCALE_MAX_PERCENT: u32 = 125;
+pub const APP_TEXT_SCALE_DEFAULT_PERCENT: u32 = 100;
+pub const APP_TEXT_SCALE_STEP_PERCENT: u32 = 5;
+
+/// Rail surface text scale bounds, in percent.
+pub const RAIL_TEXT_SCALE_MIN_PERCENT: u32 = 80;
+pub const RAIL_TEXT_SCALE_MAX_PERCENT: u32 = 140;
+pub const RAIL_TEXT_SCALE_DEFAULT_PERCENT: u32 = 100;
+pub const RAIL_TEXT_SCALE_STEP_PERCENT: u32 = 5;
+
+pub fn clamp_app_ui_scale_percent(value: u32) -> u32 {
+    value.clamp(APP_UI_SCALE_MIN_PERCENT, APP_UI_SCALE_MAX_PERCENT)
+}
+
+pub fn clamp_app_text_scale_percent(value: u32) -> u32 {
+    value.clamp(APP_TEXT_SCALE_MIN_PERCENT, APP_TEXT_SCALE_MAX_PERCENT)
+}
+
+pub fn clamp_rail_text_scale_percent(value: u32) -> u32 {
+    value.clamp(RAIL_TEXT_SCALE_MIN_PERCENT, RAIL_TEXT_SCALE_MAX_PERCENT)
+}
+
 /// Number of dashboard pages whose chart view state is remembered.
 pub const CHART_PAGE_COUNT: usize = 15;
 /// Number of Usage history and Activity sections whose presentation is remembered.
@@ -614,6 +644,12 @@ pub struct CleanerSettings {
     pub data_chart_modes: [Option<String>; DATA_CHART_SECTION_COUNT],
     /// Vector icon style used across the shell and pages.
     pub icon_pack: IconPack,
+    /// Main app UI layout and rendering scale, in percent.
+    pub app_ui_scale_percent: u32,
+    /// Main app text scale, in percent.
+    pub app_text_scale_percent: u32,
+    /// Rail surface text scale, in percent.
+    pub rail_text_scale_percent: u32,
 }
 
 impl CleanerSettings {
@@ -649,6 +685,9 @@ impl CleanerSettings {
             chart_zooms: [None; CHART_PAGE_COUNT],
             data_chart_modes: std::array::from_fn(|_| None),
             icon_pack: IconPack::Lucide,
+            app_ui_scale_percent: APP_UI_SCALE_DEFAULT_PERCENT,
+            app_text_scale_percent: APP_TEXT_SCALE_DEFAULT_PERCENT,
+            rail_text_scale_percent: RAIL_TEXT_SCALE_DEFAULT_PERCENT,
         }
     }
 
@@ -657,6 +696,21 @@ impl CleanerSettings {
         self.rail_size_dip
             .clamp(RAIL_SIZE_MIN_DIP, RAIL_SIZE_MAX_DIP) as f32
             / RAIL_WIDTH_DIP as f32
+    }
+
+    /// Main app UI scale as a multiplier.
+    pub fn app_ui_scale(&self) -> f32 {
+        clamp_app_ui_scale_percent(self.app_ui_scale_percent) as f32 / 100.0
+    }
+
+    /// Main app text scale as a multiplier.
+    pub fn app_text_scale(&self) -> f32 {
+        clamp_app_text_scale_percent(self.app_text_scale_percent) as f32 / 100.0
+    }
+
+    /// Rail text scale as a multiplier.
+    pub fn rail_text_scale(&self) -> f32 {
+        clamp_rail_text_scale_percent(self.rail_text_scale_percent) as f32 / 100.0
     }
 }
 
@@ -949,6 +1003,29 @@ impl SettingsStore for JsonSettingsStore {
             .map(IconPack::parse)
             .unwrap_or(IconPack::Lucide);
 
+        let app_ui_scale_percent = get_ci(&document, "appUiScalePercent")
+            .and_then(Value::as_u64)
+            .map(|value| {
+                clamp_app_ui_scale_percent(value.min(u64::from(APP_UI_SCALE_MAX_PERCENT)) as u32)
+            })
+            .unwrap_or(APP_UI_SCALE_DEFAULT_PERCENT);
+        let app_text_scale_percent = get_ci(&document, "appTextScalePercent")
+            .and_then(Value::as_u64)
+            .map(|value| {
+                clamp_app_text_scale_percent(
+                    value.min(u64::from(APP_TEXT_SCALE_MAX_PERCENT)) as u32,
+                )
+            })
+            .unwrap_or(APP_TEXT_SCALE_DEFAULT_PERCENT);
+        let rail_text_scale_percent = get_ci(&document, "railTextScalePercent")
+            .and_then(Value::as_u64)
+            .map(|value| {
+                clamp_rail_text_scale_percent(
+                    value.min(u64::from(RAIL_TEXT_SCALE_MAX_PERCENT)) as u32,
+                )
+            })
+            .unwrap_or(RAIL_TEXT_SCALE_DEFAULT_PERCENT);
+
         SettingsLoadResult {
             settings: CleanerSettings {
                 operations: selected,
@@ -981,6 +1058,9 @@ impl SettingsStore for JsonSettingsStore {
                 chart_zooms,
                 data_chart_modes,
                 icon_pack,
+                app_ui_scale_percent,
+                app_text_scale_percent,
+                rail_text_scale_percent,
             },
             warning: if warnings.is_empty() {
                 None
@@ -1014,6 +1094,18 @@ impl SettingsStore for JsonSettingsStore {
         );
         document.insert("closeToTray".to_string(), json!(settings.close_to_tray));
         document.insert("railEnabled".to_string(), json!(settings.rail_enabled));
+        document.insert(
+            "appUiScalePercent".to_string(),
+            json!(clamp_app_ui_scale_percent(settings.app_ui_scale_percent)),
+        );
+        document.insert(
+            "appTextScalePercent".to_string(),
+            json!(clamp_app_text_scale_percent(settings.app_text_scale_percent)),
+        );
+        document.insert(
+            "railTextScalePercent".to_string(),
+            json!(clamp_rail_text_scale_percent(settings.rail_text_scale_percent)),
+        );
         document.insert("railEdge".to_string(), json!(settings.rail_edge.name()));
         document.insert(
             "railSizeDip".to_string(),
@@ -2847,6 +2939,80 @@ mod tests {
         let store = JsonSettingsStore::new(dir.file());
         let result = store.load();
         assert_eq!(result.settings.rail_size_dip, RAIL_SIZE_MAX_DIP);
+    }
+
+    #[test]
+    fn scale_settings_default_to_one_hundred_percent() {
+        let settings = CleanerSettings::default_settings();
+        assert_eq!(settings.app_ui_scale_percent, 100);
+        assert_eq!(settings.app_text_scale_percent, 100);
+        assert_eq!(settings.rail_text_scale_percent, 100);
+        assert_eq!(settings.app_ui_scale(), 1.0);
+        assert_eq!(settings.app_text_scale(), 1.0);
+        assert_eq!(settings.rail_text_scale(), 1.0);
+    }
+
+    #[test]
+    fn scale_settings_survive_a_round_trip() {
+        let dir = TempDir::new();
+        let store = JsonSettingsStore::new(dir.file());
+        let saved = CleanerSettings {
+            app_ui_scale_percent: 130,
+            app_text_scale_percent: 115,
+            rail_text_scale_percent: 125,
+            ..CleanerSettings::default_settings()
+        };
+        store.save(&saved).unwrap();
+        let result = store.load();
+        assert!(result.warning.is_none());
+        assert_eq!(result.settings.app_ui_scale_percent, 130);
+        assert_eq!(result.settings.app_text_scale_percent, 115);
+        assert_eq!(result.settings.rail_text_scale_percent, 125);
+    }
+
+    #[test]
+    fn scale_settings_outside_their_ranges_are_clamped() {
+        let dir = TempDir::new();
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["LowPriorityStandbyList"], "appUiScalePercent": 999, "appTextScalePercent": 10, "railTextScalePercent": 500 }"#,
+        )
+        .unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        let result = store.load();
+        assert_eq!(result.settings.app_ui_scale_percent, APP_UI_SCALE_MAX_PERCENT);
+        assert_eq!(result.settings.app_text_scale_percent, APP_TEXT_SCALE_MIN_PERCENT);
+        assert_eq!(result.settings.rail_text_scale_percent, RAIL_TEXT_SCALE_MAX_PERCENT);
+    }
+
+    #[test]
+    fn missing_scale_settings_default_to_one_hundred_percent() {
+        let dir = TempDir::new();
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["LowPriorityStandbyList"] }"#,
+        )
+        .unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        let result = store.load();
+        assert_eq!(result.settings.app_ui_scale_percent, 100);
+        assert_eq!(result.settings.app_text_scale_percent, 100);
+        assert_eq!(result.settings.rail_text_scale_percent, 100);
+    }
+
+    #[test]
+    fn invalid_scale_settings_default_to_one_hundred_percent() {
+        let dir = TempDir::new();
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["LowPriorityStandbyList"], "appUiScalePercent": "large", "appTextScalePercent": null, "railTextScalePercent": -5 }"#,
+        )
+        .unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        let result = store.load();
+        assert_eq!(result.settings.app_ui_scale_percent, 100);
+        assert_eq!(result.settings.app_text_scale_percent, 100);
+        assert_eq!(result.settings.rail_text_scale_percent, 100);
     }
 
     #[test]

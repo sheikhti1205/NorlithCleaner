@@ -41,6 +41,9 @@ until a stable release exists here.
 - Switches the app's vector icon style between the bundled Lucide (default), Tabler and
   original Classic sets, and keeps chart range, presentation and zoom per page across
   navigation and restarts.
+- Scales the app interface (App UI scale, 80-150%), app text (80-125%) and rail text
+  (Rail text scale, 80-140%) independently from Settings, remembered separately from
+  the rail size.
 - Keeps a compact floating rail at the screen edge with CPU, GPU, memory, disk, battery and
   network readings, Ring/Bar/Graph styles, motion variants, rail theme presets, gradient
   rings, per-ring and per-disc accent colors, item visibility and order, timing controls,

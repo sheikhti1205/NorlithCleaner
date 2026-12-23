@@ -7,15 +7,18 @@ use norlith_core::rail::{
 };
 use norlith_core::settings::{
     clamp_rail_position_percent, AppTheme, CleanerSettings, IconPack, RailAccent, RailAccentSlot,
-    RailEdge, RailTheme, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP, UPDATE_LATENCY_OPTIONS_MS,
+    RailEdge, RailTheme, APP_TEXT_SCALE_MAX_PERCENT, APP_TEXT_SCALE_MIN_PERCENT,
+    APP_UI_SCALE_MAX_PERCENT, APP_UI_SCALE_MIN_PERCENT, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP,
+    RAIL_TEXT_SCALE_MAX_PERCENT, RAIL_TEXT_SCALE_MIN_PERCENT, UPDATE_LATENCY_OPTIONS_MS,
 };
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_SEMI_BOLD;
 
 use crate::rail_paint;
 use crate::state::{
-    next_rail_size, quiet_window_preset_index, AlertField, AutoStart, PageCommand, RailTimingField,
-    PROTECTED_PROCESS_CANDIDATES, QUIET_WINDOW_PRESET_LABELS, RAIL_SIZE_STEPS,
+    next_rail_size, next_scale_step, quiet_window_preset_index, AlertField, AutoStart, PageCommand,
+    RailTimingField, APP_TEXT_SCALE_STEPS, APP_UI_SCALE_STEPS, PROTECTED_PROCESS_CANDIDATES,
+    QUIET_WINDOW_PRESET_LABELS, RAIL_SIZE_STEPS, RAIL_TEXT_SCALE_STEPS,
 };
 use crate::ui::charts;
 use crate::ui::focus::FocusId;
@@ -93,6 +96,9 @@ const RAIL_TIMING_PLUS_FOCUS: [FocusId; 4] = [
 ];
 const RAIL_EDGE_FOCUS: FocusId = FocusId::new("settings-rail-edge");
 const RAIL_SIZE_FOCUS: FocusId = FocusId::new("settings-rail-size");
+const RAIL_TEXT_SCALE_FOCUS: FocusId = FocusId::new("settings-rail-text-scale");
+const APP_UI_SCALE_FOCUS: FocusId = FocusId::new("settings-app-ui-scale");
+const APP_TEXT_SCALE_FOCUS: FocusId = FocusId::new("settings-app-text-scale");
 const RAIL_STYLE_FOCUS: FocusId = FocusId::new("settings-rail-style");
 const RAIL_ITEM_UP_FOCUS: [FocusId; 6] = [
     FocusId::new("settings-rail-item-up-0"),
@@ -290,6 +296,8 @@ pub struct SettingsLayout {
     pub dark_style_row: SegmentRowLayout,
     pub start_row: ToggleRowLayout,
     pub tray_row: ToggleRowLayout,
+    pub app_ui_scale_row: AdjustRowLayout,
+    pub app_text_scale_row: AdjustRowLayout,
     pub rail_card: D2D_RECT_F,
     pub rail_title: D2D_RECT_F,
     pub rail_subtitle: D2D_RECT_F,
@@ -304,6 +312,7 @@ pub struct SettingsLayout {
     pub rail_items_title: D2D_RECT_F,
     pub rail_item_rows: [RailItemRowLayout; 6],
     pub rail_size_row: AdjustRowLayout,
+    pub rail_text_scale_row: AdjustRowLayout,
     pub update_latency_row: UpdateLatencyRowLayout,
     pub rail_accents_title: D2D_RECT_F,
     pub rail_accent_rows: [RailAccentRowLayout; 8],
@@ -558,6 +567,10 @@ fn rail_size_row(y: f32, left: f32, right: f32) -> AdjustRowLayout {
     }
 }
 
+fn scale_slider_row(y: f32, left: f32, right: f32) -> AdjustRowLayout {
+    rail_size_row(y, left, right)
+}
+
 fn rail_accent_row(y: f32, left: f32, right: f32) -> RailAccentRowLayout {
     let row = rect(left, y, right, y + ACCENT_ROW_HEIGHT - 4.0);
     let value = rect((right - 176.0).max(left), y + 4.0, right, y + 36.0);
@@ -649,6 +662,10 @@ fn layout_with(width: f32) -> SettingsLayout {
     row_y += TOGGLE_ROW_HEIGHT;
     let tray_row = toggle_row(row_y, inner_left, inner_right);
     row_y += TOGGLE_ROW_HEIGHT;
+    let app_ui_scale_row = scale_slider_row(row_y, inner_left, inner_right);
+    row_y += RAIL_SIZE_ROW_HEIGHT;
+    let app_text_scale_row = scale_slider_row(row_y, inner_left, inner_right);
+    row_y += RAIL_SIZE_ROW_HEIGHT;
     let appearance_card = rect(0.0, y, width, row_y + SPACE_3);
     y = appearance_card.bottom + SECTION_GAP;
 
@@ -687,6 +704,8 @@ fn layout_with(width: f32) -> SettingsLayout {
     });
     row_y += RAIL_ITEM_ROW_HEIGHT * 6.0 + SPACE_2;
     let rail_size_row = rail_size_row(row_y, inner_left, inner_right);
+    row_y += RAIL_SIZE_ROW_HEIGHT;
+    let rail_text_scale_row = scale_slider_row(row_y, inner_left, inner_right);
     row_y += RAIL_SIZE_ROW_HEIGHT;
     let update_latency_row = update_latency_row(row_y, inner_left, inner_right);
     row_y += UPDATE_LATENCY_ROW_HEIGHT;
@@ -871,6 +890,8 @@ fn layout_with(width: f32) -> SettingsLayout {
         dark_style_row,
         start_row,
         tray_row,
+        app_ui_scale_row,
+        app_text_scale_row,
         rail_card,
         rail_title,
         rail_subtitle,
@@ -885,6 +906,7 @@ fn layout_with(width: f32) -> SettingsLayout {
         rail_items_title,
         rail_item_rows,
         rail_size_row,
+        rail_text_scale_row,
         update_latency_row,
         rail_accents_title,
         rail_accent_rows,
@@ -997,6 +1019,41 @@ fn previous_rail_size(current: u32) -> u32 {
     RAIL_SIZE_STEPS[RAIL_SIZE_STEPS.len() - 1]
 }
 
+fn previous_scale(current: u32, steps: &[u32]) -> u32 {
+    for step in steps.iter().rev().copied() {
+        if step < current {
+            return step;
+        }
+    }
+    steps.last().copied().unwrap_or(current)
+}
+
+fn add_scale_slider_hits(
+    hits: &mut Vec<HitRegion>,
+    context: &PageContext<'_>,
+    row: &AdjustRowLayout,
+    steps: &[u32],
+    minus_action: Action,
+    plus_action: Action,
+    segment_action: impl Fn(u32) -> Action,
+    focus: FocusId,
+) {
+    add_hit(hits, context, row.minus, minus_action, Some(focus));
+    add_hit(hits, context, row.plus, plus_action, Some(focus));
+    let slider_bounds = screen_rect(context.viewport, row.slider, context.scroll_offset);
+    for (index, value) in steps.iter().copied().enumerate() {
+        if let Some(segment) = segment_rect(slider_bounds, index, steps.len()) {
+            if let Some(bounds) = clip_rect(segment, context.viewport) {
+                hits.push(HitRegion {
+                    bounds,
+                    action: segment_action(value),
+                    focus: Some(focus),
+                });
+            }
+        }
+    }
+}
+
 fn start_with_windows_enabled(context: &PageContext<'_>) -> bool {
     !matches!(&context.shell.auto_start, AutoStart::Unavailable(_))
 }
@@ -1100,6 +1157,42 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Some(TRAY_FOCUS),
         true,
     );
+    {
+        let ui_current = settings.app_ui_scale_percent;
+        let ui_steps = crate::state::APP_UI_SCALE_STEPS;
+        add_scale_slider_hits(
+            &mut hits,
+            context,
+            &measured.app_ui_scale_row,
+            &ui_steps,
+            Action::Command(PageCommand::SetAppUiScale(previous_scale(
+                ui_current, &ui_steps,
+            ))),
+            Action::Command(PageCommand::SetAppUiScale(crate::state::next_scale_step(
+                ui_current, &ui_steps,
+            ))),
+            |value| Action::Command(PageCommand::SetAppUiScale(value)),
+            APP_UI_SCALE_FOCUS,
+        );
+        let text_current = settings.app_text_scale_percent;
+        let text_steps = crate::state::APP_TEXT_SCALE_STEPS;
+        add_scale_slider_hits(
+            &mut hits,
+            context,
+            &measured.app_text_scale_row,
+            &text_steps,
+            Action::Command(PageCommand::SetAppTextScale(previous_scale(
+                text_current,
+                &text_steps,
+            ))),
+            Action::Command(PageCommand::SetAppTextScale(crate::state::next_scale_step(
+                text_current,
+                &text_steps,
+            ))),
+            |value| Action::Command(PageCommand::SetAppTextScale(value)),
+            APP_TEXT_SCALE_FOCUS,
+        );
+    }
 
     command_hit(
         &mut hits,
@@ -1233,6 +1326,27 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
                 });
             }
         }
+    }
+
+    {
+        let rail_text_current = settings.rail_text_scale_percent;
+        let rail_text_steps = crate::state::RAIL_TEXT_SCALE_STEPS;
+        add_scale_slider_hits(
+            &mut hits,
+            context,
+            &measured.rail_text_scale_row,
+            &rail_text_steps,
+            Action::Command(PageCommand::SetRailTextScale(previous_scale(
+                rail_text_current,
+                &rail_text_steps,
+            ))),
+            Action::Command(PageCommand::SetRailTextScale(crate::state::next_scale_step(
+                rail_text_current,
+                &rail_text_steps,
+            ))),
+            |value| Action::Command(PageCommand::SetRailTextScale(value)),
+            RAIL_TEXT_SCALE_FOCUS,
+        );
     }
 
     add_hit(
@@ -1560,7 +1674,7 @@ fn draw_icon_pack_row(
     if width(caption_bounds) <= 0.0 || height(caption_bounds) <= 0.0 {
         return;
     }
-    let max_chars = ((width(caption_bounds) / (TYPE_CAPTION * 0.55)).floor() as usize).max(1);
+    let max_chars = charts::chars_for_width(width(caption_bounds), TYPE_CAPTION * 0.55).max(1);
     for (index, line) in charts::wrap_lines(ICON_PACK_CAPTION, max_chars, 2)
         .iter()
         .enumerate()
@@ -1912,6 +2026,62 @@ fn draw_rail_size_slider(
         Icon::Plus,
         ButtonKind::Secondary,
         Action::Command(PageCommand::SetRailSize(next_rail_size(rail_size_dip))),
+        Some(focus),
+        true,
+    );
+}
+
+fn draw_scale_slider(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    row: &AdjustRowLayout,
+    label: &str,
+    percent: u32,
+    min: u32,
+    max: u32,
+    minus_action: Action,
+    plus_action: Action,
+    focus: FocusId,
+) {
+    let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
+    canvas.text_small(
+        &charts::fit_text(label, width(label_bounds), TYPE_SMALL),
+        label_bounds,
+        brush_ref(&canvas.brushes.ink),
+    );
+    let value_bounds = screen_rect(context.viewport, row.value, context.scroll_offset);
+    let value_text = format!("{percent}%");
+    let chip_width = charts::badge_width(&value_text).min(width(value_bounds));
+    let value_chip = rect(
+        value_bounds.right - chip_width,
+        value_bounds.top + 2.0,
+        value_bounds.right,
+        value_bounds.bottom - 2.0,
+    );
+    canvas.chip(value_chip, &value_text, ChipTone::Accent);
+    let slider = screen_rect(context.viewport, row.slider, context.scroll_offset);
+    let span = (max - min).max(1) as f32;
+    let fraction = (percent.clamp(min, max) - min) as f32 / span;
+    canvas.slider(slider, fraction, context.focused == Some(focus));
+    let minus = screen_rect(context.viewport, row.minus, context.scroll_offset);
+    paint_icon_button_feedback(
+        canvas,
+        context,
+        minus,
+        Icon::Minus,
+        ButtonKind::Secondary,
+        minus_action,
+        Some(focus),
+        true,
+    );
+    let plus = screen_rect(context.viewport, row.plus, context.scroll_offset);
+    paint_icon_button_feedback(
+        canvas,
+        context,
+        plus,
+        Icon::Plus,
+        ButtonKind::Secondary,
+        plus_action,
         Some(focus),
         true,
     );
@@ -2368,6 +2538,44 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
                 TRAY_FOCUS,
                 true,
             );
+            let ui_percent = context.shell.app_ui_scale_slider_value();
+            draw_scale_slider(
+                canvas,
+                context,
+                &measured.app_ui_scale_row,
+                "App UI scale",
+                ui_percent,
+                APP_UI_SCALE_MIN_PERCENT,
+                APP_UI_SCALE_MAX_PERCENT,
+                Action::Command(PageCommand::SetAppUiScale(previous_scale(
+                    ui_percent,
+                    &APP_UI_SCALE_STEPS,
+                ))),
+                Action::Command(PageCommand::SetAppUiScale(next_scale_step(
+                    ui_percent,
+                    &APP_UI_SCALE_STEPS,
+                ))),
+                APP_UI_SCALE_FOCUS,
+            );
+            let text_percent = context.shell.app_text_scale_slider_value();
+            draw_scale_slider(
+                canvas,
+                context,
+                &measured.app_text_scale_row,
+                "App text scale",
+                text_percent,
+                APP_TEXT_SCALE_MIN_PERCENT,
+                APP_TEXT_SCALE_MAX_PERCENT,
+                Action::Command(PageCommand::SetAppTextScale(previous_scale(
+                    text_percent,
+                    &APP_TEXT_SCALE_STEPS,
+                ))),
+                Action::Command(PageCommand::SetAppTextScale(next_scale_step(
+                    text_percent,
+                    &APP_TEXT_SCALE_STEPS,
+                ))),
+                APP_TEXT_SCALE_FOCUS,
+            );
         },
     );
 
@@ -2477,6 +2685,25 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             &measured.rail_size_row,
             context.shell.slider_value(),
             RAIL_SIZE_FOCUS,
+        );
+        let rail_text_percent = context.shell.rail_text_scale_slider_value();
+        draw_scale_slider(
+            canvas,
+            context,
+            &measured.rail_text_scale_row,
+            "Rail text scale",
+            rail_text_percent,
+            RAIL_TEXT_SCALE_MIN_PERCENT,
+            RAIL_TEXT_SCALE_MAX_PERCENT,
+            Action::Command(PageCommand::SetRailTextScale(previous_scale(
+                rail_text_percent,
+                &RAIL_TEXT_SCALE_STEPS,
+            ))),
+            Action::Command(PageCommand::SetRailTextScale(next_scale_step(
+                rail_text_percent,
+                &RAIL_TEXT_SCALE_STEPS,
+            ))),
+            RAIL_TEXT_SCALE_FOCUS,
         );
         draw_update_latency_row(
             canvas,
@@ -3206,5 +3433,100 @@ mod tests {
             })),
             4
         );
+    }
+
+    #[test]
+    fn scale_slider_steps_wrap_at_both_ends() {
+        assert_eq!(previous_scale(80, &APP_UI_SCALE_STEPS), 150);
+        assert_eq!(previous_scale(100, &APP_UI_SCALE_STEPS), 95);
+        assert_eq!(next_scale_step(100, &APP_UI_SCALE_STEPS), 105);
+        assert_eq!(next_scale_step(150, &APP_UI_SCALE_STEPS), 80);
+        assert_eq!(previous_scale(80, &APP_TEXT_SCALE_STEPS), 125);
+        assert_eq!(next_scale_step(125, &APP_TEXT_SCALE_STEPS), 80);
+        assert_eq!(previous_scale(80, &RAIL_TEXT_SCALE_STEPS), 140);
+        assert_eq!(next_scale_step(140, &RAIL_TEXT_SCALE_STEPS), 80);
+    }
+
+    #[test]
+    fn scale_rows_fit_cards_at_min_and_review_widths() {
+        for page_width in [680.0_f32, 760.0] {
+            let layout = layout_for(page_width);
+            let inner_left = SPACE_4.min(page_width);
+            let inner_right = (page_width - SPACE_4).max(inner_left);
+            let appearance_rows = [
+                ("app ui", &layout.app_ui_scale_row),
+                ("app text", &layout.app_text_scale_row),
+            ];
+            let mut previous_bottom = layout.tray_row.row.top;
+            for (name, row) in appearance_rows {
+                assert!(
+                    row.row.top >= previous_bottom - 1e-3,
+                    "{name} overlaps the row above at {page_width}"
+                );
+                assert!(
+                    row.row.bottom <= layout.appearance_card.bottom + 1e-3,
+                    "{name} leaves the appearance card at {page_width}"
+                );
+                assert!(row.minus.left >= inner_left - 1e-3);
+                assert!(row.plus.right <= inner_right + 1e-3);
+                assert!(row.minus.right <= row.slider.left + 1e-3);
+                assert!(row.slider.right <= row.plus.left + 1e-3);
+                assert!(
+                    width(row.slider) >= 120.0,
+                    "{name} slider is too narrow at {page_width}"
+                );
+                assert!(row.minus.bottom <= row.row.bottom + 1e-3);
+                assert!(row.plus.bottom <= row.row.bottom + 1e-3);
+                previous_bottom = row.row.bottom;
+            }
+            let rail_text = &layout.rail_text_scale_row;
+            assert!(
+                rail_text.row.top >= layout.rail_size_row.row.bottom - 1e-3,
+                "rail text scale overlaps rail size at {page_width}"
+            );
+            assert!(rail_text.row.bottom <= layout.rail_card.bottom + 1e-3);
+            assert!(rail_text.minus.left >= inner_left - 1e-3);
+            assert!(rail_text.plus.right <= inner_right + 1e-3);
+            assert!(rail_text.minus.right <= rail_text.slider.left + 1e-3);
+            assert!(rail_text.slider.right <= rail_text.plus.left + 1e-3);
+            assert!(width(rail_text.slider) >= 120.0);
+            assert!(layout.appearance_card.bottom <= layout.rail_card.top);
+            assert!(layout.rail_card.bottom <= layout.alerts_card.top);
+        }
+    }
+
+    #[test]
+    fn scale_rows_are_in_settings_focus_order_with_labels() {
+        let entries = crate::ui::pages::focus_entries(crate::state::Page::Settings);
+        let position = |id: &str| {
+            entries
+                .iter()
+                .position(|entry| entry.focus.as_str() == id)
+                .unwrap_or_else(|| panic!("missing focus entry {id}"))
+        };
+        let tray = position("settings-close-to-tray");
+        let app_ui = position("settings-app-ui-scale");
+        let app_text = position("settings-app-text-scale");
+        let rail = position("settings-rail");
+        let rail_size = position("settings-rail-size");
+        let rail_text = position("settings-rail-text-scale");
+        assert!(tray < app_ui && app_ui < app_text && app_text < rail);
+        assert!(rail_size < rail_text);
+
+        assert_eq!(entries[app_ui].label, "App UI scale");
+        assert_eq!(entries[app_text].label, "App text scale");
+        assert_eq!(entries[rail_text].label, "Rail text scale");
+        assert!(matches!(
+            entries[app_ui].control,
+            crate::ui::pages::PageControl::Command(crate::state::PageCommand::CycleAppUiScale)
+        ));
+        assert!(matches!(
+            entries[app_text].control,
+            crate::ui::pages::PageControl::Command(crate::state::PageCommand::CycleAppTextScale)
+        ));
+        assert!(matches!(
+            entries[rail_text].control,
+            crate::ui::pages::PageControl::Command(crate::state::PageCommand::CycleRailTextScale)
+        ));
     }
 }

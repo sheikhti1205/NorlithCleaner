@@ -450,7 +450,7 @@ fn chars_per_line(width: f32, font_size: f32) -> usize {
     if !width.is_finite() || width <= 0.0 || !font_size.is_finite() || font_size <= 0.0 {
         return 1;
     }
-    ((width / (font_size * CHAR_WIDTH_FACTOR)).floor() as usize).max(1)
+    charts::chars_for_width(width, font_size * CHAR_WIDTH_FACTOR).max(1)
 }
 
 fn layout_entries(

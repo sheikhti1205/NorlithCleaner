@@ -174,11 +174,15 @@ impl DataChartMode {
     pub fn description(self) -> &'static str {
         match self {
             DataChartMode::List => "Readable rows with label, value and detail; no plotted axis.",
-            DataChartMode::Bars => "Horizontal bars sized by each row's share of the largest value.",
+            DataChartMode::Bars => {
+                "Horizontal bars sized by each row's share of the largest value."
+            }
             DataChartMode::Line => "Connected line plot of each row's numeric value.",
             DataChartMode::Area => "Line plot with the area under the line filled.",
             DataChartMode::Dotted => "Dashed trend line with point markers.",
-            DataChartMode::Petals => "Radial wedges sized by value, like a donut of each row's share.",
+            DataChartMode::Petals => {
+                "Radial wedges sized by value, like a donut of each row's share."
+            }
             DataChartMode::Spark => "Compact trend sparkline without axis labels.",
             DataChartMode::Combo => "Bars with a trend line drawn over them.",
         }
@@ -360,7 +364,11 @@ pub fn draw_mode_selector(
         canvas.fill_round(row.bounds, RADIUS_CONTROL, brush_ref(&canvas.brushes.track));
         for (mode, segment) in row.segments {
             if mode == selected {
-                canvas.fill_round(segment, RADIUS_SMALL, brush_ref(&canvas.brushes.accent_soft));
+                canvas.fill_round(
+                    segment,
+                    RADIUS_SMALL,
+                    brush_ref(&canvas.brushes.accent_soft),
+                );
                 canvas.stroke_round(
                     segment,
                     RADIUS_SMALL,
@@ -591,11 +599,7 @@ fn format_amount(value: f64, format: ChartValueFormat) -> String {
     format.format_value(value)
 }
 
-fn hovered_plot_index(
-    plot: D2D_RECT_F,
-    count: usize,
-    mouse: Option<(f32, f32)>,
-) -> Option<usize> {
+fn hovered_plot_index(plot: D2D_RECT_F, count: usize, mouse: Option<(f32, f32)>) -> Option<usize> {
     if count == 0 {
         return None;
     }
@@ -1127,10 +1131,7 @@ mod tests {
     #[test]
     fn hover_only_triggers_inside_the_plot_body() {
         let plot = bounds(10.0, 20.0, 110.0, 120.0);
-        assert_eq!(
-            hovered_plot_index(plot, 4, Some((60.0, 70.0))),
-            Some(2)
-        );
+        assert_eq!(hovered_plot_index(plot, 4, Some((60.0, 70.0))), Some(2));
         assert_eq!(hovered_plot_index(plot, 4, Some((12.0, 20.0))), Some(0));
         assert_eq!(hovered_plot_index(plot, 4, Some((60.0, 121.0))), None);
         assert_eq!(hovered_plot_index(plot, 4, Some((60.0, 19.0))), None);
@@ -1151,10 +1152,7 @@ mod tests {
         assert_eq!(body_height(DataChartMode::Petals, 0), 56.0);
         let zero_rows = body_rows(bounds(0.0, 0.0, 100.0, 190.0), 0);
         assert!(zero_rows.is_empty());
-        assert_eq!(
-            body_rows(bounds(0.0, 0.0, 100.0, 190.0), 2).len(),
-            2
-        );
+        assert_eq!(body_rows(bounds(0.0, 0.0, 100.0, 190.0), 2).len(), 2);
     }
 
     #[test]

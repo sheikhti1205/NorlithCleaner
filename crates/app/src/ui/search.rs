@@ -43,6 +43,8 @@ pub enum SettingsRow {
     Icons,
     StartWithWindows,
     CloseToTray,
+    AppUiScale,
+    AppTextScale,
     Rail,
     MusicAutohide,
     RailEdge,
@@ -54,17 +56,20 @@ pub enum SettingsRow {
     RailTiming,
     RailItems,
     RailSize,
+    RailTextScale,
     UpdateLatency,
     AlertClearance,
     QuietHours,
 }
 
 impl SettingsRow {
-    pub const ALL: [SettingsRow; 18] = [
+    pub const ALL: [SettingsRow; 21] = [
         SettingsRow::Theme,
         SettingsRow::Icons,
         SettingsRow::StartWithWindows,
         SettingsRow::CloseToTray,
+        SettingsRow::AppUiScale,
+        SettingsRow::AppTextScale,
         SettingsRow::Rail,
         SettingsRow::MusicAutohide,
         SettingsRow::RailEdge,
@@ -74,6 +79,7 @@ impl SettingsRow {
         SettingsRow::RailGradient,
         SettingsRow::RailItems,
         SettingsRow::RailSize,
+        SettingsRow::RailTextScale,
         SettingsRow::UpdateLatency,
         SettingsRow::RailColors,
         SettingsRow::RailTiming,
@@ -87,6 +93,8 @@ impl SettingsRow {
             SettingsRow::Icons => "App icons",
             SettingsRow::StartWithWindows => "Start with Windows",
             SettingsRow::CloseToTray => "Close to tray",
+            SettingsRow::AppUiScale => "App UI scale",
+            SettingsRow::AppTextScale => "App text scale",
             SettingsRow::Rail => "Edge rail",
             SettingsRow::MusicAutohide => "Auto-hide music disc",
             SettingsRow::RailEdge => "Rail side",
@@ -98,6 +106,7 @@ impl SettingsRow {
             SettingsRow::RailTiming => "Rail and toast timing",
             SettingsRow::RailItems => "Rail items and order",
             SettingsRow::RailSize => "Rail size",
+            SettingsRow::RailTextScale => "Rail text scale",
             SettingsRow::UpdateLatency => "Update latency",
             SettingsRow::AlertClearance => "Alert clearance margins",
             SettingsRow::QuietHours => "Quiet hours",
@@ -110,6 +119,8 @@ impl SettingsRow {
             SettingsRow::Icons => "settings-icon-pack",
             SettingsRow::StartWithWindows => "settings-start-with-windows",
             SettingsRow::CloseToTray => "settings-close-to-tray",
+            SettingsRow::AppUiScale => "settings-app-ui-scale",
+            SettingsRow::AppTextScale => "settings-app-text-scale",
             SettingsRow::Rail => "settings-rail",
             SettingsRow::MusicAutohide => "settings-rail-music-autohide",
             SettingsRow::RailEdge => "settings-rail-edge",
@@ -121,6 +132,7 @@ impl SettingsRow {
             SettingsRow::RailTiming => "settings-rail-dwell-minus",
             SettingsRow::RailItems => "settings-rail-item-toggle-0",
             SettingsRow::RailSize => "settings-rail-size",
+            SettingsRow::RailTextScale => "settings-rail-text-scale",
             SettingsRow::UpdateLatency => "settings-update-latency",
             SettingsRow::AlertClearance => "settings-hysteresis-memory-minus",
             SettingsRow::QuietHours => "settings-quiet-window",
@@ -133,6 +145,8 @@ impl SettingsRow {
             SettingsRow::Icons => "app icons icon pack lucide tabler classic style appearance",
             SettingsRow::StartWithWindows => "startup logon sign-in task automatic launch",
             SettingsRow::CloseToTray => "tray notification area close window hide",
+            SettingsRow::AppUiScale => "app ui scale zoom layout interface size slider",
+            SettingsRow::AppTextScale => "app text scale font size text slider",
             SettingsRow::Rail => "edge rail floating overlay enable show hide",
             SettingsRow::MusicAutohide => "auto hide music disc media playing spotify",
             SettingsRow::RailEdge => "rail side left right edge placement",
@@ -152,6 +166,7 @@ impl SettingsRow {
                 "rail items order visibility battery network memory cpu gpu disk scroll"
             }
             SettingsRow::RailSize => "rail scale size slider width",
+            SettingsRow::RailTextScale => "rail text scale font size label slider",
             SettingsRow::UpdateLatency => "update latency refresh interval timer speed seconds",
             SettingsRow::AlertClearance => {
                 "alert hysteresis clearance margin memory disk battery threshold"
@@ -697,6 +712,39 @@ mod tests {
             theme.first().map(|item| item.action),
             Some(SearchAction::SetTheme(AppTheme::Amoled))
         );
+    }
+
+    #[test]
+    fn scale_settings_rows_are_searchable_with_keywords_and_target_ids() {
+        let index = SearchIndex::build(false, true);
+        for (query, row) in [
+            ("app ui scale", SettingsRow::AppUiScale),
+            ("zoom", SettingsRow::AppUiScale),
+            ("app text scale", SettingsRow::AppTextScale),
+            ("font size", SettingsRow::AppTextScale),
+            ("rail text scale", SettingsRow::RailTextScale),
+            ("rail label", SettingsRow::RailTextScale),
+        ] {
+            let results = index.filter(query);
+            assert!(
+                results
+                    .iter()
+                    .any(|item| item.action == SearchAction::OpenSettingsRow(row)),
+                "query {query:?} did not include {row:?}"
+            );
+        }
+        assert_eq!(SettingsRow::AppUiScale.target_id(), "settings-app-ui-scale");
+        assert_eq!(
+            SettingsRow::AppTextScale.target_id(),
+            "settings-app-text-scale"
+        );
+        assert_eq!(
+            SettingsRow::RailTextScale.target_id(),
+            "settings-rail-text-scale"
+        );
+        assert_eq!(SettingsRow::AppUiScale.label(), "App UI scale");
+        assert_eq!(SettingsRow::AppTextScale.label(), "App text scale");
+        assert_eq!(SettingsRow::RailTextScale.label(), "Rail text scale");
     }
 
     #[test]

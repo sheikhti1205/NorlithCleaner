@@ -385,6 +385,23 @@ normalized. Chart range, presentation and zoom state are stored per page (and pe
 and Activity section) in the same settings file so returning to a page or restarting the app
 keeps the view until it is changed or reset; invalid stored values fall back silently.
 
+Three independent percentage scales are stored in the same file as `appUiScalePercent`
+(80-150%, default 100, step 5), `appTextScalePercent` (80-125%, default 100, step 5) and
+`railTextScalePercent` (80-140%, default 100, step 5). Loaded values are clamped to their
+ranges, and missing or invalid entries use 100. App UI scale is a true layout and render
+scale: the shell and pages lay out at the physical client DIP size divided by the scale,
+that logical content is painted through a scaled Direct2D world transform, mouse input is
+mapped back into logical coordinates for hit testing and dragging, accessibility bounds
+are converted to physical screen pixels, and captures use the same layout and transform.
+At 100% the transform is the identity. App text scale multiplies font sizes at the single
+`Canvas::text` draw point and in the shared fitting, wrapping and tooltip measurement
+helpers, so truncation, line wrapping and tooltip placement follow the drawn glyphs in
+live painting and captures. Rail text scale scales the rail paint text helper and the
+clipped label lengths for the rail, its hover card/popups and music/settings panels; rail
+geometry and ring sizes remain controlled only by Rail size, and the settings rail preview
+uses the same rail scale. Each control has minus/plus buttons and a stepped slider in
+Settings and applies live while dragged or changed.
+
 ## Known upstream failure modes
 
 The upstream project has reports of the window freezing, of Optimize getting stuck, and of

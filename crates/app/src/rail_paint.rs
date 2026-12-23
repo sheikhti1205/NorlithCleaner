@@ -102,6 +102,33 @@ pub(crate) struct RingAccentPaint {
     pub gradient: bool,
 }
 
+static RAIL_TEXT_SCALE_PERCENT: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(100);
+
+/// Sets the ambient rail text scale used by rail text drawing and clipping.
+pub fn set_rail_text_scale_percent(percent: u32) {
+    let percent = norlith_core::settings::clamp_rail_text_scale_percent(percent);
+    RAIL_TEXT_SCALE_PERCENT.store(percent, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The ambient rail text scale as a multiplier.
+pub fn rail_text_scale_factor() -> f32 {
+    RAIL_TEXT_SCALE_PERCENT.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0
+}
+
+fn sanitize_rail_text_scale(scale: f32) -> f32 {
+    if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    }
+}
+
+/// Scales one rail text size by a text scale multiplier.
+fn scaled_rail_text_size(size: f32, scale: f32) -> f32 {
+    size * sanitize_rail_text_scale(scale)
+}
+
 /// What the rail shows at one instant. Slots are the three visible rail ring
 /// positions; the app maps the configured item order and scroll offset into
 /// them before painting.
@@ -111,6 +138,8 @@ pub struct Scene {
     /// Accent theme, gradient flag and per-ring overrides in force.
     pub look: RailLook,
     pub variant: RailVariant,
+    /// Rail text scale in percent.
+    pub rail_text_scale_percent: u32,
     /// Milliseconds since the opening began; `u64::MAX` means settled.
     pub elapsed_ms: u64,
     pub entry_fraction: f32,
@@ -732,6 +761,7 @@ fn text(
     align: DWRITE_TEXT_ALIGNMENT,
 ) -> Result<()> {
     let units: Vec<u16> = value.encode_utf16().collect();
+    let size = scaled_rail_text_size(size, rail_text_scale_factor());
     let format: IDWriteTextFormat = unsafe {
         write.CreateTextFormat(
             w!("Segoe UI"),
@@ -1144,7 +1174,10 @@ fn music_note(
     Ok(())
 }
 
-fn clip_text(value: &str, limit: usize) -> String {
+fn clip_text_at_scale(value: &str, limit: usize, scale: f32) -> String {
+    let scale = sanitize_rail_text_scale(scale);
+    let scaled = ((limit as f32) / scale).floor() as usize;
+    let limit = scaled.max(1);
     let chars: Vec<char> = value.chars().collect();
     if chars.len() <= limit {
         value.to_string()
@@ -1153,6 +1186,10 @@ fn clip_text(value: &str, limit: usize) -> String {
         out.push('\u{2026}');
         out
     }
+}
+
+fn clip_text(value: &str, limit: usize) -> String {
+    clip_text_at_scale(value, limit, rail_text_scale_factor())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2289,6 +2326,7 @@ pub(crate) fn draw_preview(
     readings: &crate::rail::PreviewReadings,
 ) -> Result<()> {
     let mut saved = identity();
+    set_rail_text_scale_percent(settings.rail_text_scale_percent);
     // SAFETY: the host keeps the canvas alive; restore its page transform on
     // both success and drawing failure. Geometry must use this target's factory.
     let factory = unsafe {
@@ -2364,6 +2402,7 @@ pub fn draw_scene(
     scene: &Scene,
 ) -> Result<()> {
     let palette = RailPalette::for_look(scene.theme, scene.look);
+    set_rail_text_scale_percent(scene.rail_text_scale_percent);
     let style = stroke_style(factory)?;
     let base = work_transform(layout);
     let dir = match layout.edge {
@@ -2655,6 +2694,25 @@ mod tests {
 
     fn luminance(value: D2D1_COLOR_F) -> f32 {
         0.2126 * value.r + 0.7152 * value.g + 0.0722 * value.b
+    }
+
+    #[test]
+    fn rail_text_scale_fits_labels_at_range_ends() {
+        let sample = "A very long track title indeed";
+        let small = clip_text_at_scale(sample, 14, 0.8);
+        let large = clip_text_at_scale(sample, 14, 1.4);
+        assert_eq!(small.chars().count(), 17);
+        assert_eq!(large.chars().count(), 10);
+        assert!(large.ends_with('\u{2026}'));
+        assert_eq!(clip_text_at_scale("short", 14, 1.4), "short");
+        assert_eq!(clip_text_at_scale(sample, 1, 1.4).chars().count(), 1);
+
+        let scaled = |scale: f32| scaled_rail_text_size(12.0, scale);
+        assert!((scaled(0.8) - 9.6).abs() < 1e-4);
+        assert!((scaled(1.0) - 12.0).abs() < 1e-4);
+        assert!((scaled(1.4) - 16.8).abs() < 1e-4);
+        assert!((scaled(f32::NAN) - 12.0).abs() < 1e-4);
+        assert!((scaled(-1.0) - 12.0).abs() < 1e-4);
     }
 
     #[test]

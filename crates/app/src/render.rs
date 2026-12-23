@@ -239,6 +239,10 @@ pub fn capture_page_with_options(
     let height_f = height as f32;
     let width_i = width as i32;
     let height_i = height as i32;
+    let capture_settings = shell.current_settings();
+    let ui_scale = capture_settings.app_ui_scale().max(0.01);
+    let logical_width = width_f / ui_scale;
+    let logical_height = height_f / ui_scale;
     let dib = Dib::new(width_i, height_i)?;
 
     let page = shell.current_page();
@@ -284,7 +288,8 @@ pub fn capture_page_with_options(
     let expansion = motion
         .sample(motion::SIDEBAR, now_ms)
         .unwrap_or(if collapsed { 0.0 } else { 1.0 });
-    let layout = ui::shell_layout_with_expansion(width_f, height_f, collapsed, expansion);
+    let layout =
+        ui::shell_layout_with_expansion(logical_width, logical_height, collapsed, expansion);
     let viewport = ui::content_viewport(&layout);
     let viewport_width = (viewport.right - viewport.left).max(0.0);
     let viewport_height = (viewport.bottom - viewport.top).max(0.0);
@@ -343,6 +348,8 @@ pub fn capture_page_with_options(
             .BindDC(dib.memory, &bounds)
             .map_err(|error| format!("The picture target could not bind the bitmap: {error}"))?;
 
+        let previous_text_scale = crate::ui::charts::text_scale_percent();
+        crate::ui::charts::set_text_scale_percent(capture_settings.app_text_scale_percent);
         target.BeginDraw();
         let base: &ID2D1RenderTarget = &target;
         let motion_frame = motion.sample_frame(now_ms);
@@ -351,18 +358,16 @@ pub fn capture_page_with_options(
         let page_alpha = crate::host::clamp_alpha(motion_frame.page);
         let window_offset = (1.0 - window_alpha) * motion::WINDOW_RISE_DIP;
         let page_slide = (1.0 - page_alpha) * motion::PAGE_RISE_DIP;
-        if window_offset > 0.0001 {
-            let matrix = windows::Foundation::Numerics::Matrix3x2 {
-                m11: 1.0,
-                m12: 0.0,
-                m21: 0.0,
-                m22: 1.0,
-                m31: 0.0,
-                m32: window_offset,
-            };
-            unsafe {
-                base.SetTransform(&matrix);
-            }
+        let matrix = windows::Foundation::Numerics::Matrix3x2 {
+            m11: ui_scale,
+            m12: 0.0,
+            m21: 0.0,
+            m22: ui_scale,
+            m31: 0.0,
+            m32: window_offset * ui_scale,
+        };
+        unsafe {
+            base.SetTransform(&matrix);
         }
         let context = PageContext {
             page,
@@ -416,12 +421,11 @@ pub fn capture_page_with_options(
                 Ok(())
             })
         })();
-        if window_offset > 0.0001 {
-            unsafe {
-                base.SetTransform(&windows::Foundation::Numerics::Matrix3x2::identity());
-            }
+        unsafe {
+            base.SetTransform(&windows::Foundation::Numerics::Matrix3x2::identity());
         }
         let end_result = target.EndDraw(None, None);
+        crate::ui::charts::set_text_scale_percent(previous_text_scale);
         if let Err(error) = draw_result {
             return Err(format!("The shell could not be painted: {error}"));
         }

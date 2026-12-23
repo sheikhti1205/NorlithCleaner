@@ -1314,7 +1314,7 @@ fn popup_right_height(metrics: &PopupMetrics, cooldown_stacked: bool, sub_cols: 
 }
 
 fn popup_button_text_width(label: &str) -> f32 {
-    label.chars().count() as f32 * TYPE_BODY * POPUP_BUTTON_TEXT_FACTOR
+    label.chars().count() as f32 * TYPE_BODY * POPUP_BUTTON_TEXT_FACTOR * charts::text_scale_factor()
 }
 
 fn popup_button_required_width(label: &str) -> f32 {
@@ -1972,7 +1972,7 @@ fn wrapped_caption_lines(text: &str, available_width: f32, max_lines: usize) -> 
         return Vec::new();
     }
     let char_width = (TYPE_CAPTION * 0.62).max(1.0);
-    let max_chars = ((available_width / char_width).floor() as usize).max(8);
+    let max_chars = charts::chars_for_width(available_width, char_width).max(8);
     charts::wrap_lines(text, max_chars, max_lines)
 }
 
@@ -4307,7 +4307,11 @@ mod tests {
                 layout.content_bottom <= disclosure.top + 0.001,
                 "{label}: disclosure overlaps content"
             );
-            let footer_top = layout.discard.top.min(layout.save.top).min(layout.footer_note.top);
+            let footer_top = layout
+                .discard
+                .top
+                .min(layout.save.top)
+                .min(layout.footer_note.top);
             assert!(
                 disclosure.bottom <= footer_top + 0.001,
                 "{label}: disclosure overlaps footer"
@@ -4550,7 +4554,10 @@ mod tests {
             let lines = wrapped_caption_lines(SCHEDULE_DISCLOSURE, width(disclosure), 3);
             assert_eq!(lines.join(" "), SCHEDULE_DISCLOSURE);
             for line in &lines {
-                assert_eq!(charts::fit_text(line, width(disclosure), TYPE_CAPTION), *line);
+                assert_eq!(
+                    charts::fit_text(line, width(disclosure), TYPE_CAPTION),
+                    *line
+                );
             }
         }
         let tight = popup_layout(rect(0.0, 0.0, 320.0, 480.0), interval(60));
@@ -4574,12 +4581,10 @@ mod tests {
                 layout.calendar_weekday_headers[0].bottom
                     <= layout.calendar_cells[0].bounds.top + 0.001
             );
-            assert!(
-                layout
-                    .calendar_cells
-                    .iter()
-                    .all(|cell| cell.bounds.top >= layout.calendar_legend.bottom - 0.001)
-            );
+            assert!(layout
+                .calendar_cells
+                .iter()
+                .all(|cell| cell.bounds.top >= layout.calendar_legend.bottom - 0.001));
             assert!(
                 layout.calendar_legend.top >= 0.0
                     && layout.calendar_legend.bottom <= height(viewport) + 0.001,

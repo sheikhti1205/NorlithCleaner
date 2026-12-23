@@ -249,7 +249,7 @@ fn wrap_dialog_paragraphs(value: &str, max_chars: usize, max_lines: usize) -> Ve
 /// the same number of lines the painter draws.
 fn dialog_body_lines(dialog: &Dialog, dialog_width: f32) -> Vec<String> {
     let inner = (dialog_width - SPACE_5 * 2.0).max(40.0);
-    let max_chars = ((inner / (TYPE_SMALL * 0.68)).floor() as usize).max(8);
+    let max_chars = charts::chars_for_width(inner, TYPE_SMALL * 0.68).max(8);
     wrap_dialog_paragraphs(&dialog.body, max_chars, 24)
 }
 
@@ -257,7 +257,7 @@ fn dialog_body_lines(dialog: &Dialog, dialog_width: f32) -> Vec<String> {
 /// modal's inner width.
 fn dialog_detail_lines(dialog: &Dialog, dialog_width: f32) -> Vec<String> {
     let inner = (dialog_width - SPACE_5 * 2.0).max(40.0);
-    let max_chars = ((inner / (TYPE_CAPTION * 0.68)).floor() as usize).max(8);
+    let max_chars = charts::chars_for_width(inner, TYPE_CAPTION * 0.68).max(8);
     let mut lines = Vec::new();
     for detail in &dialog.detail_lines {
         lines.extend(wrap_dialog_paragraphs(detail, max_chars, 8));

@@ -371,6 +371,15 @@ impl Default for UsageSort {
 /// Selectable rail sizes, in DIP, used by the Settings slider steps.
 pub const RAIL_SIZE_STEPS: [u32; 7] = [34, 40, 46, 51, 57, 62, 68];
 
+/// Selectable App UI scale steps, in percent.
+pub const APP_UI_SCALE_STEPS: [u32; 15] =
+    [80, 85, 90, 95, 100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 150];
+/// Selectable App text scale steps, in percent.
+pub const APP_TEXT_SCALE_STEPS: [u32; 10] = [80, 85, 90, 95, 100, 105, 110, 115, 120, 125];
+/// Selectable Rail text scale steps, in percent.
+pub const RAIL_TEXT_SCALE_STEPS: [u32; 13] =
+    [80, 85, 90, 95, 100, 105, 110, 115, 120, 125, 130, 135, 140];
+
 /// Number of quiet-hour presets offered by Settings.
 pub const QUIET_WINDOW_PRESET_COUNT: u8 = 4;
 /// Index of the custom quiet-window choice after the four presets.
@@ -432,6 +441,12 @@ pub enum PageCommand {
     CycleRailEdge,
     SetRailSize(u32),
     CycleRailSize,
+    SetAppUiScale(u32),
+    CycleAppUiScale,
+    SetAppTextScale(u32),
+    CycleAppTextScale,
+    SetRailTextScale(u32),
+    CycleRailTextScale,
     SetRailPosition(u8),
     SetRailVariant(RailVariant),
     CycleRailVariant,
@@ -644,6 +659,9 @@ pub struct Shell {
     sign_in_message: Mutex<Option<String>>,
     slider_preview: Mutex<Option<u32>>,
     rail_position_preview: Mutex<Option<u8>>,
+    app_ui_scale_preview: Mutex<Option<u32>>,
+    app_text_scale_preview: Mutex<Option<u32>>,
+    rail_text_scale_preview: Mutex<Option<u32>>,
     tray_present: AtomicBool,
     rail_visible: AtomicBool,
     music_playing: AtomicBool,
@@ -837,6 +855,9 @@ impl Shell {
             sign_in_message: Mutex::new(None),
             slider_preview: Mutex::new(None),
             rail_position_preview: Mutex::new(None),
+            app_ui_scale_preview: Mutex::new(None),
+            app_text_scale_preview: Mutex::new(None),
+            rail_text_scale_preview: Mutex::new(None),
             tray_present: AtomicBool::new(false),
             rail_visible: AtomicBool::new(false),
             music_playing: AtomicBool::new(false),
@@ -2682,6 +2703,27 @@ impl Shell {
             PageCommand::CycleRailSize => {
                 self.set_rail_size(next_rail_size(self.settings.current().rail_size_dip));
             }
+            PageCommand::SetAppUiScale(percent) => self.set_app_ui_scale(percent),
+            PageCommand::CycleAppUiScale => {
+                self.set_app_ui_scale(next_scale_step(
+                    self.settings.current().app_ui_scale_percent,
+                    &APP_UI_SCALE_STEPS,
+                ));
+            }
+            PageCommand::SetAppTextScale(percent) => self.set_app_text_scale(percent),
+            PageCommand::CycleAppTextScale => {
+                self.set_app_text_scale(next_scale_step(
+                    self.settings.current().app_text_scale_percent,
+                    &APP_TEXT_SCALE_STEPS,
+                ));
+            }
+            PageCommand::SetRailTextScale(percent) => self.set_rail_text_scale(percent),
+            PageCommand::CycleRailTextScale => {
+                self.set_rail_text_scale(next_scale_step(
+                    self.settings.current().rail_text_scale_percent,
+                    &RAIL_TEXT_SCALE_STEPS,
+                ));
+            }
             PageCommand::SetRailPosition(percent) => self.set_rail_position_percent(percent),
             PageCommand::SetRailVariant(variant) => self.set_rail_variant(variant),
             PageCommand::CycleRailVariant => self.cycle_rail_variant(),
@@ -3083,6 +3125,48 @@ impl Shell {
                     "Rail size: {dip} DIP ({:.2}×).",
                     dip as f32 / norlith_core::settings::RAIL_WIDTH_DIP as f32
                 ));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn set_app_ui_scale(&self, percent: u32) {
+        let percent = norlith_core::settings::clamp_app_ui_scale_percent(percent);
+        match self.settings.change(|settings| CleanerSettings {
+            app_ui_scale_percent: percent,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!("App UI scale: {percent}%."));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn set_app_text_scale(&self, percent: u32) {
+        let percent = norlith_core::settings::clamp_app_text_scale_percent(percent);
+        match self.settings.change(|settings| CleanerSettings {
+            app_text_scale_percent: percent,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!("App text scale: {percent}%."));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    pub fn set_rail_text_scale(&self, percent: u32) {
+        let percent = norlith_core::settings::clamp_rail_text_scale_percent(percent);
+        match self.settings.change(|settings| CleanerSettings {
+            rail_text_scale_percent: percent,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!("Rail text scale: {percent}%."));
                 self.post(WM_APP_SETTINGS_CHANGED);
             }
             Err(error) => self.set_status(format!("The change could not be saved: {error}")),
@@ -3568,8 +3652,47 @@ impl Shell {
         *self.rail_position_preview.lock().unwrap() = Some(percent.min(100));
     }
 
+    pub fn set_app_ui_scale_preview(&self, percent: Option<u32>) {
+        *self.app_ui_scale_preview.lock().unwrap() =
+            percent.map(norlith_core::settings::clamp_app_ui_scale_percent);
+    }
+
+    pub fn set_app_text_scale_preview(&self, percent: Option<u32>) {
+        *self.app_text_scale_preview.lock().unwrap() =
+            percent.map(norlith_core::settings::clamp_app_text_scale_percent);
+    }
+
+    pub fn set_rail_text_scale_preview(&self, percent: Option<u32>) {
+        *self.rail_text_scale_preview.lock().unwrap() =
+            percent.map(norlith_core::settings::clamp_rail_text_scale_percent);
+    }
+
     pub fn rail_slider_active(&self) -> bool {
         self.slider_preview.lock().unwrap().is_some()
+    }
+
+    pub fn app_ui_scale_slider_active(&self) -> bool {
+        self.app_ui_scale_preview.lock().unwrap().is_some()
+    }
+
+    pub fn app_text_scale_slider_active(&self) -> bool {
+        self.app_text_scale_preview.lock().unwrap().is_some()
+    }
+
+    pub fn rail_text_scale_slider_active(&self) -> bool {
+        self.rail_text_scale_preview.lock().unwrap().is_some()
+    }
+
+    /// Effective main-window settings, including any live slider previews.
+    pub fn window_settings(&self) -> CleanerSettings {
+        let mut settings = self.current_settings();
+        if let Some(percent) = *self.app_ui_scale_preview.lock().unwrap() {
+            settings.app_ui_scale_percent = percent;
+        }
+        if let Some(percent) = *self.app_text_scale_preview.lock().unwrap() {
+            settings.app_text_scale_percent = percent;
+        }
+        settings
     }
 
     /// Preview edits never enter unrelated settings saves.
@@ -3581,12 +3704,18 @@ impl Shell {
         if let Some(position) = *self.rail_position_preview.lock().unwrap() {
             settings.rail_position_percent = position;
         }
+        if let Some(percent) = *self.rail_text_scale_preview.lock().unwrap() {
+            settings.rail_text_scale_percent = percent;
+        }
         settings
     }
 
     pub fn finish_rail_preview(&self, save: bool) {
         let size = self.slider_preview.lock().unwrap().take();
         let position = self.rail_position_preview.lock().unwrap().take();
+        let app_ui = self.app_ui_scale_preview.lock().unwrap().take();
+        let app_text = self.app_text_scale_preview.lock().unwrap().take();
+        let rail_text = self.rail_text_scale_preview.lock().unwrap().take();
         if save {
             let current = self.current_settings();
             if let Some(size) = size.filter(|size| *size != current.rail_size_dip) {
@@ -3594,6 +3723,15 @@ impl Shell {
             }
             if let Some(position) = position.filter(|p| *p != current.rail_position_percent) {
                 self.set_rail_position_percent(position);
+            }
+            if let Some(percent) = app_ui.filter(|p| *p != current.app_ui_scale_percent) {
+                self.set_app_ui_scale(percent);
+            }
+            if let Some(percent) = app_text.filter(|p| *p != current.app_text_scale_percent) {
+                self.set_app_text_scale(percent);
+            }
+            if let Some(percent) = rail_text.filter(|p| *p != current.rail_text_scale_percent) {
+                self.set_rail_text_scale(percent);
             }
         }
     }
@@ -3603,6 +3741,27 @@ impl Shell {
             .lock()
             .unwrap()
             .unwrap_or_else(|| self.settings.current().rail_size_dip)
+    }
+
+    pub fn app_ui_scale_slider_value(&self) -> u32 {
+        self.app_ui_scale_preview
+            .lock()
+            .unwrap()
+            .unwrap_or_else(|| self.settings.current().app_ui_scale_percent)
+    }
+
+    pub fn app_text_scale_slider_value(&self) -> u32 {
+        self.app_text_scale_preview
+            .lock()
+            .unwrap()
+            .unwrap_or_else(|| self.settings.current().app_text_scale_percent)
+    }
+
+    pub fn rail_text_scale_slider_value(&self) -> u32 {
+        self.rail_text_scale_preview
+            .lock()
+            .unwrap()
+            .unwrap_or_else(|| self.settings.current().rail_text_scale_percent)
     }
 
     pub fn start_cleanup(self: &Arc<Self>) {
@@ -3880,6 +4039,16 @@ pub fn next_rail_size(current: u32) -> u32 {
         }
     }
     RAIL_SIZE_STEPS[0]
+}
+
+/// Next value in a scale step table after `current`, wrapping to the first.
+pub fn next_scale_step(current: u32, steps: &[u32]) -> u32 {
+    for step in steps {
+        if *step > current {
+            return *step;
+        }
+    }
+    steps.first().copied().unwrap_or(current)
 }
 
 pub fn preset_name(preset: CleanupPreset) -> &'static str {
@@ -4223,6 +4392,54 @@ mod tests {
             before.rail_position_percent
         );
         assert_eq!(state.saves.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn scale_commands_persist_clamp_and_cycle() {
+        let (shell, _state) = draft_shell(Vec::new());
+        assert_eq!(shell.current_settings().app_ui_scale_percent, 100);
+        assert_eq!(shell.current_settings().app_text_scale_percent, 100);
+        assert_eq!(shell.current_settings().rail_text_scale_percent, 100);
+
+        shell.apply_page_command(PageCommand::SetAppUiScale(130));
+        assert_eq!(shell.current_settings().app_ui_scale_percent, 130);
+        shell.apply_page_command(PageCommand::SetAppUiScale(999));
+        assert_eq!(shell.current_settings().app_ui_scale_percent, 150);
+        shell.apply_page_command(PageCommand::SetAppUiScale(1));
+        assert_eq!(shell.current_settings().app_ui_scale_percent, 80);
+        shell.apply_page_command(PageCommand::CycleAppUiScale);
+        assert_eq!(shell.current_settings().app_ui_scale_percent, 85);
+
+        shell.apply_page_command(PageCommand::SetAppTextScale(120));
+        assert_eq!(shell.current_settings().app_text_scale_percent, 120);
+        shell.apply_page_command(PageCommand::CycleAppTextScale);
+        assert_eq!(shell.current_settings().app_text_scale_percent, 125);
+        shell.apply_page_command(PageCommand::CycleAppTextScale);
+        assert_eq!(shell.current_settings().app_text_scale_percent, 80);
+
+        shell.apply_page_command(PageCommand::SetRailTextScale(140));
+        assert_eq!(shell.current_settings().rail_text_scale_percent, 140);
+        shell.apply_page_command(PageCommand::CycleRailTextScale);
+        assert_eq!(shell.current_settings().rail_text_scale_percent, 80);
+    }
+
+    #[test]
+    fn scale_previews_stay_live_without_persisting_until_release() {
+        let (shell, state) = draft_shell(Vec::new());
+        let before = shell.current_settings();
+        shell.set_app_ui_scale_preview(Some(120));
+        shell.set_app_text_scale_preview(Some(110));
+        shell.set_rail_text_scale_preview(Some(130));
+        assert_eq!(shell.window_settings().app_ui_scale_percent, 120);
+        assert_eq!(shell.window_settings().app_text_scale_percent, 110);
+        assert_eq!(shell.rail_settings().rail_text_scale_percent, 130);
+        assert_eq!(shell.current_settings(), before);
+        assert_eq!(state.saves.load(std::sync::atomic::Ordering::SeqCst), 0);
+        shell.finish_rail_preview(true);
+        assert_eq!(shell.current_settings().app_ui_scale_percent, 120);
+        assert_eq!(shell.current_settings().app_text_scale_percent, 110);
+        assert_eq!(shell.current_settings().rail_text_scale_percent, 130);
+        assert_eq!(state.saves.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 
     #[test]

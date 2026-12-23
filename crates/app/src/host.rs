@@ -405,6 +405,13 @@ struct PendingProcessAction {
 }
 
 /// What the window owns while it is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScaleSlider {
+    AppUi,
+    AppText,
+    RailText,
+}
+
 struct App {
     window: HWND,
     shell: Arc<Shell>,
@@ -413,11 +420,15 @@ struct App {
     target: ID2D1HwndRenderTarget,
     write: IDWriteFactory,
     dpi: u32,
+    ui_scale: f32,
     layout: ShellLayout,
     exit_requested: bool,
     dragging_scrollbar: bool,
     dragging_rail_size: bool,
     dragging_rail_position: bool,
+    dragging_app_ui_scale: bool,
+    dragging_app_text_scale: bool,
+    dragging_rail_text_scale: bool,
     rail_preview_grab: f32,
     rail_identity: RailIdentity,
     focus: FocusState,
@@ -676,7 +687,12 @@ impl App {
             schedule_popup,
             schedule_name,
         };
-        let tree = build_a11y_tree(&frame, self.dpi, client_origin(self.window));
+        let tree = build_a11y_tree_scaled(
+            &frame,
+            self.dpi,
+            client_origin(self.window),
+            self.ui_scale,
+        );
         self.a11y.replace_tree(tree);
     }
 
@@ -1441,7 +1457,13 @@ impl App {
             | PageCommand::SetRailEdge(_)
             | PageCommand::CycleRailEdge
             | PageCommand::SetRailSize(_)
-            | PageCommand::CycleRailSize => {
+            | PageCommand::CycleRailSize
+            | PageCommand::SetAppUiScale(_)
+            | PageCommand::CycleAppUiScale
+            | PageCommand::SetAppTextScale(_)
+            | PageCommand::CycleAppTextScale
+            | PageCommand::SetRailTextScale(_)
+            | PageCommand::CycleRailTextScale => {
                 // The shell posts WM_APP_SETTINGS_CHANGED on success; the main
                 // message loop applies the rail change once from that owner.
                 self.shell.apply_page_command(command);
@@ -1910,6 +1932,13 @@ impl App {
         self.layout = ui::shell_layout_with_expansion(width, height, collapsed, expansion);
     }
 
+    fn sync_ui_scale(&mut self) {
+        let effective = self.shell.window_settings().app_ui_scale();
+        if (effective - self.ui_scale).abs() > 0.0001 {
+            self.relayout();
+        }
+    }
+
     fn relayout(&mut self) {
         self.dpi = self.current_dpi().max(96);
         let mut client = RECT::default();
@@ -1921,7 +1950,12 @@ impl App {
         let size = D2D_SIZE_U { width, height };
         let _ = unsafe { self.target.Resize(&size) };
         let _ = unsafe { self.target.SetDpi(self.dpi as f32, self.dpi as f32) };
-        let scale = 96.0 / self.dpi as f32;
+        let ui_scale = self.shell.window_settings().app_ui_scale();
+        self.ui_scale = ui_scale;
+        crate::ui::charts::set_text_scale_percent(
+            self.shell.window_settings().app_text_scale_percent,
+        );
+        let scale = logical_scale(self.dpi, ui_scale);
         let expansion = self.sidebar_expansion_now();
         self.layout = ui::shell_layout_with_expansion(
             width as f32 * scale,
@@ -1933,11 +1967,14 @@ impl App {
     }
 
     fn dip_point(&self, x: f32, y: f32) -> (f32, f32) {
-        let scale = 96.0 / self.dpi.max(1) as f32;
-        (x * scale, y * scale)
+        physical_to_logical(x, y, self.dpi, self.ui_scale)
     }
 
     fn paint(&mut self) {
+        self.sync_ui_scale();
+        crate::ui::charts::set_text_scale_percent(
+            self.shell.window_settings().app_text_scale_percent,
+        );
         self.drain_a11y_actions();
         let enabled = self.shell.current_settings().rail_enabled;
         if self.preview_enabled.replace(enabled) == Some(false) && enabled {
@@ -2092,23 +2129,22 @@ impl App {
         let page_alpha = clamp_alpha(motion_frame.page);
         let window_offset = (1.0 - window_alpha) * motion::WINDOW_RISE_DIP;
         let page_slide = (1.0 - page_alpha) * motion::PAGE_RISE_DIP;
+        let ui_scale = self.ui_scale.max(0.01);
         let bounds = ui::window_bounds(&layout);
         let target: &ID2D1RenderTarget = &self.target;
         unsafe {
             self.target.BeginDraw();
         }
-        if window_offset > MOTION_ALPHA_EPSILON {
-            let matrix = Matrix3x2 {
-                m11: 1.0,
-                m12: 0.0,
-                m21: 0.0,
-                m22: 1.0,
-                m31: 0.0,
-                m32: window_offset,
-            };
-            unsafe {
-                target.SetTransform(&matrix);
-            }
+        let matrix = Matrix3x2 {
+            m11: ui_scale,
+            m12: 0.0,
+            m21: 0.0,
+            m22: ui_scale,
+            m31: 0.0,
+            m32: window_offset * ui_scale,
+        };
+        unsafe {
+            target.SetTransform(&matrix);
         }
         let paint_result: Result<()> = paint_with_alpha(target, bounds, window_alpha, || {
             let canvas = Canvas::new(
@@ -2187,10 +2223,8 @@ impl App {
             }
             Ok(())
         });
-        if window_offset > MOTION_ALPHA_EPSILON {
-            unsafe {
-                target.SetTransform(&Matrix3x2::identity());
-            }
+        unsafe {
+            target.SetTransform(&Matrix3x2::identity());
         }
         let _ = paint_result;
         let _ = unsafe { self.target.EndDraw(None, None) };
@@ -2513,6 +2547,64 @@ impl App {
         Some(steps[(fraction * (steps.len() - 1) as f32).round() as usize])
     }
 
+    fn scale_slider_bounds(&self, kind: ScaleSlider) -> Option<D2D_RECT_F> {
+        if self.shell.current_page() != Page::Settings {
+            return None;
+        }
+        let viewport = ui::content_viewport(&self.layout);
+        let content_width = pages::page_content_width(viewport);
+        let measured = pages::settings::layout_for(content_width);
+        let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+        let scroll = ui::widgets::clamp_scroll_offset(
+            self.shell.scroll_offset(Page::Settings),
+            measured.content_height,
+            viewport_height,
+        );
+        let slider = match kind {
+            ScaleSlider::AppUi => measured.app_ui_scale_row.slider,
+            ScaleSlider::AppText => measured.app_text_scale_row.slider,
+            ScaleSlider::RailText => measured.rail_text_scale_row.slider,
+        };
+        Some(pages::screen_rect(viewport, slider, scroll))
+    }
+
+    fn point_in_scale_slider(&self, x: f32, y: f32, kind: ScaleSlider) -> bool {
+        self.scale_slider_bounds(kind)
+            .is_some_and(|slider| ui::widgets::contains(slider, x, y))
+    }
+
+    fn scale_slider_target(&self, x: f32, kind: ScaleSlider) -> Option<u32> {
+        let slider = self.scale_slider_bounds(kind)?;
+        let steps: &[u32] = match kind {
+            ScaleSlider::AppUi => &crate::state::APP_UI_SCALE_STEPS,
+            ScaleSlider::AppText => &crate::state::APP_TEXT_SCALE_STEPS,
+            ScaleSlider::RailText => &crate::state::RAIL_TEXT_SCALE_STEPS,
+        };
+        let fraction =
+            ((x - slider.left) / (slider.right - slider.left).max(1.0)).clamp(0.0, 1.0);
+        Some(steps[(fraction * (steps.len() - 1) as f32).round() as usize])
+    }
+
+    fn drag_scale_slider_to(&mut self, x: f32, kind: ScaleSlider) {
+        let Some(percent) = self.scale_slider_target(x, kind) else {
+            return;
+        };
+        let current = match kind {
+            ScaleSlider::AppUi => self.shell.app_ui_scale_slider_value(),
+            ScaleSlider::AppText => self.shell.app_text_scale_slider_value(),
+            ScaleSlider::RailText => self.shell.rail_text_scale_slider_value(),
+        };
+        if current == percent {
+            return;
+        }
+        match kind {
+            ScaleSlider::AppUi => self.shell.set_app_ui_scale_preview(Some(percent)),
+            ScaleSlider::AppText => self.shell.set_app_text_scale_preview(Some(percent)),
+            ScaleSlider::RailText => self.shell.set_rail_text_scale_preview(Some(percent)),
+        }
+        self.queue_rail_edit();
+    }
+
     fn rail_preview_target(&mut self, x: f32, y: f32) -> Option<u8> {
         if self.shell.current_page() != Page::Settings {
             return None;
@@ -2591,14 +2683,28 @@ impl App {
     /// its state borrow ends, because `ReleaseCapture` delivers
     /// `WM_CAPTURECHANGED` synchronously.
     fn release_drag(&mut self) -> bool {
-        if self.dragging_scrollbar || self.dragging_rail_size || self.dragging_rail_position {
-            if self.dragging_rail_size || self.dragging_rail_position {
+        if self.dragging_scrollbar
+            || self.dragging_rail_size
+            || self.dragging_rail_position
+            || self.dragging_app_ui_scale
+            || self.dragging_app_text_scale
+            || self.dragging_rail_text_scale
+        {
+            if self.dragging_rail_size
+                || self.dragging_rail_position
+                || self.dragging_app_ui_scale
+                || self.dragging_app_text_scale
+                || self.dragging_rail_text_scale
+            {
                 self.shell.finish_rail_preview(true);
                 self.flush_rail_edit();
             }
             self.dragging_scrollbar = false;
             self.dragging_rail_size = false;
             self.dragging_rail_position = false;
+            self.dragging_app_ui_scale = false;
+            self.dragging_app_text_scale = false;
+            self.dragging_rail_text_scale = false;
             invalidate(self.window);
             true
         } else {
@@ -3749,6 +3855,7 @@ impl App {
     }
 
     fn click(&mut self, px: f32, py: f32) {
+        self.sync_ui_scale();
         self.sync_sidebar_layout();
         let (x, y) = self.dip_point(px, py);
         if self.shell.schedule_draft_open() {
@@ -3926,11 +4033,30 @@ impl App {
                 self.drag_rail_size_to(x, y);
                 return;
             }
+            for kind in [
+                ScaleSlider::AppUi,
+                ScaleSlider::AppText,
+                ScaleSlider::RailText,
+            ] {
+                if self.point_in_scale_slider(x, y, kind) {
+                    match kind {
+                        ScaleSlider::AppUi => self.dragging_app_ui_scale = true,
+                        ScaleSlider::AppText => self.dragging_app_text_scale = true,
+                        ScaleSlider::RailText => self.dragging_rail_text_scale = true,
+                    }
+                    unsafe {
+                        let _ = SetCapture(self.window);
+                    }
+                    self.drag_scale_slider_to(x, kind);
+                    return;
+                }
+            }
             self.activate_page_action(region.action);
         }
     }
 
     fn mouse_move(&mut self, px: f32, py: f32) {
+        self.sync_ui_scale();
         self.sync_sidebar_layout();
         let (x, y) = self.dip_point(px, py);
         let previous_mouse = self.mouse;
@@ -3941,6 +4067,12 @@ impl App {
             self.drag_rail_size_to(x, y);
         } else if self.dragging_rail_position {
             self.drag_rail_preview_to(x, y);
+        } else if self.dragging_app_ui_scale {
+            self.drag_scale_slider_to(x, ScaleSlider::AppUi);
+        } else if self.dragging_app_text_scale {
+            self.drag_scale_slider_to(x, ScaleSlider::AppText);
+        } else if self.dragging_rail_text_scale {
+            self.drag_scale_slider_to(x, ScaleSlider::RailText);
         }
         let previous = self.hover;
         let mut next = HoverState::default();
@@ -4167,6 +4299,8 @@ fn settings_row_bounds(layout: &pages::settings::SettingsLayout, row: SettingsRo
         SettingsRow::Icons => layout.icon_pack_row.control,
         SettingsRow::StartWithWindows => layout.start_row.row,
         SettingsRow::CloseToTray => layout.tray_row.row,
+        SettingsRow::AppUiScale => layout.app_ui_scale_row.row,
+        SettingsRow::AppTextScale => layout.app_text_scale_row.row,
         SettingsRow::Rail => layout.rail_enabled_row.row,
         SettingsRow::MusicAutohide => layout.rail_music_autohide_row.row,
         SettingsRow::RailEdge => layout.rail_edge_row.control,
@@ -4178,6 +4312,7 @@ fn settings_row_bounds(layout: &pages::settings::SettingsLayout, row: SettingsRo
         SettingsRow::RailTiming => layout.rail_timing_rows[0].row,
         SettingsRow::RailItems => layout.rail_items_title,
         SettingsRow::RailSize => layout.rail_size_row.row,
+        SettingsRow::RailTextScale => layout.rail_text_scale_row.row,
         SettingsRow::UpdateLatency => layout.update_latency_row.field,
         SettingsRow::AlertClearance => layout.hysteresis_title,
         SettingsRow::QuietHours => layout.quiet_hours_row.control,
@@ -4330,10 +4465,39 @@ fn union_rect(a: D2D_RECT_F, b: D2D_RECT_F) -> D2D_RECT_F {
     }
 }
 
+/// Converts client pixels into logical layout DIPs for the current DPI and app
+/// UI scale. A zero DPI falls back to 96, matching `App::current_dpi`.
+fn logical_scale(dpi: u32, ui_scale: f32) -> f32 {
+    let dpi = if dpi == 0 { 96 } else { dpi } as f32;
+    let ui_scale = if ui_scale.is_finite() && ui_scale > 0.0 {
+        ui_scale
+    } else {
+        1.0
+    };
+    96.0 / dpi / ui_scale
+}
+
+/// Maps a physical client point into logical layout DIPs.
+fn physical_to_logical(x: f32, y: f32, dpi: u32, ui_scale: f32) -> (f32, f32) {
+    let scale = logical_scale(dpi, ui_scale);
+    (x * scale, y * scale)
+}
+
 /// Converts a client DIP rectangle into client pixels for the current DPI.
 /// A zero DPI falls back to 96, matching `App::current_dpi`.
+#[cfg(test)]
 fn client_pixel_bounds(rect: D2D_RECT_F, dpi: u32) -> A11yBounds {
-    let scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+    client_pixel_bounds_scaled(rect, dpi, 1.0)
+}
+
+fn client_pixel_bounds_scaled(rect: D2D_RECT_F, dpi: u32, ui_scale: f32) -> A11yBounds {
+    let dpi_scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+    let ui_scale = if ui_scale.is_finite() {
+        ui_scale.max(0.01)
+    } else {
+        1.0
+    };
+    let scale = dpi_scale * ui_scale;
     A11yBounds::new(
         rect.left * scale,
         rect.top * scale,
@@ -4354,8 +4518,22 @@ fn offset_bounds(bounds: A11yBounds, origin_x: i32, origin_y: i32) -> A11yBounds
 /// Accessibility bounds are stored in screen pixels: client DIPs scaled by the
 /// window DPI and shifted by the client origin from `ClientToScreen`. UI
 /// Automation bounding rectangles and hit testing both use this space.
+#[cfg(test)]
 fn screen_bounds(rect: D2D_RECT_F, dpi: u32, origin: (i32, i32)) -> A11yBounds {
-    offset_bounds(client_pixel_bounds(rect, dpi), origin.0, origin.1)
+    screen_bounds_scaled(rect, dpi, origin, 1.0)
+}
+
+fn screen_bounds_scaled(
+    rect: D2D_RECT_F,
+    dpi: u32,
+    origin: (i32, i32),
+    ui_scale: f32,
+) -> A11yBounds {
+    offset_bounds(
+        client_pixel_bounds_scaled(rect, dpi, ui_scale),
+        origin.0,
+        origin.1,
+    )
 }
 
 fn client_origin(hwnd: HWND) -> (i32, i32) {
@@ -4369,8 +4547,18 @@ fn client_origin(hwnd: HWND) -> (i32, i32) {
 
 /// Builds the window's accessibility tree from one frame of shell, page,
 /// search and dialog state. All node bounds are in screen pixels.
+#[cfg(test)]
 fn build_a11y_tree(frame: &A11yFrame<'_>, dpi: u32, origin: (i32, i32)) -> A11yTree {
-    let bounds = |rect: D2D_RECT_F| screen_bounds(rect, dpi, origin);
+    build_a11y_tree_scaled(frame, dpi, origin, 1.0)
+}
+
+fn build_a11y_tree_scaled(
+    frame: &A11yFrame<'_>,
+    dpi: u32,
+    origin: (i32, i32),
+    ui_scale: f32,
+) -> A11yTree {
+    let bounds = |rect: D2D_RECT_F| screen_bounds_scaled(rect, dpi, origin, ui_scale);
     let focused = |id: &str| frame.active.map_or(false, |active| active.as_str() == id);
     let mut tree = A11yTree::with_root(A11yRole::Pane, "Norlith Cleaner");
     let root = tree.root;
@@ -4914,13 +5102,21 @@ unsafe extern "system" fn window_proc(
                     if app.pressed_action.take().is_some() {
                         invalidate(app.window);
                     }
-                    if app.dragging_rail_size || app.dragging_rail_position {
+                    if app.dragging_rail_size
+                        || app.dragging_rail_position
+                        || app.dragging_app_ui_scale
+                        || app.dragging_app_text_scale
+                        || app.dragging_rail_text_scale
+                    {
                         app.shell.finish_rail_preview(false);
                         app.flush_rail_edit();
                     }
                     app.dragging_scrollbar = false;
                     app.dragging_rail_size = false;
                     app.dragging_rail_position = false;
+                    app.dragging_app_ui_scale = false;
+                    app.dragging_app_text_scale = false;
+                    app.dragging_rail_text_scale = false;
                 }
             });
             LRESULT(0)
@@ -5043,6 +5239,10 @@ unsafe extern "system" fn window_proc(
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
                     app.refresh_tooltip();
+                    app.sync_ui_scale();
+                    crate::ui::charts::set_text_scale_percent(
+                        app.shell.window_settings().app_text_scale_percent,
+                    );
                     rail::apply_settings(hwnd, &app.shell, app.rail_identity);
                     let interval = app
                         .shell
@@ -5403,7 +5603,8 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
     let initial_expansion = if shell.sidebar_collapsed() { 0.0 } else { 1.0 };
     motion_state.set(motion::SIDEBAR, initial_expansion);
     let search_index = SearchIndex::build(shell.diagnostic, shell.import_preview.is_some());
-    let scale = 96.0 / window_dpi as f32;
+    let ui_scale = shell.window_settings().app_ui_scale();
+    let scale = logical_scale(window_dpi, ui_scale);
     let layout = ui::shell_layout(
         client_width as f32 * scale,
         client_height as f32 * scale,
@@ -5440,6 +5641,9 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
 
     let a11y = a11y::provider_for(Arc::new(Mutex::new(A11yTree::new())));
     let page_view = PageViewState::from_settings(&shell.current_settings());
+    crate::ui::charts::set_text_scale_percent(
+        shell.current_settings().app_text_scale_percent,
+    );
     let run_schedules_at_startup = options.self_check.is_none();
     #[cfg(feature = "product")]
     let process_audit = AuditLog::open_default();
@@ -5452,11 +5656,15 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             target,
             write,
             dpi: window_dpi,
+            ui_scale,
             layout,
             exit_requested: false,
             dragging_scrollbar: false,
             dragging_rail_size: false,
             dragging_rail_position: false,
+            dragging_app_ui_scale: false,
+            dragging_app_text_scale: false,
+            dragging_rail_text_scale: false,
             rail_preview_grab: 0.0,
             rail_identity: identity.rail,
             focus,
@@ -5960,6 +6168,18 @@ mod tests {
             screen_bounds(rect, 144, (5, -7)),
             A11yBounds::new(20.0, 23.0, 150.0, 300.0)
         );
+        assert_eq!(
+            screen_bounds_scaled(rect, 96, (0, 0), 1.5),
+            A11yBounds::new(15.0, 30.0, 150.0, 300.0)
+        );
+        assert_eq!(
+            screen_bounds_scaled(rect, 144, (5, -7), 1.5),
+            A11yBounds::new(27.5, 38.0, 225.0, 450.0)
+        );
+        assert_eq!(
+            screen_bounds_scaled(rect, 96, (0, 0), f32::NAN),
+            A11yBounds::new(10.0, 20.0, 100.0, 200.0)
+        );
 
         let merged = union_rect(
             D2D_RECT_F {
@@ -5979,6 +6199,32 @@ mod tests {
         assert_eq!(merged.top, 30.0);
         assert_eq!(merged.right, 60.0);
         assert_eq!(merged.bottom, 60.0);
+    }
+
+    #[test]
+    fn logical_layout_and_mouse_mapping_follow_ui_scale() {
+        let scale = |actual: f32, expected: f32| {
+            assert!(
+                (actual - expected).abs() < 0.0001,
+                "expected {expected}, got {actual}"
+            );
+        };
+        scale(logical_scale(96, 1.0), 1.0);
+        scale(logical_scale(96, 1.5), 1.0 / 1.5);
+        scale(logical_scale(144, 1.25), 96.0 / 144.0 / 1.25);
+        scale(logical_scale(0, 1.0), 1.0);
+        scale(logical_scale(96, f32::NAN), 1.0);
+        scale(logical_scale(96, -2.0), 1.0);
+
+        let (x, y) = physical_to_logical(1500.0, 900.0, 96, 1.5);
+        scale(x, 1000.0);
+        scale(y, 600.0);
+        let (x, y) = physical_to_logical(1000.0, 500.0, 96, 1.0);
+        scale(x, 1000.0);
+        scale(y, 500.0);
+        let (x, y) = physical_to_logical(1500.0, 900.0, 144, 1.25);
+        scale(x, 1500.0 * 96.0 / 144.0 / 1.25);
+        scale(y, 900.0 * 96.0 / 144.0 / 1.25);
     }
 
     #[test]

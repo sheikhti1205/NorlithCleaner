@@ -165,8 +165,14 @@ mod tests {
     #[test]
     fn format_signed_bytes_uses_the_same_binary_labels_as_format_bytes() {
         assert_eq!(MemoryDisplay::format_signed_bytes(0), "+0 B");
-        assert_eq!(MemoryDisplay::format_signed_bytes(7 * MEGABYTE as i64), "+7 MB");
-        assert_eq!(MemoryDisplay::format_signed_bytes(-(7 * MEGABYTE as i64)), "-7 MB");
+        assert_eq!(
+            MemoryDisplay::format_signed_bytes(7 * MEGABYTE as i64),
+            "+7 MB"
+        );
+        assert_eq!(
+            MemoryDisplay::format_signed_bytes(-(7 * MEGABYTE as i64)),
+            "-7 MB"
+        );
         assert_eq!(MemoryDisplay::format_signed_bytes(-1536), "-1.5 KB");
     }
 
