@@ -1280,7 +1280,10 @@ impl App {
                     self.page_view.range(page),
                     self.page_view.live_window_seconds(page),
                 ),
-                presentation_value: self.page_view.presentation(page).label().to_string(),
+                presentation_value: pages::presentation_selector_label(
+                    self.page_view.presentation(page),
+                )
+                .to_string(),
                 open_menu: self
                     .shell
                     .chart_menu()
@@ -6070,7 +6073,7 @@ fn build_a11y_tree_scaled(
         }
     }
 
-    base_order.extend(chart_menu_order);
+    base_order.extend(chart_menu_order.clone());
     let _ = tree.sync_from_focus(frame.active.map(|id| id.as_str()));
     if let Some(menu) = &frame.chart_menu {
         let highlighted = menu
@@ -6383,6 +6386,8 @@ unsafe extern "system" fn window_proc(
                     app.cancel_pending_chart_drill();
                     let (dip_x, dip_y) = app.dip_point(x, y);
                     let overlay_active = app.dialog.is_some()
+                        || app.closing_dialog.is_some()
+                        || app.closing_search.is_some()
                         || app.shell.search_open()
                         || app.shell.schedule_draft_open()
                         || app.shell.schedule_name_editing()
@@ -8241,7 +8246,7 @@ mod tests {
             schedule_name: None,
             chart_controls: Some(A11yChartControls {
                 range_value: "Live · 6 hours".to_string(),
-                presentation_value: "Combo".to_string(),
+                presentation_value: "Combo · Edit".to_string(),
                 open_menu: Some(pages::ChartMenuKind::Range),
                 inspection: None,
             }),
@@ -8260,13 +8265,13 @@ mod tests {
         assert_eq!(option.role, A11yRole::ListItem);
         assert_eq!(option.name, "1W · 7 days");
         let live_id = pages::range_option_id(Page::Overview, Range::Live);
-        assert_eq!(
-            tree.node_by_id(&live_id)
-                .expect("live option")
-                .state
-                .selected,
-            Some(true)
-        );
+        let live = tree.node_by_id(&live_id).expect("live option");
+        assert_eq!(live.state.selected, Some(true));
+        let highlighted = tree
+            .node_by_id(&week_id)
+            .expect("highlighted week option");
+        assert!(highlighted.state.focused);
+        assert!(!live.state.focused);
     }
 
     #[test]
@@ -8385,7 +8390,7 @@ mod tests {
             schedule_name: None,
             chart_controls: Some(A11yChartControls {
                 range_value: "Live · 6 hours".to_string(),
-                presentation_value: "Combo".to_string(),
+                presentation_value: "Combo · Edit".to_string(),
                 open_menu: None,
                 inspection: Some("Inspecting 00:00:00–00:01:00".to_string()),
             }),

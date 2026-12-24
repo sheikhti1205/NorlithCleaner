@@ -415,6 +415,15 @@ pub fn range_selector_label(range: Range, live_seconds: u32) -> String {
     }
 }
 
+/// Label shown in the presentation selector; Combo advertises its editor.
+pub fn presentation_selector_label(presentation: ChartPresentation) -> &'static str {
+    if presentation == ChartPresentation::Combo {
+        "Combo · Edit"
+    } else {
+        presentation.label()
+    }
+}
+
 /// Toggles or opens the chart option list state.
 pub fn open_chart_menu_state(
     current: Option<ChartMenuState>,
@@ -597,11 +606,7 @@ pub fn presentation_option_id(page: Page, presentation: ChartPresentation) -> St
     )
 }
 
-pub fn chart_menu_option_index_for_id(
-    page: Page,
-    kind: ChartMenuKind,
-    id: &str,
-) -> Option<usize> {
+pub fn chart_menu_option_index_for_id(page: Page, kind: ChartMenuKind, id: &str) -> Option<usize> {
     match kind {
         ChartMenuKind::Range => Range::ALL
             .iter()
@@ -1283,7 +1288,13 @@ fn clamp_inspection_start(start: i64, duration: i64, bounds: HistoryWindow) -> i
 /// Chooses and freezes the finest source resolution still retained for an
 /// inspected window at the moment the inspection starts.
 fn inspection_resolution_for(window: HistoryWindow, newest_at: i64) -> HistoryResolution {
-    let age = newest_at.saturating_sub(window.start).max(0);
+    // `newest_at` is the exclusive right edge, one second past the newest
+    // retained sample; compare against that sample time so the raw-retention
+    // boundary keeps raw data.
+    let age = newest_at
+        .saturating_sub(1)
+        .saturating_sub(window.start)
+        .max(0);
     let retained = if age <= RAW_RETENTION_SECONDS {
         HistoryResolution::Raw
     } else if age <= MINUTE_RETENTION_SECONDS {
@@ -4504,11 +4515,7 @@ pub fn draw_chart_controls(
             context.page,
             ChartMenuKind::Presentation,
         ));
-    let presentation_text = if context.presentation() == ChartPresentation::Combo {
-        "Combo · Edit"
-    } else {
-        context.presentation().label()
-    };
+    let presentation_text = presentation_selector_label(context.presentation());
     canvas.dropdown_field(
         presentation_bounds,
         presentation_text,
@@ -7997,6 +8004,14 @@ mod tests {
                 Some(name)
             );
         }
+        assert_eq!(
+            presentation_selector_label(ChartPresentation::Combo),
+            "Combo · Edit"
+        );
+        assert_eq!(
+            presentation_selector_label(ChartPresentation::Bars),
+            ChartPresentation::Bars.label()
+        );
     }
 
     #[test]
