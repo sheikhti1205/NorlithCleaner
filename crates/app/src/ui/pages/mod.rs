@@ -4628,6 +4628,38 @@ pub fn main_chart_bounds(context: &PageContext<'_>) -> Option<D2D_RECT_F> {
     }
 }
 
+/// Content-space bounds of one timeline chart control, used to scroll a
+/// keyboard-focused control into view. Non-chart controls return `None`.
+pub fn chart_control_bounds(context: &PageContext<'_>, focus: FocusId) -> Option<D2D_RECT_F> {
+    let page = context.page;
+    if !has_timeline_chart(page) {
+        return None;
+    }
+    let chart = main_chart_bounds(context)?;
+    let card_width = (chart.right - chart.left).max(0.0);
+    if range_focus_id(page) == Some(focus) || presentation_focus_id(page) == Some(focus) {
+        let height = chart_controls_layout(card_width, 0.0).height;
+        let controls = chart_controls_layout(card_width, (chart.top - SPACE_2 - height).max(0.0));
+        return Some(if range_focus_id(page) == Some(focus) {
+            controls.range
+        } else {
+            controls.presentation
+        });
+    }
+    let resize = chart_resize_layout(card_width, chart.bottom);
+    if chart_height_decrease_focus_id(page) == Some(focus) {
+        Some(resize.decrease)
+    } else if chart_height_handle_focus_id(page) == Some(focus) {
+        Some(resize.handle)
+    } else if chart_height_increase_focus_id(page) == Some(focus) {
+        Some(resize.increase)
+    } else if chart_resume_focus_id(page) == Some(focus) {
+        Some(resize.resume)
+    } else {
+        None
+    }
+}
+
 /// Painted bar bucket under a timeline chart point, using the page's shared
 /// series plan and presentation styles. Non-bar presentations return None.
 pub fn chart_bar_bucket_at(context: &PageContext<'_>, x: f32, y: f32) -> Option<ChartBucketMeta> {

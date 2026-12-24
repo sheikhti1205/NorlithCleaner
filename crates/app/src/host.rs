@@ -4215,7 +4215,7 @@ impl App {
                     || pages::is_chart_height_focus(page, active)
                     || pages::is_chart_resume_focus(page, active)
                 {
-                    self.shell.set_scroll_offset(page, 0.0);
+                    self.reveal_chart_control(page, active);
                 }
                 if let Some(entry) = ui::PAGE_REGISTRY.iter().find(|entry| entry.focus == active) {
                     self.reveal_sidebar_page(entry.page);
@@ -4237,6 +4237,36 @@ impl App {
         let max_scroll = (content_height - viewport_height).max(0.0);
         if max_scroll > 0.0 {
             self.shell.set_scroll_offset(page, max_scroll);
+        }
+    }
+
+    /// Scrolls the current page minimally so a focused timeline chart control
+    /// is inside the viewport and exposes an accessibility node.
+    fn reveal_chart_control(&mut self, page: Page, focus: FocusId) {
+        let system_light = theme::system_is_light();
+        let tokens = ui::tokens::for_settings(&self.shell.current_settings(), system_light);
+        let content_height = self.measured_content_height(page, &tokens);
+        let viewport = ui::content_viewport(&self.layout);
+        let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+        let current = self.shell.scroll_offset(page);
+        let offset = ui::widgets::clamp_scroll_offset(current, content_height, viewport_height);
+        let context = self.page_context(page, &tokens, &self.layout, viewport, offset);
+        let Some(bounds) = pages::chart_control_bounds(&context, focus) else {
+            return;
+        };
+        let margin = 8.0;
+        let visible_top = offset + margin;
+        let visible_bottom = offset + viewport_height - margin;
+        let next = if bounds.top < visible_top {
+            (bounds.top - margin).max(0.0)
+        } else if bounds.bottom > visible_bottom {
+            (bounds.bottom - viewport_height + margin).max(0.0)
+        } else {
+            offset
+        };
+        let next = ui::widgets::clamp_scroll_offset(next, content_height, viewport_height);
+        if (next - current).abs() > 0.01 {
+            self.shell.set_scroll_offset(page, next);
         }
     }
 
@@ -8267,9 +8297,7 @@ mod tests {
         let live_id = pages::range_option_id(Page::Overview, Range::Live);
         let live = tree.node_by_id(&live_id).expect("live option");
         assert_eq!(live.state.selected, Some(true));
-        let highlighted = tree
-            .node_by_id(&week_id)
-            .expect("highlighted week option");
+        let highlighted = tree.node_by_id(&week_id).expect("highlighted week option");
         assert!(highlighted.state.focused);
         assert!(!live.state.focused);
     }
