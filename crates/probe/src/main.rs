@@ -1683,7 +1683,7 @@ fn check_keyboard_focus_order(window: isize, client: &UiaClient) -> u32 {
         problems += 1;
     }
     let mut activated = false;
-    for _ in 0..20 {
+    for _ in 0..seen.len().max(20) {
         match focused_id(client).as_deref() {
             Some("nav-cpu") => {
                 if post_key(window, VK_RETURN)
