@@ -4176,7 +4176,7 @@ pub fn chart_controls_layout(width: f32, y: f32) -> ChartControlsLayout {
     let range_label_w = (76.0 * scale).max(52.0);
     let presentation_label_w = (86.0 * scale).max(62.0);
     let range_field_w = (150.0 * scale).max(110.0);
-    let presentation_field_w = (104.0 * scale).max(76.0);
+    let presentation_field_w = (132.0 * scale).max(96.0);
     let label_gap = SPACE_1;
     let group_gap = SPACE_4;
     let total = range_label_w
@@ -8051,6 +8051,12 @@ mod tests {
         let wide = chart_controls_layout(800.0, 100.0);
         close(wide.height, CONTROL_HEIGHT);
         assert!(wide.range.right <= wide.presentation.left);
+        let combo_label = presentation_selector_label(ChartPresentation::Combo);
+        let presentation_text_width = width(wide.presentation) - SPACE_2 - 24.0;
+        assert_eq!(
+            charts::fit_text(&combo_label, presentation_text_width, TYPE_SMALL),
+            combo_label
+        );
         let compact = chart_controls_layout(320.0, 100.0);
         close(compact.height, CONTROL_HEIGHT * 2.0 + SPACE_2);
         assert!(compact.range.bottom < compact.presentation.top);
