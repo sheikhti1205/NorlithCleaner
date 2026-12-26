@@ -45,6 +45,8 @@ pub enum SettingsRow {
     CloseToTray,
     AppUiScale,
     AppTextScale,
+    ChartFill,
+    ChartHeight,
     Rail,
     MusicAutohide,
     RailEdge,
@@ -63,13 +65,15 @@ pub enum SettingsRow {
 }
 
 impl SettingsRow {
-    pub const ALL: [SettingsRow; 21] = [
+    pub const ALL: [SettingsRow; 23] = [
         SettingsRow::Theme,
         SettingsRow::Icons,
         SettingsRow::StartWithWindows,
         SettingsRow::CloseToTray,
         SettingsRow::AppUiScale,
         SettingsRow::AppTextScale,
+        SettingsRow::ChartFill,
+        SettingsRow::ChartHeight,
         SettingsRow::Rail,
         SettingsRow::MusicAutohide,
         SettingsRow::RailEdge,
@@ -95,6 +99,8 @@ impl SettingsRow {
             SettingsRow::CloseToTray => "Close to tray",
             SettingsRow::AppUiScale => "App UI scale",
             SettingsRow::AppTextScale => "App text scale",
+            SettingsRow::ChartFill => "Chart fill direction",
+            SettingsRow::ChartHeight => "Chart height",
             SettingsRow::Rail => "Edge rail",
             SettingsRow::MusicAutohide => "Auto-hide music disc",
             SettingsRow::RailEdge => "Rail side",
@@ -121,6 +127,8 @@ impl SettingsRow {
             SettingsRow::CloseToTray => "settings-close-to-tray",
             SettingsRow::AppUiScale => "settings-app-ui-scale",
             SettingsRow::AppTextScale => "settings-app-text-scale",
+            SettingsRow::ChartFill => "settings-chart-fill-from-left",
+            SettingsRow::ChartHeight => "settings-chart-height-minus",
             SettingsRow::Rail => "settings-rail",
             SettingsRow::MusicAutohide => "settings-rail-music-autohide",
             SettingsRow::RailEdge => "settings-rail-edge",
@@ -147,6 +155,10 @@ impl SettingsRow {
             SettingsRow::CloseToTray => "tray notification area close window hide",
             SettingsRow::AppUiScale => "app ui scale zoom layout interface size slider",
             SettingsRow::AppTextScale => "app text scale font size text slider",
+            SettingsRow::ChartFill => {
+                "chart fill direction timeline from left from right fixed scale appearance"
+            }
+            SettingsRow::ChartHeight => "chart height timeline size dip reset height",
             SettingsRow::Rail => "edge rail floating overlay enable show hide",
             SettingsRow::MusicAutohide => "auto hide music disc media playing spotify",
             SettingsRow::RailEdge => "rail side left right edge placement",

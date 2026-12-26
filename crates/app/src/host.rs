@@ -17,7 +17,7 @@ use std::time::{Instant, SystemTime};
 
 use norlith_core::metrics::{MetricUnit, Provenance, Range};
 use norlith_core::motion::Easing;
-use norlith_core::settings::{CleanerSettings, RailEdge};
+use norlith_core::settings::{ChartFillDirection, CleanerSettings, RailEdge};
 use norlith_core::usage::BatterySessionKind;
 use windows::core::{Result, PCWSTR};
 use windows::Foundation::Numerics::Matrix3x2;
@@ -318,6 +318,7 @@ struct A11yFrame<'a> {
     chart_controls: Option<A11yChartControls>,
     chart_menu: Option<A11yChartMenu>,
     combo_popup: Option<A11yComboPopup>,
+    chart_fill_direction: ChartFillDirection,
 }
 
 /// Current chart selector values mirrored into the accessibility tree.
@@ -1366,6 +1367,7 @@ impl App {
             chart_controls,
             chart_menu,
             combo_popup,
+            chart_fill_direction: self.shell.current_settings().chart_fill_direction,
         };
         let tree =
             build_a11y_tree_scaled(&frame, self.dpi, client_origin(self.window), self.ui_scale);
@@ -2011,6 +2013,7 @@ impl App {
     /// then to the shell for the remaining state changes.
     fn apply_page_command(&mut self, command: PageCommand) {
         match command {
+            PageCommand::JumpSettingsSection(section) => self.jump_settings_section(section),
             PageCommand::StartCleanup => {
                 let dialog = Dialog::confirmation(
                     "Start cleanup?",
@@ -4391,6 +4394,27 @@ impl App {
         }
     }
 
+    fn jump_settings_section(&mut self, section: pages::settings::SettingsSection) {
+        if self.shell.current_page() != Page::Settings {
+            return;
+        }
+        let viewport = ui::content_viewport(&self.layout);
+        let content_width = pages::page_content_width(viewport);
+        let measured = pages::settings::layout_for(content_width);
+        let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+        let current = self.shell.scroll_offset(Page::Settings);
+        let top = pages::settings::section_top(&measured, section);
+        if let Some(offset) = pages::settings::section_jump_scroll_offset(
+            current,
+            top,
+            viewport_height,
+            measured.content_height,
+        ) {
+            self.shell.set_scroll_offset(Page::Settings, offset);
+            self.hover.page_action = None;
+        }
+    }
+
     fn open_acknowledge_alerts_dialog(&mut self) {
         let status = self.shell.alert_status();
         let messages: Vec<String> = status
@@ -5492,6 +5516,8 @@ fn settings_row_bounds(layout: &pages::settings::SettingsLayout, row: SettingsRo
         SettingsRow::CloseToTray => layout.tray_row.row,
         SettingsRow::AppUiScale => layout.app_ui_scale_row.row,
         SettingsRow::AppTextScale => layout.app_text_scale_row.row,
+        SettingsRow::ChartFill => layout.chart_fill_tiles[0],
+        SettingsRow::ChartHeight => layout.chart_height_row.row,
         SettingsRow::Rail => layout.rail_enabled_row.row,
         SettingsRow::MusicAutohide => layout.rail_music_autohide_row.row,
         SettingsRow::RailEdge => layout.rail_edge_row.control,
@@ -5876,6 +5902,20 @@ fn build_a11y_tree_scaled(
                 .with_actions([A11yAction::Invoke, A11yAction::SetFocus, A11yAction::Select])
         };
         node.state.focused = focused(id);
+        if id == pages::settings::CHART_FILL_FOCUS[0].as_str() {
+            node.state.selected =
+                Some(frame.chart_fill_direction == ChartFillDirection::FromLeft);
+            node.help_text = Some(
+                "Recording starts at the left edge; unfilled future time stays blank.".to_string(),
+            );
+        } else if id == pages::settings::CHART_FILL_FOCUS[1].as_str() {
+            node.state.selected =
+                Some(frame.chart_fill_direction == ChartFillDirection::FromRight);
+            node.help_text = Some(
+                "Newest reading stays at the right edge; unfilled past time stays blank."
+                    .to_string(),
+            );
+        }
         if matches!(
             entry.control,
             pages::PageControl::Range | pages::PageControl::Presentation
@@ -7308,6 +7348,7 @@ mod tests {
             chart_controls: None,
             chart_menu: None,
             combo_popup: None,
+            chart_fill_direction: ChartFillDirection::FromLeft,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         let node = tree.node_by_id(focus.as_str()).expect("resize control");
@@ -7349,6 +7390,7 @@ mod tests {
             chart_controls: None,
             chart_menu: None,
             combo_popup: None,
+            chart_fill_direction: ChartFillDirection::FromLeft,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         let node = tree.node_by_id(focus.as_str()).expect("resume control");
@@ -7443,6 +7485,7 @@ mod tests {
             chart_controls: None,
             chart_menu: None,
             combo_popup: None,
+            chart_fill_direction: ChartFillDirection::FromLeft,
         };
         let tree = build_a11y_tree(&frame, 120, (100, 50));
         let root = tree.node(tree.root).expect("root");
@@ -7511,6 +7554,7 @@ mod tests {
             chart_controls: None,
             chart_menu: None,
             combo_popup: None,
+            chart_fill_direction: ChartFillDirection::FromLeft,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         assert!(tree.node_by_id("nav-discrete-gpu").is_none());
@@ -7536,6 +7580,7 @@ mod tests {
             chart_controls: None,
             chart_menu: None,
             combo_popup: None,
+            chart_fill_direction: ChartFillDirection::FromLeft,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         let node = tree
@@ -7579,6 +7624,7 @@ mod tests {
             chart_controls: None,
             chart_menu: None,
             combo_popup: None,
+            chart_fill_direction: ChartFillDirection::FromLeft,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         let brand = tree.node_by_id("sidebar-brand").expect("brand");
@@ -7643,6 +7689,7 @@ mod tests {
             chart_controls: None,
             chart_menu: None,
             combo_popup: None,
+            chart_fill_direction: ChartFillDirection::FromLeft,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         let overlay = tree.node_by_id("search-overlay").expect("search overlay");
@@ -7712,6 +7759,7 @@ mod tests {
             chart_controls: None,
             chart_menu: None,
             combo_popup: None,
+            chart_fill_direction: ChartFillDirection::FromLeft,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         let container = tree.node_by_id("dialog").expect("dialog surface");
@@ -8282,6 +8330,7 @@ mod tests {
             }),
             chart_menu: Some(menu),
             combo_popup: None,
+            chart_fill_direction: ChartFillDirection::FromLeft,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         let field = tree.node_by_id(control_id.as_str()).expect("range field");
@@ -8333,6 +8382,7 @@ mod tests {
             chart_controls: None,
             chart_menu: None,
             combo_popup: Some(combo_shadow),
+            chart_fill_direction: ChartFillDirection::FromLeft,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         let container = tree.node_by_id("combo-popup").expect("combo popup");
@@ -8424,6 +8474,7 @@ mod tests {
             }),
             chart_menu: None,
             combo_popup: None,
+            chart_fill_direction: ChartFillDirection::FromLeft,
         };
         let tree = build_a11y_tree(&frame, 96, (0, 0));
         let node = tree.node_by_id(range_focus.as_str()).expect("range node");

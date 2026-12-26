@@ -31,9 +31,10 @@ use norlith_core::settings::JsonSettingsStore;
 use norlith_core::settings::{
     clamp_chart_height_dip, clamp_rail_close_grace_ms, clamp_rail_dwell_ms,
     clamp_rail_position_percent, clamp_rail_retract_ms, clamp_toast_duration_ms,
-    clamp_update_latency_ms, normalize_data_chart_mode_name, AppTheme, CleanerSettings,
-    HealthAlertSettings, IconPack, RailAccentSlot, RailEdge, RailTheme, SettingsSession,
-    SettingsStore, CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP, CHART_HEIGHT_MIN_DIP,
+    clamp_update_latency_ms, normalize_data_chart_mode_name, AppTheme, ChartFillDirection,
+    CleanerSettings, HealthAlertSettings, IconPack, RailAccentSlot, RailEdge, RailTheme,
+    SettingsSession, SettingsStore, CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP,
+    CHART_HEIGHT_MIN_DIP,
     RAIL_CLOSE_GRACE_MAX_MS, RAIL_CLOSE_GRACE_MIN_MS, RAIL_DWELL_MAX_MS, RAIL_DWELL_MIN_MS,
     RAIL_RETRACT_MAX_MS, RAIL_RETRACT_MIN_MS, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP,
     TOAST_DURATION_MAX_MS, TOAST_DURATION_MIN_MS,
@@ -59,6 +60,7 @@ use crate::sampler::telemetry::TelemetryBundle;
 use crate::schedules::{DueSchedule, ScheduleRuntime};
 use crate::ui::pages::data_chart::{DataChartMode, DataChartSection, DATA_CHART_MODES};
 use crate::ui::pages::schedule::{initial_calendar_state, CalendarState, ScheduleDate};
+use crate::ui::pages::settings::SettingsSection;
 use crate::ui::pages::usage_history::UsageCalendarState;
 use crate::ui::pages::{ChartMenuState, ComboCustomizeDraft};
 
@@ -433,6 +435,8 @@ pub enum PageCommand {
     CycleDataChartMode(DataChartSection),
     AdjustChartHeight(i32),
     ResetChartHeight,
+    SetChartFillDirection(ChartFillDirection),
+    JumpSettingsSection(SettingsSection),
     ResumeChartView,
     SetTheme(AppTheme),
     SetIconPack(IconPack),
@@ -2678,6 +2682,10 @@ impl Shell {
             PageCommand::ResetChartHeight => {
                 self.reset_chart_height();
             }
+            PageCommand::SetChartFillDirection(direction) => {
+                self.set_chart_fill_direction(direction)
+            }
+            PageCommand::JumpSettingsSection(_) => {}
             PageCommand::ResumeChartView => {}
             PageCommand::Export { range, json } => {
                 let _ = (range, json);
@@ -3183,6 +3191,23 @@ impl Shell {
     /// Restores the default timeline chart height; returns whether it changed.
     pub fn reset_chart_height(&self) -> bool {
         self.set_chart_height_dip(CHART_HEIGHT_DEFAULT_DIP)
+    }
+
+    /// Persists the fixed-scale timeline fill direction shared by every chart.
+    pub fn set_chart_fill_direction(&self, direction: ChartFillDirection) {
+        if self.settings.current().chart_fill_direction == direction {
+            return;
+        }
+        match self.settings.change(|settings| CleanerSettings {
+            chart_fill_direction: direction,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!("Chart fill: {}.", direction.name()));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
     }
 
     pub fn set_app_ui_scale(&self, percent: u32) {

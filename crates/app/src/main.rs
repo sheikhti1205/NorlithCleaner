@@ -1317,6 +1317,66 @@ fn run_self_check(
     let schedule_scroll = (settings_layout.schedule_card.top - 24.0).max(0.0);
     let rail_scroll = (settings_layout.rail_preview.top - 70.0).max(0.0);
     let bundle = capture_bundle();
+    let charts_scroll = (settings_layout.chart_card.top - 24.0).max(0.0);
+    for (name, theme) in [
+        ("settings-charts", None),
+        ("settings-charts-dark", Some(AppTheme::Dark)),
+        ("settings-charts-amoled", Some(AppTheme::Amoled)),
+    ] {
+        let chart_shell = capture_shell(folder, CleanerSettings::default_settings());
+        chart_shell.navigate(Page::Settings);
+        capture_with(
+            &chart_shell,
+            folder,
+            name,
+            SELF_CHECK_WIDTH,
+            SELF_CHECK_HEIGHT,
+            render::CaptureOptions {
+                theme,
+                telemetry: Some(bundle.clone()),
+                scroll_offset: Some(charts_scroll),
+                ..render::CaptureOptions::default()
+            },
+            &mut summary,
+            &mut failures,
+        );
+    }
+    let fill_right_shell = capture_shell(folder, CleanerSettings::default_settings());
+    fill_right_shell.navigate(Page::Settings);
+    fill_right_shell.set_chart_fill_direction(ChartFillDirection::FromRight);
+    capture_with(
+        &fill_right_shell,
+        folder,
+        "settings-charts-from-right",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(charts_scroll),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+    let mut large_text_settings = CleanerSettings::default_settings();
+    large_text_settings.app_ui_scale_percent = 125;
+    large_text_settings.app_text_scale_percent = 125;
+    let large_text_shell = capture_shell(folder, large_text_settings);
+    large_text_shell.navigate(Page::Settings);
+    capture_with(
+        &large_text_shell,
+        folder,
+        "settings-charts-narrow-large-text",
+        MIN_CLIENT_WIDTH_DIP,
+        900,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(charts_scroll),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
 
     let insufficient_shell = capture_shell(folder, CleanerSettings::default_settings());
     insufficient_shell.navigate(Page::Overview);

@@ -295,11 +295,15 @@ static SECTIONS: [SectionSpec; 10] = [
         title: "Settings and appearance",
         entries: &[
             EntrySpec::Paragraph(
-                "Settings contains only controls that change the app, stored for this PC and this account.",
+                "Settings groups its controls into six sections with a compact jump bar: Appearance & display, Charts, Edge rail, Alerts & quiet hours, Schedule, and Data & maintenance. Every control is stored for this PC and this account.",
             ),
             EntrySpec::Described {
-                label: "Appearance",
-                detail: "Light, Dark, AMOLED and System themes. AMOLED is a true-black choice, including as the dark style for System.",
+                label: "Appearance & display",
+                detail: "Light, Dark, AMOLED and System themes, AMOLED as the dark style for System, icon packs, window and startup choices, and app UI and text scaling.",
+            },
+            EntrySpec::Described {
+                label: "Charts",
+                detail: "Timeline fill direction, From left or From right, shown with small labelled diagrams of each mode, plus the shared chart height with minus, plus and Reset.",
             },
             EntrySpec::Described {
                 label: "Visual family",
@@ -310,12 +314,8 @@ static SECTIONS: [SectionSpec; 10] = [
                 detail: "One global selector sets how often telemetry, charts, history sampling and rail readings refresh. There is no separate value hidden on another page.",
             },
             EntrySpec::Described {
-                label: "Window and startup",
-                detail: "Start with Windows, close to the tray, and keep the rail running while the main window is closed.",
-            },
-            EntrySpec::Described {
-                label: "Health alerts",
-                detail: "Memory, disk and battery thresholds, cooldown, tray notifications, quiet mode, quiet hours and acknowledge all.",
+                label: "Alerts & quiet hours",
+                detail: "Memory, disk and battery thresholds, cooldown, hysteresis, tray notifications, quiet mode, quiet hours and acknowledge all.",
             },
             EntrySpec::Described {
                 label: "Protected processes",

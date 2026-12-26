@@ -54,6 +54,10 @@ until a stable release exists here.
   Time range and presentation are dropdowns; Combo opens a Customize Combo popup that
   assigns Bars, Line, Area, Dots or Dotted to each series (and an optional overlay for a
   single series), saved per page and keyed by metric id.
+- Settings groups its controls into six sections with a compact jump bar: Appearance & display,
+  Charts, Edge rail, Alerts & quiet hours, Schedule, and Data & maintenance. The Charts card
+  offers the two fill-direction tiles with small labelled diagrams of each fixed-scale mode and
+  the shared chart height with minus, plus and Reset.
 - Scales the app interface (App UI scale, 80-150%), app text (80-125%) and rail text
   (Rail text scale, 80-140%) independently from Settings, remembered separately from
   the rail size.

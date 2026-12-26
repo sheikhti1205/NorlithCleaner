@@ -1,18 +1,24 @@
-//! Settings page: theme, startup, rail style/items/preview, health alerts,
-//! protected processes, data actions and a link to the dedicated Schedule page.
+//! Settings page: appearance/display, charts, rail style/items/preview,
+//! alerts and quiet hours, a link to the Schedule page, protected processes
+//! and data actions, with a compact section jump bar.
 
 use norlith_core::operations::{MemoryOperation, MemoryOperationCatalog};
 use norlith_core::rail::{
     RailLayout, RailMetric, RailVariant, RailVisualStyle, RectF, GRIP_SPACE_DIP,
 };
 use norlith_core::settings::{
-    clamp_rail_position_percent, AppTheme, CleanerSettings, IconPack, RailAccent, RailAccentSlot,
-    RailEdge, RailTheme, APP_TEXT_SCALE_MAX_PERCENT, APP_TEXT_SCALE_MIN_PERCENT,
-    APP_UI_SCALE_MAX_PERCENT, APP_UI_SCALE_MIN_PERCENT, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP,
-    RAIL_TEXT_SCALE_MAX_PERCENT, RAIL_TEXT_SCALE_MIN_PERCENT, UPDATE_LATENCY_OPTIONS_MS,
+    clamp_chart_height_dip, clamp_rail_position_percent, AppTheme, ChartFillDirection,
+    CleanerSettings, IconPack,
+    RailAccent, RailAccentSlot, RailEdge, RailTheme, APP_TEXT_SCALE_MAX_PERCENT,
+    APP_TEXT_SCALE_MIN_PERCENT, APP_UI_SCALE_MAX_PERCENT, APP_UI_SCALE_MIN_PERCENT,
+    CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP, CHART_HEIGHT_MIN_DIP, CHART_HEIGHT_STEP_DIP,
+    RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP, RAIL_TEXT_SCALE_MAX_PERCENT,
+    RAIL_TEXT_SCALE_MIN_PERCENT, UPDATE_LATENCY_OPTIONS_MS,
 };
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
-use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_SEMI_BOLD;
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+};
 
 use crate::rail_paint;
 use crate::state::{
@@ -24,11 +30,12 @@ use crate::ui::charts;
 use crate::ui::focus::FocusId;
 use crate::ui::icons::Icon;
 use crate::ui::tokens::{
-    RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SMALL,
+    RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5, TYPE_CAPTION,
+    TYPE_SMALL,
 };
 use crate::ui::widgets::{
-    brush_ref, dropdown_layout, height, rect, segment_rect, solid, width, ButtonKind, Canvas,
-    ChipTone, TextAlign,
+    brush_ref, clamp_scroll_offset, dropdown_layout, height, rect, segment_rect, solid, width,
+    ButtonKind, Canvas, ChipTone, TextAlign,
 };
 
 use super::{
@@ -167,6 +174,81 @@ const CLEAR_USAGE_FOCUS: FocusId = FocusId::new("settings-clear-usage");
 const IMPORT_FOCUS: FocusId = FocusId::new("settings-import-legacy");
 const COPY_FOCUS: FocusId = FocusId::new("settings-copy-diagnostics");
 const SCHEDULE_LINK_FOCUS: FocusId = FocusId::new("settings-open-schedule");
+pub(crate) const CHART_FILL_FOCUS: [FocusId; 2] = [
+    FocusId::new("settings-chart-fill-from-left"),
+    FocusId::new("settings-chart-fill-from-right"),
+];
+pub(crate) const CHART_HEIGHT_MINUS_FOCUS: FocusId = FocusId::new("settings-chart-height-minus");
+pub(crate) const CHART_HEIGHT_PLUS_FOCUS: FocusId = FocusId::new("settings-chart-height-plus");
+pub(crate) const CHART_HEIGHT_RESET_FOCUS: FocusId = FocusId::new("settings-chart-height-reset");
+
+/// One of the six Settings sections, in visual order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsSection {
+    Appearance,
+    Charts,
+    Rail,
+    Alerts,
+    Schedule,
+    Data,
+}
+
+impl SettingsSection {
+    pub const ALL: [Self; 6] = [
+        Self::Appearance,
+        Self::Charts,
+        Self::Rail,
+        Self::Alerts,
+        Self::Schedule,
+        Self::Data,
+    ];
+
+    /// Full section name used for headings and accessible names.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Appearance => "Appearance & display",
+            Self::Charts => "Charts",
+            Self::Rail => "Edge rail",
+            Self::Alerts => "Alerts & quiet hours",
+            Self::Schedule => "Schedule",
+            Self::Data => "Data & maintenance",
+        }
+    }
+
+    /// Short label that fits a compact jump-bar chip.
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Appearance => "Appearance",
+            Self::Charts => "Charts",
+            Self::Rail => "Edge rail",
+            Self::Alerts => "Alerts",
+            Self::Schedule => "Schedule",
+            Self::Data => "Data",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Appearance => "appearance",
+            Self::Charts => "charts",
+            Self::Rail => "rail",
+            Self::Alerts => "alerts",
+            Self::Schedule => "schedule",
+            Self::Data => "data",
+        }
+    }
+
+    pub const fn focus_id(self) -> FocusId {
+        match self {
+            Self::Appearance => FocusId::new("settings-jump-appearance"),
+            Self::Charts => FocusId::new("settings-jump-charts"),
+            Self::Rail => FocusId::new("settings-jump-rail"),
+            Self::Alerts => FocusId::new("settings-jump-alerts"),
+            Self::Schedule => FocusId::new("settings-jump-schedule"),
+            Self::Data => FocusId::new("settings-jump-data"),
+        }
+    }
+}
 
 const TOGGLE_ROW_HEIGHT: f32 = 56.0;
 const SEGMENT_ROW_HEIGHT: f32 = 64.0;
@@ -183,6 +265,10 @@ const RAIL_THEME_CHIP_COUNT: usize = RailTheme::ALL.len();
 const RAIL_THEME_CHIP_HEIGHT: f32 = 40.0;
 const RAIL_THEME_CHIP_GAP: f32 = 8.0;
 const RAIL_THEME_CHIP_TOP: f32 = 28.0;
+const JUMP_CHIP_HEIGHT: f32 = 30.0;
+const JUMP_CHIP_GAP: f32 = SPACE_2;
+const CHART_TILE_MIN_WIDTH: f32 = 150.0;
+const CHART_TILE_DIAGRAM_HEIGHT: f32 = 52.0;
 
 pub(crate) fn rail_preview_geometry_at(
     frame: D2D_RECT_F,
@@ -271,6 +357,17 @@ pub struct AdjustRowLayout {
     pub slider: D2D_RECT_F,
 }
 
+/// One label, value and minus/plus/reset row for the shared chart height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChartHeightRowLayout {
+    pub row: D2D_RECT_F,
+    pub label: D2D_RECT_F,
+    pub value: D2D_RECT_F,
+    pub minus: D2D_RECT_F,
+    pub plus: D2D_RECT_F,
+    pub reset: D2D_RECT_F,
+}
+
 /// One label and value field clicked to cycle a color accent.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RailAccentRowLayout {
@@ -287,6 +384,8 @@ pub struct SettingsLayout {
     pub alert_chip: D2D_RECT_F,
     pub alert_detail: D2D_RECT_F,
     pub alert_ack: D2D_RECT_F,
+    pub jump_bar: D2D_RECT_F,
+    pub jump_chips: [D2D_RECT_F; 6],
     pub appearance_card: D2D_RECT_F,
     pub appearance_title: D2D_RECT_F,
     pub appearance_subtitle: D2D_RECT_F,
@@ -298,6 +397,12 @@ pub struct SettingsLayout {
     pub tray_row: ToggleRowLayout,
     pub app_ui_scale_row: AdjustRowLayout,
     pub app_text_scale_row: AdjustRowLayout,
+    pub chart_card: D2D_RECT_F,
+    pub chart_title: D2D_RECT_F,
+    pub chart_subtitle: D2D_RECT_F,
+    pub chart_fill_label: D2D_RECT_F,
+    pub chart_fill_tiles: [D2D_RECT_F; 2],
+    pub chart_height_row: ChartHeightRowLayout,
     pub rail_card: D2D_RECT_F,
     pub rail_title: D2D_RECT_F,
     pub rail_subtitle: D2D_RECT_F,
@@ -588,8 +693,275 @@ fn timing_value(settings: &norlith_core::settings::CleanerSettings, field: RailT
     }
 }
 
+fn sanitize_text_scale(scale: f32) -> f32 {
+    if scale.is_finite() {
+        scale.clamp(0.8, 2.0)
+    } else {
+        1.0
+    }
+}
+
+/// Approximate rendered width of a short label at a known text scale.
+fn estimate_text_width(value: &str, font_size: f32, scale: f32) -> f32 {
+    value.chars().count() as f32 * font_size * 0.62 * sanitize_text_scale(scale)
+}
+
+/// Lays out the compact section jump bar chips, wrapping to new rows when the
+/// available width cannot fit the next chip.
+fn jump_bar_layout(
+    y: f32,
+    left: f32,
+    right: f32,
+    text_scale: f32,
+) -> (D2D_RECT_F, [D2D_RECT_F; 6]) {
+    let scale = sanitize_text_scale(text_scale);
+    let inner_width = (right - left).max(0.0);
+    let chip_height = (22.0 * scale + 10.0).max(JUMP_CHIP_HEIGHT);
+    let mut chips = [rect(left, y, left, y); 6];
+    let mut cursor_x = left;
+    let mut row_top = y;
+    for (index, section) in SettingsSection::ALL.iter().copied().enumerate() {
+        let desired = (estimate_text_width(section.short_label(), TYPE_CAPTION, scale)
+            + SPACE_3 * 2.0
+            + 4.0)
+            .ceil();
+        let chip_width = desired.min(inner_width).max(0.0);
+        if cursor_x > left && cursor_x + chip_width > right + 0.001 {
+            row_top += chip_height + JUMP_CHIP_GAP;
+            cursor_x = left;
+        }
+        chips[index] = rect(cursor_x, row_top, cursor_x + chip_width, row_top + chip_height);
+        cursor_x += chip_width + JUMP_CHIP_GAP;
+    }
+    let bottom = row_top + chip_height;
+    (rect(left, y, right, bottom), chips)
+}
+
+fn chart_tile_height(scale: f32) -> f32 {
+    10.0 + 24.0 * scale + SPACE_2 + CHART_TILE_DIAGRAM_HEIGHT + 10.0
+}
+
+/// Places the two fill-direction preview tiles side by side when the card is
+/// wide enough, otherwise stacked at full card width.
+fn chart_fill_tiles(
+    y: f32,
+    left: f32,
+    right: f32,
+    text_scale: f32,
+) -> ([D2D_RECT_F; 2], f32) {
+    let scale = sanitize_text_scale(text_scale);
+    let inner_width = (right - left).max(0.0);
+    let tile_height = chart_tile_height(scale);
+    let min_tile = CHART_TILE_MIN_WIDTH * scale;
+    if inner_width >= min_tile * 2.0 + SPACE_3 {
+        let tile_width = ((inner_width - SPACE_3) * 0.5).max(0.0);
+        (
+            [
+                rect(left, y, left + tile_width, y + tile_height),
+                rect(
+                    left + tile_width + SPACE_3,
+                    y,
+                    right,
+                    y + tile_height,
+                ),
+            ],
+            tile_height,
+        )
+    } else {
+        (
+            [
+                rect(left, y, right, y + tile_height),
+                rect(
+                    left,
+                    y + tile_height + SPACE_2,
+                    right,
+                    y + 2.0 * tile_height + SPACE_2,
+                ),
+            ],
+            2.0 * tile_height + SPACE_2,
+        )
+    }
+}
+
+/// Right-aligned minus, plus and Reset controls for the shared chart height.
+fn chart_height_buttons(
+    left: f32,
+    right: f32,
+    y: f32,
+    control_height: f32,
+    desired_reset_width: f32,
+) -> (D2D_RECT_F, D2D_RECT_F, D2D_RECT_F) {
+    let inner_width = (right - left).max(0.0);
+    let gap = JUMP_CHIP_GAP.min(inner_width * 0.1);
+    let icon_budget = ((inner_width - 2.0 * gap) * 0.5).max(0.0);
+    let icon = control_height.min(icon_budget);
+    let reset_width = desired_reset_width
+        .min((inner_width - 2.0 * icon - 2.0 * gap).max(0.0))
+        .max(0.0);
+    let total = icon * 2.0 + gap * 2.0 + reset_width;
+    let mut x = (right - total).max(left);
+    let minus = rect(x, y, x + icon, y + control_height);
+    x += icon + gap;
+    let plus = rect(x, y, x + icon, y + control_height);
+    x += icon + gap;
+    let reset = rect(x, y, (x + reset_width).min(right), y + control_height);
+    (minus, plus, reset)
+}
+
+/// Lays out the shared chart-height label, value and controls, stacking when
+/// a single row would not fit at the active text scale.
+fn chart_height_row(
+    y: f32,
+    left: f32,
+    right: f32,
+    text_scale: f32,
+) -> (ChartHeightRowLayout, f32) {
+    let scale = sanitize_text_scale(text_scale);
+    let inner_width = (right - left).max(0.0);
+    let gap = SPACE_2;
+    let control_height = (36.0 + 10.0 * (scale - 1.0).min(1.0)).clamp(36.0, 48.0);
+    let label_width = estimate_text_width("Chart height", TYPE_SMALL, scale);
+    let value_width = (estimate_text_width("340 DIP", TYPE_SMALL, scale) + SPACE_2 * 2.0 + 4.0)
+        .min(inner_width)
+        .max(0.0);
+    let reset_width = (estimate_text_width("Reset", TYPE_SMALL, scale) + SPACE_3 * 2.0)
+        .max(56.0)
+        .min(inner_width);
+    let buttons_width = control_height * 2.0 + gap * 2.0 + reset_width;
+    let single_row_width = label_width + gap + value_width + SPACE_3 + buttons_width;
+    if inner_width >= single_row_width {
+        let label = rect(left, y, (left + label_width).min(right), y + control_height);
+        let value_left = (label.right + gap).min(right);
+        let value = rect(
+            value_left,
+            y,
+            (value_left + value_width).min(right),
+            y + control_height,
+        );
+        let (minus, plus, reset) =
+            chart_height_buttons(left, right, y, control_height, reset_width);
+        return (
+            ChartHeightRowLayout {
+                row: rect(left, y, right, y + control_height),
+                label,
+                value,
+                minus,
+                plus,
+                reset,
+            },
+            control_height,
+        );
+    }
+
+    let mut cursor_y = y;
+    let value_beside_label = label_width + gap + value_width <= inner_width;
+    let label = if value_beside_label {
+        let value_left = (right - value_width).max(left);
+        rect(left, cursor_y, (value_left - gap).max(left), cursor_y + control_height)
+    } else {
+        rect(left, cursor_y, right, cursor_y + control_height)
+    };
+    let value = if value_beside_label {
+        rect(
+            (right - value_width).max(left),
+            cursor_y,
+            right,
+            cursor_y + control_height,
+        )
+    } else {
+        cursor_y += control_height + gap;
+        rect(
+            left,
+            cursor_y,
+            (left + value_width).min(right),
+            cursor_y + control_height,
+        )
+    };
+    cursor_y += control_height + gap;
+    let (minus, plus, reset) =
+        chart_height_buttons(left, right, cursor_y, control_height, reset_width);
+    let bottom = cursor_y + control_height;
+    (
+        ChartHeightRowLayout {
+            row: rect(left, y, right, bottom),
+            label,
+            value,
+            minus,
+            plus,
+            reset,
+        },
+        bottom - y,
+    )
+}
+
+/// Content-space top of one Settings section card.
+pub fn section_top(layout: &SettingsLayout, section: SettingsSection) -> f32 {
+    match section {
+        SettingsSection::Appearance => layout.appearance_card.top,
+        SettingsSection::Charts => layout.chart_card.top,
+        SettingsSection::Rail => layout.rail_card.top,
+        SettingsSection::Alerts => layout.alerts_card.top,
+        SettingsSection::Schedule => layout.schedule_card.top,
+        SettingsSection::Data => layout.data_card.top,
+    }
+}
+
+/// Scroll offset for jumping to a Settings section, or `None` when the
+/// section top is already comfortably on screen or no move is needed.
+pub fn section_jump_scroll_offset(
+    current: f32,
+    section_top: f32,
+    viewport_height: f32,
+    content_height: f32,
+) -> Option<f32> {
+    let current = if current.is_finite() {
+        current.max(0.0)
+    } else {
+        0.0
+    };
+    let viewport_height = if viewport_height.is_finite() {
+        viewport_height.max(0.0)
+    } else {
+        0.0
+    };
+    let content_height = if content_height.is_finite() {
+        content_height.max(0.0)
+    } else {
+        0.0
+    };
+    let max_scroll = (content_height - viewport_height).max(0.0);
+    let current = current.min(max_scroll);
+    let section_top = if section_top.is_finite() {
+        section_top
+    } else {
+        0.0
+    };
+    let visible_margin = SPACE_2;
+    let bottom_room = 64.0;
+    let already_visible = section_top >= current + visible_margin
+        && section_top <= current + viewport_height - bottom_room;
+    if already_visible {
+        return None;
+    }
+    let target = clamp_scroll_offset(
+        (section_top - SPACE_5).max(0.0),
+        content_height,
+        viewport_height,
+    );
+    if (target - current).abs() <= 0.5 {
+        None
+    } else {
+        Some(target)
+    }
+}
+
 fn layout_with(width: f32) -> SettingsLayout {
+    layout_with_scale(width, charts::text_scale_factor())
+}
+
+fn layout_with_scale(width: f32, text_scale: f32) -> SettingsLayout {
     let width = width.max(0.0);
+    let scale = sanitize_text_scale(text_scale);
     let header = page_header_layout(width);
     let inner_left = SPACE_4.min(width);
     let inner_right = (width - SPACE_4).max(inner_left);
@@ -625,7 +997,10 @@ fn layout_with(width: f32) -> SettingsLayout {
     } else {
         rect(inner_left, y + 38.0, inner_right, y + 58.0)
     };
-    y = alert_card.bottom + SECTION_GAP;
+    y = alert_card.bottom + SPACE_3;
+
+    let (jump_bar, jump_chips) = jump_bar_layout(y, inner_left, inner_right, scale);
+    y = jump_bar.bottom + SPACE_4;
 
     let appearance_title = rect(inner_left, y + 16.0, inner_right, y + 38.0);
     let appearance_subtitle = rect(inner_left, y + 38.0, inner_right, y + 54.0);
@@ -652,6 +1027,19 @@ fn layout_with(width: f32) -> SettingsLayout {
     row_y += RAIL_SIZE_ROW_HEIGHT;
     let appearance_card = rect(0.0, y, width, row_y + SPACE_3);
     y = appearance_card.bottom + SECTION_GAP;
+
+    let chart_title = rect(inner_left, y + 16.0, inner_right, y + 38.0);
+    let chart_subtitle = rect(inner_left, y + 38.0, inner_right, y + 54.0);
+    let mut row_y = y + 64.0;
+    let chart_fill_label = rect(inner_left, row_y, inner_right, row_y + 20.0);
+    row_y += 26.0;
+    let (chart_fill_tiles, tiles_height) = chart_fill_tiles(row_y, inner_left, inner_right, scale);
+    row_y += tiles_height + SPACE_3;
+    let (chart_height_row, height_row_height) =
+        chart_height_row(row_y, inner_left, inner_right, scale);
+    row_y += height_row_height;
+    let chart_card = rect(0.0, y, width, row_y + SPACE_3);
+    y = chart_card.bottom + SECTION_GAP;
 
     let rail_title = rect(inner_left, y + 16.0, inner_right, y + 38.0);
     let rail_subtitle = rect(inner_left, y + 38.0, inner_right, y + 54.0);
@@ -865,6 +1253,8 @@ fn layout_with(width: f32) -> SettingsLayout {
         alert_chip,
         alert_detail,
         alert_ack,
+        jump_bar,
+        jump_chips,
         appearance_card,
         appearance_title,
         appearance_subtitle,
@@ -876,6 +1266,12 @@ fn layout_with(width: f32) -> SettingsLayout {
         tray_row,
         app_ui_scale_row,
         app_text_scale_row,
+        chart_card,
+        chart_title,
+        chart_subtitle,
+        chart_fill_label,
+        chart_fill_tiles,
+        chart_height_row,
         rail_card,
         rail_title,
         rail_subtitle,
@@ -1078,6 +1474,59 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
     let settings = context.shell.current_settings();
     let status = context.shell.alert_status();
     let mut hits = Vec::new();
+    for (index, section) in SettingsSection::ALL.iter().copied().enumerate() {
+        if let Some(chip) = measured.jump_chips.get(index).copied() {
+            add_hit(
+                &mut hits,
+                context,
+                chip,
+                Action::Command(PageCommand::JumpSettingsSection(section)),
+                Some(section.focus_id()),
+            );
+        }
+    }
+    for (index, direction) in ChartFillDirection::ALL
+        .iter()
+        .copied()
+        .enumerate()
+    {
+        if let Some(tile) = measured.chart_fill_tiles.get(index).copied() {
+            add_hit(
+                &mut hits,
+                context,
+                tile,
+                Action::Command(PageCommand::SetChartFillDirection(direction)),
+                Some(CHART_FILL_FOCUS[index]),
+            );
+        }
+    }
+    let chart_height = clamp_chart_height_dip(settings.chart_height_dip);
+    command_hit(
+        &mut hits,
+        context,
+        measured.chart_height_row.minus,
+        Action::Command(PageCommand::AdjustChartHeight(
+            -(CHART_HEIGHT_STEP_DIP as i32),
+        )),
+        Some(CHART_HEIGHT_MINUS_FOCUS),
+        chart_height > CHART_HEIGHT_MIN_DIP,
+    );
+    command_hit(
+        &mut hits,
+        context,
+        measured.chart_height_row.plus,
+        Action::Command(PageCommand::AdjustChartHeight(CHART_HEIGHT_STEP_DIP as i32)),
+        Some(CHART_HEIGHT_PLUS_FOCUS),
+        chart_height < CHART_HEIGHT_MAX_DIP,
+    );
+    command_hit(
+        &mut hits,
+        context,
+        measured.chart_height_row.reset,
+        Action::Command(PageCommand::ResetChartHeight),
+        Some(CHART_HEIGHT_RESET_FOCUS),
+        chart_height != CHART_HEIGHT_DEFAULT_DIP,
+    );
     add_hit(
         &mut hits,
         context,
@@ -2269,6 +2718,312 @@ fn draw_rail_preview(
     );
 }
 
+fn draw_jump_bar(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &SettingsLayout) {
+    for (index, section) in SettingsSection::ALL.iter().copied().enumerate() {
+        let Some(chip) = measured.jump_chips.get(index).copied() else {
+            continue;
+        };
+        let bounds = screen_rect(context.viewport, chip, context.scroll_offset);
+        if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+            continue;
+        }
+        let action = Action::Command(PageCommand::JumpSettingsSection(section));
+        let hovered = context.hover == Some(action);
+        let focused = context.focused == Some(section.focus_id());
+        let fill = if hovered {
+            &canvas.brushes.card_hover
+        } else {
+            &canvas.brushes.card_alt
+        };
+        canvas.fill_round(bounds, RADIUS_CONTROL, brush_ref(fill));
+        canvas.stroke_round(
+            bounds,
+            RADIUS_CONTROL,
+            brush_ref(if hovered {
+                &canvas.brushes.border_strong
+            } else {
+                &canvas.brushes.border
+            }),
+            1.0,
+        );
+        let text_bounds = rect(
+            bounds.left + SPACE_2,
+            bounds.top,
+            bounds.right - SPACE_2,
+            bounds.bottom,
+        );
+        let label = charts::fit_text(section.short_label(), width(text_bounds), TYPE_CAPTION);
+        let _ = canvas.text(
+            &label,
+            text_bounds,
+            TYPE_CAPTION,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            TextAlign::Leading,
+            true,
+            brush_ref(&canvas.brushes.ink),
+        );
+        if focused {
+            canvas.focus_ring(bounds, RADIUS_CONTROL);
+        }
+    }
+}
+
+/// Draws the honest fill diagram for one preview tile: a trace confined to
+/// the recording side of the fixed-scale plot and blank space on the other.
+fn draw_fill_preview(
+    canvas: &Canvas<'_>,
+    diagram: D2D_RECT_F,
+    direction: ChartFillDirection,
+) {
+    let plot_left = diagram.left + SPACE_2;
+    let plot_right = diagram.right - SPACE_2;
+    let plot_top = diagram.top + 8.0;
+    let plot_bottom = diagram.bottom - 8.0;
+    let plot_width = (plot_right - plot_left).max(0.0);
+    let plot_height = (plot_bottom - plot_top).max(0.0);
+    if plot_width <= 4.0 || plot_height <= 4.0 {
+        return;
+    }
+    canvas.line(
+        plot_left,
+        plot_bottom,
+        plot_right,
+        plot_bottom,
+        1.0,
+        brush_ref(&canvas.brushes.border),
+    );
+    let values = [0.28_f32, 0.55, 0.40, 0.78, 0.62];
+    let trace_width = plot_width * 0.42;
+    let start_x = match direction {
+        ChartFillDirection::FromLeft => plot_left,
+        ChartFillDirection::FromRight => plot_right - trace_width,
+    };
+    let points: Vec<(f32, f32)> = values
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let t = index as f32 / (values.len() - 1) as f32;
+            (
+                start_x + trace_width * t,
+                plot_bottom - plot_height * *value,
+            )
+        })
+        .collect();
+    for pair in points.windows(2) {
+        canvas.line(
+            pair[0].0,
+            pair[0].1,
+            pair[1].0,
+            pair[1].1,
+            2.0,
+            brush_ref(&canvas.brushes.accent),
+        );
+    }
+    if let Some(&(x, y)) = points.first() {
+        canvas.fill_circle(x, y, 2.5, brush_ref(&canvas.brushes.accent));
+    }
+    let boundary_x = match direction {
+        ChartFillDirection::FromLeft => start_x + trace_width,
+        ChartFillDirection::FromRight => start_x,
+    };
+    canvas.line(
+        boundary_x,
+        plot_top,
+        boundary_x,
+        plot_bottom,
+        1.0,
+        brush_ref(&canvas.brushes.track),
+    );
+}
+
+fn draw_chart_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &SettingsLayout) {
+    let settings = context.shell.current_settings();
+    let card = screen_rect(
+        context.viewport,
+        measured.chart_card,
+        context.scroll_offset,
+    );
+    canvas.card(card);
+    let title = screen_rect(
+        context.viewport,
+        measured.chart_title,
+        context.scroll_offset,
+    );
+    draw_card_title(canvas, Icon::Sliders, title, "Charts");
+    let subtitle = screen_rect(
+        context.viewport,
+        measured.chart_subtitle,
+        context.scroll_offset,
+    );
+    canvas.text_caption(
+        &charts::fit_text(
+            "Shared timeline fill and chart height. The tiles are labelled diagrams, not readings.",
+            width(subtitle),
+            TYPE_CAPTION,
+        ),
+        subtitle,
+        brush_ref(&canvas.brushes.muted),
+    );
+    let fill_label = screen_rect(
+        context.viewport,
+        measured.chart_fill_label,
+        context.scroll_offset,
+    );
+    canvas.text_small(
+        &charts::fit_text("Timeline fill direction", width(fill_label), TYPE_SMALL),
+        fill_label,
+        brush_ref(&canvas.brushes.muted),
+    );
+    let scale = sanitize_text_scale(charts::text_scale_factor());
+    for (index, direction) in ChartFillDirection::ALL.iter().copied().enumerate() {
+        let Some(tile) = measured.chart_fill_tiles.get(index).copied() else {
+            continue;
+        };
+        let bounds = screen_rect(context.viewport, tile, context.scroll_offset);
+        if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+            continue;
+        }
+        let action = Action::Command(PageCommand::SetChartFillDirection(direction));
+        let selected = settings.chart_fill_direction == direction;
+        let hovered = context.hover == Some(action);
+        let focused = context.focused == Some(CHART_FILL_FOCUS[index]);
+        let fill = if selected {
+            &canvas.brushes.accent_soft
+        } else if hovered {
+            &canvas.brushes.card_hover
+        } else {
+            &canvas.brushes.card_alt
+        };
+        canvas.fill_round(bounds, RADIUS_CONTROL, brush_ref(fill));
+        canvas.stroke_round(
+            bounds,
+            RADIUS_CONTROL,
+            brush_ref(if selected {
+                &canvas.brushes.accent
+            } else if hovered {
+                &canvas.brushes.border_strong
+            } else {
+                &canvas.brushes.border
+            }),
+            if selected { 1.5 } else { 1.0 },
+        );
+        let label_top = bounds.top + 10.0;
+        let label_bottom = (label_top + 24.0 * scale).min(bounds.bottom);
+        let label_bounds = rect(
+            bounds.left + SPACE_3,
+            label_top,
+            bounds.right - SPACE_3,
+            label_bottom,
+        );
+        let label = charts::fit_text(direction.name(), width(label_bounds), TYPE_SMALL);
+        let _ = canvas.text(
+            &label,
+            label_bounds,
+            TYPE_SMALL,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            TextAlign::Leading,
+            true,
+            brush_ref(if selected {
+                &canvas.brushes.accent
+            } else {
+                &canvas.brushes.ink
+            }),
+        );
+        let diagram = rect(
+            bounds.left + SPACE_3,
+            label_bottom + SPACE_2,
+            bounds.right - SPACE_3,
+            bounds.bottom - 10.0,
+        );
+        if width(diagram) > 0.0 && height(diagram) > 0.0 {
+            canvas.fill_round(diagram, RADIUS_SMALL, brush_ref(&canvas.brushes.card));
+            canvas.stroke_round(
+                diagram,
+                RADIUS_SMALL,
+                brush_ref(&canvas.brushes.border),
+                1.0,
+            );
+            draw_fill_preview(canvas, diagram, direction);
+        }
+        if focused {
+            canvas.focus_ring(bounds, RADIUS_CONTROL);
+        }
+    }
+
+    let row = &measured.chart_height_row;
+    let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
+    if width(label_bounds) > 0.0 && height(label_bounds) > 0.0 {
+        let label = charts::fit_text("Chart height", width(label_bounds), TYPE_SMALL);
+        let _ = canvas.text(
+            &label,
+            label_bounds,
+            TYPE_SMALL,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Leading,
+            true,
+            brush_ref(&canvas.brushes.ink),
+        );
+    }
+    let value_bounds = screen_rect(context.viewport, row.value, context.scroll_offset);
+    if width(value_bounds) > 0.0 && height(value_bounds) > 0.0 {
+        let current = clamp_chart_height_dip(settings.chart_height_dip);
+        let value_text = format!("{current} DIP");
+        let chip_bounds = rect(
+            value_bounds.left,
+            value_bounds.top + 2.0,
+            value_bounds.right,
+            value_bounds.bottom - 2.0,
+        );
+        let fitted = charts::fit_text(
+            &value_text,
+            (width(chip_bounds) - SPACE_2 * 2.0).max(0.0),
+            TYPE_CAPTION,
+        );
+        canvas.chip(chip_bounds, &fitted, ChipTone::Accent);
+    }
+    let current = clamp_chart_height_dip(settings.chart_height_dip);
+    let minus_enabled = current > CHART_HEIGHT_MIN_DIP;
+    let plus_enabled = current < CHART_HEIGHT_MAX_DIP;
+    let reset_enabled = current != CHART_HEIGHT_DEFAULT_DIP;
+    let minus_action = Action::Command(PageCommand::AdjustChartHeight(
+        -(CHART_HEIGHT_STEP_DIP as i32),
+    ));
+    let plus_action = Action::Command(PageCommand::AdjustChartHeight(
+        CHART_HEIGHT_STEP_DIP as i32,
+    ));
+    let reset_action = Action::Command(PageCommand::ResetChartHeight);
+    paint_icon_button_feedback(
+        canvas,
+        context,
+        screen_rect(context.viewport, row.minus, context.scroll_offset),
+        Icon::Minus,
+        ButtonKind::Secondary,
+        minus_action,
+        Some(CHART_HEIGHT_MINUS_FOCUS),
+        minus_enabled,
+    );
+    paint_icon_button_feedback(
+        canvas,
+        context,
+        screen_rect(context.viewport, row.plus, context.scroll_offset),
+        Icon::Plus,
+        ButtonKind::Secondary,
+        plus_action,
+        Some(CHART_HEIGHT_PLUS_FOCUS),
+        plus_enabled,
+    );
+    paint_button_feedback(
+        canvas,
+        context,
+        screen_rect(context.viewport, row.reset, context.scroll_offset),
+        "Reset",
+        ButtonKind::Secondary,
+        reset_action,
+        Some(CHART_HEIGHT_RESET_FOCUS),
+        reset_enabled,
+    );
+}
+
 fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &SettingsLayout) {
     let card = screen_rect(
         context.viewport,
@@ -2281,14 +3036,14 @@ fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: 
         measured.schedule_title,
         context.scroll_offset,
     );
-    draw_card_title(canvas, Icon::Calendar, title, "Scheduled cleanup");
+    draw_card_title(canvas, Icon::Calendar, title, "Schedule");
     let subtitle = screen_rect(
         context.viewport,
         measured.schedule_subtitle,
         context.scroll_offset,
     );
     canvas.text_caption(
-        "Schedules, the calendar and run history now live on the Schedule page.",
+        "Schedules, the calendar and run history live on the Schedule page.",
         subtitle,
         brush_ref(&canvas.brushes.muted),
     );
@@ -2366,6 +3121,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_page_heading(canvas, context);
 
     draw_alert_card(canvas, context, &measured);
+    draw_jump_bar(canvas, context, &measured);
 
     with_card_entrance(
         canvas,
@@ -2384,14 +3140,14 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
                 measured.appearance_title,
                 context.scroll_offset,
             );
-            draw_card_title(canvas, Icon::Palette, title, "Appearance");
+            draw_card_title(canvas, Icon::Palette, title, "Appearance & display");
             let subtitle = screen_rect(
                 context.viewport,
                 measured.appearance_subtitle,
                 context.scroll_offset,
             );
             canvas.text_caption(
-                "Theme applies to the whole app.",
+                "Theme, icons, scaling and startup apply to the whole app.",
                 subtitle,
                 brush_ref(&canvas.brushes.muted),
             );
@@ -2509,7 +3265,11 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         },
     );
 
-    with_card_entrance(canvas, context, 1, measured.rail_card, |canvas, context| {
+    with_card_entrance(canvas, context, 1, measured.chart_card, |canvas, context| {
+        draw_chart_card(canvas, context, &measured);
+    });
+
+    with_card_entrance(canvas, context, 2, measured.rail_card, |canvas, context| {
         let card = screen_rect(context.viewport, measured.rail_card, context.scroll_offset);
         canvas.card(card);
         let title = screen_rect(context.viewport, measured.rail_title, context.scroll_offset);
@@ -2720,7 +3480,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     with_card_entrance(
         canvas,
         context,
-        2,
+        3,
         measured.alerts_card,
         |canvas, context| {
             let card = screen_rect(
@@ -2734,7 +3494,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
                 measured.alerts_title,
                 context.scroll_offset,
             );
-            draw_card_title(canvas, Icon::Bell, title, "Health alerts");
+            draw_card_title(canvas, Icon::Bell, title, "Alerts & quiet hours");
             let subtitle = screen_rect(
                 context.viewport,
                 measured.alerts_subtitle,
@@ -2964,14 +3724,14 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     with_card_entrance(
         canvas,
         context,
-        3,
+        4,
         measured.schedule_card,
         |canvas, context| {
             draw_schedule_card(canvas, context, &measured);
         },
     );
 
-    with_card_entrance(canvas, context, 4, measured.data_card, |canvas, context| {
+    with_card_entrance(canvas, context, 5, measured.data_card, |canvas, context| {
         let card = screen_rect(context.viewport, measured.data_card, context.scroll_offset);
         canvas.card(card);
         let title = screen_rect(context.viewport, measured.data_title, context.scroll_offset);
@@ -3107,8 +3867,11 @@ mod tests {
     #[test]
     fn settings_layout_stacks_cards_and_keeps_rows_inside() {
         let layout = layout_for(720.0);
-        assert!(layout.alert_card.bottom <= layout.appearance_card.top);
-        assert!(layout.appearance_card.bottom <= layout.rail_card.top);
+        assert!(layout.header.bottom <= layout.alert_card.top);
+        assert!(layout.alert_card.bottom <= layout.jump_bar.top);
+        assert!(layout.jump_bar.bottom <= layout.appearance_card.top);
+        assert!(layout.appearance_card.bottom <= layout.chart_card.top);
+        assert!(layout.chart_card.bottom <= layout.rail_card.top);
         assert!(layout.rail_card.bottom <= layout.alerts_card.top);
         assert!(layout.alerts_card.bottom <= layout.schedule_card.top);
         assert!(layout.schedule_card.bottom <= layout.data_card.top);
@@ -3458,5 +4221,218 @@ mod tests {
             entries[rail_text].control,
             crate::ui::pages::PageControl::Command(crate::state::PageCommand::CycleRailTextScale)
         ));
+
+        let fill_left = position("settings-chart-fill-from-left");
+        let fill_right = position("settings-chart-fill-from-right");
+        let height_minus = position("settings-chart-height-minus");
+        let height_plus = position("settings-chart-height-plus");
+        let height_reset = position("settings-chart-height-reset");
+        assert_eq!(entries[0].focus.as_str(), "settings-theme");
+        assert!(
+            app_text < fill_left
+                && fill_left < fill_right
+                && fill_right < height_minus
+                && height_minus < height_plus
+                && height_plus < height_reset
+                && height_reset < rail
+        );
+        assert_eq!(entries[fill_left].label, "Chart fill from left");
+        assert_eq!(entries[fill_right].label, "Chart fill from right");
+        assert_eq!(entries[height_minus].label, "Decrease chart height");
+        assert_eq!(entries[height_plus].label, "Increase chart height");
+        assert_eq!(entries[height_reset].label, "Reset chart height");
+        assert!(matches!(
+            entries[fill_left].control,
+            crate::ui::pages::PageControl::Command(
+                crate::state::PageCommand::SetChartFillDirection(
+                    norlith_core::settings::ChartFillDirection::FromLeft
+                )
+            )
+        ));
+        assert!(matches!(
+            entries[fill_right].control,
+            crate::ui::pages::PageControl::Command(
+                crate::state::PageCommand::SetChartFillDirection(
+                    norlith_core::settings::ChartFillDirection::FromRight
+                )
+            )
+        ));
+        for section in SettingsSection::ALL {
+            let focus = section.focus_id().as_str();
+            let index = position(focus);
+            assert!(
+                entries[index]
+                    .label
+                    .contains(section.short_label()),
+                "jump label names its destination: {}",
+                entries[index].label
+            );
+            assert!(matches!(
+                entries[index].control,
+                crate::ui::pages::PageControl::Command(
+                    crate::state::PageCommand::JumpSettingsSection(destination)
+                ) if destination == section
+            ));
+        }
+    }
+
+    #[test]
+    fn settings_sections_follow_the_approved_six_section_order() {
+        let layout = layout_for(720.0);
+        assert_eq!(
+            SettingsSection::ALL.map(|section| section.label()),
+            [
+                "Appearance & display",
+                "Charts",
+                "Edge rail",
+                "Alerts & quiet hours",
+                "Schedule",
+                "Data & maintenance",
+            ]
+        );
+        assert_eq!(
+            SettingsSection::ALL.map(|section| section.key()),
+            ["appearance", "charts", "rail", "alerts", "schedule", "data"]
+        );
+        assert_eq!(
+            SettingsSection::ALL.map(|section| section.focus_id().as_str()),
+            [
+                "settings-jump-appearance",
+                "settings-jump-charts",
+                "settings-jump-rail",
+                "settings-jump-alerts",
+                "settings-jump-schedule",
+                "settings-jump-data",
+            ]
+        );
+        let tops = SettingsSection::ALL.map(|section| section_top(&layout, section));
+        for pair in tops.windows(2) {
+            assert!(pair[0] < pair[1], "sections are ordered top to bottom");
+        }
+        assert_eq!(tops[0], layout.appearance_card.top);
+        assert_eq!(tops[1], layout.chart_card.top);
+        assert_eq!(tops[2], layout.rail_card.top);
+        assert_eq!(tops[3], layout.alerts_card.top);
+        assert_eq!(tops[4], layout.schedule_card.top);
+        assert_eq!(tops[5], layout.data_card.top);
+    }
+
+    #[test]
+    fn settings_section_jump_scrolls_to_card_top_and_skips_when_visible() {
+        let layout = layout_for(720.0);
+        let viewport_height = 600.0;
+        let content_height = layout.content_height;
+        let max_scroll = (content_height - viewport_height).max(0.0);
+        let appearance_top = section_top(&layout, SettingsSection::Appearance);
+        assert_eq!(
+            section_jump_scroll_offset(0.0, appearance_top, viewport_height, content_height),
+            None,
+            "an already visible section top does not jump"
+        );
+        let charts_top = section_top(&layout, SettingsSection::Charts);
+        let jump = section_jump_scroll_offset(0.0, charts_top, viewport_height, content_height)
+            .expect("charts below the fold jumps");
+        assert!((jump - ((charts_top - SPACE_5).max(0.0))).abs() < 0.001);
+        let data_top = section_top(&layout, SettingsSection::Data);
+        let last = section_jump_scroll_offset(0.0, data_top, viewport_height, content_height)
+            .expect("last section jumps");
+        assert!(last <= max_scroll + 0.001);
+        assert!((last - max_scroll).abs() < 0.001);
+        assert_eq!(
+            section_jump_scroll_offset(last, data_top, viewport_height, content_height),
+            None,
+            "being at the destination is not a new jump"
+        );
+    }
+
+    #[test]
+    fn settings_charts_card_controls_stay_inside_and_tiles_stack_when_narrow() {
+        for page_width in [720.0_f32, 480.0, 300.0, 200.0] {
+            let layout = layout_for(page_width);
+            let card = layout.chart_card;
+            assert!(layout.appearance_card.bottom <= card.top);
+            assert!(card.bottom <= layout.rail_card.top);
+            for bounds in [
+                layout.chart_title,
+                layout.chart_subtitle,
+                layout.chart_fill_label,
+                layout.chart_height_row.row,
+            ] {
+                assert!(bounds.left >= card.left - 1e-3);
+                assert!(bounds.right <= card.right + 1e-3);
+                assert!(bounds.top >= card.top - 1e-3);
+                assert!(bounds.bottom <= card.bottom + 1e-3);
+            }
+            for tile in layout.chart_fill_tiles {
+                assert!(tile.left >= card.left - 1e-3);
+                assert!(tile.right <= card.right + 1e-3);
+                assert!(tile.top >= layout.chart_fill_label.bottom - 1e-3);
+                assert!(tile.bottom <= layout.chart_height_row.row.top + 1e-3);
+            }
+            let overlap = layout.chart_fill_tiles[0].right > layout.chart_fill_tiles[1].left + 1e-3
+                && layout.chart_fill_tiles[1].top < layout.chart_fill_tiles[0].bottom - 1e-3;
+            assert!(!overlap, "tiles overlap at {page_width}");
+            let row = layout.chart_height_row;
+            for bounds in [row.minus, row.plus, row.reset] {
+                assert!(bounds.left >= row.row.left - 1e-3);
+                assert!(bounds.right <= row.row.right + 1e-3);
+                assert!(bounds.top >= row.row.top - 1e-3);
+                assert!(bounds.bottom <= row.row.bottom + 1e-3);
+                assert!(bounds.right - bounds.left > 10.0);
+            }
+            assert!(row.minus.right <= row.plus.left + 1e-3);
+            assert!(row.plus.right <= row.reset.left + 1e-3);
+            assert!(width(row.label) > 10.0);
+            assert!(width(row.value) > 10.0);
+        }
+        let wide = layout_for(720.0);
+        assert!(wide.chart_fill_tiles[0].right < wide.chart_fill_tiles[1].left);
+        assert!((wide.chart_fill_tiles[0].top - wide.chart_fill_tiles[1].top).abs() < 1e-3);
+        let narrow = layout_for(300.0);
+        assert!(narrow.chart_fill_tiles[0].bottom < narrow.chart_fill_tiles[1].top);
+        let large_text_narrow = layout_with_scale(480.0, 2.0);
+        assert!(
+            large_text_narrow.chart_fill_tiles[0].bottom
+                < large_text_narrow.chart_fill_tiles[1].top
+        );
+        assert!(large_text_narrow.chart_card.bottom <= large_text_narrow.rail_card.top);
+    }
+
+    #[test]
+    fn settings_jump_bar_wraps_without_clipping_at_large_text() {
+        for (page_width, scale) in [(720.0_f32, 1.0_f32), (720.0, 2.0), (300.0, 2.0), (200.0, 2.0)]
+        {
+            let layout = layout_with_scale(page_width, scale);
+            let bar = layout.jump_bar;
+            assert!(bar.top < bar.bottom);
+            assert!(bar.left >= 0.0 && bar.right <= page_width + 1e-3);
+            assert!(bar.bottom <= layout.appearance_card.top);
+            for (index, chip) in layout.jump_chips.iter().enumerate() {
+                assert!(chip.left >= bar.left - 1e-3, "chip {index} at {page_width}/{scale}");
+                assert!(chip.right <= bar.right + 1e-3);
+                assert!(chip.top >= bar.top - 1e-3 && chip.bottom <= bar.bottom + 1e-3);
+                assert!(width(*chip) > 10.0 && height(*chip) >= JUMP_CHIP_HEIGHT - 1e-3);
+                for other in layout.jump_chips.iter().skip(index + 1) {
+                    let overlap_x =
+                        chip.left < other.right - 1e-3 && other.left < chip.right - 1e-3;
+                    let overlap_y =
+                        chip.top < other.bottom - 1e-3 && other.top < chip.bottom - 1e-3;
+                    assert!(
+                        !(overlap_x && overlap_y),
+                        "jump chips overlap at {page_width}/{scale}"
+                    );
+                }
+            }
+        }
+        let wide = layout_with_scale(720.0, 1.0);
+        assert!(wide
+            .jump_chips
+            .iter()
+            .all(|chip| (chip.top - wide.jump_chips[0].top).abs() < 1e-3));
+        let narrow_large = layout_with_scale(300.0, 2.0);
+        assert!(narrow_large
+            .jump_chips
+            .iter()
+            .any(|chip| chip.top > narrow_large.jump_chips[0].top + 1.0));
     }
 }

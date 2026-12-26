@@ -2833,7 +2833,7 @@ pub const ACTIVITY_FOCUS: [FocusEntry; 7] = [
     },
 ];
 
-pub const SETTINGS_FOCUS: [FocusEntry; 86] = [
+pub const SETTINGS_FOCUS: [FocusEntry; 97] = [
     FocusEntry {
         focus: FocusId::new("settings-theme"),
         page: Page::Settings,
@@ -2875,6 +2875,44 @@ pub const SETTINGS_FOCUS: [FocusEntry; 86] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::CycleAppTextScale),
         label: "App text scale",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-chart-fill-from-left"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::SetChartFillDirection(
+            ChartFillDirection::FromLeft,
+        )),
+        label: "Chart fill from left",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-chart-fill-from-right"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::SetChartFillDirection(
+            ChartFillDirection::FromRight,
+        )),
+        label: "Chart fill from right",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-chart-height-minus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustChartHeight(
+            -(CHART_HEIGHT_STEP_DIP as i32),
+        )),
+        label: "Decrease chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-chart-height-plus"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::AdjustChartHeight(
+            CHART_HEIGHT_STEP_DIP as i32,
+        )),
+        label: "Increase chart height",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-chart-height-reset"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ResetChartHeight),
+        label: "Reset chart height",
     },
     FocusEntry {
         focus: FocusId::new("settings-rail"),
@@ -3505,6 +3543,54 @@ pub const SETTINGS_FOCUS: [FocusEntry; 86] = [
             delta_minutes: 30,
         }),
         label: "Move quiet end later",
+    },
+    FocusEntry {
+        focus: settings::SettingsSection::Appearance.focus_id(),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::JumpSettingsSection(
+            settings::SettingsSection::Appearance,
+        )),
+        label: "Jump to Appearance & display",
+    },
+    FocusEntry {
+        focus: settings::SettingsSection::Charts.focus_id(),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::JumpSettingsSection(
+            settings::SettingsSection::Charts,
+        )),
+        label: "Jump to Charts",
+    },
+    FocusEntry {
+        focus: settings::SettingsSection::Rail.focus_id(),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::JumpSettingsSection(
+            settings::SettingsSection::Rail,
+        )),
+        label: "Jump to Edge rail",
+    },
+    FocusEntry {
+        focus: settings::SettingsSection::Alerts.focus_id(),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::JumpSettingsSection(
+            settings::SettingsSection::Alerts,
+        )),
+        label: "Jump to Alerts & quiet hours",
+    },
+    FocusEntry {
+        focus: settings::SettingsSection::Schedule.focus_id(),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::JumpSettingsSection(
+            settings::SettingsSection::Schedule,
+        )),
+        label: "Jump to Schedule",
+    },
+    FocusEntry {
+        focus: settings::SettingsSection::Data.focus_id(),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::JumpSettingsSection(
+            settings::SettingsSection::Data,
+        )),
+        label: "Jump to Data & maintenance",
     },
 ];
 
@@ -9722,6 +9808,114 @@ mod tests {
                 PageCommand::SetRailTextScale,
             );
         }
+    }
+
+    #[test]
+    fn settings_chart_controls_and_jump_bar_expose_actions_at_bounds() {
+        let shell = layout_shell();
+        let telemetry = layout_telemetry();
+        let history = crate::history_store::HistoryStore::new_in_memory();
+        let tokens = crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
+        let view = PageViewState::default();
+        let mut motion = MotionState::new(true);
+        motion.snap_all(0);
+        let shell_layout = crate::ui::shell_layout(1024.0, 900.0, false);
+        let content_width = 720.0_f32;
+        let viewport = rect(0.0, 0.0, content_width, 6000.0);
+        let context = PageContext {
+            page: Page::Settings,
+            shell: &shell,
+            telemetry: &telemetry,
+            previous_telemetry: None,
+            value_tween: 1.0,
+            history: &history,
+            tokens: &tokens,
+            layout: &shell_layout,
+            viewport,
+            viewport_width: width(viewport),
+            viewport_height: height(viewport),
+            content_width,
+            scroll_offset: 0.0,
+            motion: &motion,
+            now_ms: 0,
+            hover: None,
+            mouse: None,
+            pressed_action: None,
+            focused: None,
+            view: &view,
+        };
+        let layout = settings::layout_for(content_width);
+        let hits = settings::hit_regions(&context);
+        for (index, section) in settings::SettingsSection::ALL.iter().copied().enumerate() {
+            let focus = section.focus_id();
+            let hit = hits
+                .iter()
+                .find(|hit| hit.focus == Some(focus))
+                .unwrap_or_else(|| panic!("missing jump chip hit for {section:?}"));
+            assert_eq!(
+                hit.action,
+                Action::Command(PageCommand::JumpSettingsSection(section))
+            );
+            assert_eq!(hit.bounds, layout.jump_chips[index]);
+            let expected_top = match section {
+                settings::SettingsSection::Appearance => layout.appearance_card.top,
+                settings::SettingsSection::Charts => layout.chart_card.top,
+                settings::SettingsSection::Rail => layout.rail_card.top,
+                settings::SettingsSection::Alerts => layout.alerts_card.top,
+                settings::SettingsSection::Schedule => layout.schedule_card.top,
+                settings::SettingsSection::Data => layout.data_card.top,
+            };
+            assert_eq!(settings::section_top(&layout, section), expected_top);
+        }
+        for (index, direction) in ChartFillDirection::ALL.iter().copied().enumerate() {
+            let focus = settings::CHART_FILL_FOCUS[index];
+            let hit = hits
+                .iter()
+                .find(|hit| hit.focus == Some(focus))
+                .unwrap_or_else(|| panic!("missing fill tile hit for {direction:?}"));
+            assert_eq!(
+                hit.action,
+                Action::Command(PageCommand::SetChartFillDirection(direction))
+            );
+            assert_eq!(hit.bounds, layout.chart_fill_tiles[index]);
+        }
+        let minus_action =
+            Action::Command(PageCommand::AdjustChartHeight(-(CHART_HEIGHT_STEP_DIP as i32)));
+        let plus_action =
+            Action::Command(PageCommand::AdjustChartHeight(CHART_HEIGHT_STEP_DIP as i32));
+        let reset_action = Action::Command(PageCommand::ResetChartHeight);
+        assert!(hits.iter().any(|hit| hit.action == minus_action
+            && hit.focus == Some(settings::CHART_HEIGHT_MINUS_FOCUS)
+            && hit.bounds == layout.chart_height_row.minus));
+        assert!(hits.iter().any(|hit| hit.action == plus_action
+            && hit.focus == Some(settings::CHART_HEIGHT_PLUS_FOCUS)
+            && hit.bounds == layout.chart_height_row.plus));
+        assert!(
+            !hits.iter().any(|hit| hit.action == reset_action),
+            "Reset is disabled while the chart height is at its default"
+        );
+
+        assert!(shell.set_chart_height_dip(CHART_HEIGHT_MIN_DIP));
+        let min_hits = settings::hit_regions(&context);
+        assert!(!min_hits.iter().any(|hit| hit.action == minus_action));
+        assert!(min_hits.iter().any(|hit| hit.action == plus_action
+            && hit.focus == Some(settings::CHART_HEIGHT_PLUS_FOCUS)));
+        assert!(min_hits.iter().any(|hit| hit.action == reset_action
+            && hit.focus == Some(settings::CHART_HEIGHT_RESET_FOCUS)
+            && hit.bounds == layout.chart_height_row.reset));
+
+        assert!(shell.set_chart_height_dip(CHART_HEIGHT_MAX_DIP));
+        let max_hits = settings::hit_regions(&context);
+        assert!(max_hits.iter().any(|hit| hit.action == minus_action
+            && hit.focus == Some(settings::CHART_HEIGHT_MINUS_FOCUS)));
+        assert!(!max_hits.iter().any(|hit| hit.action == plus_action));
+        assert!(max_hits.iter().any(|hit| hit.action == reset_action));
+
+        assert!(shell.reset_chart_height());
+        let reset_hits = settings::hit_regions(&context);
+        assert!(reset_hits.iter().any(|hit| hit.action == minus_action));
+        assert!(reset_hits.iter().any(|hit| hit.action == plus_action));
+        assert!(!reset_hits.iter().any(|hit| hit.action == reset_action));
     }
 
     #[test]

@@ -417,6 +417,17 @@ pre-recording time is labelled as data. Inspected windows ignore the fill direct
 data keeps its generated span. A timeline series with at least one finite point is Ready, so a
 single retained aggregate still renders honestly on every range instead of appearing empty.
 
+Settings is organised into six sections in this order: Appearance & display, Charts, Edge rail,
+Alerts & quiet hours, Schedule and Data & maintenance. A compact jump bar of chips above the
+cards scrolls to a section's card top, clamped to the page's maximum scroll, and does nothing
+when that section top is already on screen; chips wrap onto another row when the width or app
+text scale needs it. The Charts card holds the fill-direction tiles for `chartFillDirection`
+and the same shared `chartHeightDip` control as the chart strips: minus and plus step by 20 DIP
+and are disabled at the 278 and 640 DIP bounds, and Reset returns to 340 DIP and is disabled
+at the default. Each fill tile shows a labelled diagram of the trace on its recording edge with
+blank unfilled space on the other side; these are diagrams, not recorded readings. Tile state is
+exposed as selected to accessibility tools, and every new control is in the Settings focus order.
+
 Displayed timeline buckets carry their explicit `[start, end)` interval and aggregate metadata
 (average, min, max, observations and source resolution) from the shared bucket plan through
 drawing, hover and hit testing. Hover tooltips name the interval, series and presentation
