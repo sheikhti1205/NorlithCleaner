@@ -301,6 +301,11 @@ impl HistoryStore {
         self.history.latest_at()
     }
 
+    /// When recorded tracking began, or None before the first sample and after Clear.
+    pub fn tracking_started_at(&self) -> Option<i64> {
+        self.history.tracking_started_at()
+    }
+
     pub fn series(&self, metric: &str, range: Range) -> Option<HistorySeries> {
         self.history.series(metric, range)
     }

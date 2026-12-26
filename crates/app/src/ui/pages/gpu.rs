@@ -234,6 +234,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         combo_styles: &[],
         buckets: &timeline.buckets,
         inspecting: context.is_inspecting(),
+        recorded_span: context.chart_recorded_span(),
     };
     draw_chart_card(
         canvas,

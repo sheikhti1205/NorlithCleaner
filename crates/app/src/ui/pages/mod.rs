@@ -36,9 +36,9 @@ use norlith_core::preview::PreviewSpec;
 use norlith_core::rail::{RailMetric, RailVisualStyle};
 use norlith_core::settings::{
     clamp_chart_height_dip, clamp_chart_live_window_seconds, ChartComboStyleSetting,
-    ChartSelectionSetting, ChartWindowSetting, CleanerSettings, ComboLayerStyle,
-    CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP, CHART_HEIGHT_MIN_DIP, CHART_HEIGHT_STEP_DIP,
-    CHART_LIVE_WINDOW_DEFAULT_SECONDS, CHART_LIVE_WINDOW_MAX_SECONDS,
+    ChartFillDirection, ChartSelectionSetting, ChartWindowSetting, CleanerSettings,
+    ComboLayerStyle, CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP, CHART_HEIGHT_MIN_DIP,
+    CHART_HEIGHT_STEP_DIP, CHART_LIVE_WINDOW_DEFAULT_SECONDS, CHART_LIVE_WINDOW_MAX_SECONDS,
     CHART_LIVE_WINDOW_MIN_SECONDS, CHART_PAGE_COUNT,
 };
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
@@ -3922,13 +3922,41 @@ impl PageContext<'_> {
         self.view.chart_window(self.page, self.newest_chart_time())
     }
 
+    /// The persisted timeline fill direction under the current settings.
+    pub fn chart_fill_direction(&self) -> ChartFillDirection {
+        self.shell.settings.chart_fill_direction()
+    }
+
+    /// Actual recorded span `[recording start, newest]` when measured history
+    /// is showing; `None` for preview data or before tracking started.
+    pub fn chart_recorded_span(&self) -> Option<HistoryWindow> {
+        if self.shell.preview_data() {
+            return None;
+        }
+        let start = self.history.tracking_started_at()?;
+        let newest = self.newest_chart_time();
+        if newest > start {
+            Some(HistoryWindow::new(start, newest))
+        } else {
+            None
+        }
+    }
+
     /// Chart time window for rendering; preview data keeps its generated span
-    /// instead of being placed in a measured window.
+    /// instead of being placed in a measured window. A partial From-left
+    /// recording pins its start at the left edge and leaves unfilled future
+    /// blank; From-right keeps the rolling window with the newest sample at the
+    /// right edge; inspected windows ignore the fill mode.
     pub fn chart_time_window(&self) -> Option<HistoryWindow> {
         if self.shell.preview_data() {
             None
         } else {
-            Some(self.chart_window())
+            Some(charts::resolve_fill_window(
+                self.chart_window(),
+                self.chart_fill_direction(),
+                self.is_inspecting(),
+                self.chart_recorded_span(),
+            ))
         }
     }
 
@@ -4693,6 +4721,7 @@ pub fn chart_bar_bucket_at(context: &PageContext<'_>, x: f32, y: f32) -> Option<
         combo_styles: &combo_styles,
         buckets: &timeline.buckets,
         inspecting: context.is_inspecting(),
+        recorded_span: context.chart_recorded_span(),
     };
     let world = main_chart_bounds(context)?;
     let card = screen_rect(context.viewport, world, context.scroll_offset);
@@ -8589,6 +8618,7 @@ mod tests {
                 combo_styles: &[],
                 buckets: &[],
                 inspecting: false,
+                recorded_span: None,
             };
             crate::ui::charts::chart_state(&input)
         };
@@ -8614,16 +8644,16 @@ mod tests {
                 .count()
         };
         let short_month = series_for(&short_history, Range::Month);
-        assert!(finite_count(&short_month) < 2);
+        assert_eq!(finite_count(&short_month), 1);
         assert_eq!(
             state_for(&short_month, Range::Month),
-            norlith_core::chart::ChartState::Empty
+            norlith_core::chart::ChartState::Ready
         );
         let short_all = series_for(&short_history, Range::Lifetime);
-        assert!(finite_count(&short_all) < 2);
+        assert_eq!(finite_count(&short_all), 1);
         assert_eq!(
             state_for(&short_all, Range::Lifetime),
-            norlith_core::chart::ChartState::Empty
+            norlith_core::chart::ChartState::Ready
         );
 
         for range in [Range::Day, Range::Week, Range::Month, Range::Lifetime] {
@@ -8648,6 +8678,104 @@ mod tests {
             );
         }
         shell.set_preview_data(false);
+    }
+
+    #[test]
+    fn chart_fill_window_follows_setting_and_ignores_fill_when_inspecting_or_preview() {
+        let shell = layout_shell();
+        shell.set_preview_data(false);
+        let telemetry = layout_telemetry();
+        let tokens = crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
+        let layout = crate::ui::shell_layout(760.0, 620.0, false);
+        let viewport = crate::ui::content_viewport(&layout);
+        let mut motion = MotionState::new(true);
+        motion.snap_all(0);
+        let base: i64 = 1_800_000_000;
+        let mut history = crate::history_store::HistoryStore::new_in_memory();
+        for step in 0..7 {
+            assert!(history.record_live(
+                (base + step * 1_800) * 1000,
+                "cpu.total",
+                "percent",
+                20.0 + step as f64
+            ));
+        }
+        let newest = newest_chart_time(telemetry.captured_at, &history);
+        let recorded = HistoryWindow::new(base, newest);
+        let mut view = PageViewState::default();
+        view.set_range(Page::Overview, Range::Day);
+        let window_for = |shell: &Shell, view: &PageViewState, history: &HistoryStore| {
+            let context = PageContext {
+                page: Page::Overview,
+                shell,
+                telemetry: &telemetry,
+                previous_telemetry: None,
+                value_tween: 1.0,
+                history,
+                tokens: &tokens,
+                layout: &layout,
+                viewport,
+                viewport_width: width(viewport),
+                viewport_height: height(viewport),
+                content_width: page_content_width(viewport),
+                scroll_offset: 0.0,
+                motion: &motion,
+                now_ms: 0,
+                hover: None,
+                mouse: None,
+                pressed_action: None,
+                focused: None,
+                view,
+            };
+            (
+                context.chart_recorded_span(),
+                context.chart_time_window(),
+                context.chart_window(),
+            )
+        };
+
+        let (span, time_window, base_window) = window_for(&shell, &view, &history);
+        assert_eq!(span, Some(recorded));
+        let day = 86_400;
+        assert_eq!(base_window, HistoryWindow::ending_at(newest, day));
+        assert_eq!(time_window, Some(HistoryWindow::new(base, base + day)));
+
+        shell
+            .settings
+            .change(|settings| CleanerSettings {
+                chart_fill_direction: ChartFillDirection::FromRight,
+                ..settings.clone()
+            })
+            .unwrap();
+        let (_, right_window, right_base) = window_for(&shell, &view, &history);
+        assert_eq!(right_window, Some(right_base));
+        assert_eq!(right_base, HistoryWindow::ending_at(newest, 86_400));
+
+        shell
+            .settings
+            .change(|settings| CleanerSettings {
+                chart_fill_direction: ChartFillDirection::FromLeft,
+                ..settings.clone()
+            })
+            .unwrap();
+        let inspected = view.inspect_chart_bucket(
+            Page::Overview,
+            base + 1_800,
+            base + 3_600,
+            newest,
+            history.tracking_started_at(),
+        );
+        assert!(inspected);
+        let (_, inspected_window, inspected_base) = window_for(&shell, &view, &history);
+        assert_eq!(inspected_base, HistoryWindow::new(base + 1_800, base + 3_600));
+        assert_eq!(inspected_window, Some(inspected_base));
+
+        let preview_shell = layout_shell();
+        preview_shell.set_preview_data(true);
+        let fresh = PageViewState::default();
+        let (preview_span, preview_window, _) = window_for(&preview_shell, &fresh, &history);
+        assert_eq!(preview_span, None);
+        assert_eq!(preview_window, None);
     }
 
     #[test]
@@ -9851,6 +9979,7 @@ mod tests {
                 combo_styles: &[],
                 buckets: &[],
                 inspecting: false,
+                recorded_span: None,
             };
             assert_eq!(
                 charts::chart_state(&input),
@@ -10103,6 +10232,7 @@ mod tests {
             combo_styles: &[],
             buckets: &floor.buckets,
             inspecting: true,
+            recorded_span: None,
         };
         let status = charts::inspection_status_text(&input).expect("inspection status");
         assert!(status.contains("Only minute averages are available for this period."));

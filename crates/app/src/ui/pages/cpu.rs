@@ -335,6 +335,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         combo_styles: &[],
         buckets: &buckets,
         inspecting: context.is_inspecting(),
+        recorded_span: context.chart_recorded_span(),
     };
     draw_chart_card(
         canvas,
@@ -614,6 +615,7 @@ mod tests {
             combo_styles: &[],
             buckets: &[],
             inspecting: false,
+            recorded_span: None,
         };
         assert_eq!(crate::ui::charts::chart_state(&input), ChartState::Ready);
         assert_eq!(input.series_label(0), "Core 0");
@@ -640,6 +642,7 @@ mod tests {
             combo_styles: &[],
             buckets: &[],
             inspecting: false,
+            recorded_span: None,
         };
         assert_eq!(
             crate::ui::charts::chart_state(&empty_input),

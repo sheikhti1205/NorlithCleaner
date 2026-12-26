@@ -41,8 +41,9 @@ use norlith_core::rail::{
 };
 use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 use norlith_core::settings::{
-    AppTheme, ChartComboStyleSetting, CleanerSettings, ComboLayerStyle, IconPack, RailAccent,
-    RailEdge, RailTheme, SettingsLoadResult, SettingsStore, SettingsStoreError,
+    AppTheme, ChartComboStyleSetting, ChartFillDirection, CleanerSettings, ComboLayerStyle,
+    IconPack, RailAccent, RailEdge, RailTheme, SettingsLoadResult, SettingsStore,
+    SettingsStoreError,
 };
 use norlith_core::startup::is_supported_windows_build;
 use norlith_platform::diagnostics::windows_version;
@@ -2045,6 +2046,98 @@ fn run_self_check(
         &mut summary,
         &mut failures,
     );
+
+    for (name, direction) in [
+        ("overview-1d-fill-left", ChartFillDirection::FromLeft),
+        ("overview-1d-fill-right", ChartFillDirection::FromRight),
+    ] {
+        let mut fill_settings = CleanerSettings::default_settings();
+        fill_settings.chart_fill_direction = direction;
+        let fill_shell = capture_shell(folder, fill_settings);
+        fill_shell.navigate(Page::Overview);
+        let mut fill_view = pages::PageViewState::default();
+        fill_view.set_range(Page::Overview, norlith_core::metrics::Range::Day);
+        capture_with(
+            &fill_shell,
+            folder,
+            name,
+            SELF_CHECK_WIDTH,
+            SELF_CHECK_HEIGHT,
+            render::CaptureOptions {
+                telemetry: Some(bundle.clone()),
+                history: Some(chart_history.clone()),
+                view: Some(fill_view),
+                scroll_offset: Some(500.0),
+                ..render::CaptureOptions::default()
+            },
+            &mut summary,
+            &mut failures,
+        );
+    }
+
+    let full_fill_history = capture_history_store();
+    for (name, direction) in [
+        ("overview-1d-fill-left-full", ChartFillDirection::FromLeft),
+        ("overview-1d-fill-right-full", ChartFillDirection::FromRight),
+    ] {
+        let mut fill_settings = CleanerSettings::default_settings();
+        fill_settings.chart_fill_direction = direction;
+        let fill_shell = capture_shell(folder, fill_settings);
+        fill_shell.navigate(Page::Overview);
+        let mut fill_view = pages::PageViewState::default();
+        fill_view.set_range(Page::Overview, norlith_core::metrics::Range::Day);
+        capture_with(
+            &fill_shell,
+            folder,
+            name,
+            SELF_CHECK_WIDTH,
+            SELF_CHECK_HEIGHT,
+            render::CaptureOptions {
+                telemetry: Some(bundle.clone()),
+                history: Some(full_fill_history.clone()),
+                view: Some(fill_view),
+                scroll_offset: Some(500.0),
+                ..render::CaptureOptions::default()
+            },
+            &mut summary,
+            &mut failures,
+        );
+    }
+
+    for (name, direction) in [
+        ("overview-1d-inspected-fill-left", ChartFillDirection::FromLeft),
+        ("overview-1d-inspected-fill-right", ChartFillDirection::FromRight),
+    ] {
+        let mut fill_settings = CleanerSettings::default_settings();
+        fill_settings.chart_fill_direction = direction;
+        let fill_shell = capture_shell(folder, fill_settings);
+        fill_shell.navigate(Page::Overview);
+        let mut fill_view = pages::PageViewState::default();
+        fill_view.set_range(Page::Overview, norlith_core::metrics::Range::Day);
+        let _ = fill_view.inspect_chart_bucket(
+            Page::Overview,
+            chart_newest - 7_200,
+            chart_newest,
+            chart_newest,
+            Some(chart_start),
+        );
+        capture_with(
+            &fill_shell,
+            folder,
+            name,
+            SELF_CHECK_WIDTH,
+            SELF_CHECK_HEIGHT,
+            render::CaptureOptions {
+                telemetry: Some(bundle.clone()),
+                history: Some(chart_history.clone()),
+                view: Some(fill_view),
+                scroll_offset: Some(500.0),
+                ..render::CaptureOptions::default()
+            },
+            &mut summary,
+            &mut failures,
+        );
+    }
 
     let overview_live_shell = capture_shell(folder, CleanerSettings::default_settings());
     overview_live_shell.navigate(Page::Overview);

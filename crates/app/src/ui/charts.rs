@@ -11,7 +11,7 @@ use norlith_core::metrics::{
     MetricUnit, Provenance, Range, Series, SeriesPoint, NO_VALUE_REASON, UNAVAILABLE_TEXT,
 };
 use norlith_core::motion::Easing;
-pub use norlith_core::settings::ComboLayerStyle;
+pub use norlith_core::settings::{ChartFillDirection, ComboLayerStyle};
 
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -338,6 +338,11 @@ pub struct ChartInput<'a> {
     pub buckets: &'a [Vec<ChartBucketMeta>],
     /// Whether the visible window is a frozen inspected interval.
     pub inspecting: bool,
+    /// Actual recorded span `[recording start, newest]` when the chart shows
+    /// measured history; `None` for preview, synthetic and non-timeline charts.
+    /// Axis labels outside this span are hidden so neither future time nor
+    /// pre-recording time is presented as recorded.
+    pub recorded_span: Option<HistoryWindow>,
 }
 
 impl ChartInput<'_> {
@@ -413,14 +418,13 @@ pub fn empty_range_message(range: Range) -> &'static str {
     }
 }
 
-/// Chart state derived from provenance and finite sample presence. A non-live
-/// range needs at least two finite points to count as ready; one point is
-/// reported as insufficient history rather than drawing a misleading chart.
+/// Chart state derived from provenance and finite sample presence. Any range
+/// with at least one finite point is ready so a single retained aggregate still
+/// renders honestly; a series with no finite points is Empty.
 pub fn chart_state(input: &ChartInput<'_>) -> chart::ChartState {
     if input.series.is_empty() {
         return chart::ChartState::Empty;
     }
-    let minimum_points = if input.range == Range::Live { 1 } else { 2 };
     let mut any_usable = false;
     let mut any_ready = false;
     for series in input.series {
@@ -431,7 +435,7 @@ pub fn chart_state(input: &ChartInput<'_>) -> chart::ChartState {
                     .iter()
                     .filter(|point| point.value.is_finite())
                     .count();
-                if usable >= minimum_points {
+                if usable >= 1 {
                     chart::ChartState::Ready
                 } else {
                     chart::ChartState::Empty
@@ -877,6 +881,45 @@ fn time_window_domain(time_window: Option<HistoryWindow>) -> Option<chart::Domai
         return None;
     }
     Some(chart::Domain::new(window.start as f64, window.end as f64))
+}
+
+/// Resolves the window drawn for a timeline chart that is not being inspected.
+/// A FromRight chart keeps its rolling window so the newest reading stays on
+/// the right edge. A FromLeft chart whose recording has not yet filled the
+/// selected duration pins recording start to the left edge and keeps the full
+/// duration width, leaving the unfilled future blank. Once full, both modes
+/// use the rolling window and scroll together. Inspected windows ignore fill.
+pub fn resolve_fill_window(
+    base: HistoryWindow,
+    fill: ChartFillDirection,
+    inspecting: bool,
+    recorded: Option<HistoryWindow>,
+) -> HistoryWindow {
+    if inspecting || fill != ChartFillDirection::FromLeft {
+        return base;
+    }
+    let (Some(recorded), duration) = (recorded, base.duration_seconds()) else {
+        return base;
+    };
+    if duration <= 0 {
+        return base;
+    }
+    let elapsed = recorded.duration_seconds();
+    if elapsed <= 0 || elapsed >= duration {
+        return base;
+    }
+    if recorded.start <= base.start || recorded.start >= base.end {
+        return base;
+    }
+    HistoryWindow::new(recorded.start, recorded.start.saturating_add(duration))
+}
+
+/// Whether a timeline axis tick falls on real recorded time.
+pub fn time_label_is_recorded(at: i64, recorded: Option<HistoryWindow>) -> bool {
+    match recorded {
+        Some(span) => !span.is_empty() && at >= span.start && at <= span.end,
+        None => true,
+    }
 }
 
 /// Domains for line, area and dotted charts over an absolute time window: the
@@ -3454,6 +3497,10 @@ fn draw_line_x_axis(
         if !domains.x.contains(tick) {
             continue;
         }
+        let at = tick.round() as i64;
+        if !time_label_is_recorded(at, input.recorded_span) {
+            continue;
+        }
         let x = chart::scale_x(domains.x, plot, tick) as f32;
         if x < layout.plot.left - 0.5 || x > layout.plot.right + 0.5 {
             continue;
@@ -3463,7 +3510,7 @@ fn draw_line_x_axis(
             continue;
         }
         last_right = bounds.right;
-        let label = input_time_label(input, tick.round() as i64);
+        let label = input_time_label(input, at);
         draw_text_fit(
             canvas,
             &label,
@@ -3483,24 +3530,51 @@ fn draw_bar_x_axis(
     input: &ChartInput<'_>,
     categories: &[BarCategory],
 ) {
+    let plot = pad_d2d(layout.plot);
     if categories.is_empty()
+        || plot.is_empty()
         || width(layout.plot) <= 0.0
         || width(layout.x_axis) <= 0.0
         || height(layout.x_axis) <= 0.0
     {
         return;
     }
+    let timeline = input
+        .time_window
+        .filter(|window| window.duration_seconds() > 0);
+    let visible: Vec<&BarCategory> = match timeline {
+        Some(window) => categories
+            .iter()
+            .filter(|category| {
+                category.at >= window.start
+                    && category.at < window.end
+                    && time_label_is_recorded(category.at, input.recorded_span)
+            })
+            .collect(),
+        None => categories.iter().collect(),
+    };
+    if visible.is_empty() {
+        return;
+    }
+    let indices = category_tick_indices(visible.len(), 5);
     let slot_width = width(layout.plot) / categories.len() as f32;
-    let indices = category_tick_indices(categories.len(), 5);
     let mut last_right = layout.x_axis.left;
     for index in indices {
-        let center_x = layout.plot.left + slot_width * (index as f32 + 0.5);
+        let category = visible[index];
+        let center_x = match timeline {
+            Some(window) => {
+                let elapsed = category.at as f64 - window.start as f64;
+                let fraction = (elapsed / window.duration_seconds() as f64).clamp(0.0, 1.0);
+                plot.x as f32 + fraction as f32 * plot.width as f32
+            }
+            None => layout.plot.left + slot_width * (index as f32 + 0.5),
+        };
         let bounds = axis_x_label_rect(layout.x_axis, center_x, 56.0);
         if bounds.left < last_right {
             continue;
         }
         last_right = bounds.right;
-        let label = input_time_label(input, categories[index].at);
+        let label = input_time_label(input, category.at);
         draw_text_fit(
             canvas,
             &label,
@@ -5219,6 +5293,7 @@ mod tests {
             combo_styles: &[],
             buckets: &[],
             inspecting: false,
+            recorded_span: None,
         }
     }
 
@@ -5283,7 +5358,7 @@ mod tests {
     }
 
     #[test]
-    fn chart_state_marks_unavailable_empty_and_enough_points_ready() {
+    fn chart_state_marks_unavailable_empty_and_single_point_ready() {
         let live_one = [series(Provenance::Live, &[(0, 1.0)])];
         let mut live_input = input(&live_one, ChartPresentation::Line);
         live_input.range = Range::Live;
@@ -5292,8 +5367,18 @@ mod tests {
         let preview_one = [series(Provenance::Preview, &[(0, 1.0)])];
         assert_eq!(
             chart_state(&input(&preview_one, ChartPresentation::Line)),
-            chart::ChartState::Empty
+            chart::ChartState::Ready
         );
+        let single_history = [series(Provenance::History, &[(0, 1.0)])];
+        let mut history_day = input(&single_history, ChartPresentation::Line);
+        history_day.range = Range::Day;
+        assert_eq!(chart_state(&history_day), chart::ChartState::Ready);
+        let mut history_month = input(&single_history, ChartPresentation::Line);
+        history_month.range = Range::Month;
+        assert_eq!(chart_state(&history_month), chart::ChartState::Ready);
+        let mut history_all = input(&single_history, ChartPresentation::Line);
+        history_all.range = Range::Lifetime;
+        assert_eq!(chart_state(&history_all), chart::ChartState::Ready);
         let preview = [series(Provenance::Preview, &[(0, 1.0), (5, 2.0)])];
         assert_eq!(
             chart_state(&input(&preview, ChartPresentation::Line)),
@@ -6008,6 +6093,7 @@ mod tests {
             combo_styles: &[],
             buckets: &[],
             inspecting: false,
+            recorded_span: None,
         }
     }
 
@@ -6617,6 +6703,7 @@ mod tests {
             combo_styles: &[],
             buckets: &[],
             inspecting: false,
+            recorded_span: None,
         };
         assert_eq!(input_time_label(&spec, 86_400), "00:00:00");
         assert_eq!(input_time_duration(&spec), Some(300));
@@ -6677,6 +6764,7 @@ mod tests {
             combo_styles: &[],
             buckets: &[],
             inspecting: false,
+            recorded_span: None,
         };
         assert_eq!(chart_state(&input), chart::ChartState::Ready);
         let bounds = rect(0.0, 0.0, 240.0, 140.0);
@@ -7205,6 +7293,7 @@ mod tests {
             combo_styles: &[],
             buckets: &[],
             inspecting: true,
+            recorded_span: None,
         };
         assert_eq!(input_time_label(&spec, 65), "00:01:05");
         assert_eq!(
@@ -7220,5 +7309,104 @@ mod tests {
             format_time_label_for_duration(five.end, five.duration_seconds()),
             "00:05:00"
         );
+    }
+
+    #[test]
+    fn resolve_fill_window_pins_start_only_for_partial_from_left() {
+        let base = HistoryWindow::new(2_000, 2_000 + 3_600);
+        let partial = HistoryWindow::new(4_600, 5_601);
+        let full = HistoryWindow::new(500, 5_601);
+        let reversed = HistoryWindow::new(5_601, 4_600);
+        let zero = HistoryWindow::new(4_600, 4_600);
+        let skewed = HistoryWindow::new(6_000, 7_000);
+        let empty = HistoryWindow::new(300, 300);
+
+        let partial_left =
+            resolve_fill_window(base, ChartFillDirection::FromLeft, false, Some(partial));
+        assert_eq!(partial_left, HistoryWindow::new(4_600, 8_200));
+        let full_left = resolve_fill_window(base, ChartFillDirection::FromLeft, false, Some(full));
+        assert_eq!(full_left, base);
+        let partial_right =
+            resolve_fill_window(base, ChartFillDirection::FromRight, false, Some(partial));
+        assert_eq!(partial_right, base);
+        let inspected =
+            resolve_fill_window(base, ChartFillDirection::FromLeft, true, Some(partial));
+        assert_eq!(inspected, base);
+        let missing = resolve_fill_window(base, ChartFillDirection::FromLeft, false, None);
+        assert_eq!(missing, base);
+        let reversed_window =
+            resolve_fill_window(base, ChartFillDirection::FromLeft, false, Some(reversed));
+        assert_eq!(reversed_window, base);
+        let zero_window =
+            resolve_fill_window(base, ChartFillDirection::FromLeft, false, Some(zero));
+        assert_eq!(zero_window, base);
+        let skewed_window =
+            resolve_fill_window(base, ChartFillDirection::FromLeft, false, Some(skewed));
+        assert_eq!(skewed_window, base);
+        let empty_left =
+            resolve_fill_window(empty, ChartFillDirection::FromLeft, false, Some(partial));
+        assert_eq!(empty_left, empty);
+    }
+
+    #[test]
+    fn time_label_is_recorded_covers_span_edges_only() {
+        let span = HistoryWindow::new(100, 200);
+        assert!(time_label_is_recorded(99, None));
+        assert!(!time_label_is_recorded(99, Some(span)));
+        assert!(time_label_is_recorded(100, Some(span)));
+        assert!(time_label_is_recorded(200, Some(span)));
+        assert!(!time_label_is_recorded(201, Some(span)));
+        assert!(!time_label_is_recorded(150, Some(HistoryWindow::new(5, 5))));
+    }
+
+    #[test]
+    fn partial_fill_keeps_fixed_scale_and_leaves_unfilled_side_blank() {
+        let duration = 3_600;
+        let start = 12_000;
+        let newest = 14_600;
+        let base = HistoryWindow::ending_at(newest, duration);
+        let recorded = HistoryWindow::new(start, newest);
+        let partial_series = [series(Provenance::History, &[(start, 1.0), (newest, 3.0)])];
+        let plot = chart::Rect::new(0.0, 0.0, 100.0, 50.0);
+
+        let left_window =
+            resolve_fill_window(base, ChartFillDirection::FromLeft, false, Some(recorded));
+        assert_eq!(left_window, HistoryWindow::new(start, start + duration));
+        let left_domains = line_domains_with_time(&partial_series, Some(left_window));
+        close(left_domains.x.min, start as f64);
+        close(left_domains.x.max, (start + duration) as f64);
+        let first_left = chart::scale_x(left_domains.x, plot, start as f64);
+        let last_left = chart::scale_x(left_domains.x, plot, newest as f64);
+        close(first_left, plot.x);
+        let expected_left = (newest - start) as f64 / duration as f64;
+        let actual_left = (last_left - plot.x) / plot.width;
+        assert!((actual_left - expected_left).abs() < 1e-9);
+        assert!(last_left < plot.width);
+
+        let right_window =
+            resolve_fill_window(base, ChartFillDirection::FromRight, false, Some(recorded));
+        assert_eq!(right_window, base);
+        let right_domains = line_domains_with_time(&partial_series, Some(right_window));
+        let first_right = chart::scale_x(right_domains.x, plot, start as f64);
+        let last_right = chart::scale_x(right_domains.x, plot, newest as f64);
+        let expected_right = (start - base.start) as f64 / duration as f64;
+        let actual_right = (first_right - plot.x) / plot.width;
+        assert!((actual_right - expected_right).abs() < 1e-9);
+        close(last_right, plot.width);
+        assert!(last_left < first_right);
+
+        let full_recorded = HistoryWindow::new(base.start - 500, newest);
+        let full_left =
+            resolve_fill_window(base, ChartFillDirection::FromLeft, false, Some(full_recorded));
+        let full_right =
+            resolve_fill_window(base, ChartFillDirection::FromRight, false, Some(full_recorded));
+        assert_eq!(full_left, full_right);
+        assert_eq!(full_left, base);
+
+        let gaps = [(start, 1.0), (12_000, f64::NAN), (13_000, 4.0)];
+        let gap_series = [series(Provenance::History, &gaps)];
+        let gap_domains = line_domains_with_time(&gap_series, Some(left_window));
+        assert!(chart::scale_x(gap_domains.x, plot, start as f64) < 1e-9);
+        assert!(gap_domains.y.contains(1.0) && gap_domains.y.contains(4.0));
     }
 }

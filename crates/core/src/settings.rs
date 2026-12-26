@@ -447,6 +447,44 @@ pub fn clamp_chart_live_window_seconds(value: u32) -> u32 {
     value.clamp(CHART_LIVE_WINDOW_MIN_SECONDS, CHART_LIVE_WINDOW_MAX_SECONDS)
 }
 
+/// How a not-yet-full timeline chart places its trace on the fixed time scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ChartFillDirection {
+    /// Recording starts at the left edge and the trace grows right; the future stays blank.
+    #[default]
+    FromLeft,
+    /// Keeps the newest reading at the right edge; the past stays blank.
+    FromRight,
+}
+
+impl ChartFillDirection {
+    pub const ALL: [Self; 2] = [Self::FromLeft, Self::FromRight];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ChartFillDirection::FromLeft => "From left",
+            ChartFillDirection::FromRight => "From right",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            ChartFillDirection::FromLeft => "from-left",
+            ChartFillDirection::FromRight => "from-right",
+        }
+    }
+
+    /// Reads a persisted or requested fill direction; unknown values fall back to FromLeft.
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "from-right" | "from right" | "right" | "right-to-left" | "rtl" => {
+                ChartFillDirection::FromRight
+            }
+            _ => ChartFillDirection::FromLeft,
+        }
+    }
+}
+
 /// Saved range and presentation for one dashboard page's chart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChartSelectionSetting {
@@ -712,6 +750,8 @@ pub struct CleanerSettings {
     pub chart_live_window_seconds: [u32; CHART_PAGE_COUNT],
     /// Height of the main timeline chart card, in DIPs.
     pub chart_height_dip: u32,
+    /// How a not-yet-full timeline chart fills its fixed time scale.
+    pub chart_fill_direction: ChartFillDirection,
     /// Per-section Usage history and Activity presentation, in
     /// `DataChartSection::ALL` order; `None` uses the section default.
     pub data_chart_modes: [Option<String>; DATA_CHART_SECTION_COUNT],
@@ -759,6 +799,7 @@ impl CleanerSettings {
             chart_zooms: [None; CHART_PAGE_COUNT],
             chart_live_window_seconds: [CHART_LIVE_WINDOW_DEFAULT_SECONDS; CHART_PAGE_COUNT],
             chart_height_dip: CHART_HEIGHT_DEFAULT_DIP,
+            chart_fill_direction: ChartFillDirection::FromLeft,
             data_chart_modes: std::array::from_fn(|_| None),
             icon_pack: IconPack::Lucide,
             app_ui_scale_percent: APP_UI_SCALE_DEFAULT_PERCENT,
@@ -1079,6 +1120,10 @@ impl SettingsStore for JsonSettingsStore {
             .and_then(Value::as_u64)
             .map(|value| clamp_chart_height_dip(value.min(u64::from(CHART_HEIGHT_MAX_DIP)) as u32))
             .unwrap_or(CHART_HEIGHT_DEFAULT_DIP);
+        let chart_fill_direction = get_ci(&document, "chartFillDirection")
+            .and_then(Value::as_str)
+            .map(ChartFillDirection::parse)
+            .unwrap_or(ChartFillDirection::FromLeft);
         let data_chart_modes = parse_data_chart_modes(&document);
         let icon_pack = get_ci(&document, "iconPack")
             .and_then(Value::as_str)
@@ -1142,6 +1187,7 @@ impl SettingsStore for JsonSettingsStore {
                 chart_zooms,
                 chart_live_window_seconds,
                 chart_height_dip,
+                chart_fill_direction,
                 data_chart_modes,
                 icon_pack,
                 app_ui_scale_percent,
@@ -1335,6 +1381,10 @@ impl SettingsStore for JsonSettingsStore {
         document.insert(
             "chartHeightDip".to_string(),
             json!(clamp_chart_height_dip(settings.chart_height_dip)),
+        );
+        document.insert(
+            "chartFillDirection".to_string(),
+            json!(settings.chart_fill_direction.key()),
         );
         document.insert(
             "dataChartModes".to_string(),
@@ -2258,6 +2308,11 @@ impl SettingsSession {
         self.state.lock().unwrap().current.clone()
     }
 
+    /// The persisted timeline fill direction under the current settings.
+    pub fn chart_fill_direction(&self) -> ChartFillDirection {
+        self.state.lock().unwrap().current.chart_fill_direction
+    }
+
     /// What was wrong with the stored settings, shown once at startup.
     pub fn load_warning(&self) -> Option<String> {
         self.state.lock().unwrap().load_warning.clone()
@@ -2625,6 +2680,62 @@ mod tests {
         .expect("tiny window clamps to the minimum span");
         assert!((tiny.end - tiny.start - CHART_WINDOW_MIN_SPAN).abs() < 1e-9);
         assert!(tiny.start >= 0.0 && tiny.end <= 1.0);
+    }
+
+    #[test]
+    fn chart_fill_direction_parse_round_trip_and_legacy_default() {
+        assert_eq!(ChartFillDirection::parse("from-left"), ChartFillDirection::FromLeft);
+        assert_eq!(ChartFillDirection::parse(" From Left "), ChartFillDirection::FromLeft);
+        assert_eq!(ChartFillDirection::parse("left"), ChartFillDirection::FromLeft);
+        assert_eq!(ChartFillDirection::parse("from-right"), ChartFillDirection::FromRight);
+        assert_eq!(ChartFillDirection::parse("FROM RIGHT"), ChartFillDirection::FromRight);
+        assert_eq!(ChartFillDirection::parse("right"), ChartFillDirection::FromRight);
+        assert_eq!(ChartFillDirection::parse("sideways"), ChartFillDirection::FromLeft);
+
+        let defaults = CleanerSettings::default_settings();
+        assert_eq!(defaults.chart_fill_direction, ChartFillDirection::FromLeft);
+        assert_eq!(ChartFillDirection::FromLeft.key(), "from-left");
+        assert_eq!(ChartFillDirection::FromRight.key(), "from-right");
+        assert_eq!(ChartFillDirection::FromLeft.name(), "From left");
+        assert_eq!(ChartFillDirection::FromRight.name(), "From right");
+
+        let dir = TempDir::new();
+        let store = JsonSettingsStore::new(dir.file());
+        store
+            .save(&CleanerSettings {
+                chart_fill_direction: ChartFillDirection::FromRight,
+                ..CleanerSettings::default_settings()
+            })
+            .unwrap();
+        let json = fs::read_to_string(dir.file()).unwrap();
+        assert!(json.contains("\"chartFillDirection\": \"from-right\""));
+        let loaded = store.load();
+        assert!(loaded.warning.is_none());
+        assert_eq!(loaded.settings.chart_fill_direction, ChartFillDirection::FromRight);
+
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["LowPriorityStandbyList"], "chartHeightDip": 420 }"#,
+        )
+        .unwrap();
+        let legacy = store.load();
+        assert!(legacy.warning.is_none());
+        assert_eq!(legacy.settings.chart_fill_direction, ChartFillDirection::FromLeft);
+        assert_eq!(legacy.settings.chart_height_dip, 420);
+
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["LowPriorityStandbyList"], "chartFillDirection": "diagonal" }"#,
+        )
+        .unwrap();
+        assert_eq!(store.load().settings.chart_fill_direction, ChartFillDirection::FromLeft);
+
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["LowPriorityStandbyList"], "chartFillDirection": 12 }"#,
+        )
+        .unwrap();
+        assert_eq!(store.load().settings.chart_fill_direction, ChartFillDirection::FromLeft);
     }
 
     #[test]
