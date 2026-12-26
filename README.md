@@ -45,6 +45,12 @@ until a stable release exists here.
   Clicking a painted timeline bar drills into that bucket's exact [start, end) interval at the
   finest retained resolution, keeps the inspected timestamps fixed while telemetry continues,
   and reports honestly when only the same aggregate resolution is retained.
+  Timeline charts use one fixed time scale with a persisted fill direction: From left (default)
+  pins the recording start to the left edge so the trace grows right and the future stays blank;
+  From right pins the newest sample to the right edge so history grows left and the past stays
+  blank. Both switch to the rolling window once the selected duration fills, only real recorded
+  timestamps are labelled, and inspecting ignores the fill direction. A single retained aggregate
+  renders instead of being reported as empty.
   Time range and presentation are dropdowns; Combo opens a Customize Combo popup that
   assigns Bars, Line, Area, Dots or Dotted to each series (and an optional overlay for a
   single series), saved per page and keyed by metric id.

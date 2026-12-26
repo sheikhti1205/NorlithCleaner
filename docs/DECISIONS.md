@@ -406,6 +406,17 @@ single-series default is Bars with a Line overlay. All Combo layers share the ti
 buckets, x and y domains, and a single-series overlay shares one legend and tooltip row.
 Legacy Grouped and Stacked saved presentations load as Bars.
 
+Timeline fill has one persisted `chartFillDirection` setting (`from-left`, the default, or
+`from-right`; absent or invalid values load as `from-left`). Both modes share the fixed selected
+duration width and never stretch the trace to fit. From left pins a partial recording's start to
+the left edge and leaves the unfilled future blank; from right keeps the rolling window ending at
+the newest sample so the newest stays on the right edge and the past stays blank. Once the
+recorded span covers the selected duration, both modes use the same rolling window and scroll
+together. Axis ticks are drawn only within the recorded span, so no future time and no
+pre-recording time is labelled as data. Inspected windows ignore the fill direction, and preview
+data keeps its generated span. A timeline series with at least one finite point is Ready, so a
+single retained aggregate still renders honestly on every range instead of appearing empty.
+
 Displayed timeline buckets carry their explicit `[start, end)` interval and aggregate metadata
 (average, min, max, observations and source resolution) from the shared bucket plan through
 drawing, hover and hit testing. Hover tooltips name the interval, series and presentation
