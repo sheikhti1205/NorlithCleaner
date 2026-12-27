@@ -413,6 +413,8 @@ pub struct SettingsLayout {
     pub selected_section: SettingsSection,
     pub section_picker_caption: D2D_RECT_F,
     pub section_picker: D2D_RECT_F,
+    /// Active alert count chip beside the picker; empty when alerts are clear.
+    pub section_alert_badge: D2D_RECT_F,
     /// Content-space top of the scrolling section body; everything above it
     /// (heading, alert card and section picker) stays fixed while scrolling.
     pub body_top: f32,
@@ -1281,6 +1283,20 @@ fn layout_with_scale(
 
     let (section_picker_caption, section_picker) =
         section_picker_layout(y, inner_left, inner_right, scale);
+    let section_alert_badge = if alert_visible && inner_width >= 220.0 {
+        let badge_width = (72.0 * scale)
+            .clamp(60.0, 160.0)
+            .min((inner_width * 0.42).max(0.0));
+        rect(
+            inner_right - badge_width,
+            section_picker_caption.top,
+            inner_right,
+            section_picker_caption.bottom,
+        )
+    } else {
+        let empty = rect(inner_left, y, inner_left, y);
+        empty
+    };
     let section_target_top = section_picker.bottom + SPACE_4;
     y = section_target_top;
 
@@ -1678,6 +1694,7 @@ fn layout_with_scale(
         selected_section: selected_section.unwrap_or(SettingsSection::Appearance),
         section_picker_caption,
         section_picker,
+        section_alert_badge,
         body_top: section_target_top,
         appearance_card,
         appearance_title,
@@ -2018,6 +2035,16 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Some(SETTINGS_SECTION_PICKER_FOCUS),
         true,
     );
+    if height(measured.section_alert_badge) > 0.0 {
+        fixed_hit(
+            &mut hits,
+            context,
+            measured.section_alert_badge,
+            Action::Command(PageCommand::SelectSettingsSection(SettingsSection::Alerts)),
+            None,
+            true,
+        );
+    }
     if context.shell.settings_section_menu_open() {
         let field = screen_rect(context.viewport, measured.section_picker, 0.0);
         let layout = dropdown_layout(field, SettingsSection::ALL.len(), context.viewport, 0.0);
@@ -3356,17 +3383,46 @@ fn draw_rail_preview(
 }
 
 fn draw_section_picker(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &SettingsLayout) {
+    let badge_bounds = screen_rect(
+        context.viewport,
+        measured.section_alert_badge,
+        context.scroll_offset,
+    );
     let caption_bounds = screen_rect(
         context.viewport,
         measured.section_picker_caption,
         context.scroll_offset,
     );
-    if width(caption_bounds) > 0.0 {
+    let reserved = if height(badge_bounds) > 0.0 {
+        width(badge_bounds) + SPACE_2
+    } else {
+        0.0
+    };
+    if width(caption_bounds) > reserved {
+        let caption_right = caption_bounds.right - reserved;
+        let caption_rect = rect(
+            caption_bounds.left,
+            caption_bounds.top,
+            caption_right,
+            caption_bounds.bottom,
+        );
         canvas.text_caption(
-            &charts::fit_text("Settings section", width(caption_bounds), TYPE_CAPTION),
-            caption_bounds,
+            &charts::fit_text("Settings section", width(caption_rect), TYPE_CAPTION),
+            caption_rect,
             brush_ref(&canvas.brushes.muted),
         );
+    }
+    if height(badge_bounds) > 0.0 && width(badge_bounds) > 0.0 {
+        let status = context.shell.alert_status();
+        let (label, tone) = alert_summary(&status);
+        let chip_width = charts::badge_width(&label).min(width(badge_bounds));
+        let chip = rect(
+            badge_bounds.right - chip_width,
+            badge_bounds.top,
+            badge_bounds.right,
+            badge_bounds.bottom,
+        );
+        canvas.chip(chip, &label, tone);
     }
     let field_bounds = screen_rect(
         context.viewport,
@@ -5368,6 +5424,13 @@ mod tests {
         let hidden = layout_for_state(720.0, 0, false);
         assert!(height(visible.alert_card) > 0.0);
         assert_eq!(height(hidden.alert_card), 0.0);
+        assert!(height(visible.section_alert_badge) > 0.0);
+        assert_eq!(height(hidden.section_alert_badge), 0.0);
+        assert!(visible.section_alert_badge.right <= visible.section_picker_caption.right + 1e-3);
+        assert!(visible.section_alert_badge.bottom <= visible.section_picker.top + 1e-3);
+        assert!(visible.section_alert_badge.left >= visible.section_picker_caption.left - 1e-3);
+        let very_narrow = layout_with_scale(200.0, 2.0, 0, true, None);
+        assert_eq!(height(very_narrow.section_alert_badge), 0.0);
         assert!(hidden.section_picker_caption.top < visible.section_picker_caption.top);
         assert!(hidden.section_picker_caption.top >= hidden.header.bottom);
         assert!(hidden.section_picker.bottom <= hidden.appearance_card.top);
