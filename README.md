@@ -66,6 +66,8 @@ until a stable release exists here.
   hit regions.
 - Before a new program version opens local data, every existing profile file is copied
   and verified under `backups/`; a failed backup stops startup instead of overwriting.
+- Settings hides its alert banner while there are no active alerts and shows it with the
+  active count and Acknowledge action when an issue is open.
 - The Network page chart plots Receive, Send and a combined Total series; a bucket missing
   either direction stays a gap rather than under-reporting the total.
 - Settings groups its controls into six sections with a compact jump bar: Appearance & display,

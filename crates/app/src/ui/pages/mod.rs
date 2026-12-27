@@ -10234,7 +10234,7 @@ mod tests {
             focused: None,
             view: &view,
         };
-        let layout = settings::layout_for(content_width);
+        let layout = settings::layout(&context);
         let hits = settings::hit_regions(&context);
         for (index, section) in settings::SettingsSection::ALL.iter().copied().enumerate() {
             let focus = section.focus_id();

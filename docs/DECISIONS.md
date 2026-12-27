@@ -512,6 +512,10 @@ a `.profile-version` marker written only after the copy succeeds. A failed backu
 startup with a message rather than letting a new version overwrite older data; no backup is
 deleted automatically.
 
+Settings omits the alert banner entirely when there are no active health alerts, moving the
+section picker and cards up; the banner appears again with the live count and
+Acknowledge alerts action when an issue is active.
+
 The first launch shows a welcome popup and then asks how long reading history should be kept;
 finishing either choice sets `onboardingSeen`. A short "What's new" notice is shown once to an
 existing profile when `whatsNewSeen` does not match the current notice identifier

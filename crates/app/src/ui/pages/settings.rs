@@ -989,10 +989,15 @@ pub fn section_jump_scroll_offset(
 }
 
 fn layout_with(width: f32) -> SettingsLayout {
-    layout_with_scale(width, charts::text_scale_factor(), 0)
+    layout_with_scale(width, charts::text_scale_factor(), 0, true)
 }
 
-fn layout_with_scale(width: f32, text_scale: f32, custom_protected: usize) -> SettingsLayout {
+fn layout_with_scale(
+    width: f32,
+    text_scale: f32,
+    custom_protected: usize,
+    alert_visible: bool,
+) -> SettingsLayout {
     let width = width.max(0.0);
     let scale = sanitize_text_scale(text_scale);
     let header = page_header_layout(width);
@@ -1003,34 +1008,40 @@ fn layout_with_scale(width: f32, text_scale: f32, custom_protected: usize) -> Se
 
     let wide_alert = width >= 480.0;
     let alert_height = if wide_alert { 72.0 } else { 112.0 };
-    let alert_card = rect(0.0, y, width, y + alert_height);
-    let alert_chip = rect(
-        inner_left,
-        y + 10.0,
-        (inner_left + 220.0).min(inner_right),
-        y + 30.0,
-    );
-    let alert_ack = if wide_alert {
-        rect(
-            (inner_right - 196.0).max(inner_left),
-            y + 18.0,
-            inner_right,
-            y + 54.0,
-        )
-    } else {
-        rect(inner_left, y + 68.0, inner_right, y + 104.0)
-    };
-    let alert_detail = if wide_alert {
-        rect(
+    let (alert_card, alert_chip, alert_ack, alert_detail) = if alert_visible {
+        let alert_card = rect(0.0, y, width, y + alert_height);
+        let alert_chip = rect(
             inner_left,
-            y + 38.0,
-            (alert_ack.left - SPACE_3).max(inner_left),
-            y + 58.0,
-        )
+            y + 10.0,
+            (inner_left + 220.0).min(inner_right),
+            y + 30.0,
+        );
+        let alert_ack = if wide_alert {
+            rect(
+                (inner_right - 196.0).max(inner_left),
+                y + 18.0,
+                inner_right,
+                y + 54.0,
+            )
+        } else {
+            rect(inner_left, y + 68.0, inner_right, y + 104.0)
+        };
+        let alert_detail = if wide_alert {
+            rect(
+                inner_left,
+                y + 38.0,
+                (alert_ack.left - SPACE_3).max(inner_left),
+                y + 58.0,
+            )
+        } else {
+            rect(inner_left, y + 38.0, inner_right, y + 58.0)
+        };
+        y = alert_card.bottom + SPACE_3;
+        (alert_card, alert_chip, alert_ack, alert_detail)
     } else {
-        rect(inner_left, y + 38.0, inner_right, y + 58.0)
+        let empty = rect(inner_left, y, inner_left, y);
+        (rect(0.0, y, width, y), empty, empty, empty)
     };
-    y = alert_card.bottom + SPACE_3;
 
     let (jump_bar, jump_chips) = jump_bar_layout(y, inner_left, inner_right, scale);
     y = jump_bar.bottom + SPACE_4;
@@ -1446,13 +1457,34 @@ pub fn layout_for(width: f32) -> SettingsLayout {
 
 /// Lays out Settings with a known number of saved custom protected names.
 pub fn layout_for_custom(width: f32, custom_protected: usize) -> SettingsLayout {
-    layout_with_scale(width, charts::text_scale_factor(), custom_protected)
+    layout_with_scale(width, charts::text_scale_factor(), custom_protected, true)
+}
+
+/// Lays out Settings for the real page state: custom protected names and
+/// whether any active alert banner is shown.
+pub fn layout_for_state(
+    width: f32,
+    custom_protected: usize,
+    alert_visible: bool,
+) -> SettingsLayout {
+    layout_with_scale(
+        width,
+        charts::text_scale_factor(),
+        custom_protected,
+        alert_visible,
+    )
 }
 
 /// Measures the Settings page.
 pub fn layout(context: &PageContext<'_>) -> SettingsLayout {
     let custom = context.shell.custom_protected_process_names().len();
-    layout_with_scale(context.content_width, charts::text_scale_factor(), custom)
+    let alert_visible = !context.shell.alert_status().active.is_empty();
+    layout_with_scale(
+        context.content_width,
+        charts::text_scale_factor(),
+        custom,
+        alert_visible,
+    )
 }
 
 fn theme_index(theme: AppTheme) -> usize {
@@ -1654,14 +1686,16 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         None,
     );
 
-    command_hit(
-        &mut hits,
-        context,
-        measured.alert_ack,
-        Action::Command(PageCommand::AcknowledgeAlerts),
-        Some(ACK_FOCUS),
-        !status.active.is_empty(),
-    );
+    if measured.alert_ack.bottom > measured.alert_ack.top {
+        command_hit(
+            &mut hits,
+            context,
+            measured.alert_ack,
+            Action::Command(PageCommand::AcknowledgeAlerts),
+            Some(ACK_FOCUS),
+            !status.active.is_empty(),
+        );
+    }
 
     add_segment_hits(
         &mut hits,
@@ -3253,6 +3287,9 @@ fn draw_schedule_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: 
 
 fn draw_alert_card(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &SettingsLayout) {
     let card = screen_rect(context.viewport, layout.alert_card, context.scroll_offset);
+    if height(card) <= 0.0 {
+        return;
+    }
     let progress = crate::host::clamp_alpha(
         context
             .motion
@@ -4760,6 +4797,18 @@ mod tests {
     }
 
     #[test]
+    fn clear_alerts_omit_the_settings_banner_and_move_content_up() {
+        let visible = layout_for_state(720.0, 0, true);
+        let hidden = layout_for_state(720.0, 0, false);
+        assert!(height(visible.alert_card) > 0.0);
+        assert_eq!(height(hidden.alert_card), 0.0);
+        assert!(hidden.jump_bar.top < visible.jump_bar.top);
+        assert!(hidden.jump_bar.top >= hidden.header.bottom);
+        assert!(hidden.jump_bar.bottom <= hidden.appearance_card.top);
+        assert!(hidden.alert_ack.bottom <= hidden.alert_ack.top);
+    }
+
+    #[test]
     fn custom_protected_rows_extend_settings_layout_without_overflow() {
         let base = layout_for(720.0);
         assert_eq!(base.custom_protected_rows.len(), 0);
@@ -4823,7 +4872,7 @@ mod tests {
         assert!((wide.chart_fill_tiles[0].top - wide.chart_fill_tiles[1].top).abs() < 1e-3);
         let narrow = layout_for(300.0);
         assert!(narrow.chart_fill_tiles[0].bottom < narrow.chart_fill_tiles[1].top);
-        let large_text_narrow = layout_with_scale(480.0, 2.0, 0);
+        let large_text_narrow = layout_with_scale(480.0, 2.0, 0, true);
         assert!(
             large_text_narrow.chart_fill_tiles[0].bottom
                 < large_text_narrow.chart_fill_tiles[1].top
@@ -4839,7 +4888,7 @@ mod tests {
             (300.0, 2.0),
             (200.0, 2.0),
         ] {
-            let layout = layout_with_scale(page_width, scale, 0);
+            let layout = layout_with_scale(page_width, scale, 0, true);
             let bar = layout.jump_bar;
             assert!(bar.top < bar.bottom);
             assert!(bar.left >= 0.0 && bar.right <= page_width + 1e-3);
@@ -4864,12 +4913,12 @@ mod tests {
                 }
             }
         }
-        let wide = layout_with_scale(720.0, 1.0, 0);
+        let wide = layout_with_scale(720.0, 1.0, 0, true);
         assert!(wide
             .jump_chips
             .iter()
             .all(|chip| (chip.top - wide.jump_chips[0].top).abs() < 1e-3));
-        let narrow_large = layout_with_scale(300.0, 2.0, 0);
+        let narrow_large = layout_with_scale(300.0, 2.0, 0, true);
         assert!(narrow_large
             .jump_chips
             .iter()

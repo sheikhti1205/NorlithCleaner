@@ -3479,9 +3479,10 @@ impl App {
         }
         let viewport = ui::content_viewport(&self.layout);
         let content_width = pages::page_content_width(viewport);
-        let measured = pages::settings::layout_for_custom(
+        let measured = pages::settings::layout_for_state(
             content_width,
             self.shell.custom_protected_process_names().len(),
+            !self.shell.alert_status().active.is_empty(),
         );
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let scroll = ui::widgets::clamp_scroll_offset(
@@ -3498,9 +3499,10 @@ impl App {
             return None;
         }
         let viewport = ui::content_viewport(&self.layout);
-        let measured = pages::settings::layout_for_custom(
+        let measured = pages::settings::layout_for_state(
             pages::page_content_width(viewport),
             self.shell.custom_protected_process_names().len(),
+            !self.shell.alert_status().active.is_empty(),
         );
         let slider = pages::screen_rect(viewport, measured.rail_size_row.slider, 0.0);
         let steps = crate::state::RAIL_SIZE_STEPS;
@@ -3514,9 +3516,10 @@ impl App {
         }
         let viewport = ui::content_viewport(&self.layout);
         let content_width = pages::page_content_width(viewport);
-        let measured = pages::settings::layout_for_custom(
+        let measured = pages::settings::layout_for_state(
             content_width,
             self.shell.custom_protected_process_names().len(),
+            !self.shell.alert_status().active.is_empty(),
         );
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let scroll = ui::widgets::clamp_scroll_offset(
@@ -3574,9 +3577,10 @@ impl App {
         }
         let viewport = ui::content_viewport(&self.layout);
         let content_width = pages::page_content_width(viewport);
-        let measured = pages::settings::layout_for_custom(
+        let measured = pages::settings::layout_for_state(
             content_width,
             self.shell.custom_protected_process_names().len(),
+            !self.shell.alert_status().active.is_empty(),
         );
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let scroll = ui::widgets::clamp_scroll_offset(
@@ -4643,9 +4647,10 @@ impl App {
         }
         let viewport = ui::content_viewport(&self.layout);
         let content_width = pages::page_content_width(viewport);
-        let measured = pages::settings::layout_for_custom(
+        let measured = pages::settings::layout_for_state(
             content_width,
             self.shell.custom_protected_process_names().len(),
+            !self.shell.alert_status().active.is_empty(),
         );
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let current = self.shell.scroll_offset(Page::Settings);
@@ -4683,9 +4688,10 @@ impl App {
         self.navigate(Page::Settings);
         let viewport = ui::content_viewport(&self.layout);
         let content_width = pages::page_content_width(viewport);
-        let measured = pages::settings::layout_for_custom(
+        let measured = pages::settings::layout_for_state(
             content_width,
             self.shell.custom_protected_process_names().len(),
+            !self.shell.alert_status().active.is_empty(),
         );
         let bounds = settings_row_bounds(&measured, row);
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
