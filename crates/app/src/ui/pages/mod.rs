@@ -2202,7 +2202,7 @@ pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 19] = [
     },
     SearchEntry {
         title: "Memory",
-        subtitle: "Physical and committed memory",
+        subtitle: "Memory in use, available and cached",
         group: "Pages",
         keywords: "ram used available installed committed cached composition processes chart range presentation live day week month all combo line area bars dotted spark petals",
         action: Action::Navigate(Page::Memory),
@@ -2223,7 +2223,7 @@ pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 19] = [
     },
     SearchEntry {
         title: "NPU",
-        subtitle: "Neural processing unit activity and memory",
+        subtitle: "Neural processor activity and memory",
         group: "Pages",
         keywords: "npu neural ai boost accelerator ai processing unit utilization memory history chart range presentation live day week month all combo line area bars dotted spark",
         action: Action::Navigate(Page::Npu),
@@ -2258,7 +2258,7 @@ pub const PAGE_SEARCH_ENTRIES: [SearchEntry; 19] = [
     },
     SearchEntry {
         title: "Cleanup",
-        subtitle: "Operations, preview and last receipt",
+        subtitle: "Review and run memory cleanup",
         group: "Pages",
         keywords: "clean cleanup operations preset preview receipt free memory",
         action: Action::Navigate(Page::Cleanup),

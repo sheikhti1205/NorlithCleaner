@@ -203,21 +203,19 @@ impl Page {
         match self {
             Page::Overview => "Current readings at a glance, with cleanup and recent activity.",
             Page::Cpu => "Processor activity, per core and in total.",
-            Page::Memory => "Physical and committed memory, with the load ramp.",
+            Page::Memory => "How much memory is in use and available, with the apps using it.",
             Page::Gpu => "Graphics adapters and their memory use.",
             Page::DiscreteGpu => "Dedicated graphics adapter and its live memory.",
-            Page::Npu => "Neural processing unit activity and memory use.",
-            Page::Storage => "Drive capacity and live read and write activity.",
-            Page::Battery => "Power state, charge and estimated time remaining.",
-            Page::Network => "Live network adapters and transfer rates.",
-            Page::Usage => "Everything recorded locally, kept for inspection.",
-            Page::Cleanup => {
-                "Choose what the Clean button does. Every operation says what it costs the programs that are already running."
-            }
-            Page::Schedule => "Scheduled cleanup, calendar and actual runs.",
+            Page::Npu => "Neural processor (NPU) activity and memory use.",
+            Page::Storage => "Drive space, health and live read and write activity.",
+            Page::Battery => "Battery level, charging and estimated time remaining.",
+            Page::Network => "Network adapters, download and upload rates.",
+            Page::Usage => "What you used on this PC, stored only here.",
+            Page::Cleanup => "Review what a cleanup will do before you run it.",
+            Page::Schedule => "When cleanup runs automatically and what it did.",
             Page::Activity => "Cleanup history kept on this PC.",
-            Page::Settings => "These settings belong to this PC and this account.",
-            Page::About => "What each page, control and limit does.",
+            Page::Settings => "Change how Norlith Cleaner looks, behaves and stores history.",
+            Page::About => "How each page and control works.",
         }
     }
 }

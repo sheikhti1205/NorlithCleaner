@@ -430,6 +430,11 @@ are drawn only within the recorded span, so no future time and no pre-recording 
 as data. Inspected windows ignore the fill direction, and preview data keeps its generated span. A timeline series with at least one finite point is Ready, so a
 single retained aggregate still renders honestly on every range instead of appearing empty.
 
+Chart axis labels and tooltips format every timestamp in the PC's local time zone (falling
+back to UTC arithmetic only if the platform conversion fails). Preview data is generated
+inside the selected timeline window instead of its own span, so preview charts, axis ticks
+and recorded charts share the same window and timestamps.
+
 Timeline bars in a shorter partial bucket (for example the shorter final bucket at the window
 edge) narrow in proportion to the bucket's duration relative to a full bucket, instead of
 keeping a full-width slot while their centre is aligned to timeline time.
