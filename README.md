@@ -129,9 +129,10 @@ until a stable release exists here.
 - In the Light theme outer group cards are softly tinted and nested rows, fields and
   secondary buttons are white, matching the Dark and AMOLED group/row separation.
 - Settings shows one selected section at a time through a section picker that stays fixed
-  with the heading and alert banner while the section body scrolls (Appearance first);
-  hidden sections are not drawn, hit-tested or in the tab order, and search jumps select
-  the owning section before focusing the row.
+  with the heading and alert banner while the section body scrolls (Appearance first),
+  remembering each section's scroll position for the session; hidden sections are not
+  drawn, hit-tested or in the tab order, and search jumps select and reveal the owning
+  section's row.
 - Shared nested-row surfaces, selectable choice tiles, segmented segment styling, field
   and inset-panel surfaces and capsule controls are used across Settings, Cleanup,
   Schedule, Activity, monitor/history bar rows, process tables and dialog detail blocks for

@@ -220,7 +220,8 @@ impl Default for SettingsSection {
 }
 
 impl SettingsSection {
-    pub const ALL: [Self; 6] = [
+    pub const COUNT: usize = 6;
+    pub const ALL: [Self; Self::COUNT] = [
         Self::Appearance,
         Self::Charts,
         Self::Rail,
@@ -228,6 +229,17 @@ impl SettingsSection {
         Self::Schedule,
         Self::Data,
     ];
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Appearance => 0,
+            Self::Charts => 1,
+            Self::Rail => 2,
+            Self::Alerts => 3,
+            Self::Schedule => 4,
+            Self::Data => 5,
+        }
+    }
 
     /// Full section name used for headings and accessible names.
     pub fn label(self) -> &'static str {

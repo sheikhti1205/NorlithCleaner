@@ -5144,12 +5144,31 @@ impl App {
         }
     }
 
+    fn settings_section_scroll_limit(&self, section: pages::settings::SettingsSection) -> f32 {
+        let viewport = ui::content_viewport(&self.layout);
+        let content_width = pages::page_content_width(viewport);
+        let measured = pages::settings::layout_for_state_selected(
+            content_width,
+            self.shell.custom_protected_process_names().len(),
+            !self.shell.alert_status().active.is_empty(),
+            section,
+        );
+        let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+        (measured.content_height - viewport_height).max(0.0)
+    }
+
     fn select_settings_section(&mut self, section: pages::settings::SettingsSection) {
         if self.shell.current_page() != Page::Settings {
             return;
         }
+        let previous = self.shell.settings_section();
+        let current = self.shell.scroll_offset(Page::Settings);
+        self.shell.set_settings_section_scroll(previous, current);
+        let saved = self.shell.settings_section_scroll(section);
         self.shell.select_settings_section(section);
-        self.shell.set_scroll_offset(Page::Settings, 0.0);
+        let max_scroll = self.settings_section_scroll_limit(section);
+        self.shell
+            .set_scroll_offset(Page::Settings, settings_scroll_within(saved, max_scroll));
         self.hover.page_action = None;
         if self.focus.overlay_depth() == 0 {
             let page = Page::Settings;
@@ -5191,6 +5210,9 @@ impl App {
     fn open_settings_row(&mut self, row: SettingsRow) {
         self.navigate(Page::Settings);
         let section = settings_row_section(row);
+        let previous = self.shell.settings_section();
+        let current = self.shell.scroll_offset(Page::Settings);
+        self.shell.set_settings_section_scroll(previous, current);
         self.shell.select_settings_section(section);
         self.shell.set_scroll_offset(Page::Settings, 0.0);
         self.refresh_chart_focus_order();
@@ -5214,6 +5236,7 @@ impl App {
             measured.content_height,
         );
         self.shell.set_scroll_offset(Page::Settings, offset);
+        self.shell.set_settings_section_scroll(section, offset);
         let target = FocusId::new(row.target_id());
         if self.focus.focus(target) {
             self.sync_focus();
@@ -6455,6 +6478,19 @@ fn settings_row_bounds(layout: &pages::settings::SettingsLayout, row: SettingsRo
         SettingsRow::AlertClearance => layout.hysteresis_title,
         SettingsRow::QuietHours => layout.quiet_hours_row.control,
         SettingsRow::Retention => layout.retention_row.control,
+    }
+}
+
+fn settings_scroll_within(saved: f32, max_scroll: f32) -> f32 {
+    let max_scroll = if max_scroll.is_finite() {
+        max_scroll.max(0.0)
+    } else {
+        0.0
+    };
+    if saved.is_finite() {
+        saved.max(0.0).min(max_scroll)
+    } else {
+        0.0
     }
 }
 
@@ -9230,6 +9266,15 @@ mod tests {
             dialog_effect(DialogChoice::Dismiss, acknowledge, DialogKind::Alert),
             DialogEffect::None
         );
+    }
+
+    #[test]
+    fn settings_scroll_preserves_offsets_but_clamps_to_the_section_limit() {
+        assert_eq!(settings_scroll_within(120.0, 400.0), 120.0);
+        assert_eq!(settings_scroll_within(500.0, 400.0), 400.0);
+        assert_eq!(settings_scroll_within(-20.0, 400.0), 0.0);
+        assert_eq!(settings_scroll_within(f32::NAN, 400.0), 0.0);
+        assert_eq!(settings_scroll_within(120.0, -5.0), 0.0);
     }
 
     #[test]

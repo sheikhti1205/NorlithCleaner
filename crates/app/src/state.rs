@@ -646,6 +646,7 @@ pub struct UiSessionState {
     pub update_latency_open: bool,
     pub settings_section: SettingsSection,
     pub settings_section_menu_open: bool,
+    pub settings_section_scroll: [f32; SettingsSection::COUNT],
     pub chart_menu: Option<ChartMenuState>,
     pub combo_customize: Option<ComboCustomizeDraft>,
     pub selected_process: Option<SelectedProcess>,
@@ -688,6 +689,7 @@ impl Default for UiSessionState {
             update_latency_open: false,
             settings_section: SettingsSection::default(),
             settings_section_menu_open: false,
+            settings_section_scroll: [0.0; SettingsSection::COUNT],
             chart_menu: None,
             combo_customize: None,
             selected_process: None,
@@ -3724,6 +3726,20 @@ impl Shell {
         ui.update_latency_open = false;
     }
 
+    /// Remembered scroll offset for one Settings section in this session.
+    pub fn settings_section_scroll(&self, section: SettingsSection) -> f32 {
+        self.ui.lock().unwrap().settings_section_scroll[section.index()]
+    }
+
+    pub fn set_settings_section_scroll(&self, section: SettingsSection, offset: f32) {
+        let offset = if offset.is_finite() {
+            offset.max(0.0)
+        } else {
+            0.0
+        };
+        self.ui.lock().unwrap().settings_section_scroll[section.index()] = offset;
+    }
+
     pub fn settings_section_menu_open(&self) -> bool {
         self.ui.lock().unwrap().settings_section_menu_open
     }
@@ -4697,6 +4713,7 @@ mod tests {
         let ui = UiSessionState::default();
         assert!(!ui.sidebar_collapsed);
         assert_eq!(ui.scroll_offsets, [0.0; Page::COUNT]);
+        assert_eq!(ui.settings_section_scroll, [0.0; SettingsSection::COUNT]);
         assert!(!ui.search_open);
         assert!(ui.search_query.is_empty());
         assert_eq!(ui.search_selection, 0);
@@ -4719,6 +4736,25 @@ mod tests {
             ui.data_chart_modes[DataChartSection::ActivitySchedules.index()],
             DataChartMode::List
         );
+    }
+
+    #[test]
+    fn settings_section_scroll_is_per_section_and_sanitized() {
+        let (shell, _) = draft_shell(Vec::new());
+        let appearance = SettingsSection::Appearance;
+        let charts = SettingsSection::Charts;
+        assert_eq!(shell.settings_section_scroll(appearance), 0.0);
+        shell.set_settings_section_scroll(appearance, 123.5);
+        shell.set_settings_section_scroll(charts, 44.0);
+        assert_eq!(shell.settings_section_scroll(appearance), 123.5);
+        assert_eq!(shell.settings_section_scroll(charts), 44.0);
+        shell.set_settings_section_scroll(appearance, -10.0);
+        assert_eq!(shell.settings_section_scroll(appearance), 0.0);
+        shell.set_settings_section_scroll(appearance, f32::INFINITY);
+        assert_eq!(shell.settings_section_scroll(appearance), 0.0);
+        shell.set_settings_section_scroll(appearance, f32::NAN);
+        assert_eq!(shell.settings_section_scroll(appearance), 0.0);
+        assert_eq!(shell.settings_section_scroll(charts), 44.0);
     }
 
     #[test]

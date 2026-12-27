@@ -596,10 +596,11 @@ shows one selected section at a time (Appearance by default). Layout moves only 
 section directly below the picker and sizes the scrollable content to that card; unselected
 sections are neither drawn nor hit-tested, and their controls are excluded from focus order
 and accessibility nodes. The picker menu lists all six full section names with the current
-selection; choosing one resets the scroll offset, closes menus and restores focus to the
+selection; choosing one saves the current section's scroll offset, restores the target
+section's remembered offset clamped to its content, closes menus and restores focus to the
 picker. Search results that target a Settings row select the owning section before
-calculating the row's scroll offset and focus, and Settings captures prepare the relevant
-section explicitly. The Settings heading, active alert card and section picker stay pinned
+calculating the row's scroll offset and focus, update the target section's remembered
+offset, and Settings captures prepare the relevant section explicitly. The Settings heading, active alert card and section picker stay pinned
 at the top of the viewport while only the selected section body scrolls underneath a clip;
 pinned hit regions ignore the scroll offset, body hits are clipped below the pinned band,
 and row scroll calculations account for the pinned height. Full-scroll Settings captures
