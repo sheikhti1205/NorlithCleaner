@@ -28,6 +28,8 @@ pub mod schedule;
 #[cfg(feature = "product")]
 pub mod service;
 #[cfg(feature = "product")]
+pub mod service_host;
+#[cfg(feature = "product")]
 pub mod settings_location;
 #[cfg(feature = "product")]
 pub mod single_instance;

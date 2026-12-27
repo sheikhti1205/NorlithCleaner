@@ -2958,7 +2958,7 @@ pub const ACTIVITY_FOCUS: [FocusEntry; 11] = [
     },
 ];
 
-pub const SETTINGS_FOCUS: [FocusEntry; 106] = [
+pub const SETTINGS_FOCUS: [FocusEntry; 111] = [
     FocusEntry {
         focus: FocusId::new("settings-theme"),
         page: Page::Settings,
@@ -3440,6 +3440,36 @@ pub const SETTINGS_FOCUS: [FocusEntry; 106] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::ReplayWhatsNew),
         label: "Show what's new",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-recorder-toggle"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ToggleBootRecorder),
+        label: "Turn on boot recorder",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-recorder-start"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::StartRecorderService),
+        label: "Start recorder service",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-recorder-stop"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::StopRecorderService),
+        label: "Stop recorder service",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-recorder-remove"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::RemoveRecorderRegistration),
+        label: "Remove recorder registration",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-recorder-delete-data"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::DeleteRecorderData),
+        label: "Delete recorder data",
     },
     FocusEntry {
         focus: FocusId::new("settings-rail-variant"),

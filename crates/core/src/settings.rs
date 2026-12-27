@@ -815,6 +815,9 @@ pub struct CleanerSettings {
     pub whats_new_seen: String,
     /// User-chosen policy for how long stored reading history is kept.
     pub retention_mode: RetentionMode,
+    /// Explicit opt-in for the optional pre-sign-in machine boot recorder.
+    /// Off by default; registration and removal are always separate admin actions.
+    pub boot_recorder_enabled: bool,
     pub health_alerts: HealthAlertSettings,
     /// Cleanup schedules, persisted with their last run so cooldowns survive a restart.
     pub schedules: Vec<CleanupSchedule>,
@@ -874,6 +877,7 @@ impl CleanerSettings {
             onboarding_seen: false,
             whats_new_seen: String::new(),
             retention_mode: RetentionMode::KeepAll,
+            boot_recorder_enabled: false,
             health_alerts: HealthAlertSettings::default_settings(),
             schedules: Vec::new(),
             protected_process_names: Vec::new(),
@@ -1219,6 +1223,9 @@ impl SettingsStore for JsonSettingsStore {
             .and_then(Value::as_str)
             .map(RetentionMode::parse)
             .unwrap_or(RetentionMode::KeepAll);
+        let boot_recorder_enabled = get_ci(&document, "bootRecorderEnabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let data_chart_modes = parse_data_chart_modes(&document);
         let icon_pack = get_ci(&document, "iconPack")
             .and_then(Value::as_str)
@@ -1286,6 +1293,7 @@ impl SettingsStore for JsonSettingsStore {
                 onboarding_seen,
                 whats_new_seen,
                 retention_mode,
+                boot_recorder_enabled,
                 data_chart_modes,
                 icon_pack,
                 app_ui_scale_percent,
@@ -1492,6 +1500,10 @@ impl SettingsStore for JsonSettingsStore {
         document.insert(
             "retentionMode".to_string(),
             json!(settings.retention_mode.key()),
+        );
+        document.insert(
+            "bootRecorderEnabled".to_string(),
+            json!(settings.boot_recorder_enabled),
         );
         document.insert(
             "dataChartModes".to_string(),
@@ -4220,5 +4232,28 @@ mod tests {
         let loaded = store.load();
         assert!(loaded.warning.is_none());
         assert_eq!(loaded.settings.retention_mode, RetentionMode::KeepAll);
+    }
+
+    #[test]
+    fn boot_recorder_defaults_off_and_round_trips_opt_in() {
+        assert!(!CleanerSettings::default_settings().boot_recorder_enabled);
+        let dir = TempDir::new();
+        fs::write(dir.file(), r#"{ "operations": ["StandbyList"] }"#).unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        assert!(!store.load().settings.boot_recorder_enabled);
+        let saved = CleanerSettings {
+            boot_recorder_enabled: true,
+            ..CleanerSettings::default_settings()
+        };
+        store.save(&saved).unwrap();
+        let loaded = store.load();
+        assert!(loaded.warning.is_none());
+        assert!(loaded.settings.boot_recorder_enabled);
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["StandbyList"], "bootRecorderEnabled": "yes" }"#,
+        )
+        .unwrap();
+        assert!(!store.load().settings.boot_recorder_enabled);
     }
 }

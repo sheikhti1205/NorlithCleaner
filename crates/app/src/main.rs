@@ -573,6 +573,15 @@ fn run() -> u8 {
     }
 
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if norlith_platform::service_host::is_service_launch(&arguments) {
+        return match norlith_platform::service_host::run_service_host() {
+            Ok(()) => 0,
+            Err(error) => {
+                eprintln!("{error}");
+                1
+            }
+        };
+    }
     if arguments
         .iter()
         .any(|argument| argument == "--run-schedule")

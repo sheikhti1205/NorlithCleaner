@@ -82,8 +82,8 @@ use crate::rail::{self, RailIdentity};
 use crate::sampler::telemetry::{TelemetryBundle, TelemetryCollector};
 use crate::sampler::Sampler;
 use crate::state::{
-    normalize_protected_process_name, Page, PageCommand, Shell, WM_APP_CLEAN_DONE,
-    WM_APP_SETTINGS_CHANGED,
+    normalize_protected_process_name, Page, PageCommand, RecorderServiceState, RecorderSummary,
+    RecorderView, Shell, WM_APP_CLEAN_DONE, WM_APP_SETTINGS_CHANGED,
 };
 use crate::theme;
 use crate::tray::{
@@ -245,6 +245,9 @@ enum DialogAction {
     },
     AcknowledgeAlerts,
     StorageWarning,
+    EnableRecorder,
+    RemoveRecorder,
+    DeleteRecorderData,
     #[cfg(feature = "product")]
     Process,
 }
@@ -281,6 +284,9 @@ enum DialogEffect {
     },
     AcknowledgeAlerts,
     StorageWarning,
+    EnableRecorder,
+    RemoveRecorder,
+    DeleteRecorderData,
     #[cfg(feature = "product")]
     Process,
 }
@@ -2124,6 +2130,44 @@ impl App {
     fn apply_page_command(&mut self, command: PageCommand) {
         match command {
             PageCommand::JumpSettingsSection(section) => self.jump_settings_section(section),
+            PageCommand::ToggleBootRecorder => {
+                self.toggle_boot_recorder();
+                return;
+            }
+            PageCommand::StartRecorderService => {
+                self.start_recorder_service();
+                return;
+            }
+            PageCommand::StopRecorderService => {
+                self.stop_recorder_service();
+                return;
+            }
+            PageCommand::RemoveRecorderRegistration => {
+                let dialog = Dialog::confirmation(
+                    "Remove the boot recorder service?",
+                    "Unregister Norlith Cleaner's recorder service. Recorded machine totals stay on this PC until you delete them separately.",
+                    "Remove",
+                    true,
+                );
+                self.open_dialog(dialog, DialogAction::RemoveRecorder);
+                return;
+            }
+            PageCommand::DeleteRecorderData => {
+                let dialog = Dialog::confirmation(
+                    "Delete recorder data?",
+                    "Remove the machine totals recorded before sign-in. This cannot be undone; personal per-account app usage stays unchanged.",
+                    "Delete",
+                    true,
+                );
+                self.open_dialog(dialog, DialogAction::DeleteRecorderData);
+                return;
+            }
+            PageCommand::RefreshRecorderStatus => {
+                self.refresh_recorder_view(false);
+                self.sync_a11y();
+                invalidate(self.window);
+                return;
+            }
             PageCommand::StartCleanup => {
                 let dialog = Dialog::confirmation(
                     "Start cleanup?",
@@ -4095,6 +4139,217 @@ impl App {
         invalidate(self.window);
     }
 
+    /// Refreshes the boot-recorder service state and log summary shown in
+    /// Settings. `keep_message` preserves the last action result line.
+    fn refresh_recorder_view(&mut self, keep_message: bool) {
+        let message = if keep_message {
+            self.shell.recorder_view().message
+        } else {
+            None
+        };
+        #[cfg(feature = "product")]
+        {
+            let mut view = RecorderView {
+                service: RecorderServiceState::Unknown,
+                summary: RecorderSummary::default(),
+                message,
+            };
+            match recorder_registration() {
+                Ok(registration) => match registration.query_optional() {
+                    Ok(Some(norlith_platform::service::ServiceState::Running)) => {
+                        view.service = RecorderServiceState::Running;
+                    }
+                    Ok(Some(norlith_platform::service::ServiceState::Stopped)) => {
+                        view.service = RecorderServiceState::Stopped;
+                    }
+                    Ok(Some(norlith_platform::service::ServiceState::StartPending))
+                    | Ok(Some(norlith_platform::service::ServiceState::StopPending))
+                    | Ok(Some(norlith_platform::service::ServiceState::Paused)) => {
+                        view.service = RecorderServiceState::Pending;
+                    }
+                    Ok(Some(norlith_platform::service::ServiceState::Unknown)) => {}
+                    Ok(None) => view.service = RecorderServiceState::Missing,
+                    Err(error) => view.message = Some(error),
+                },
+                Err(error) => view.message = Some(error),
+            }
+            let dir = norlith_platform::service_host::service_machine_dir();
+            if let Ok(summary) = norlith_platform::machine_log::summarize_machine_log(&dir) {
+                view.summary = RecorderSummary {
+                    exists: summary.exists,
+                    sample_count: summary.sample_count,
+                    boot_count: summary.boot_count,
+                    oldest_at_unix: summary.oldest_at_unix,
+                    newest_at_unix: summary.newest_at_unix,
+                    size_bytes: summary.size_bytes,
+                    corrupt_lines: summary.corrupt_lines,
+                };
+            }
+            self.shell.set_recorder_view(view);
+        }
+        #[cfg(not(feature = "product"))]
+        {
+            self.shell.set_recorder_view(RecorderView {
+                service: RecorderServiceState::Unknown,
+                summary: RecorderSummary::default(),
+                message: Some("The boot recorder is unavailable in this build.".to_string()),
+            });
+        }
+    }
+
+    fn set_recorder_message(&mut self, message: impl Into<String>) {
+        let mut view = self.shell.recorder_view();
+        view.message = Some(message.into());
+        self.shell.set_recorder_view(view);
+        self.refresh_recorder_view(true);
+    }
+
+    fn toggle_boot_recorder(&mut self) {
+        if self.shell.current_settings().boot_recorder_enabled {
+            #[cfg(feature = "product")]
+            {
+                if let Ok(registration) = recorder_registration() {
+                    let _ = registration.stop_if_registered();
+                }
+            }
+            match self.shell.set_boot_recorder_enabled(false) {
+                Ok(()) => self.set_recorder_message(
+                    "Boot recorder turned off. The service is stopped; recorded data was kept.",
+                ),
+                Err(error) => {
+                    self.set_recorder_message(format!("The change could not be saved: {error}"));
+                }
+            }
+            return;
+        }
+        let mut dialog = Dialog::confirmation(
+            "Turn on the boot recorder?",
+            "Norlith Cleaner will register and start a Windows service that records machine totals (CPU, memory, disk, network) from boot, including before anyone signs in. Windows will ask for administrator approval.",
+            "Turn on",
+            false,
+        );
+        dialog.detail_lines = vec![
+            "Machine totals recorded before sign-in can be read by any local account on this PC."
+                .to_string(),
+            "Personal app usage stays per-account and is never written to the machine log."
+                .to_string(),
+            "Stop, remove, or delete the recorder's data at any time from Settings.".to_string(),
+        ];
+        self.open_dialog(dialog, DialogAction::EnableRecorder);
+    }
+
+    fn enable_recorder(&mut self) {
+        #[cfg(feature = "product")]
+        {
+            let result = (|| -> std::result::Result<(), String> {
+                let registration = recorder_registration()?;
+                if registration.query_optional()?.is_none() {
+                    registration.register()?;
+                }
+                registration.start()?;
+                Ok(())
+            })();
+            match result {
+                Ok(()) => {
+                    let _ = self.shell.set_boot_recorder_enabled(true);
+                    self.set_recorder_message(
+                        "Boot recorder turned on and the service is starting.",
+                    );
+                }
+                Err(error) => {
+                    self.set_recorder_message(format!(
+                        "The boot recorder could not be turned on: {error}"
+                    ));
+                }
+            }
+        }
+        #[cfg(not(feature = "product"))]
+        {
+            self.set_recorder_message("The boot recorder is unavailable in this build.");
+        }
+    }
+
+    fn start_recorder_service(&mut self) {
+        #[cfg(feature = "product")]
+        {
+            let result = recorder_registration().and_then(|registration| registration.start());
+            match result {
+                Ok(()) => self.set_recorder_message("Recorder service started."),
+                Err(error) => {
+                    self.set_recorder_message(format!("Recorder service could not start: {error}"))
+                }
+            }
+        }
+        #[cfg(not(feature = "product"))]
+        {
+            self.set_recorder_message("The boot recorder is unavailable in this build.");
+        }
+    }
+
+    fn stop_recorder_service(&mut self) {
+        #[cfg(feature = "product")]
+        {
+            let result = recorder_registration().and_then(|registration| registration.stop());
+            match result {
+                Ok(()) => self.set_recorder_message("Recorder service stopped."),
+                Err(error) => {
+                    self.set_recorder_message(format!("Recorder service could not stop: {error}"))
+                }
+            }
+        }
+        #[cfg(not(feature = "product"))]
+        {
+            self.set_recorder_message("The boot recorder is unavailable in this build.");
+        }
+    }
+
+    fn remove_recorder_registration(&mut self) {
+        #[cfg(feature = "product")]
+        {
+            let result = (|| -> std::result::Result<(), String> {
+                let registration = recorder_registration()?;
+                if registration.query_optional()?.is_some() {
+                    let _ = registration.stop();
+                    registration.unregister()?;
+                }
+                Ok(())
+            })();
+            match result {
+                Ok(()) => {
+                    let _ = self.shell.set_boot_recorder_enabled(false);
+                    self.set_recorder_message(
+                        "Recorder service removed. Recorded machine data was kept.",
+                    );
+                }
+                Err(error) => {
+                    self.set_recorder_message(format!(
+                        "The recorder service could not be removed: {error}"
+                    ));
+                }
+            }
+        }
+        #[cfg(not(feature = "product"))]
+        {
+            self.set_recorder_message("The boot recorder is unavailable in this build.");
+        }
+    }
+
+    fn delete_recorder_data(&mut self) {
+        #[cfg(feature = "product")]
+        {
+            let dir = norlith_platform::service_host::service_machine_dir();
+            match norlith_platform::machine_log::delete_machine_log(&dir) {
+                Ok(true) => self.set_recorder_message("Recorder data deleted."),
+                Ok(false) => self.set_recorder_message("There was no recorder data to delete."),
+                Err(error) => self.set_recorder_message(error),
+            }
+        }
+        #[cfg(not(feature = "product"))]
+        {
+            self.set_recorder_message("The boot recorder is unavailable in this build.");
+        }
+    }
+
     fn navigate(&mut self, page: Page) {
         self.cancel_pending_chart_drill();
         let page = ui::resolve_visible_page(page, &self.sidebar_pages());
@@ -4111,6 +4366,9 @@ impl App {
         self.shell.end_protected_name_edit();
         self.shell.clear_selected_process();
         self.shell.navigate(page);
+        if page == Page::Settings {
+            self.refresh_recorder_view(false);
+        }
         self.reveal_sidebar_page(page);
         if self.focus.overlay_depth() == 0 {
             let pages = self.sidebar_pages();
@@ -4392,6 +4650,15 @@ impl App {
             }
             DialogEffect::StorageWarning => {
                 self.open_settings_row(SettingsRow::Retention);
+            }
+            DialogEffect::EnableRecorder => {
+                self.enable_recorder();
+            }
+            DialogEffect::RemoveRecorder => {
+                self.remove_recorder_registration();
+            }
+            DialogEffect::DeleteRecorderData => {
+                self.delete_recorder_data();
             }
             #[cfg(feature = "product")]
             DialogEffect::Process => {
@@ -5730,6 +5997,11 @@ fn dialog_effect(choice: DialogChoice, action: DialogAction, kind: DialogKind) -
             }
             DialogAction::AcknowledgeAlerts => alert_only(kind, DialogEffect::AcknowledgeAlerts),
             DialogAction::StorageWarning => confirmation_only(kind, DialogEffect::StorageWarning),
+            DialogAction::EnableRecorder => confirmation_only(kind, DialogEffect::EnableRecorder),
+            DialogAction::RemoveRecorder => confirmation_only(kind, DialogEffect::RemoveRecorder),
+            DialogAction::DeleteRecorderData => {
+                confirmation_only(kind, DialogEffect::DeleteRecorderData)
+            }
             #[cfg(feature = "product")]
             DialogAction::Process => confirmation_only(kind, DialogEffect::Process),
         },
@@ -5756,6 +6028,17 @@ fn dialog_effect(choice: DialogChoice, action: DialogAction, kind: DialogKind) -
             _ => DialogEffect::None,
         },
     }
+}
+
+#[cfg(feature = "product")]
+fn recorder_registration(
+) -> std::result::Result<norlith_platform::service::ServiceRegistration, String> {
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("The program path could not be read: {error}"))?;
+    Ok(norlith_platform::service::ServiceRegistration::new(
+        executable.to_string_lossy().into_owned(),
+        None,
+    ))
 }
 
 #[cfg(feature = "product")]
@@ -7553,6 +7836,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
         } else if show_whats_new {
             app.open_dialog(Dialog::whats_new(), DialogAction::WhatsNew);
         }
+        app.refresh_recorder_view(false);
         app.apply_retention_policy();
         app.evaluate_live_alerts();
         app.maybe_warn_storage_pressure();
@@ -8436,6 +8720,12 @@ mod tests {
             (DialogAction::ClearActivity, DialogEffect::ClearActivity),
             (DialogAction::ClearHistory, DialogEffect::ClearHistory),
             (DialogAction::ClearUsage, DialogEffect::ClearUsage),
+            (DialogAction::EnableRecorder, DialogEffect::EnableRecorder),
+            (DialogAction::RemoveRecorder, DialogEffect::RemoveRecorder),
+            (
+                DialogAction::DeleteRecorderData,
+                DialogEffect::DeleteRecorderData,
+            ),
         ];
         for (action, effect) in cases {
             assert_eq!(

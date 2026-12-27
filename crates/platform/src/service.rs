@@ -186,6 +186,40 @@ impl ServiceRegistration {
         self.query_with(|arguments| run_sc(arguments))
     }
 
+    /// Stops the service when it is registered; returns whether it was found.
+    pub fn stop_if_registered(&self) -> Result<bool, String> {
+        if self.query_optional()?.is_none() {
+            return Ok(false);
+        }
+        self.stop()?;
+        Ok(true)
+    }
+
+    /// Reads the service state, returning `Ok(None)` when the service is not
+    /// registered (sc.exe error 1060). Other failures stay errors.
+    pub fn query_optional(&self) -> Result<Option<ServiceState>, String> {
+        self.query_optional_with(|arguments| run_sc(arguments))
+    }
+
+    pub fn query_optional_with<F>(&self, mut run: F) -> Result<Option<ServiceState>, String>
+    where
+        F: FnMut(&[String]) -> Result<ServiceCommandOutput, String>,
+    {
+        let arguments = vec!["query".to_string(), self.service_name.clone()];
+        let output = run(&arguments)?;
+        if output.exit_code == 0 {
+            return Ok(Some(parse_service_state(&output.stdout)));
+        }
+        let combined = format!("{}\n{}", output.stdout, output.stderr);
+        if output.exit_code == 1060 || combined.contains("1060") {
+            return Ok(None);
+        }
+        Err(format!(
+            "Could not read the recorder service state: {}",
+            output.failure_detail()
+        ))
+    }
+
     pub fn query_with<F>(&self, mut run: F) -> Result<ServiceState, String>
     where
         F: FnMut(&[String]) -> Result<ServiceCommandOutput, String>,
@@ -353,5 +387,42 @@ mod tests {
             })
             .unwrap_err();
         assert!(error.contains("does not exist"));
+        assert_eq!(registration.query_optional().ok().flatten(), None);
+    }
+
+    #[test]
+    fn optional_query_reports_missing_and_errors_separately() {
+        let registration = ServiceRegistration::new(r"C:\Tools\NorlithCleaner.exe", None);
+        let missing = registration
+            .query_optional_with(|_| {
+                Ok(ServiceCommandOutput {
+                    exit_code: 1060,
+                    stdout: "The specified service does not exist as an installed service."
+                        .to_string(),
+                    stderr: String::new(),
+                })
+            })
+            .unwrap();
+        assert_eq!(missing, None);
+        let running = registration
+            .query_optional_with(|_| {
+                Ok(ServiceCommandOutput {
+                    exit_code: 0,
+                    stdout: "        STATE              : 4  RUNNING\n".to_string(),
+                    stderr: String::new(),
+                })
+            })
+            .unwrap();
+        assert_eq!(running, Some(ServiceState::Running));
+        let denied = registration
+            .query_optional_with(|_| {
+                Ok(ServiceCommandOutput {
+                    exit_code: 5,
+                    stdout: String::new(),
+                    stderr: "Access is denied.".to_string(),
+                })
+            })
+            .unwrap_err();
+        assert!(denied.contains("Access is denied."));
     }
 }

@@ -524,8 +524,23 @@ are bounded to 256 samples and flushed; reads ignore a torn final line, skip and
 interior corrupt lines, and reject an unknown header. Service registration and control
 commands are built and parsed in `platform::service` (`NorlithCleanerRecorder`, automatic
 start under `NT AUTHORITY\LocalService`, `--service` binary path, create/delete/start/stop/
-query with injected runner tests). The service host loop and Settings controls remain to be
-wired once the recorder backend is complete.
+query with injected runner tests, including an optional query that separates a missing service
+from other failures). The service host (`platform::service_host`, launched by the same
+executable with `--service`) registers the SCM handler, samples machine-wide CPU, memory and
+aggregate network every two seconds, and flushes bounded checksummed batches to the machine
+log; it accepts stop and shutdown, reports start/stop pending and running states, and never
+opens personal stores. The machine log also has a bounded summary reader and an idempotent
+delete.
+
+Settings has a Boot recorder card under Data & maintenance backed by failing-safe shell
+readback. The opt-in flag is persisted as `bootRecorderEnabled` (default off). Turning it on
+requires confirming an explicit local-admin consent dialog that explains administrator
+approval, machine totals readable by any local account before sign-in, and that personal app
+usage stays per-account; confirming registers the automatic LocalService service when absent
+and starts it. Turning it off stops a registered service and keeps data. Start service, Stop
+service, Remove registration (confirmed) and Delete recorder data (confirmed) are separate
+buttons with live enabled states, and the card shows service state, machine sample/boot
+counts, stored size and newest sample time.
 
 The first launch shows a welcome popup and then asks how long reading history should be kept;
 finishing either choice sets `onboardingSeen`. A short "What's new" notice is shown once to an

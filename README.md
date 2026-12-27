@@ -68,9 +68,10 @@ until a stable release exists here.
   and verified under `backups/`; a failed backup stops startup instead of overwriting.
 - Settings hides its alert banner while there are no active alerts and shows it with the
   active count and Acknowledge action when an issue is open.
-- The boot recorder backend starts with a versioned, checksummed machine-only sample log
-  contract under ProgramData (no app names); service registration/control commands are in
-  place; the service host loop and Settings controls are next.
+- The optional boot recorder uses a versioned, checksummed machine-only sample log under
+  ProgramData (no app names), a `--service` host loop that samples from boot, and a Settings
+  card with explicit admin consent to turn on, Start/Stop, Remove registration and Delete
+  recorder data controls (off by default).
 - The Network page chart plots Receive, Send and a combined Total series; a bucket missing
   either direction stays a gap rather than under-reporting the total.
 - Settings groups its controls into six sections with a compact jump bar: Appearance & display,

@@ -93,6 +93,61 @@ pub fn read_machine_samples(dir: &Path) -> Result<MachineLogRead, String> {
     parse_log(&text)
 }
 
+/// Bounded read-only summary shown in Settings for the machine log.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MachineLogSummary {
+    pub exists: bool,
+    pub sample_count: usize,
+    pub boot_count: usize,
+    pub oldest_at_unix: Option<u64>,
+    pub newest_at_unix: Option<u64>,
+    pub size_bytes: u64,
+    pub corrupt_lines: usize,
+    pub torn_tail_dropped: bool,
+}
+
+/// Reads the machine log and summarizes it without exposing sample details.
+pub fn summarize_machine_log(dir: &Path) -> Result<MachineLogSummary, String> {
+    let path = dir.join(MACHINE_LOG_FILE);
+    let metadata = match fs::metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(MachineLogSummary::default())
+        }
+        Err(error) => return Err(format!("The machine log could not be checked: {error}")),
+    };
+    let read = read_machine_samples(dir)?;
+    let mut boots: Vec<&str> = read
+        .samples
+        .iter()
+        .map(|sample| sample.boot_id.as_str())
+        .collect();
+    boots.sort_unstable();
+    boots.dedup();
+    let oldest = read.samples.iter().map(|sample| sample.at_unix).min();
+    let newest = read.samples.iter().map(|sample| sample.at_unix).max();
+    Ok(MachineLogSummary {
+        exists: true,
+        sample_count: read.samples.len(),
+        boot_count: boots.len(),
+        oldest_at_unix: oldest,
+        newest_at_unix: newest,
+        size_bytes: metadata.len(),
+        corrupt_lines: read.corrupt_lines,
+        torn_tail_dropped: read.torn_tail_dropped,
+    })
+}
+
+/// Deletes the machine log file, returning whether a file was removed. The
+/// folder itself is left in place; missing files are not an error.
+pub fn delete_machine_log(dir: &Path) -> Result<bool, String> {
+    match fs::remove_file(dir.join(MACHINE_LOG_FILE)) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("The machine log could not be deleted: {error}")),
+    }
+}
+
 /// Parses the versioned machine log text.
 pub fn parse_log(text: &str) -> Result<MachineLogRead, String> {
     let mut lines = text.split('\n');
@@ -333,6 +388,28 @@ mod tests {
         assert_eq!(read.samples[1].sequence, 3);
         assert_eq!(read.corrupt_lines, 1);
         assert!(read.torn_tail_dropped);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn summary_counts_boots_and_delete_is_idempotent() {
+        let dir = temp_dir("summary");
+        let mut second_boot = sample(3, Some(20.0));
+        second_boot.boot_id = "boot-b".to_string();
+        append_machine_samples(&dir, &[sample(1, Some(10.0)), second_boot]).unwrap();
+        let summary = summarize_machine_log(&dir).unwrap();
+        assert!(summary.exists);
+        assert_eq!(summary.sample_count, 2);
+        assert_eq!(summary.boot_count, 2);
+        assert_eq!(summary.oldest_at_unix, Some(1_800_000_001));
+        assert_eq!(summary.newest_at_unix, Some(1_800_000_003));
+        assert!(summary.size_bytes > 0);
+        assert_eq!(summary.corrupt_lines, 0);
+        assert!(delete_machine_log(&dir).unwrap());
+        assert!(!delete_machine_log(&dir).unwrap());
+        let missing = summarize_machine_log(&dir).unwrap();
+        assert!(!missing.exists);
+        assert_eq!(missing.sample_count, 0);
         let _ = fs::remove_dir_all(&dir);
     }
 

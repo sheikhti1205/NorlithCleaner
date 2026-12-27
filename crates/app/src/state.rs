@@ -475,6 +475,12 @@ pub enum PageCommand {
     ResetChartHeight,
     SetChartFillDirection(ChartFillDirection),
     SetRetentionMode(RetentionMode),
+    ToggleBootRecorder,
+    StartRecorderService,
+    StopRecorderService,
+    RemoveRecorderRegistration,
+    DeleteRecorderData,
+    RefreshRecorderStatus,
     JumpSettingsSection(SettingsSection),
     ResumeChartView,
     SetTheme(AppTheme),
@@ -711,6 +717,58 @@ pub struct MemoryState {
     pub error: Option<String>,
 }
 
+/// Readback of the optional pre-sign-in boot recorder service.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecorderServiceState {
+    Unknown,
+    Missing,
+    Running,
+    Stopped,
+    Pending,
+}
+
+impl RecorderServiceState {
+    pub fn label(self) -> &'static str {
+        match self {
+            RecorderServiceState::Unknown => "State unknown",
+            RecorderServiceState::Missing => "Not registered",
+            RecorderServiceState::Running => "Running",
+            RecorderServiceState::Stopped => "Stopped",
+            RecorderServiceState::Pending => "Changing state",
+        }
+    }
+}
+
+/// Bounded summary of the machine-only recorder log for Settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RecorderSummary {
+    pub exists: bool,
+    pub sample_count: usize,
+    pub boot_count: usize,
+    pub oldest_at_unix: Option<u64>,
+    pub newest_at_unix: Option<u64>,
+    pub size_bytes: u64,
+    pub corrupt_lines: usize,
+}
+
+/// State displayed in the Settings boot-recorder card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecorderView {
+    pub service: RecorderServiceState,
+    pub summary: RecorderSummary,
+    pub message: Option<String>,
+}
+
+impl Default for RecorderView {
+    fn default() -> Self {
+        Self {
+            service: RecorderServiceState::Unknown,
+            summary: RecorderSummary::default(),
+            message: None,
+        }
+    }
+}
+
 pub struct Shell {
     pub settings: SettingsSession,
     pub settings_path: std::path::PathBuf,
@@ -744,6 +802,7 @@ pub struct Shell {
     alert_bridge: Mutex<AlertBridge>,
     schedule_runtime: Mutex<ScheduleRuntime>,
     usage_archive: Mutex<norlith_core::usage::UsageStore>,
+    recorder: Mutex<RecorderView>,
     process_order_snapshot: Mutex<Option<Vec<u32>>>,
     self_ref: Mutex<Weak<Shell>>,
 }
@@ -947,6 +1006,7 @@ impl Shell {
             alert_bridge: Mutex::new(AlertBridge::new()),
             schedule_runtime: Mutex::new(schedule_runtime),
             usage_archive: Mutex::new(norlith_core::usage::UsageStore::new(0)),
+            recorder: Mutex::new(RecorderView::default()),
             process_order_snapshot: Mutex::new(None),
             self_ref: Mutex::new(Weak::new()),
         });
@@ -2893,6 +2953,12 @@ impl Shell {
                 self.set_chart_fill_direction(direction)
             }
             PageCommand::SetRetentionMode(mode) => self.set_retention_mode(mode),
+            PageCommand::ToggleBootRecorder
+            | PageCommand::StartRecorderService
+            | PageCommand::StopRecorderService
+            | PageCommand::RemoveRecorderRegistration
+            | PageCommand::DeleteRecorderData
+            | PageCommand::RefreshRecorderStatus => {}
             PageCommand::JumpSettingsSection(_) => {}
             PageCommand::ResumeChartView => {}
             PageCommand::Export { range, json } => {
@@ -3495,7 +3561,33 @@ impl Shell {
         }
     }
 
-    /// Records that the current what's-new notice was acknowledged.
+    /// Readback shown by the Settings boot-recorder card.
+    pub fn recorder_view(&self) -> RecorderView {
+        self.recorder.lock().unwrap().clone()
+    }
+
+    pub fn set_recorder_view(&self, view: RecorderView) {
+        *self.recorder.lock().unwrap() = view;
+    }
+
+    /// Persists the explicit opt-in flag for the boot recorder.
+    pub fn set_boot_recorder_enabled(&self, enabled: bool) -> Result<(), String> {
+        if self.settings.current().boot_recorder_enabled == enabled {
+            return Ok(());
+        }
+        match self.settings.change(|settings| CleanerSettings {
+            boot_recorder_enabled: enabled,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.post(WM_APP_SETTINGS_CHANGED);
+                Ok(())
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    /// Records that the current what's-new notice has been acknowledged.
     pub fn mark_whats_new_seen(&self, notice_id: &str) {
         if self.settings.current().whats_new_seen == notice_id {
             return;

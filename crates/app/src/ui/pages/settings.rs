@@ -184,6 +184,13 @@ const CLEAR_USAGE_FOCUS: FocusId = FocusId::new("settings-clear-usage");
 const IMPORT_FOCUS: FocusId = FocusId::new("settings-import-legacy");
 const COPY_FOCUS: FocusId = FocusId::new("settings-copy-diagnostics");
 const SCHEDULE_LINK_FOCUS: FocusId = FocusId::new("settings-open-schedule");
+const RECORDER_TOGGLE_FOCUS: FocusId = FocusId::new("settings-recorder-toggle");
+const RECORDER_BUTTON_FOCUS: [FocusId; 4] = [
+    FocusId::new("settings-recorder-start"),
+    FocusId::new("settings-recorder-stop"),
+    FocusId::new("settings-recorder-remove"),
+    FocusId::new("settings-recorder-delete-data"),
+];
 pub(crate) const CHART_FILL_FOCUS: [FocusId; 3] = [
     FocusId::new("settings-chart-fill-from-left"),
     FocusId::new("settings-chart-fill-center"),
@@ -469,6 +476,14 @@ pub struct SettingsLayout {
     pub replay_buttons: [D2D_RECT_F; 2],
     pub history_note: D2D_RECT_F,
     pub import_note: D2D_RECT_F,
+    pub recorder_card: D2D_RECT_F,
+    pub recorder_title: D2D_RECT_F,
+    pub recorder_subtitle: D2D_RECT_F,
+    pub recorder_toggle: ToggleRowLayout,
+    pub recorder_status: D2D_RECT_F,
+    pub recorder_summary: D2D_RECT_F,
+    pub recorder_message: D2D_RECT_F,
+    pub recorder_buttons: [D2D_RECT_F; 4],
     pub content_height: f32,
 }
 
@@ -1363,7 +1378,74 @@ fn layout_with_scale(
     let import_note = rect(inner_left, row_y, inner_right, row_y + 18.0);
     row_y += 18.0;
     let data_card = rect(0.0, y, width, row_y + SPACE_3);
-    let content_height = data_card.bottom + BOTTOM_PADDING;
+    y = data_card.bottom + SECTION_GAP;
+
+    let recorder_title = rect(inner_left, y + 16.0, inner_right, y + 38.0);
+    let recorder_subtitle = rect(inner_left, y + 38.0, inner_right, y + 56.0);
+    let mut recorder_y = y + 64.0;
+    let recorder_toggle = toggle_row(recorder_y, inner_left, inner_right);
+    recorder_y += TOGGLE_ROW_HEIGHT;
+    let recorder_status = rect(inner_left, recorder_y, inner_right, recorder_y + 18.0);
+    recorder_y += 22.0;
+    let recorder_summary = rect(inner_left, recorder_y, inner_right, recorder_y + 18.0);
+    recorder_y += 22.0;
+    let recorder_message = rect(inner_left, recorder_y, inner_right, recorder_y + 18.0);
+    recorder_y += 24.0;
+    let recorder_buttons = if inner_width >= 560.0 {
+        let gap = SPACE_2;
+        let button_width = ((inner_width - gap * 3.0) / 4.0).max(0.0);
+        let first = rect(
+            inner_left,
+            recorder_y,
+            inner_left + button_width,
+            recorder_y + BUTTON_HEIGHT,
+        );
+        let second = rect(
+            first.right + gap,
+            first.top,
+            first.right + gap + button_width,
+            first.bottom,
+        );
+        let third = rect(
+            second.right + gap,
+            first.top,
+            second.right + gap + button_width,
+            first.bottom,
+        );
+        let fourth = rect(third.right + gap, first.top, inner_right, first.bottom);
+        recorder_y = first.bottom;
+        [first, second, third, fourth]
+    } else {
+        let gap = SPACE_2;
+        let first = rect(
+            inner_left,
+            recorder_y,
+            inner_right,
+            recorder_y + BUTTON_HEIGHT,
+        );
+        let second = rect(
+            inner_left,
+            first.bottom + gap,
+            inner_right,
+            first.bottom + gap + BUTTON_HEIGHT,
+        );
+        let third = rect(
+            inner_left,
+            second.bottom + gap,
+            inner_right,
+            second.bottom + gap + BUTTON_HEIGHT,
+        );
+        let fourth = rect(
+            inner_left,
+            third.bottom + gap,
+            inner_right,
+            third.bottom + gap + BUTTON_HEIGHT,
+        );
+        recorder_y = fourth.bottom;
+        [first, second, third, fourth]
+    };
+    let recorder_card = rect(0.0, y, width, recorder_y + SPACE_4);
+    let content_height = recorder_card.bottom + BOTTOM_PADDING;
 
     SettingsLayout {
         header,
@@ -1445,6 +1527,14 @@ fn layout_with_scale(
         replay_buttons,
         history_note,
         import_note,
+        recorder_card,
+        recorder_title,
+        recorder_subtitle,
+        recorder_toggle,
+        recorder_status,
+        recorder_summary,
+        recorder_message,
+        recorder_buttons,
         content_height,
     }
 }
@@ -1585,6 +1675,19 @@ fn add_scale_slider_hits(
             }
         }
     }
+}
+
+fn recorder_button_enabled(view: &crate::state::RecorderView) -> [bool; 4] {
+    use crate::state::RecorderServiceState as State;
+    [
+        view.service == State::Stopped,
+        view.service == State::Running,
+        matches!(
+            view.service,
+            State::Stopped | State::Running | State::Pending
+        ),
+        view.summary.exists,
+    ]
 }
 
 fn start_with_windows_enabled(context: &PageContext<'_>) -> bool {
@@ -2266,6 +2369,34 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Some(REPLAY_WHATS_NEW_FOCUS),
         true,
     );
+    {
+        let recorder = context.shell.recorder_view();
+        let enabled = recorder_button_enabled(&recorder);
+        command_hit(
+            &mut hits,
+            context,
+            measured.recorder_toggle.row,
+            Action::Command(PageCommand::ToggleBootRecorder),
+            Some(RECORDER_TOGGLE_FOCUS),
+            true,
+        );
+        let commands = [
+            PageCommand::StartRecorderService,
+            PageCommand::StopRecorderService,
+            PageCommand::RemoveRecorderRegistration,
+            PageCommand::DeleteRecorderData,
+        ];
+        for (index, command) in commands.into_iter().enumerate() {
+            command_hit(
+                &mut hits,
+                context,
+                measured.recorder_buttons[index],
+                Action::Command(command),
+                Some(RECORDER_BUTTON_FOCUS[index]),
+                enabled[index],
+            );
+        }
+    }
     hits
 }
 
@@ -4306,9 +4437,171 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         );
     });
 
+    with_card_entrance(
+        canvas,
+        context,
+        6,
+        measured.recorder_card,
+        |canvas, context| {
+            draw_recorder_card(canvas, context, &measured);
+        },
+    );
+
     PageOutput {
         content_height: measured.content_height,
         hits: hit_regions(context),
+    }
+}
+
+fn draw_recorder_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &SettingsLayout) {
+    let card = screen_rect(
+        context.viewport,
+        measured.recorder_card,
+        context.scroll_offset,
+    );
+    canvas.card(card);
+    let title = screen_rect(
+        context.viewport,
+        measured.recorder_title,
+        context.scroll_offset,
+    );
+    draw_card_title(canvas, Icon::Clock, title, "Boot recorder");
+    let subtitle = screen_rect(
+        context.viewport,
+        measured.recorder_subtitle,
+        context.scroll_offset,
+    );
+    canvas.text_caption(
+        &charts::fit_text(
+            "Records machine totals from boot, before sign-in, only when you turn it on.",
+            width(subtitle),
+            TYPE_CAPTION,
+        ),
+        subtitle,
+        brush_ref(&canvas.brushes.muted),
+    );
+    let recorder = context.shell.recorder_view();
+    let enabled = context.shell.current_settings().boot_recorder_enabled;
+    let detail = if enabled {
+        "On, with administrator approval. Personal app usage stays per-account."
+    } else {
+        "Off. Nothing is registered or recorded."
+    };
+    draw_toggle_row(
+        canvas,
+        context,
+        &measured.recorder_toggle,
+        "Turn on boot recorder",
+        detail,
+        enabled,
+        Action::Command(PageCommand::ToggleBootRecorder),
+        RECORDER_TOGGLE_FOCUS,
+        true,
+    );
+    let status = screen_rect(
+        context.viewport,
+        measured.recorder_status,
+        context.scroll_offset,
+    );
+    let status_text = format!(
+        "Service: {}.{}",
+        recorder.service.label(),
+        if recorder.summary.exists {
+            " Machine log saved under ProgramData."
+        } else {
+            ""
+        }
+    );
+    canvas.text_caption(
+        &charts::fit_text(&status_text, width(status), TYPE_CAPTION),
+        status,
+        brush_ref(&canvas.brushes.muted),
+    );
+    let summary_bounds = screen_rect(
+        context.viewport,
+        measured.recorder_summary,
+        context.scroll_offset,
+    );
+    let summary = recorder.summary;
+    let summary_text = if !summary.exists || summary.sample_count == 0 {
+        "Machine log: no samples yet.".to_string()
+    } else {
+        let stored = crate::history_store::format_storage_size(summary.size_bytes);
+        let newest = summary
+            .newest_at_unix
+            .map(|unix| {
+                crate::clock::local_timestamp_ms(unix.saturating_mul(1_000))
+                    .chars()
+                    .take(16)
+                    .collect::<String>()
+            })
+            .unwrap_or_else(|| "unknown".to_string());
+        let damaged = if summary.corrupt_lines > 0 {
+            format!(" {} damaged lines skipped.", summary.corrupt_lines)
+        } else {
+            String::new()
+        };
+        format!(
+            "Machine log: {} samples across {} boots, {stored}, newest {newest}.{damaged}",
+            summary.sample_count, summary.boot_count
+        )
+    };
+    canvas.text_caption(
+        &charts::fit_text(&summary_text, width(summary_bounds), TYPE_CAPTION),
+        summary_bounds,
+        brush_ref(&canvas.brushes.muted),
+    );
+    let message_bounds = screen_rect(
+        context.viewport,
+        measured.recorder_message,
+        context.scroll_offset,
+    );
+    if let Some(message) = recorder.message.as_deref() {
+        canvas.text_caption(
+            &charts::fit_text(message, width(message_bounds), TYPE_CAPTION),
+            message_bounds,
+            brush_ref(&canvas.brushes.ink),
+        );
+    }
+    let button_enabled = recorder_button_enabled(&recorder);
+    let buttons = [
+        (
+            Icon::Play,
+            "Start service",
+            ButtonKind::Secondary,
+            PageCommand::StartRecorderService,
+        ),
+        (
+            Icon::Stop,
+            "Stop service",
+            ButtonKind::Secondary,
+            PageCommand::StopRecorderService,
+        ),
+        (
+            Icon::Cross,
+            "Remove registration",
+            ButtonKind::Secondary,
+            PageCommand::RemoveRecorderRegistration,
+        ),
+        (
+            Icon::Trash,
+            "Delete recorder data",
+            ButtonKind::Danger,
+            PageCommand::DeleteRecorderData,
+        ),
+    ];
+    for (index, (icon, label, kind, command)) in buttons.into_iter().enumerate() {
+        draw_command_button_icon(
+            canvas,
+            context,
+            measured.recorder_buttons[index],
+            icon,
+            label,
+            kind,
+            Action::Command(command),
+            Some(RECORDER_BUTTON_FOCUS[index]),
+            button_enabled[index],
+        );
     }
 }
 
@@ -4327,7 +4620,15 @@ mod tests {
         assert!(layout.rail_card.bottom <= layout.alerts_card.top);
         assert!(layout.alerts_card.bottom <= layout.schedule_card.top);
         assert!(layout.schedule_card.bottom <= layout.data_card.top);
-        assert!(layout.content_height > layout.data_card.bottom);
+        assert!(layout.data_card.bottom <= layout.recorder_card.top);
+        assert!(layout.recorder_card.bottom <= layout.content_height);
+        assert!(layout.recorder_title.bottom <= layout.recorder_toggle.row.top);
+        assert!(layout.recorder_toggle.row.bottom <= layout.recorder_status.top);
+        assert!(layout.recorder_summary.bottom <= layout.recorder_message.top);
+        for button in &layout.recorder_buttons {
+            assert!(button.right <= layout.recorder_card.right + 1e-3);
+            assert!(button.bottom <= layout.recorder_card.bottom + 1e-3);
+        }
         assert_eq!(layout.threshold_rows.len(), 4);
         assert_eq!(layout.rail_accent_rows.len(), 8);
         assert_eq!(layout.rail_timing_rows.len(), 4);
