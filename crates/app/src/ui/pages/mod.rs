@@ -9295,13 +9295,13 @@ mod tests {
         };
         let measured = overview::layout(&context);
         let targets = [
-            Page::Cpu,
             Page::Memory,
+            Page::Cpu,
+            Page::Storage,
+            Page::Network,
             Page::Gpu,
             Page::Npu,
-            Page::Storage,
             Page::Battery,
-            Page::Network,
         ];
         for (target, bounds) in targets.into_iter().zip(measured.summary.cards.iter()) {
             let screen = screen_rect(viewport, *bounds, 0.0);

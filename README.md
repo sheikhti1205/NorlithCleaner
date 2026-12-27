@@ -69,6 +69,8 @@ until a stable release exists here.
 - About offers a read-only Check for updates against the official GitHub Releases feed plus
   an Open release page fallback; drafts, prereleases, wrong archive names and downgrades
   are refused, and nothing is downloaded or installed automatically yet.
+- Overview leads with Memory available (used of total), then CPU, Disk activity, Network
+  download (with Upload), GPU, NPU and Battery; each card still opens its detail page.
 - Settings hides its alert banner while there are no active alerts and shows it with the
   active count and Acknowledge action when an issue is open.
 - The optional boot recorder uses a versioned, checksummed machine-only sample log under

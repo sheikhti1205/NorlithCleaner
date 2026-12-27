@@ -22,14 +22,16 @@ use super::{
 };
 
 const SUMMARY_CARDS: usize = 7;
+/// Reading order prioritized by the Overview proposal: memory headroom first,
+/// then current CPU, disk and network activity, then secondary devices.
 const CARD_PAGES: [Page; SUMMARY_CARDS] = [
-    Page::Cpu,
     Page::Memory,
+    Page::Cpu,
+    Page::Storage,
+    Page::Network,
     Page::Gpu,
     Page::Npu,
-    Page::Storage,
     Page::Battery,
-    Page::Network,
 ];
 
 /// Measured content-space geometry of the Overview page.
@@ -218,6 +220,45 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let status = context.shell.alert_status();
     draw_compact_alert(canvas, context, &status);
 
+    let memory_detail = if context.telemetry.memory.used.is_available()
+        && context.telemetry.memory.total.is_available()
+    {
+        Some(format!(
+            "{} used of {}",
+            context.telemetry.memory.used.value.display_value(),
+            context.telemetry.memory.total.value.display_value()
+        ))
+    } else {
+        None
+    };
+    let network_detail = context
+        .telemetry
+        .network
+        .send_rate
+        .value
+        .is_available()
+        .then(|| {
+            format!(
+                "Upload {}",
+                context.telemetry.network.send_rate.value.display_value()
+            )
+        });
+    let battery_detail = context
+        .telemetry
+        .battery
+        .charging
+        .value
+        .is_available()
+        .then(|| context.telemetry.battery.charging.value.display_value());
+    let details = [
+        memory_detail,
+        None,
+        None,
+        network_detail,
+        None,
+        None,
+        battery_detail,
+    ];
     let cards: [(
         &'static str,
         &MetricEntry,
@@ -225,16 +266,28 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         MetricUnit,
     ); SUMMARY_CARDS] = [
         (
+            "Memory available",
+            &context.telemetry.memory.available,
+            ids::MEMORY_AVAILABLE,
+            MetricUnit::Bytes,
+        ),
+        (
             "CPU",
             &context.telemetry.cpu.total,
             ids::CPU_TOTAL,
             MetricUnit::Percent,
         ),
         (
-            "Memory in use",
-            &context.telemetry.memory.used,
-            ids::MEMORY_USED,
-            MetricUnit::Bytes,
+            "Disk activity",
+            &context.telemetry.storage.activity,
+            ids::DISK_ACTIVITY,
+            MetricUnit::Percent,
+        ),
+        (
+            "Network download",
+            &context.telemetry.network.receive_rate,
+            ids::NETWORK_RECEIVE_RATE,
+            MetricUnit::BytesPerSecond,
         ),
         (
             "GPU",
@@ -249,22 +302,10 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             MetricUnit::Percent,
         ),
         (
-            "Disk activity",
-            &context.telemetry.storage.activity,
-            ids::DISK_ACTIVITY,
-            MetricUnit::Percent,
-        ),
-        (
             "Battery",
             &context.telemetry.battery.percent,
             ids::BATTERY_PERCENT,
             MetricUnit::Percent,
-        ),
-        (
-            "Network receive",
-            &context.telemetry.network.receive_rate,
-            ids::NETWORK_RECEIVE_RATE,
-            MetricUnit::BytesPerSecond,
         ),
     ];
     let mut card_index = 0usize;
@@ -280,7 +321,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             screen_rect(context.viewport, *bounds, context.scroll_offset),
             title,
             entry,
-            None,
+            details[card_index].as_deref(),
             Action::Navigate(target),
             Some(&sparkline),
         );
@@ -345,6 +386,24 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summary_cards_lead_with_memory_then_activity_and_devices() {
+        assert_eq!(
+            CARD_PAGES,
+            [
+                Page::Memory,
+                Page::Cpu,
+                Page::Storage,
+                Page::Network,
+                Page::Gpu,
+                Page::Npu,
+                Page::Battery,
+            ]
+        );
+        let layout = layout_for(720.0, 4, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
+        assert_eq!(layout.summary.cards.len(), CARD_PAGES.len());
+    }
 
     #[test]
     fn layout_reaches_bottom_rows_and_keeps_chart_below_controls() {

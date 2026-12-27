@@ -523,6 +523,11 @@ an Updates card with "Check for updates" (background worker, disabled while chec
 the candidate version and archive, or the concrete failure; in-app download/replacement
 stays disabled until authenticated installation is implemented.
 
+Overview summary cards now lead with Memory available (with a "used of total" detail
+when both readings are available), followed by CPU, Disk activity, Network download
+(with an Upload detail when available), GPU, NPU and Battery (with the charging state
+when available). The seven destinations and navigation behaviour are unchanged.
+
 Settings omits the alert banner entirely when there are no active health alerts, moving the
 section picker and cards up; the banner appears again with the live count and
 Acknowledge alerts action when an issue is active.
