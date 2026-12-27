@@ -143,6 +143,7 @@ pub struct ActivityStore {
     path: Option<PathBuf>,
     records: Vec<ActivityRecord>,
     load_warning: Option<String>,
+    write_locked: Option<String>,
 }
 
 impl ActivityStore {
@@ -189,8 +190,16 @@ impl ActivityStore {
         self.load_warning.clone()
     }
 
+    /// True when loading found a damaged or newer file and writes stay blocked.
+    pub fn is_write_locked(&self) -> bool {
+        self.write_locked.is_some()
+    }
+
     /// Adds a record, keeps the newest `MAX_RECORDS`, and saves when persistent.
     pub fn push(&mut self, record: ActivityRecord) -> Result<(), String> {
+        if let Some(message) = &self.write_locked {
+            return Err(message.clone());
+        }
         self.records.insert(0, record);
         if self.records.len() > MAX_RECORDS {
             self.records.truncate(MAX_RECORDS);
@@ -200,6 +209,9 @@ impl ActivityStore {
 
     /// Clears the retained runs. The diagnostic build only clears memory.
     pub fn clear(&mut self) -> Result<(), String> {
+        if let Some(message) = &self.write_locked {
+            return Err(message.clone());
+        }
         self.records.clear();
         self.save()
     }
@@ -207,6 +219,9 @@ impl ActivityStore {
     fn save(&self) -> Result<(), String> {
         #[cfg(feature = "product")]
         {
+            if let Some(message) = &self.write_locked {
+                return Err(message.clone());
+            }
             let Some(path) = &self.path else {
                 return Ok(());
             };
@@ -243,7 +258,10 @@ impl ActivityStore {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
             Err(error) => {
-                self.load_warning = Some(format!("Activity history could not be read: {error}"));
+                let message =
+                    format!("Activity history could not be read and is left unchanged: {error}");
+                self.write_locked = Some(message.clone());
+                self.load_warning = Some(message);
                 return;
             }
         };
@@ -251,11 +269,18 @@ impl ActivityStore {
             Ok((records, skipped)) => {
                 self.records = records;
                 if skipped {
-                    self.load_warning =
-                        Some("Some activity records were malformed and were skipped.".to_string());
+                    let message = "Some activity records were malformed; the file is kept read-only so the original stays intact."
+                        .to_string();
+                    self.write_locked = Some(message.clone());
+                    self.load_warning = Some(message);
                 }
             }
-            Err(message) => self.load_warning = Some(message),
+            Err(message) => {
+                let message =
+                    format!("{message} The file is kept read-only so it is not overwritten.");
+                self.write_locked = Some(message.clone());
+                self.load_warning = Some(message);
+            }
         }
     }
 }
@@ -575,6 +600,30 @@ mod tests {
         let reloaded = ActivityStore::open(&settings_path, true);
         assert_eq!(reloaded.records(), store.records());
         assert!(reloaded.load_warning().is_none());
+        assert!(!reloaded.is_write_locked());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "product")]
+    #[test]
+    fn unsupported_activity_file_stays_unchanged_and_read_only() {
+        let dir =
+            std::env::temp_dir().join(format!("norlith-activity-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings_path = dir.join("settings.json");
+        let activity_path = dir.join(FILE_NAME);
+        let original = "norlith-activity\t99\nR\tfuture\n";
+        std::fs::write(&activity_path, original).unwrap();
+        let mut store = ActivityStore::open(&settings_path, true);
+        assert!(store.is_write_locked());
+        assert!(store
+            .load_warning()
+            .unwrap_or_default()
+            .contains("unknown format"));
+        assert!(store.push(record(1)).is_err());
+        assert!(store.clear().is_err());
+        assert_eq!(std::fs::read_to_string(&activity_path).unwrap(), original);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

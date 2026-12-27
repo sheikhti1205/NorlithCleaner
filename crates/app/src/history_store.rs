@@ -38,6 +38,9 @@ pub enum HistoryStoreError {
     History(HistoryError),
     /// Writing the file failed.
     Io(String),
+    /// Loading found an unreadable, damaged or newer file, so this store stays
+    /// read-only to avoid overwriting the original data.
+    ReadOnly(String),
 }
 
 impl fmt::Display for HistoryStoreError {
@@ -50,6 +53,7 @@ impl fmt::Display for HistoryStoreError {
             HistoryStoreError::Io(message) => {
                 write!(formatter, "History could not be saved: {message}")
             }
+            HistoryStoreError::ReadOnly(message) => formatter.write_str(message),
         }
     }
 }
@@ -85,6 +89,7 @@ impl LoadOutcome {
 pub struct HistoryStore {
     history: History,
     path: Option<PathBuf>,
+    write_locked: Option<String>,
 }
 
 impl Default for HistoryStore {
@@ -99,6 +104,7 @@ impl HistoryStore {
         Self {
             history: History::new(),
             path: None,
+            write_locked: None,
         }
     }
 
@@ -131,6 +137,7 @@ impl HistoryStore {
             Self {
                 history: History::new(),
                 path: Some(path.into()),
+                write_locked: None,
             }
         }
         #[cfg(not(feature = "product"))]
@@ -148,6 +155,12 @@ impl HistoryStore {
     /// Whether [`HistoryStore::save`] can write to a file.
     pub fn is_persistent(&self) -> bool {
         self.path.is_some()
+    }
+
+    /// True when loading found a damaged or newer file and writes stay blocked
+    /// so the original bytes are not replaced with an empty document.
+    pub fn is_write_locked(&self) -> bool {
+        self.write_locked.is_some()
     }
 
     /// The underlying core history for read-only queries.
@@ -184,27 +197,33 @@ impl HistoryStore {
                 Ok(text) => text,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     self.history = History::new();
+                    self.write_locked = None;
                     return LoadOutcome::Missing;
                 }
                 Err(error) => {
-                    self.history = History::new();
-                    return LoadOutcome::Unreadable(format!(
-                        "The history file {} could not be read: {error}",
+                    let message = format!(
+                        "The history file {} could not be read and is left unchanged: {error}",
                         path.display()
-                    ));
+                    );
+                    self.history = History::new();
+                    self.write_locked = Some(message.clone());
+                    return LoadOutcome::Unreadable(message);
                 }
             };
             match History::from_json(&text) {
                 Ok(history) => {
                     self.history = history;
+                    self.write_locked = None;
                     LoadOutcome::Loaded
                 }
                 Err(error) => {
-                    self.history = History::new();
-                    LoadOutcome::Unreadable(format!(
-                        "The history file {} was ignored: {error}",
+                    let message = format!(
+                        "The history file {} needs attention (read-only): {error}. The file was not changed.",
                         path.display()
-                    ))
+                    );
+                    self.history = History::new();
+                    self.write_locked = Some(message.clone());
+                    LoadOutcome::Unreadable(message)
                 }
             }
         }
@@ -221,6 +240,9 @@ impl HistoryStore {
     pub fn save(&self) -> Result<(), HistoryStoreError> {
         #[cfg(feature = "product")]
         {
+            if let Some(message) = &self.write_locked {
+                return Err(HistoryStoreError::ReadOnly(message.clone()));
+            }
             if let Some(path) = &self.path {
                 let text = self.to_json_text()?;
                 return write_atomic(path, &text).map_err(HistoryStoreError::Io);
@@ -263,6 +285,9 @@ impl HistoryStore {
         let cleared = History::new();
         #[cfg(feature = "product")]
         {
+            if let Some(message) = &self.write_locked {
+                return Err(HistoryStoreError::ReadOnly(message.clone()));
+            }
             if let Some(path) = &self.path {
                 let text = cleared.to_json().map_err(HistoryStoreError::History)?;
                 write_atomic(path, &text).map_err(HistoryStoreError::Io)?;
@@ -740,18 +765,32 @@ mod tests {
         assert_eq!(corrupt.tracking_started_at(), None);
         assert_eq!(corrupt.snapshot(), HistorySnapshot::default());
 
-        std::fs::write(&path, r#"{"version": 99}"#).unwrap();
+        let original = r#"{"version": 99}"#;
+        std::fs::write(&path, original).unwrap();
         let mut unsupported = HistoryStore::open_path(path.as_path());
         let outcome = unsupported.load();
         assert!(matches!(&outcome, LoadOutcome::Unreadable(_)));
         assert!(outcome.warning().unwrap_or_default().contains("version 99"));
         assert!(unsupported.is_empty());
+        assert!(corrupt.is_write_locked());
+        assert!(unsupported.is_write_locked());
 
-        assert!(corrupt.record_live(1_000, "cpu.total", "percent", 12.5));
-        assert_eq!(corrupt.save(), Ok(()));
-        let mut recovered = HistoryStore::open_path(path.as_path());
-        assert_eq!(recovered.load(), LoadOutcome::Loaded);
-        assert_eq!(recovered.lifetime("cpu.total").unwrap().count, 1);
+        // A damaged or newer file stays byte-for-byte intact: recording and
+        // saving must not replace it with an empty document, and explicit
+        // clear is refused as well.
+        let _ = corrupt.record_live(1_000, "cpu.total", "percent", 12.5);
+        assert!(matches!(
+            corrupt.save(),
+            Err(HistoryStoreError::ReadOnly(_))
+        ));
+        assert!(matches!(
+            corrupt.clear(),
+            Err(HistoryStoreError::ReadOnly(_))
+        ));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        let mut reloaded = HistoryStore::open_path(path.as_path());
+        assert!(matches!(reloaded.load(), LoadOutcome::Unreadable(_)));
+        assert!(reloaded.is_write_locked());
     }
 
     #[cfg(feature = "product")]

@@ -523,6 +523,14 @@ an Updates card with "Check for updates" (background worker, disabled while chec
 the candidate version and archive, or the concrete failure; in-app download/replacement
 stays disabled until authenticated installation is implemented.
 
+Damaged or newer local data files are protected from silent replacement: when
+`history.json`, `usage.json` or `activity.txt` cannot be read/parsed or reports an
+unsupported version/format (or activity rows were malformed), the store keeps the original
+file bytes untouched and enters read-only recovery. Autosave, flush, clear and activity
+push return an explicit read-only message instead of writing an empty replacement, so a
+later version's data or a damaged file can be recovered or downgraded safely. Settings
+fallback still keeps its existing warning path.
+
 Overview summary cards now lead with Memory available (with a "used of total" detail
 when both readings are available), followed by CPU, Disk activity, Network download
 (with an Upload detail when available), GPU, NPU and Battery (with the charging state

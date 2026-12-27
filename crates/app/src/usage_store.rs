@@ -26,6 +26,7 @@ pub enum UsageStoreError {
     MemoryOnly,
     Usage(UsageError),
     Io(String),
+    ReadOnly(String),
 }
 
 impl fmt::Display for UsageStoreError {
@@ -38,6 +39,7 @@ impl fmt::Display for UsageStoreError {
             UsageStoreError::Io(message) => {
                 write!(formatter, "Usage history could not be saved: {message}")
             }
+            UsageStoreError::ReadOnly(message) => formatter.write_str(message),
         }
     }
 }
@@ -67,6 +69,7 @@ impl UsageLoadOutcome {
 pub struct UsageStore {
     usage: CoreUsageStore,
     path: Option<PathBuf>,
+    write_locked: Option<String>,
 }
 
 impl Default for UsageStore {
@@ -80,6 +83,7 @@ impl UsageStore {
         Self {
             usage: CoreUsageStore::new(0),
             path: None,
+            write_locked: None,
         }
     }
 
@@ -107,6 +111,7 @@ impl UsageStore {
             Self {
                 usage: CoreUsageStore::new(0),
                 path: Some(path.into()),
+                write_locked: None,
             }
         }
         #[cfg(not(feature = "product"))]
@@ -122,6 +127,11 @@ impl UsageStore {
 
     pub fn is_persistent(&self) -> bool {
         self.path.is_some()
+    }
+
+    /// True when loading found a damaged or newer file and writes stay blocked.
+    pub fn is_write_locked(&self) -> bool {
+        self.write_locked.is_some()
     }
 
     pub fn snapshot(&self) -> CoreUsageStore {
@@ -141,24 +151,32 @@ impl UsageStore {
             let text = match fs::read_to_string(path) {
                 Ok(text) => text,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    self.write_locked = None;
                     return UsageLoadOutcome::Missing;
                 }
                 Err(error) => {
-                    return UsageLoadOutcome::Unreadable(format!(
-                        "The usage file {} could not be read: {error}",
+                    let message = format!(
+                        "The usage file {} could not be read and is left unchanged: {error}",
                         path.display()
-                    ));
+                    );
+                    self.write_locked = Some(message.clone());
+                    return UsageLoadOutcome::Unreadable(message);
                 }
             };
             match CoreUsageStore::from_json(&text) {
                 Ok(usage) => {
                     self.usage = usage;
+                    self.write_locked = None;
                     UsageLoadOutcome::Loaded
                 }
-                Err(error) => UsageLoadOutcome::Unreadable(format!(
-                    "The usage file {} was ignored: {error}",
-                    path.display()
-                )),
+                Err(error) => {
+                    let message = format!(
+                        "The usage file {} needs attention (read-only): {error}. The file was not changed.",
+                        path.display()
+                    );
+                    self.write_locked = Some(message.clone());
+                    UsageLoadOutcome::Unreadable(message)
+                }
             }
         }
         #[cfg(not(feature = "product"))]
@@ -170,6 +188,9 @@ impl UsageStore {
     pub fn save(&self) -> Result<(), UsageStoreError> {
         #[cfg(feature = "product")]
         {
+            if let Some(message) = &self.write_locked {
+                return Err(UsageStoreError::ReadOnly(message.clone()));
+            }
             if let Some(path) = &self.path {
                 let text = self.to_json_text()?;
                 return write_atomic(path, &text).map_err(UsageStoreError::Io);
@@ -196,6 +217,9 @@ impl UsageStore {
         cleared.clear();
         #[cfg(feature = "product")]
         {
+            if let Some(message) = &self.write_locked {
+                return Err(UsageStoreError::ReadOnly(message.clone()));
+            }
             if let Some(path) = &self.path {
                 let text = cleared.to_json().map_err(UsageStoreError::Usage)?;
                 write_atomic(path, &text).map_err(UsageStoreError::Io)?;
@@ -329,5 +353,30 @@ mod tests {
         assert_eq!(store.snapshot().apps.len(), 1);
         assert!(store.clear().is_ok());
         assert!(store.is_empty());
+    }
+
+    #[cfg(feature = "product")]
+    #[test]
+    fn damaged_or_newer_usage_file_stays_unchanged_and_read_only() {
+        let dir = std::env::temp_dir().join(format!("norlith-usage-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE_NAME);
+        let original = r#"{"version": 99}"#;
+        std::fs::write(&path, original).unwrap();
+        let mut store = UsageStore::open_path(path.as_path());
+        let outcome = store.load();
+        assert!(matches!(outcome, UsageLoadOutcome::Unreadable(_)));
+        assert!(outcome.warning().unwrap_or_default().contains("read-only"));
+        assert!(store.is_write_locked());
+        assert!(matches!(store.save(), Err(UsageStoreError::ReadOnly(_))));
+        assert!(matches!(store.clear(), Err(UsageStoreError::ReadOnly(_))));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        std::fs::write(&path, "{ broken").unwrap();
+        let mut broken = UsageStore::open_path(path.as_path());
+        assert!(matches!(broken.load(), UsageLoadOutcome::Unreadable(_)));
+        assert!(broken.is_write_locked());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ broken");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
