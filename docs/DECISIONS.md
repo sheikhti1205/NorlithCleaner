@@ -488,6 +488,11 @@ filter and a Show all runs toggle that opens a paginated browser card (25 runs p
 Previous/Next controls) over the same newest-first report data. Rows and the matching
 Usage history cleanup log read records newest first, matching the stored order.
 
+Process-table sorting covers only the measured columns: CPU, memory, name, PID and GPU.
+No battery sort column is offered because Windows does not expose a trustworthy
+per-process battery attribution through the app's power and process APIs; battery readings
+remain device-wide and nothing is fabricated to fill that column.
+
 The first launch shows a welcome popup and then asks how long reading history should be kept;
 finishing either choice sets `onboardingSeen`. A short "What's new" notice is shown once to an
 existing profile when `whatsNewSeen` does not match the current notice identifier

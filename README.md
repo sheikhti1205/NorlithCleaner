@@ -58,6 +58,9 @@ until a stable release exists here.
   an optional overlay for a single series), saved per page and keyed by metric id.
 - The Activity page keeps a five-run summary with All/Completed/Partly completed/Failed
   filters and a paginated "Show all runs" cleanup history browser (25 per page).
+- Process tables sort by CPU, memory, name, PID and GPU only; per-process battery
+  sorting is not offered because Windows exposes no trustworthy per-process battery
+  attribution here.
 - The Network page chart plots Receive, Send and a combined Total series; a bucket missing
   either direction stays a gap rather than under-reporting the total.
 - Settings groups its controls into six sections with a compact jump bar: Appearance & display,
