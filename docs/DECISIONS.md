@@ -559,6 +559,8 @@ between control (12) and group-card (24) radii, `Canvas::nested_row` paints a ro
 with hover tint and optional focus ring, and segmented controls draw true capsule tracks and
 pills derived from their height. Settings toggle/adjust/accent/custom-protected rows, Cleanup
 operation rows, and Schedule toggle/upcoming rows now use the shared nested row surface.
+Activity's scheduled-cleanup list rows and dialog detail blocks also use the shared nested
+row surface, keeping detail paths and receipts grouped inside the modal's body.
 
 Overview summary cards now lead with Memory available (with a "used of total" detail
 when both readings are available), followed by CPU, Disk activity, Network download

@@ -1288,6 +1288,7 @@ fn draw_schedules(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activ
             continue;
         };
         let row_bounds = screen_rect(context.viewport, row, context.scroll_offset);
+        canvas.nested_row(row_bounds, false, false);
         let status = if schedule.enabled {
             "Enabled"
         } else {

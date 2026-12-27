@@ -523,6 +523,23 @@ pub fn paint(
     }
     if !detail_lines.is_empty() {
         line_top += detail_gap;
+        let detail_top = line_top;
+        let shown_details = detail_lines
+            .iter()
+            .enumerate()
+            .take_while(|(index, _)| detail_top + 18.0 + *index as f32 * 18.0 <= body_bottom + 0.5)
+            .count();
+        if shown_details > 0 {
+            let panel = rect(
+                (inner.left - SPACE_2).max(bounds.left + SPACE_2),
+                (detail_top - 6.0).max(body_top).min(body_bottom),
+                (inner.right + SPACE_2).min(bounds.right - SPACE_2),
+                (detail_top + shown_details as f32 * 18.0 + 6.0)
+                    .min(body_bottom)
+                    .max(body_top),
+            );
+            canvas.nested_row(panel, false, false);
+        }
     }
     for (index, line) in detail_lines.iter().enumerate() {
         if line_top + 18.0 > body_bottom + 0.5 {
