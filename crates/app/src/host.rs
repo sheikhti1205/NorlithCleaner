@@ -83,7 +83,8 @@ use crate::sampler::telemetry::{TelemetryBundle, TelemetryCollector};
 use crate::sampler::Sampler;
 use crate::state::{
     normalize_protected_process_name, Page, PageCommand, RecorderServiceState, RecorderSummary,
-    RecorderView, Shell, WM_APP_CLEAN_DONE, WM_APP_SETTINGS_CHANGED,
+    RecorderView, Shell, UpdateStatus, WM_APP_CLEAN_DONE, WM_APP_SETTINGS_CHANGED,
+    WM_APP_UPDATE_RESULT,
 };
 use crate::theme;
 use crate::tray::{
@@ -2166,6 +2167,14 @@ impl App {
                 self.refresh_recorder_view(false);
                 self.sync_a11y();
                 invalidate(self.window);
+                return;
+            }
+            PageCommand::CheckForUpdates => {
+                self.start_update_check();
+                return;
+            }
+            PageCommand::OpenLatestReleasePage => {
+                self.open_latest_release_page();
                 return;
             }
             PageCommand::StartCleanup => {
@@ -4347,6 +4356,56 @@ impl App {
         #[cfg(not(feature = "product"))]
         {
             self.set_recorder_message("The boot recorder is unavailable in this build.");
+        }
+    }
+
+    /// Starts the read-only GitHub Releases update check on a worker thread.
+    fn start_update_check(&mut self) {
+        if matches!(self.shell.update_status(), UpdateStatus::Checking) {
+            return;
+        }
+        self.shell.set_update_status(UpdateStatus::Checking);
+        self.sync_a11y();
+        invalidate(self.window);
+        let shell = Arc::clone(&self.shell);
+        std::thread::spawn(move || {
+            #[cfg(feature = "product")]
+            let result = norlith_platform::update::check_for_update(env!("CARGO_PKG_VERSION"));
+            #[cfg(not(feature = "product"))]
+            let result: std::result::Result<norlith_core::update::UpdateCheck, String> =
+                Err("Update checks are unavailable in this build.".to_string());
+            let status = match result {
+                Ok(check) => UpdateStatus::Checked(check),
+                Err(error) => UpdateStatus::Failed(error),
+            };
+            shell.set_update_status(status);
+            shell.post(WM_APP_UPDATE_RESULT);
+        });
+    }
+
+    /// Opens the official release page as the manual download fallback.
+    fn open_latest_release_page(&mut self) {
+        let verb: Vec<u16> = "open\0".encode_utf16().collect();
+        let url: Vec<u16> = norlith_core::update::LATEST_RELEASE_PAGE
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                PCWSTR::from_raw(verb.as_ptr()),
+                PCWSTR::from_raw(url.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        let code = result.0 as isize;
+        if code <= 32 {
+            self.shell.set_status(format!(
+                "The release page could not be opened (ShellExecute returned {code})."
+            ));
+            self.refresh_tooltip();
         }
     }
 
@@ -7358,6 +7417,16 @@ unsafe extern "system" fn window_proc(
                     unsafe {
                         let _ = SetTimer(Some(hwnd), TELEMETRY_TIMER_ID, interval, None);
                     }
+                }
+            });
+            invalidate(hwnd);
+            LRESULT(0)
+        }
+        WM_APP_UPDATE_RESULT => {
+            APP.with(|state| {
+                if let Some(app) = state.borrow_mut().as_mut() {
+                    app.refresh_tooltip();
+                    app.sync_a11y();
                 }
             });
             invalidate(hwnd);

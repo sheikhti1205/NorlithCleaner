@@ -512,6 +512,17 @@ a `.profile-version` marker written only after the copy succeeds. A failed backu
 startup with a message rather than letting a new version overwrite older data; no backup is
 deleted automatically.
 
+Update checks (`core::update` + `platform::update`) read the official GitHub latest-release
+feed over HTTPS with no token, installation id, version or profile data and never install
+anything. Versions compare numerically as `vMAJOR.MINOR.PATCH`; drafts, prereleases,
+malformed or downgrade/equal versions and releases without the exact
+`NorlithCleaner-<version>-win-x64.zip` asset with an HTTPS link are rejected with a stated
+reason. The response is bounded to 512 KiB and release notes to 4,000 characters. About has
+an Updates card with "Check for updates" (background worker, disabled while checking) and
+"Open release page" (manual fallback via the shell). Results show the installed version,
+the candidate version and archive, or the concrete failure; in-app download/replacement
+stays disabled until authenticated installation is implemented.
+
 Settings omits the alert banner entirely when there are no active health alerts, moving the
 section picker and cards up; the banner appears again with the live count and
 Acknowledge alerts action when an issue is active.

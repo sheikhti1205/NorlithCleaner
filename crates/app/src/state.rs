@@ -109,6 +109,8 @@ fn current_schedule_task_identity() -> Result<(String, String), String> {
 
 /// Posted to the window when a cleanup run has finished.
 pub const WM_APP_CLEAN_DONE: u32 = WM_APP + 1;
+/// Posted by the background update-check thread when it has a result.
+pub const WM_APP_UPDATE_RESULT: u32 = WM_APP + 24;
 
 /// Which page the main window shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -481,6 +483,8 @@ pub enum PageCommand {
     RemoveRecorderRegistration,
     DeleteRecorderData,
     RefreshRecorderStatus,
+    CheckForUpdates,
+    OpenLatestReleasePage,
     JumpSettingsSection(SettingsSection),
     ResumeChartView,
     SetTheme(AppTheme),
@@ -769,6 +773,21 @@ impl Default for RecorderView {
     }
 }
 
+/// State of the manual update check shown on About.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpdateStatus {
+    Idle,
+    Checking,
+    Checked(norlith_core::update::UpdateCheck),
+    Failed(String),
+}
+
+impl Default for UpdateStatus {
+    fn default() -> Self {
+        UpdateStatus::Idle
+    }
+}
+
 pub struct Shell {
     pub settings: SettingsSession,
     pub settings_path: std::path::PathBuf,
@@ -803,6 +822,7 @@ pub struct Shell {
     schedule_runtime: Mutex<ScheduleRuntime>,
     usage_archive: Mutex<norlith_core::usage::UsageStore>,
     recorder: Mutex<RecorderView>,
+    update_status: Mutex<UpdateStatus>,
     process_order_snapshot: Mutex<Option<Vec<u32>>>,
     self_ref: Mutex<Weak<Shell>>,
 }
@@ -1007,6 +1027,7 @@ impl Shell {
             schedule_runtime: Mutex::new(schedule_runtime),
             usage_archive: Mutex::new(norlith_core::usage::UsageStore::new(0)),
             recorder: Mutex::new(RecorderView::default()),
+            update_status: Mutex::new(UpdateStatus::default()),
             process_order_snapshot: Mutex::new(None),
             self_ref: Mutex::new(Weak::new()),
         });
@@ -2958,7 +2979,9 @@ impl Shell {
             | PageCommand::StopRecorderService
             | PageCommand::RemoveRecorderRegistration
             | PageCommand::DeleteRecorderData
-            | PageCommand::RefreshRecorderStatus => {}
+            | PageCommand::RefreshRecorderStatus
+            | PageCommand::CheckForUpdates
+            | PageCommand::OpenLatestReleasePage => {}
             PageCommand::JumpSettingsSection(_) => {}
             PageCommand::ResumeChartView => {}
             PageCommand::Export { range, json } => {
@@ -3568,6 +3591,15 @@ impl Shell {
 
     pub fn set_recorder_view(&self, view: RecorderView) {
         *self.recorder.lock().unwrap() = view;
+    }
+
+    /// State of the manual update check shown on About.
+    pub fn update_status(&self) -> UpdateStatus {
+        self.update_status.lock().unwrap().clone()
+    }
+
+    pub fn set_update_status(&self, status: UpdateStatus) {
+        *self.update_status.lock().unwrap() = status;
     }
 
     /// Persists the explicit opt-in flag for the boot recorder.

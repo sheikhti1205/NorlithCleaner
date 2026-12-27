@@ -66,6 +66,9 @@ until a stable release exists here.
   hit regions.
 - Before a new program version opens local data, every existing profile file is copied
   and verified under `backups/`; a failed backup stops startup instead of overwriting.
+- About offers a read-only Check for updates against the official GitHub Releases feed plus
+  an Open release page fallback; drafts, prereleases, wrong archive names and downgrades
+  are refused, and nothing is downloaded or installed automatically yet.
 - Settings hides its alert banner while there are no active alerts and shows it with the
   active count and Acknowledge action when an issue is open.
 - The optional boot recorder uses a versioned, checksummed machine-only sample log under

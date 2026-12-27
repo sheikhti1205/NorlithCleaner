@@ -3803,6 +3803,21 @@ pub const SETTINGS_FOCUS: [FocusEntry; 111] = [
     },
 ];
 
+pub const ABOUT_FOCUS: [FocusEntry; 2] = [
+    FocusEntry {
+        focus: about::CHECK_UPDATES_FOCUS,
+        page: Page::About,
+        control: PageControl::Command(PageCommand::CheckForUpdates),
+        label: "Check for updates",
+    },
+    FocusEntry {
+        focus: about::OPEN_RELEASE_FOCUS,
+        page: Page::About,
+        control: PageControl::Command(PageCommand::OpenLatestReleasePage),
+        label: "Open release page",
+    },
+];
+
 pub const NO_FOCUS: [FocusEntry; 0] = [];
 
 pub const SCHEDULE_FOCUS: [FocusEntry; 4] = [
@@ -4007,7 +4022,7 @@ pub fn focus_entries(page: Page) -> &'static [FocusEntry] {
         Page::Schedule => &SCHEDULE_FOCUS[..],
         Page::Activity => &ACTIVITY_FOCUS[..],
         Page::Settings => &SETTINGS_FOCUS[..],
-        Page::About => &[],
+        Page::About => &ABOUT_FOCUS[..],
     }
 }
 
@@ -8923,7 +8938,7 @@ mod tests {
             (Page::Schedule, 4),
             (Page::Activity, 11),
             (Page::Settings, SETTINGS_FOCUS.len()),
-            (Page::About, 0),
+            (Page::About, ABOUT_FOCUS.len()),
             (Page::DiscreteGpu, 0),
         ] {
             assert_eq!(focus_order(page).len(), len);

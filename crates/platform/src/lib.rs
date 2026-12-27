@@ -36,6 +36,8 @@ pub mod single_instance;
 #[cfg(feature = "product")]
 pub mod startup;
 pub mod storage;
+#[cfg(feature = "product")]
+pub mod update;
 pub mod usage;
 #[cfg(feature = "product")]
 pub mod xml;

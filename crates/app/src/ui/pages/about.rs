@@ -8,15 +8,24 @@
 use norlith_core::chart::Point;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
+use crate::state::{PageCommand, UpdateStatus};
 use crate::ui::charts;
+use crate::ui::focus::FocusId;
 use crate::ui::icons::Icon;
 use crate::ui::tokens::{SPACE_2, SPACE_4, TYPE_BODY, TYPE_CAPTION};
-use crate::ui::widgets::{brush_ref, height, rect, width, Canvas};
+use crate::ui::widgets::{brush_ref, height, rect, width, ButtonKind, Canvas};
 
 use super::{
-    clip_rect, draw_card_title, draw_page_heading, page_header_layout, screen_rect,
-    with_card_entrance, HitRegion, PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
+    clip_rect, command_hit, draw_card_title, draw_command_button_icon, draw_page_heading,
+    page_header_layout, screen_rect, with_card_entrance, Action, HitRegion, PageContext,
+    PageOutput, BOTTOM_PADDING, SECTION_GAP,
 };
+
+/// Focus id of the Check for updates button on About.
+pub const CHECK_UPDATES_FOCUS: FocusId = FocusId::new("about-check-updates");
+/// Focus id of the manual release-page fallback button on About.
+pub const OPEN_RELEASE_FOCUS: FocusId = FocusId::new("about-open-release");
+const UPDATE_BUTTON_HEIGHT: f32 = 36.0;
 
 const TWO_COLUMN_MIN_WIDTH: f32 = 640.0;
 const CARD_GAP: f32 = SPACE_4;
@@ -437,11 +446,21 @@ pub struct AboutCardLayout {
     pub hovers: Vec<AboutHover>,
 }
 
+/// Measured update-check card geometry on About.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AboutUpdateLayout {
+    pub card: D2D_RECT_F,
+    pub title: D2D_RECT_F,
+    pub lines: Vec<AboutLine>,
+    pub buttons: [D2D_RECT_F; 2],
+}
+
 /// Measured content-space geometry of the About page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AboutLayout {
     pub header: D2D_RECT_F,
     pub lead: AboutCardLayout,
+    pub update: AboutUpdateLayout,
     pub sections: Vec<AboutCardLayout>,
     pub content_height: f32,
 }
@@ -555,13 +574,149 @@ fn layout_card(entries: &[EntrySpec], left: f32, top: f32, right: f32) -> AboutC
     }
 }
 
-/// Lays out the About page for a content width and card arrangement.
-pub fn layout_for(width: f32) -> AboutLayout {
+fn update_status_lines(status: &UpdateStatus) -> Vec<(String, AboutLineStyle)> {
+    let current = env!("CARGO_PKG_VERSION");
+    match status {
+        UpdateStatus::Idle => vec![
+            (
+                "Check the official GitHub Releases page for a newer stable version. Checking only reads public release information; nothing is downloaded or installed automatically.".to_string(),
+                AboutLineStyle::Paragraph,
+            ),
+            (
+                format!(
+                    "Installed: Norlith Cleaner version {current}. Manual download from the release page remains available."
+                ),
+                AboutLineStyle::Note,
+            ),
+        ],
+        UpdateStatus::Checking => vec![(
+            "Checking GitHub Releases...".to_string(),
+            AboutLineStyle::Paragraph,
+        )],
+        UpdateStatus::Checked(check) => match check {
+            norlith_core::update::UpdateCheck::UpToDate { .. } => vec![
+                (check.summary(), AboutLineStyle::Paragraph),
+                (
+                    format!("Installed version: {current}. Nothing was downloaded."),
+                    AboutLineStyle::Note,
+                ),
+            ],
+            norlith_core::update::UpdateCheck::NewerAvailable {
+                title,
+                notes,
+                asset,
+                ..
+            } => {
+                let size = crate::history_store::format_storage_size(asset.size_bytes);
+                let mut lines = vec![
+                    (check.summary(), AboutLineStyle::Paragraph),
+                    (
+                        format!("{title} - {notes}"),
+                        AboutLineStyle::Note,
+                    ),
+                    (
+                        format!("Release file: {} ({size}).", asset.name),
+                        AboutLineStyle::Note,
+                    ),
+                    (
+                        "In-app install is not enabled until the download is authenticated. Open the release page to download it manually."
+                            .to_string(),
+                        AboutLineStyle::Note,
+                    ),
+                ];
+                if notes.is_empty() {
+                    lines.remove(1);
+                }
+                lines
+            }
+            norlith_core::update::UpdateCheck::NoNewerRelease { .. } => vec![
+                (check.summary(), AboutLineStyle::Paragraph),
+                ("No update is offered.".to_string(), AboutLineStyle::Note),
+            ],
+        },
+        UpdateStatus::Failed(error) => vec![
+            (
+                format!("Couldn't check for updates: {error}"),
+                AboutLineStyle::Paragraph,
+            ),
+            (
+                "Check your connection, or open the release page manually.".to_string(),
+                AboutLineStyle::Note,
+            ),
+        ],
+    }
+}
+
+fn layout_update_card(status: &UpdateStatus, left: f32, top: f32, right: f32) -> AboutUpdateLayout {
+    let left = left.max(0.0);
+    let right = right.max(left);
+    let pad = CARD_PADDING.min((right - left) * 0.5);
+    let inner_left = left + pad;
+    let inner_right = (right - pad).max(inner_left);
+    let title = rect(inner_left, top + pad, inner_right, top + pad + TITLE_HEIGHT);
+    let mut y = title.bottom + TITLE_BODY_GAP;
+    let mut lines = Vec::new();
+    for (text, style) in update_status_lines(status) {
+        let (font_size, line_height) = match style {
+            AboutLineStyle::Paragraph
+            | AboutLineStyle::Bullet
+            | AboutLineStyle::BulletContinuation => (TYPE_BODY, BODY_LINE_HEIGHT),
+            AboutLineStyle::Note => (TYPE_CAPTION, NOTE_LINE_HEIGHT),
+        };
+        let max_chars = chars_per_line(inner_right - inner_left, font_size);
+        for text_line in charts::wrap_lines(&text, max_chars, usize::MAX) {
+            lines.push(AboutLine {
+                bounds: rect(inner_left, y, inner_right, y + line_height),
+                text: text_line,
+                style,
+            });
+            y += line_height;
+        }
+        y += 4.0;
+    }
+    if !lines.is_empty() {
+        y += ENTRY_GAP;
+    }
+    let gap = SPACE_2;
+    let buttons = if inner_right - inner_left >= 360.0 {
+        let button_width = ((inner_right - inner_left - gap) / 2.0).max(0.0);
+        let first = rect(
+            inner_left,
+            y,
+            inner_left + button_width,
+            y + UPDATE_BUTTON_HEIGHT,
+        );
+        let second = rect(first.right + gap, y, inner_right, y + UPDATE_BUTTON_HEIGHT);
+        y = first.bottom;
+        [first, second]
+    } else {
+        let first = rect(inner_left, y, inner_right, y + UPDATE_BUTTON_HEIGHT);
+        let second = rect(
+            inner_left,
+            first.bottom + gap,
+            inner_right,
+            first.bottom + gap + UPDATE_BUTTON_HEIGHT,
+        );
+        y = second.bottom;
+        [first, second]
+    };
+    AboutUpdateLayout {
+        card: rect(left, top, right, y + pad),
+        title,
+        lines,
+        buttons,
+    }
+}
+
+/// Lays out the About page for a content width and update-check state.
+pub fn layout_for_status(width: f32, status: &UpdateStatus) -> AboutLayout {
     let width = width.max(0.0);
     let header = page_header_layout(width);
     let mut y = header.bottom + SECTION_GAP;
     let lead = layout_card(LEAD_ENTRIES, 0.0, y, width);
     y = lead.card.bottom + CARD_GAP;
+    let update = layout_update_card(status, 0.0, y, width);
+    y = update.card.bottom + CARD_GAP;
 
     let columns = if width >= TWO_COLUMN_MIN_WIDTH { 2 } else { 1 };
     let card_width = if columns == 2 {
@@ -598,18 +753,24 @@ pub fn layout_for(width: f32) -> AboutLayout {
     let sections_bottom = sections
         .iter()
         .map(|card| card.card.bottom)
-        .fold(lead.card.bottom, f32::max);
+        .fold(update.card.bottom.max(lead.card.bottom), f32::max);
     AboutLayout {
         header,
         lead,
+        update,
         sections,
         content_height: sections_bottom + BOTTOM_PADDING,
     }
 }
 
+/// Lays out the About page for a content width and the idle update state.
+pub fn layout_for(width: f32) -> AboutLayout {
+    layout_for_status(width, &UpdateStatus::Idle)
+}
+
 /// Measures the About page from the active page context.
 pub fn layout(context: &PageContext<'_>) -> AboutLayout {
-    layout_for(context.content_width)
+    layout_for_status(context.content_width, &context.shell.update_status())
 }
 
 /// Returns the measured content height of the About page.
@@ -617,9 +778,28 @@ pub fn content_height(context: &PageContext<'_>) -> f32 {
     layout(context).content_height
 }
 
-/// Interactive regions returned by the About page (the page has no controls).
-pub fn hit_regions(_context: &PageContext<'_>) -> Vec<HitRegion> {
-    Vec::new()
+/// Interactive regions returned by the About page.
+pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
+    let measured = layout(context);
+    let mut hits = Vec::new();
+    let checking = matches!(context.shell.update_status(), UpdateStatus::Checking);
+    command_hit(
+        &mut hits,
+        context,
+        measured.update.buttons[0],
+        Action::Command(PageCommand::CheckForUpdates),
+        Some(CHECK_UPDATES_FOCUS),
+        !checking,
+    );
+    command_hit(
+        &mut hits,
+        context,
+        measured.update.buttons[1],
+        Action::Command(PageCommand::OpenLatestReleasePage),
+        Some(OPEN_RELEASE_FOCUS),
+        true,
+    );
+    hits
 }
 
 fn draw_text_card(
@@ -664,6 +844,53 @@ fn draw_text_card(
             }
         }
     }
+}
+
+fn draw_update_card(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &AboutUpdateLayout) {
+    let card_bounds = screen_rect(context.viewport, layout.card, context.scroll_offset);
+    if width(card_bounds) <= 0.0 || height(card_bounds) <= 0.0 {
+        return;
+    }
+    canvas.card(card_bounds);
+    let title_bounds = screen_rect(context.viewport, layout.title, context.scroll_offset);
+    draw_card_title(canvas, Icon::Download, title_bounds, "Updates");
+    for line in &layout.lines {
+        let line_bounds = screen_rect(context.viewport, line.bounds, context.scroll_offset);
+        if width(line_bounds) <= 0.0 || height(line_bounds) <= 0.0 {
+            continue;
+        }
+        match line.style {
+            AboutLineStyle::Note => {
+                canvas.text_caption(&line.text, line_bounds, brush_ref(&canvas.brushes.muted));
+            }
+            _ => {
+                canvas.text_body(&line.text, line_bounds, brush_ref(&canvas.brushes.ink));
+            }
+        }
+    }
+    let checking = matches!(context.shell.update_status(), UpdateStatus::Checking);
+    draw_command_button_icon(
+        canvas,
+        context,
+        layout.buttons[0],
+        Icon::Download,
+        "Check for updates",
+        ButtonKind::Primary,
+        Action::Command(PageCommand::CheckForUpdates),
+        Some(CHECK_UPDATES_FOCUS),
+        !checking,
+    );
+    draw_command_button_icon(
+        canvas,
+        context,
+        layout.buttons[1],
+        Icon::Info,
+        "Open release page",
+        ButtonKind::Secondary,
+        Action::Command(PageCommand::OpenLatestReleasePage),
+        Some(OPEN_RELEASE_FOCUS),
+        true,
+    );
 }
 
 /// The hover entry under a screen-space pointer, with the visible part of its
@@ -714,15 +941,24 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     with_card_entrance(canvas, context, 0, measured.lead.card, |canvas, context| {
         draw_text_card(canvas, context, &measured.lead, Icon::Info, LEAD_TITLE);
     });
+    with_card_entrance(
+        canvas,
+        context,
+        1,
+        measured.update.card,
+        |canvas, context| {
+            draw_update_card(canvas, context, &measured.update);
+        },
+    );
     for (index, (card, spec)) in measured.sections.iter().zip(SECTIONS.iter()).enumerate() {
-        with_card_entrance(canvas, context, index + 1, card.card, |canvas, context| {
+        with_card_entrance(canvas, context, index + 2, card.card, |canvas, context| {
             draw_text_card(canvas, context, card, spec.icon, spec.title);
         });
     }
     draw_hover_tooltip(canvas, context, &measured);
     PageOutput {
         content_height: measured.content_height,
-        hits: Vec::new(),
+        hits: hit_regions(context),
     }
 }
 
@@ -779,6 +1015,56 @@ mod tests {
                     other.card.left,
                     other.card.top
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn update_card_fits_every_width_and_status_without_overlap() {
+        let current = norlith_core::update::ReleaseVersion::parse("0.1.0").unwrap();
+        let statuses = [
+            UpdateStatus::Idle,
+            UpdateStatus::Checking,
+            UpdateStatus::Checked(norlith_core::update::UpdateCheck::UpToDate { current }),
+            UpdateStatus::Checked(norlith_core::update::UpdateCheck::NewerAvailable {
+                current,
+                version: norlith_core::update::ReleaseVersion::parse("0.2.0").unwrap(),
+                title: "Norlith Cleaner v0.2.0".to_string(),
+                notes: "A longer release note describing chart fixes and update behavior in detail."
+                    .to_string(),
+                asset: norlith_core::update::ReleaseAsset {
+                    name: "NorlithCleaner-0.2.0-win-x64.zip".to_string(),
+                    size_bytes: 12_345_678,
+                    download_url: "https://github.com/sheikhti1205/NorlithCleaner/releases/download/v0.2.0/NorlithCleaner-0.2.0-win-x64.zip".to_string(),
+                },
+            }),
+            UpdateStatus::Failed("The update server returned HTTP 500.".to_string()),
+        ];
+        for width in [720.0_f32, 400.0, 300.0] {
+            for status in &statuses {
+                let layout = layout_for_status(width, status);
+                assert!(layout.lead.card.bottom <= layout.update.card.top + 1e-3);
+                assert!(layout.update.card.bottom <= layout.sections[0].card.top + 1e-3);
+                assert!(layout.update.card.left >= -1e-3);
+                assert!(layout.update.card.right <= width + 1e-3);
+                assert!(!layout.update.lines.is_empty());
+                for line in &layout.update.lines {
+                    assert!(line.bounds.left >= layout.update.card.left - 1e-3);
+                    assert!(line.bounds.right <= layout.update.card.right + 1e-3);
+                    assert!(line.bounds.top >= layout.update.title.bottom - 1e-3);
+                    assert!(line.bounds.bottom <= layout.update.card.bottom + 1e-3);
+                }
+                for button in &layout.update.buttons {
+                    assert!(button.left >= layout.update.card.left - 1e-3);
+                    assert!(button.right <= layout.update.card.right + 1e-3);
+                    assert!(button.bottom <= layout.update.card.bottom + 1e-3);
+                    assert!(button.top >= layout.update.title.bottom - 1e-3);
+                }
+                assert!(!rects_overlap(
+                    layout.update.buttons[0],
+                    layout.update.buttons[1]
+                ));
+                assert!(layout.content_height >= layout.update.card.bottom);
             }
         }
     }
