@@ -492,6 +492,73 @@ impl ChartFillDirection {
     }
 }
 
+/// How long stored reading history is kept before the user's chosen policy
+/// trims older entries. Keeping everything is the default; nothing is ever
+/// deleted silently, only the policy the user selected is applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum RetentionMode {
+    /// Keep all recorded history.
+    #[default]
+    KeepAll,
+    /// Keep the last 365 days.
+    Year,
+    /// Keep the last 180 days.
+    HalfYear,
+    /// Keep the last 90 days.
+    Quarter,
+}
+
+impl RetentionMode {
+    pub const ALL: [Self; 4] = [Self::KeepAll, Self::Year, Self::HalfYear, Self::Quarter];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RetentionMode::KeepAll => "All",
+            RetentionMode::Year => "1 year",
+            RetentionMode::HalfYear => "6 months",
+            RetentionMode::Quarter => "3 months",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            RetentionMode::KeepAll => "All history",
+            RetentionMode::Year => "1 year",
+            RetentionMode::HalfYear => "6 months",
+            RetentionMode::Quarter => "3 months",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            RetentionMode::KeepAll => "all",
+            RetentionMode::Year => "year",
+            RetentionMode::HalfYear => "half-year",
+            RetentionMode::Quarter => "quarter",
+        }
+    }
+
+    /// How many days of history this mode keeps, or `None` to keep everything.
+    pub fn retention_days(self) -> Option<i64> {
+        match self {
+            RetentionMode::KeepAll => None,
+            RetentionMode::Year => Some(365),
+            RetentionMode::HalfYear => Some(180),
+            RetentionMode::Quarter => Some(90),
+        }
+    }
+
+    /// Reads a persisted or requested retention policy; unknown values keep everything.
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "year" | "1y" | "365" | "12 months" => RetentionMode::Year,
+            "half-year" | "half year" | "6 months" | "180" => RetentionMode::HalfYear,
+            "quarter" | "3 months" | "90" => RetentionMode::Quarter,
+            _ => RetentionMode::KeepAll,
+        }
+    }
+}
+
 /// Saved range and presentation for one dashboard page's chart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChartSelectionSetting {
@@ -744,6 +811,8 @@ pub struct CleanerSettings {
     pub update_latency_ms: u32,
     /// Whether the first-launch onboarding has been acknowledged.
     pub onboarding_seen: bool,
+    /// User-chosen policy for how long stored reading history is kept.
+    pub retention_mode: RetentionMode,
     pub health_alerts: HealthAlertSettings,
     /// Cleanup schedules, persisted with their last run so cooldowns survive a restart.
     pub schedules: Vec<CleanupSchedule>,
@@ -801,6 +870,7 @@ impl CleanerSettings {
             toast_duration_ms: TOAST_DURATION_DEFAULT_MS,
             update_latency_ms: UPDATE_LATENCY_DEFAULT_MS,
             onboarding_seen: false,
+            retention_mode: RetentionMode::KeepAll,
             health_alerts: HealthAlertSettings::default_settings(),
             schedules: Vec::new(),
             protected_process_names: Vec::new(),
@@ -1137,6 +1207,10 @@ impl SettingsStore for JsonSettingsStore {
         let onboarding_seen = get_ci(&document, "onboardingSeen")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let retention_mode = get_ci(&document, "retentionMode")
+            .and_then(Value::as_str)
+            .map(RetentionMode::parse)
+            .unwrap_or(RetentionMode::KeepAll);
         let data_chart_modes = parse_data_chart_modes(&document);
         let icon_pack = get_ci(&document, "iconPack")
             .and_then(Value::as_str)
@@ -1202,6 +1276,7 @@ impl SettingsStore for JsonSettingsStore {
                 chart_height_dip,
                 chart_fill_direction,
                 onboarding_seen,
+                retention_mode,
                 data_chart_modes,
                 icon_pack,
                 app_ui_scale_percent,
@@ -1403,6 +1478,10 @@ impl SettingsStore for JsonSettingsStore {
         document.insert(
             "onboardingSeen".to_string(),
             json!(settings.onboarding_seen),
+        );
+        document.insert(
+            "retentionMode".to_string(),
+            json!(settings.retention_mode.key()),
         );
         document.insert(
             "dataChartModes".to_string(),
@@ -4092,5 +4171,44 @@ mod tests {
         let result = store.load();
         assert!(result.warning.is_none());
         assert_eq!(result.settings.icon_pack, IconPack::Lucide);
+    }
+
+    #[test]
+    fn retention_mode_defaults_to_all_and_round_trips() {
+        assert_eq!(RetentionMode::default(), RetentionMode::KeepAll);
+        assert_eq!(
+            CleanerSettings::default_settings().retention_mode,
+            RetentionMode::KeepAll
+        );
+        for mode in RetentionMode::ALL {
+            assert_eq!(RetentionMode::parse(mode.key()), mode);
+        }
+        assert_eq!(RetentionMode::parse("3 months"), RetentionMode::Quarter);
+        assert_eq!(RetentionMode::parse("1y"), RetentionMode::Year);
+        assert_eq!(RetentionMode::parse("nonsense"), RetentionMode::KeepAll);
+        assert_eq!(RetentionMode::KeepAll.retention_days(), None);
+        assert_eq!(RetentionMode::Year.retention_days(), Some(365));
+        assert_eq!(RetentionMode::HalfYear.retention_days(), Some(180));
+        assert_eq!(RetentionMode::Quarter.retention_days(), Some(90));
+
+        let dir = TempDir::new();
+        let store = JsonSettingsStore::new(dir.file());
+        let saved = CleanerSettings {
+            retention_mode: RetentionMode::HalfYear,
+            ..CleanerSettings::default_settings()
+        };
+        store.save(&saved).unwrap();
+        let loaded = store.load();
+        assert!(loaded.warning.is_none());
+        assert_eq!(loaded.settings.retention_mode, RetentionMode::HalfYear);
+
+        fs::write(
+            dir.file(),
+            r#"{ "operations": ["StandbyList"], "retentionMode": "eternal" }"#,
+        )
+        .unwrap();
+        let loaded = store.load();
+        assert!(loaded.warning.is_none());
+        assert_eq!(loaded.settings.retention_mode, RetentionMode::KeepAll);
     }
 }

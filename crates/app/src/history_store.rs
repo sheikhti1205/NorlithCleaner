@@ -159,6 +159,12 @@ impl HistoryStore {
         self.history.is_empty()
     }
 
+    /// Applies a user-chosen retention cutoff (Unix ms) to stored history.
+    /// Returns whether anything was removed; callers persist by flushing.
+    pub fn prune_before(&mut self, cutoff_at_ms: i64) -> bool {
+        self.history.prune_before(cutoff_at_ms.div_euclid(1_000))
+    }
+
     pub fn metric_names(&self) -> Vec<String> {
         self.history.metric_names()
     }

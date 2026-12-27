@@ -441,6 +441,14 @@ at the default. Each fill tile shows a labelled diagram of the trace in its fixe
 blank unfilled space on the other side; these are diagrams, not recorded readings. Tile state is
 exposed as selected to accessibility tools, and every new control is in the Settings focus order.
 
+Reading-history retention is a persisted `retentionMode` setting: `all` (the default, keeps
+everything), `year`, `half-year` or `quarter`. The Data & maintenance card exposes it as a
+"Keep reading history" segmented control with All, 1 year, 6 months and 3 months. Keeping
+everything performs no deletion; any other choice trims stored samples and rollups older than
+that window on startup and whenever settings change, then persists the result. Usage history
+and cleanup receipts are separate archives with their own clear actions, so this control never
+removes them. The default remains "all" until the user changes it.
+
 Displayed timeline buckets carry their explicit `[start, end)` interval and aggregate metadata
 (average, min, max, observations and source resolution) from the shared bucket plan through
 drawing, hover and hit testing. Hover tooltips name the interval, series and presentation

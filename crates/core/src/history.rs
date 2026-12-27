@@ -1121,6 +1121,45 @@ impl History {
         self.metrics.clear();
     }
 
+    /// Drops stored samples and rollups older than `cutoff_seconds` (Unix
+    /// seconds). Only the user's retention policy calls this; the default keeps
+    /// everything. Returns whether any stored entry was removed.
+    pub fn prune_before(&mut self, cutoff_seconds: i64) -> bool {
+        let mut removed = false;
+        self.metrics.retain(|_, history| {
+            let before = history.raw.len()
+                + history.minutes.len()
+                + history.hours.len()
+                + history.days.len();
+            history.raw.retain(|sample| sample.at >= cutoff_seconds);
+            history
+                .minutes
+                .retain(|&at, _| at.saturating_add(MINUTE_BUCKET_SECONDS) > cutoff_seconds);
+            history
+                .hours
+                .retain(|&at, _| at.saturating_add(HOUR_BUCKET_SECONDS) > cutoff_seconds);
+            history
+                .days
+                .retain(|&at, _| at.saturating_add(DAY_BUCKET_SECONDS) > cutoff_seconds);
+            let after = history.raw.len()
+                + history.minutes.len()
+                + history.hours.len()
+                + history.days.len();
+            if before != after {
+                removed = true;
+            }
+            let still_has_data = after > 0 || !history.lifetime.is_empty();
+            history.lifetime = if after > 0 {
+                derive_lifetime(history)
+            } else {
+                RollupAggregate::EMPTY
+            };
+            still_has_data
+        });
+        self.started_at = infer_started_at(&self.metrics);
+        removed
+    }
+
     /// The points for a range: raw samples for Live, minute rollups for Day,
     /// hourly for Week, daily for Month and all daily rollups for Lifetime.
     pub fn series(&self, metric: &str, range: Range) -> Option<HistorySeries> {
@@ -2442,5 +2481,26 @@ mod tests {
         assert_eq!(capped.resolution, HistoryResolution::Hour);
         assert_eq!(capped.len(), 6);
         assert!(capped.len() <= CHART_MAX_BUCKETS);
+    }
+
+    #[test]
+    fn prune_before_drops_old_days_and_keeps_newer_ones() {
+        let day = DAY_BUCKET_SECONDS;
+        let mut history = History::new();
+        for d in 0..10 {
+            assert!(history.record(sample(d * day + 1, d as f64)));
+        }
+        let cutoff = 5 * day;
+        assert!(history.prune_before(cutoff));
+        // Older days are gone; the cutoff day and newer are retained.
+        let month = history.series("m", Range::Month).unwrap();
+        assert!(month.points.iter().all(|point| point.at >= cutoff));
+        assert!(month.points.iter().any(|point| point.at >= 9 * day));
+        // Pruning again with the same cutoff removes nothing.
+        assert!(!history.prune_before(cutoff));
+        // A far-future cutoff drops every metric.
+        assert!(history.prune_before(100 * day));
+        assert!(history.is_empty());
+        assert_eq!(history.tracking_started_at(), None);
     }
 }

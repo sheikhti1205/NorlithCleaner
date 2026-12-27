@@ -33,7 +33,7 @@ use norlith_core::settings::{
     clamp_rail_position_percent, clamp_rail_retract_ms, clamp_toast_duration_ms,
     clamp_update_latency_ms, normalize_data_chart_mode_name, AppTheme, ChartFillDirection,
     CleanerSettings, HealthAlertSettings, IconPack, RailAccentSlot, RailEdge, RailTheme,
-    SettingsSession, SettingsStore, CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP,
+    RetentionMode, SettingsSession, SettingsStore, CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP,
     CHART_HEIGHT_MIN_DIP, RAIL_CLOSE_GRACE_MAX_MS, RAIL_CLOSE_GRACE_MIN_MS, RAIL_DWELL_MAX_MS,
     RAIL_DWELL_MIN_MS, RAIL_RETRACT_MAX_MS, RAIL_RETRACT_MIN_MS, RAIL_SIZE_MAX_DIP,
     RAIL_SIZE_MIN_DIP, TOAST_DURATION_MAX_MS, TOAST_DURATION_MIN_MS,
@@ -435,6 +435,7 @@ pub enum PageCommand {
     AdjustChartHeight(i32),
     ResetChartHeight,
     SetChartFillDirection(ChartFillDirection),
+    SetRetentionMode(RetentionMode),
     JumpSettingsSection(SettingsSection),
     ResumeChartView,
     SetTheme(AppTheme),
@@ -2684,6 +2685,7 @@ impl Shell {
             PageCommand::SetChartFillDirection(direction) => {
                 self.set_chart_fill_direction(direction)
             }
+            PageCommand::SetRetentionMode(mode) => self.set_retention_mode(mode),
             PageCommand::JumpSettingsSection(_) => {}
             PageCommand::ResumeChartView => {}
             PageCommand::Export { range, json } => {
@@ -3203,6 +3205,23 @@ impl Shell {
         }) {
             Ok(()) => {
                 self.set_status(format!("Chart fill: {}.", direction.name()));
+                self.post(WM_APP_SETTINGS_CHANGED);
+            }
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    /// Persists the user's chosen reading-history retention policy.
+    pub fn set_retention_mode(&self, mode: RetentionMode) {
+        if self.settings.current().retention_mode == mode {
+            return;
+        }
+        match self.settings.change(|settings| CleanerSettings {
+            retention_mode: mode,
+            ..settings.clone()
+        }) {
+            Ok(()) => {
+                self.set_status(format!("Reading history kept: {}.", mode.name()));
                 self.post(WM_APP_SETTINGS_CHANGED);
             }
             Err(error) => self.set_status(format!("The change could not be saved: {error}")),

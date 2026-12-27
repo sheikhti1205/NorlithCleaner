@@ -37,9 +37,9 @@ use norlith_core::rail::{RailMetric, RailVisualStyle};
 use norlith_core::settings::{
     clamp_chart_height_dip, clamp_chart_live_window_seconds, ChartComboStyleSetting,
     ChartFillDirection, ChartSelectionSetting, ChartWindowSetting, CleanerSettings,
-    ComboLayerStyle, CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP, CHART_HEIGHT_MIN_DIP,
-    CHART_HEIGHT_STEP_DIP, CHART_LIVE_WINDOW_DEFAULT_SECONDS, CHART_LIVE_WINDOW_MAX_SECONDS,
-    CHART_LIVE_WINDOW_MIN_SECONDS, CHART_PAGE_COUNT,
+    ComboLayerStyle, RetentionMode, CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP,
+    CHART_HEIGHT_MIN_DIP, CHART_HEIGHT_STEP_DIP, CHART_LIVE_WINDOW_DEFAULT_SECONDS,
+    CHART_LIVE_WINDOW_MAX_SECONDS, CHART_LIVE_WINDOW_MIN_SECONDS, CHART_PAGE_COUNT,
 };
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
@@ -2835,7 +2835,7 @@ pub const ACTIVITY_FOCUS: [FocusEntry; 7] = [
     },
 ];
 
-pub const SETTINGS_FOCUS: [FocusEntry; 98] = [
+pub const SETTINGS_FOCUS: [FocusEntry; 99] = [
     FocusEntry {
         focus: FocusId::new("settings-theme"),
         page: Page::Settings,
@@ -3221,6 +3221,12 @@ pub const SETTINGS_FOCUS: [FocusEntry; 98] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::OpenSchedule),
         label: "Open Schedule page",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-retention"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::SetRetentionMode(RetentionMode::KeepAll)),
+        label: "Keep reading history",
     },
     FocusEntry {
         focus: FocusId::new("settings-protected-0"),

@@ -8,7 +8,7 @@ use norlith_core::rail::{
 };
 use norlith_core::settings::{
     clamp_chart_height_dip, clamp_rail_position_percent, AppTheme, ChartFillDirection,
-    CleanerSettings, IconPack, RailAccent, RailAccentSlot, RailEdge, RailTheme,
+    CleanerSettings, IconPack, RailAccent, RailAccentSlot, RailEdge, RailTheme, RetentionMode,
     APP_TEXT_SCALE_MAX_PERCENT, APP_TEXT_SCALE_MIN_PERCENT, APP_UI_SCALE_MAX_PERCENT,
     APP_UI_SCALE_MIN_PERCENT, CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP, CHART_HEIGHT_MIN_DIP,
     CHART_HEIGHT_STEP_DIP, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP, RAIL_TEXT_SCALE_MAX_PERCENT,
@@ -63,6 +63,7 @@ const ICON_PACK_PREVIEWS: [(Icon, IconPack); 3] = [
     (Icon::Palette, IconPack::Classic),
 ];
 const EDGE_LABELS: [&str; 2] = ["Left", "Right"];
+const RETENTION_LABELS: [&str; 4] = ["All", "1 year", "6 months", "3 months"];
 const PROTECTED_LABELS: [&str; 3] = [
     "Protect explorer.exe",
     "Protect csrss.exe",
@@ -169,6 +170,7 @@ const PROTECTED_FOCUS: [FocusId; 3] = [
 ];
 const ACK_FOCUS: FocusId = FocusId::new("settings-acknowledge-alerts");
 const CLEAR_HISTORY_FOCUS: FocusId = FocusId::new("settings-clear-history");
+const RETENTION_FOCUS: FocusId = FocusId::new("settings-retention");
 const CLEAR_USAGE_FOCUS: FocusId = FocusId::new("settings-clear-usage");
 const IMPORT_FOCUS: FocusId = FocusId::new("settings-import-legacy");
 const COPY_FOCUS: FocusId = FocusId::new("settings-copy-diagnostics");
@@ -446,6 +448,7 @@ pub struct SettingsLayout {
     pub data_card: D2D_RECT_F,
     pub data_title: D2D_RECT_F,
     pub data_subtitle: D2D_RECT_F,
+    pub retention_row: SegmentRowLayout,
     pub protected_rows: [ToggleRowLayout; 3],
     pub data_buttons: [D2D_RECT_F; 4],
     pub history_note: D2D_RECT_F,
@@ -1182,6 +1185,8 @@ fn layout_with_scale(width: f32, text_scale: f32) -> SettingsLayout {
     let data_title = rect(inner_left, y + 16.0, inner_right, y + 38.0);
     let data_subtitle = rect(inner_left, y + 38.0, inner_right, y + 54.0);
     let mut row_y = y + 64.0;
+    let retention_row = segment_row(row_y, inner_left, inner_right);
+    row_y += SEGMENT_ROW_HEIGHT;
     let protected_rows = [
         toggle_row(row_y, inner_left, inner_right),
         toggle_row(row_y + TOGGLE_ROW_HEIGHT, inner_left, inner_right),
@@ -1321,6 +1326,7 @@ fn layout_with_scale(width: f32, text_scale: f32) -> SettingsLayout {
         data_card,
         data_title,
         data_subtitle,
+        retention_row,
         protected_rows,
         data_buttons,
         history_note,
@@ -2017,6 +2023,19 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Some(SCHEDULE_LINK_FOCUS),
     );
 
+    add_segment_hits(
+        &mut hits,
+        context,
+        measured.retention_row.control,
+        RetentionMode::ALL.len(),
+        |index| {
+            Action::Command(PageCommand::SetRetentionMode(
+                RetentionMode::ALL[index.min(RetentionMode::ALL.len() - 1)],
+            ))
+        },
+        RETENTION_FOCUS,
+        true,
+    );
     for (index, row) in measured.protected_rows.iter().enumerate() {
         if let Some(focus) = PROTECTED_FOCUS.get(index).copied() {
             add_hit(
@@ -3755,6 +3774,23 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             "Protect processes from scheduled cleanup and manage local data.",
             subtitle,
             brush_ref(&canvas.brushes.muted),
+        );
+        let hovered_retention = RetentionMode::ALL.iter().position(|mode| {
+            context.hover == Some(Action::Command(PageCommand::SetRetentionMode(*mode)))
+        });
+        let selected_retention = RetentionMode::ALL
+            .iter()
+            .position(|mode| *mode == settings.retention_mode)
+            .unwrap_or(0);
+        draw_segmented_row(
+            canvas,
+            context,
+            &measured.retention_row,
+            "Keep reading history",
+            &RETENTION_LABELS,
+            selected_retention,
+            hovered_retention,
+            RETENTION_FOCUS,
         );
         for (index, row) in measured.protected_rows.iter().enumerate() {
             let candidate = PROTECTED_PROCESS_CANDIDATES[index];

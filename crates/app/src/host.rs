@@ -1824,6 +1824,24 @@ impl App {
         let _ = deliver_notifications(&mut notifier, requests);
     }
 
+    /// Applies the user's chosen reading-history retention policy. Keeping
+    /// everything is the default and does nothing; any other policy trims only
+    /// entries older than the chosen window and persists the result.
+    fn apply_retention_policy(&mut self) {
+        let mode = self.shell.current_settings().retention_mode;
+        let Some(days) = mode.retention_days() else {
+            return;
+        };
+        let now_ms = crate::activity_store::system_time_to_unix_ms(SystemTime::now()) as i64;
+        let cutoff_ms = now_ms.saturating_sub(days.saturating_mul(86_400_000));
+        if self.history.prune_before(cutoff_ms) {
+            if self.history.is_persistent() {
+                let _ = self.history.flush();
+            }
+            self.history_dirty = false;
+        }
+    }
+
     fn evaluate_live_alerts(&mut self) {
         let now_ms = self.now_ms();
         let output = self
@@ -6700,6 +6718,7 @@ unsafe extern "system" fn window_proc(
                 if let Some(app) = state.borrow_mut().as_mut() {
                     app.refresh_tooltip();
                     app.sync_ui_scale();
+                    app.apply_retention_policy();
                     crate::ui::charts::set_text_scale_percent(
                         app.shell.window_settings().app_text_scale_percent,
                     );
@@ -7183,6 +7202,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
         if show_onboarding {
             app.open_dialog(Dialog::onboarding(), DialogAction::Onboarding);
         }
+        app.apply_retention_policy();
         app.evaluate_live_alerts();
         let initial_usage_bundle = app.telemetry.clone();
         if app.record_usage_samples(&initial_usage_bundle) {
