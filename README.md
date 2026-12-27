@@ -120,6 +120,8 @@ until a stable release exists here.
 - The Battery page leads with a Battery now panel (charge percent, AC/charging status,
   estimated remaining with Windows fallback, Updated time and mint meter), then the charge
   chart and nested Battery details rows without empty tracks.
+- The CPU page leads with a CPU now panel (total percent, System and Programs parts, Updated
+  time and blue meter), then the activity chart, top processes and per-core cards.
 - Damaged or newer `settings.json`, `history.json`, `usage.json` or `activity.txt` files
   stay byte-for-byte intact in read-only recovery; saves, clears and new activity records
   are refused with a message instead of overwriting the original data with an empty file.

@@ -6,22 +6,27 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use crate::sampler::telemetry::{ids, CoreReading, MetricEntry};
 use crate::state::Page;
-use crate::ui::charts::{ChartBucketMeta, ChartInput, ChartPresentation, SeriesColor};
-use crate::ui::tokens::{SPACE_2, SPACE_3};
-use crate::ui::widgets::{rect, Canvas};
+use crate::ui::charts::{self, ChartBucketMeta, ChartInput, ChartPresentation, SeriesColor};
+use crate::ui::icons::Icon;
+use crate::ui::tokens::{
+    RADIUS_CONTROL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_HEADING, TYPE_SMALL,
+};
+use crate::ui::widgets::{brush_ref, height, rect, width, Canvas, TextAlign};
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+};
 
 use super::{
     chart_controls_layout, chart_resize_hits, chart_resize_layout, clamped_chart_height,
-    control_hits, core_section_layout, draw_chart_card, draw_core_section,
-    draw_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
-    page_header_layout, process_table_hits, process_table_layout_with_actions, screen_rect,
-    timeline_chart_for_metrics, timeline_metrics_for_page, visible_process_count,
-    ChartControlsLayout, ChartResizeLayout, CoreSectionLayout, GridLayout, HitRegion, PageContext,
-    PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING, SECTION_GAP,
-    SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    control_hits, core_section_layout, draw_card_title, draw_chart_card, draw_core_section,
+    draw_page_heading, draw_process_table, metric_entry, page_header_layout, process_table_hits,
+    process_table_layout_with_actions, screen_rect, timeline_chart_for_metrics,
+    timeline_metrics_for_page, visible_process_count, ChartControlsLayout, ChartResizeLayout,
+    CoreSectionLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout,
+    BOTTOM_PADDING, SECTION_GAP,
 };
 
-const SUMMARY_CARDS: usize = 4;
+const NOW_PANEL_HEIGHT: f32 = 104.0;
 
 const CPU_ALL_METRICS: [MetricId; 3] = [ids::CPU_TOTAL, ids::CPU_KERNEL, ids::CPU_USER];
 const CPU_ALL_LABELS: [&str; 3] = ["Total", "Kernel", "User"];
@@ -158,11 +163,82 @@ fn petal_series(slices: &[PetalSlice], captured_at: i64) -> Vec<Series> {
         .collect()
 }
 
+/// Geometry of the single CPU now panel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CpuNowLayout {
+    pub card: D2D_RECT_F,
+    pub title: D2D_RECT_F,
+    pub updated: D2D_RECT_F,
+    pub panel: D2D_RECT_F,
+    pub label: D2D_RECT_F,
+    pub parts: D2D_RECT_F,
+    pub value: D2D_RECT_F,
+    pub meter: D2D_RECT_F,
+    pub height: f32,
+}
+
+fn now_layout(width: f32, top: f32) -> CpuNowLayout {
+    let width = width.max(0.0);
+    let inner_left = SPACE_4.min(width * 0.5);
+    let inner_right = (width - SPACE_4).max(inner_left);
+    let title = rect(inner_left, top + SPACE_4, inner_right, top + SPACE_4 + 24.0);
+    let updated = title;
+    let panel = rect(
+        inner_left,
+        title.bottom + SPACE_2,
+        inner_right,
+        title.bottom + SPACE_2 + NOW_PANEL_HEIGHT,
+    );
+    let pad = SPACE_3;
+    let inner = rect(
+        panel.left + pad,
+        panel.top + pad,
+        (panel.right - pad).max(panel.left + pad),
+        (panel.bottom - pad).max(panel.top + pad),
+    );
+    let inner_width = crate::ui::widgets::width(inner);
+    let value_width = (inner_width * 0.28).clamp(76.0, 140.0).min(inner_width);
+    let left_right = (inner.right - value_width - SPACE_2).max(inner.left);
+    let label = rect(inner.left, inner.top, left_right, inner.top + 16.0);
+    let parts = rect(
+        inner.left,
+        label.bottom + SPACE_1,
+        left_right,
+        (label.bottom + SPACE_1 + 18.0).min(inner.bottom),
+    );
+    let meter_top = parts.bottom + SPACE_3;
+    let meter = rect(
+        inner.left,
+        meter_top.min(inner.bottom),
+        inner.right,
+        (meter_top + 8.0).min(inner.bottom),
+    );
+    let value_top = inner.top + ((height(inner) - 40.0) * 0.5).max(0.0);
+    let value = rect(
+        inner.right - value_width,
+        value_top,
+        inner.right,
+        (value_top + 40.0).min(inner.bottom),
+    );
+    let bottom = panel.bottom + SPACE_4;
+    CpuNowLayout {
+        card: rect(0.0, top, width, bottom),
+        title,
+        updated,
+        panel,
+        label,
+        parts,
+        value,
+        meter,
+        height: bottom - top,
+    }
+}
+
 /// Measured content-space geometry of the CPU page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CpuLayout {
     pub header: D2D_RECT_F,
-    pub summary: GridLayout,
+    pub now: CpuNowLayout,
     pub controls: ChartControlsLayout,
     pub chart: D2D_RECT_F,
     pub resize: ChartResizeLayout,
@@ -181,17 +257,8 @@ pub fn layout_for(
     let width = width.max(0.0);
     let chart_height = clamped_chart_height(chart_height);
     let header = page_header_layout(width);
-    let mut y = header.bottom + SECTION_GAP;
-    let summary = grid_layout(
-        width,
-        y,
-        SUMMARY_CARDS,
-        SUMMARY_CARD_HEIGHT,
-        SUMMARY_CARD_MIN_WIDTH,
-        SPACE_3,
-        4,
-    );
-    y += summary.height + SECTION_GAP;
+    let now = now_layout(width, header.bottom + SECTION_GAP);
+    let mut y = now.card.bottom + SECTION_GAP;
     let controls = chart_controls_layout(width, y);
     y += controls.height + SPACE_2;
     let chart = rect(0.0, y, width, y + chart_height);
@@ -203,7 +270,7 @@ pub fn layout_for(
     let content_height = cores.title.top + cores.height + BOTTOM_PADDING;
     CpuLayout {
         header,
-        summary,
+        now,
         controls,
         chart,
         resize,
@@ -243,30 +310,134 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
     hits
 }
 
+fn cpu_percent_text(entry: &MetricEntry) -> String {
+    if !entry.is_available() || !entry.value.value.is_finite() {
+        return "No reading".to_string();
+    }
+    let value = entry.value.value;
+    if value <= 0.0 {
+        "0%".to_string()
+    } else if value < 1.0 {
+        "<1%".to_string()
+    } else {
+        format!("{value:.0}%")
+    }
+}
+
+fn cpu_component_text(entry: &MetricEntry) -> String {
+    if entry.is_available() && entry.value.value.is_finite() {
+        cpu_percent_text(entry)
+    } else {
+        "unavailable".to_string()
+    }
+}
+
+fn cpu_parts_text(kernel: &MetricEntry, user: &MetricEntry) -> String {
+    format!(
+        "System {} · Programs {}",
+        cpu_component_text(kernel),
+        cpu_component_text(user)
+    )
+}
+
+fn format_updated(context: &PageContext<'_>) -> String {
+    let captured = context.telemetry.captured_at.max(0) as u64;
+    let full = crate::clock::local_timestamp_ms(captured.saturating_mul(1_000));
+    let time = full.split_whitespace().nth(1).unwrap_or(full.as_str());
+    format!("Updated {time}")
+}
+
+fn draw_now_panel(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &CpuNowLayout) {
+    let card = screen_rect(context.viewport, layout.card, context.scroll_offset);
+    if width(card) <= 0.0 || height(card) <= 0.0 {
+        return;
+    }
+    canvas.card(card);
+    let cpu = &context.telemetry.cpu;
+    let title = screen_rect(context.viewport, layout.title, context.scroll_offset);
+    let updated = screen_rect(context.viewport, layout.updated, context.scroll_offset);
+    draw_card_title(canvas, Icon::Cpu, title, "CPU now");
+    let updated_text = format_updated(context);
+    let _ = canvas.text(
+        &charts::fit_text(&updated_text, width(updated) * 0.5, TYPE_CAPTION),
+        updated,
+        TYPE_CAPTION,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        TextAlign::Trailing,
+        true,
+        brush_ref(&canvas.brushes.muted),
+    );
+    let panel = screen_rect(context.viewport, layout.panel, context.scroll_offset);
+    canvas.inset_panel(panel, RADIUS_CONTROL);
+    let label_bounds = screen_rect(context.viewport, layout.label, context.scroll_offset);
+    if width(label_bounds) > 0.0 && height(label_bounds) > 0.0 {
+        let _ = canvas.text(
+            &charts::fit_text("CPU total", width(label_bounds), TYPE_SMALL),
+            label_bounds,
+            TYPE_SMALL,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Leading,
+            true,
+            brush_ref(&canvas.brushes.muted),
+        );
+    }
+    let parts_bounds = screen_rect(context.viewport, layout.parts, context.scroll_offset);
+    if width(parts_bounds) > 0.0 && height(parts_bounds) > 0.0 {
+        let parts = cpu_parts_text(&cpu.kernel, &cpu.user);
+        let _ = canvas.text(
+            &charts::fit_text(&parts, width(parts_bounds), TYPE_CAPTION),
+            parts_bounds,
+            TYPE_CAPTION,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Leading,
+            true,
+            brush_ref(&canvas.brushes.muted),
+        );
+    }
+    let value_bounds = screen_rect(context.viewport, layout.value, context.scroll_offset);
+    if width(value_bounds) > 0.0 && height(value_bounds) > 0.0 {
+        let value = cpu_percent_text(&cpu.total);
+        let live = cpu.total.is_available();
+        let _ = canvas.text(
+            &charts::fit_text(&value, width(value_bounds), TYPE_HEADING),
+            value_bounds,
+            TYPE_HEADING,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            TextAlign::Trailing,
+            true,
+            brush_ref(if live {
+                &canvas.brushes.ink
+            } else {
+                &canvas.brushes.muted
+            }),
+        );
+    }
+    let meter_bounds = screen_rect(context.viewport, layout.meter, context.scroll_offset);
+    if width(meter_bounds) > 0.0 && height(meter_bounds) > 0.0 {
+        let radius = height(meter_bounds) * 0.5;
+        canvas.fill_round(meter_bounds, radius, brush_ref(&canvas.brushes.track));
+        if cpu.total.is_available() && cpu.total.value.value.is_finite() {
+            let fraction = (cpu.total.value.value / 100.0).clamp(0.0, 1.0) as f32;
+            if fraction > 0.0 {
+                let filled = rect(
+                    meter_bounds.left,
+                    meter_bounds.top,
+                    meter_bounds.left + width(meter_bounds) * fraction,
+                    meter_bounds.bottom,
+                );
+                if width(filled) > 0.0 {
+                    canvas.fill_round(filled, radius, brush_ref(&canvas.brushes.chart_blue));
+                }
+            }
+        }
+    }
+}
+
 /// Paints the CPU page and returns its content height and hit regions.
 pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let measured = layout(context);
     draw_page_heading(canvas, context);
-
-    let cards: [(&'static str, &MetricEntry); SUMMARY_CARDS] = [
-        ("CPU", &context.telemetry.cpu.total),
-        ("Kernel", &context.telemetry.cpu.kernel),
-        ("User", &context.telemetry.cpu.user),
-        ("Max core", &context.telemetry.cpu.max_core),
-    ];
-    let mut card_index = 0usize;
-    for ((title, entry), bounds) in cards.into_iter().zip(measured.summary.cards.iter()) {
-        draw_metric_card_entrance(
-            canvas,
-            context,
-            card_index,
-            screen_rect(context.viewport, *bounds, context.scroll_offset),
-            title,
-            entry,
-            None,
-        );
-        card_index += 1;
-    }
+    draw_now_panel(canvas, context, &measured.now);
 
     let presentation = context.presentation();
     let is_petals = uses_petal_slices(presentation);
@@ -340,7 +511,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_chart_card(
         canvas,
         context,
-        SUMMARY_CARDS,
+        1,
         &measured.controls,
         measured.chart,
         &input,
@@ -349,7 +520,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_process_table(
         canvas,
         context,
-        SUMMARY_CARDS + 1,
+        2,
         &measured.processes,
         "Top processes by CPU",
         &context.telemetry.cpu.top_processes,
@@ -384,7 +555,9 @@ mod tests {
     #[test]
     fn layout_puts_processes_before_per_core_cards() {
         let layout = layout_for(720.0, 8, 5, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
-        assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
+        assert!(layout.now.panel.top >= layout.now.card.top);
+        assert!(layout.now.panel.bottom <= layout.now.card.bottom);
+        assert!(layout.controls.range.top >= layout.now.card.bottom);
         assert_eq!(layout.cores.cards.len(), 8);
         assert_eq!(layout.processes.rows.len(), 5);
         assert!(layout.processes.card.top >= layout.resize.bounds.bottom);
@@ -400,6 +573,37 @@ mod tests {
     }
 
     #[test]
+    fn cpu_now_text_handles_zero_small_missing_and_components() {
+        let entry = |value: Option<f64>| MetricEntry {
+            value: match value {
+                Some(value) => {
+                    MetricValue::new(ids::CPU_TOTAL, value, MetricUnit::Percent, Provenance::Live)
+                }
+                None => {
+                    MetricValue::unavailable(ids::CPU_TOTAL, MetricUnit::Percent, "No reading.")
+                }
+            },
+            captured_at: 100,
+            stale: false,
+            error: None,
+        };
+        assert_eq!(cpu_percent_text(&entry(Some(0.0))), "0%");
+        assert_eq!(cpu_percent_text(&entry(Some(0.4))), "<1%");
+        assert_eq!(cpu_percent_text(&entry(Some(32.0))), "32%");
+        assert_eq!(cpu_percent_text(&entry(None)), "No reading");
+        assert_eq!(cpu_component_text(&entry(Some(7.0))), "7%");
+        assert_eq!(cpu_component_text(&entry(None)), "unavailable");
+        assert_eq!(
+            cpu_parts_text(&entry(Some(7.0)), &entry(Some(25.0))),
+            "System 7% · Programs 25%"
+        );
+        assert_eq!(
+            cpu_parts_text(&entry(None), &entry(Some(25.0))),
+            "System unavailable · Programs 25%"
+        );
+    }
+
+    #[test]
     fn layout_uses_an_honest_message_when_cores_are_missing() {
         let layout = layout_for(720.0, 0, 0, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert!(layout.cores.cards.is_empty());
@@ -411,10 +615,12 @@ mod tests {
     }
 
     #[test]
-    fn narrow_layout_wraps_summary_cards_and_core_grid() {
+    fn narrow_layout_keeps_now_panel_and_core_grid_inside_width() {
         let layout = layout_for(300.0, 6, 2, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
-        assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
-        for card in &layout.summary.cards {
+        assert!(layout.now.card.left >= 0.0);
+        assert!(layout.now.card.right <= 300.0 + 1e-3);
+        assert!(layout.now.meter.bottom <= layout.now.panel.bottom);
+        for card in &layout.cores.cards {
             assert!(card.left >= 0.0);
             assert!(card.right <= 300.0 + 1e-3);
         }

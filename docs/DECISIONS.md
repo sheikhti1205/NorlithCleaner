@@ -688,6 +688,12 @@ remaining unavailable), mint charge meter, then the charge chart; Battery detail
 nested label/value rows with no empty tracks for non-percentage fields and omits the
 duplicate Charge row.
 
+The CPU page now leads with one "CPU now" panel instead of four summary tiles: local Updated
+time, large total percentage with 0%/<1%/No reading handling, System and Programs part
+readings (labelled as parts of the total, with "unavailable" fallback), and a blue activity
+meter; the chart, top processes and per-core cards follow. Max core stays in the per-core
+section rather than the summary.
+
 Settings omits the alert banner entirely when there are no active health alerts, moving the
 section picker and cards up; the banner appears again with the live count and
 Acknowledge alerts action when an issue is active.
