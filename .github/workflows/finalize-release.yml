@@ -1,0 +1,162 @@
+name: Finalize signed release
+
+# Stable releases are created as drafts by release.yml with the archive,
+# checksum and update manifest. The private signing key never enters CI: the
+# manifest is signed offline, then this workflow verifies the 64-byte
+# signature against the pinned public key, attaches it and publishes the draft.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag, for example v1.2.3
+        required: true
+        type: string
+      signature_base64:
+        description: Base64 of the 64-byte Ed25519 signature over the draft's manifest asset
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: finalize-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  finalize:
+    name: Verify the signature and publish the draft
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Validate the tag and decode the signature
+        id: inputs
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          SIGNATURE_BASE64: ${{ inputs.signature_base64 }}
+        run: |
+          $tag = $env:INPUT_TAG.Trim()
+
+          if ($tag -notmatch '^v(?<version>\d+\.\d+\.\d+)$') {
+            throw "Tag '$tag' is not a stable vMAJOR.MINOR.PATCH release tag."
+          }
+
+          $version = $Matches['version']
+          $manifest = "NorlithCleaner-$version-win-x64.manifest.json"
+          $archive = "NorlithCleaner-$version-win-x64.zip"
+          $signature = "NorlithCleaner-$version-win-x64.zip.sig"
+          $clean = ($env:SIGNATURE_BASE64 -replace '\s', '')
+
+          if ([string]::IsNullOrEmpty($clean)) {
+            throw "signature_base64 is empty."
+          }
+
+          try {
+            $bytes = [Convert]::FromBase64String($clean)
+          } catch {
+            throw "signature_base64 is not valid base64."
+          }
+
+          if ($bytes.Length -ne 64) {
+            throw "The signature must decode to exactly 64 bytes, not $($bytes.Length)."
+          }
+
+          New-Item -ItemType Directory -Path artifacts -Force | Out-Null
+          $signaturePath = Join-Path (Get-Location) "artifacts/$signature"
+          [System.IO.File]::WriteAllBytes($signaturePath, $bytes)
+
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "manifest=$manifest" >> $env:GITHUB_OUTPUT
+          "archive=$archive" >> $env:GITHUB_OUTPUT
+          "signature=$signature" >> $env:GITHUB_OUTPUT
+          Write-Host "prepared 64-byte signature for $tag"
+
+      - name: Check the draft release and fetch its manifest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.inputs.outputs.tag }}
+          ARCHIVE: ${{ steps.inputs.outputs.archive }}
+          MANIFEST: ${{ steps.inputs.outputs.manifest }}
+          SIGNATURE: ${{ steps.inputs.outputs.signature }}
+        run: |
+          $view = gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json isDraft,isPrerelease,assets,tagName | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) {
+            throw "Release $env:TAG could not be read. Nothing is published."
+          }
+          if (-not $view.isDraft) {
+            throw "Release $env:TAG is not a draft. Refusing to change a published release."
+          }
+          if ($view.isPrerelease) {
+            throw "Release $env:TAG is a pre-release. Only stable releases are finalized here."
+          }
+
+          $names = @($view.assets | ForEach-Object { $_.name })
+          foreach ($required in @($env:ARCHIVE, $env:MANIFEST, "SHA256SUMS.txt")) {
+            if ($names -notcontains $required) {
+              throw "Draft release $env:TAG does not contain $required. Nothing is published."
+            }
+          }
+          if ($names -contains $env:SIGNATURE) {
+            throw "Draft release $env:TAG already contains $env:SIGNATURE. Refusing to overwrite it."
+          }
+
+          gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --dir artifacts --pattern $env:MANIFEST
+          if ($LASTEXITCODE -ne 0) {
+            throw "The manifest asset could not be downloaded from draft release $env:TAG. Nothing is published."
+          }
+          $manifestPath = "artifacts/$($env:MANIFEST)"
+          if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+            throw "The manifest asset $env:MANIFEST is missing after download. Nothing is published."
+          }
+          $size = (Get-Item -LiteralPath $manifestPath).Length
+          if ($size -le 0 -or $size -gt 65536) {
+            throw "The manifest asset is $size bytes, outside the allowed size. Nothing is published."
+          }
+          Write-Host "draft release assets checked; manifest is $size bytes"
+
+      - name: Verify the offline signature against the pinned public key
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.inputs.outputs.version }}
+          MANIFEST: ${{ steps.inputs.outputs.manifest }}
+          SIGNATURE: ${{ steps.inputs.outputs.signature }}
+        run: |
+          node tools/update_signature.mjs verify "artifacts/$env:MANIFEST" "artifacts/$env:SIGNATURE" --tag "v$env:VERSION"
+          if ($LASTEXITCODE -ne 0) {
+            throw "The signature does not verify against the pinned update key and manifest asset. Nothing is published."
+          }
+
+      - name: Upload the signature and publish the draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.inputs.outputs.tag }}
+          SIGNATURE: ${{ steps.inputs.outputs.signature }}
+        run: |
+          gh release upload $env:TAG "artifacts/$env:SIGNATURE" --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) {
+            throw "The signature asset could not be uploaded. The release remains a draft."
+          }
+
+          gh release edit $env:TAG --repo $env:GITHUB_REPOSITORY --draft=false
+          if ($LASTEXITCODE -ne 0) {
+            throw "The signature was uploaded but the draft could not be published. Publish it from GitHub after checking the assets."
+          }
+
+          $view = gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json isDraft,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $view.isDraft) {
+            throw "Release $env:TAG still reports as a draft. Check it before announcing the release."
+          }
+          $names = @($view.assets | ForEach-Object { $_.name })
+          if ($names -notcontains $env:SIGNATURE) {
+            throw "Release $env:TAG is published but does not list $env:SIGNATURE. Withdraw the release offer."
+          }
+          Write-Host "Published $env:TAG with signed manifest and detached signature."

@@ -258,6 +258,42 @@ jobs:
           "$hash  ${{ steps.version.outputs.archive }}" | Set-Content -Path artifacts/SHA256SUMS.txt -Encoding utf8NoBOM
           Get-Content artifacts/SHA256SUMS.txt
 
+      # Stable updates are authenticated by a signed manifest, so the archive
+      # and this exact manifest are built here and held as a draft release.
+      # Prereleases are manual downloads and are never offered by the update feed.
+      - name: Build the authenticated update manifest
+        id: manifest
+        if: steps.version.outputs.prerelease == 'false'
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          ARCHIVE: ${{ steps.version.outputs.archive }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = "NorlithCleaner-$env:VERSION-win-x64.manifest.json"
+          & .\.github\scripts\build-update-manifest.ps1 `
+            -Version $env:VERSION `
+            -ArchivePath "artifacts/$env:ARCHIVE" `
+            -StageDir "artifacts/release" `
+            -OutputPath "artifacts/$manifest"
+          if (-not (Test-Path -LiteralPath "artifacts/$manifest" -PathType Leaf)) {
+            throw "The authenticated update manifest was not written."
+          }
+          $hash = (Get-FileHash -Path "artifacts/$manifest" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "manifest: $manifest sha256=$hash"
+          "manifest=$manifest" >> $env:GITHUB_OUTPUT
+
+      - name: Attach the signed-manifest review files
+        if: steps.version.outputs.prerelease == 'false'
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: norlithcleaner-update-release
+          path: |
+            artifacts/${{ steps.version.outputs.archive }}
+            artifacts/${{ steps.manifest.outputs.manifest }}
+            artifacts/SHA256SUMS.txt
+          if-no-files-found: error
+
       - name: Publish the release
         shell: pwsh
         env:
@@ -266,6 +302,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           ARCHIVE: ${{ steps.version.outputs.archive }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          MANIFEST: ${{ steps.manifest.outputs.manifest }}
         run: |
           # The tag must still point at the commit this run checked and tested. A tag deleted
           # and recreated while the job ran would otherwise publish a commit whose build
@@ -305,6 +342,25 @@ jobs:
 
           if ($env:PRERELEASE -eq "true") {
             $arguments += "--prerelease"
+          } else {
+            if ([string]::IsNullOrWhiteSpace($env:MANIFEST)) {
+              throw "The signed-manifest name is missing; stable release $env:TAG is not being published."
+            }
+            $manifestPath = "artifacts/$($env:MANIFEST)"
+            if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+              throw "The authenticated update manifest $manifestPath was not built; stable release $env:TAG is not being published."
+            }
+            # Stable releases stay drafts until the exact manifest bytes have been signed
+            # offline and the 64-byte signature asset has been attached. The update feed
+            # never sees an unsigned or incomplete stable release.
+            $arguments += $manifestPath
+            $arguments += "--draft"
           }
 
           gh @arguments
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if ($env:PRERELEASE -ne "true") {
+            Write-Host "Created draft release $env:TAG with $env:MANIFEST."
+            Write-Host "Sign the manifest offline with tools/update_signature.mjs, then use the Finalize signed release workflow with the signature base64."
+          }

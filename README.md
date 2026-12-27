@@ -68,7 +68,8 @@ until a stable release exists here.
   and verified under `backups/`; a failed backup stops startup instead of overwriting.
 - About offers a read-only Check for updates against the official GitHub Releases feed plus
   an Open release page fallback; drafts, prereleases, wrong archive names and downgrades
-  are refused, and nothing is downloaded or installed automatically yet.
+  are refused. Download and install both require an explicit click; nothing updates in the
+  background.
 - Authenticated update manifests are verified with a pinned Ed25519 key (SPKI PEM), a
   detached 64-byte signature over the exact manifest bytes, stable x64 product/version/file
   shape, exact archive name and bounded sizes/hashes; only a strictly newer release is
@@ -286,10 +287,12 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 
-The workflow builds, tests, publishes the single-file executable, writes
-`NorlithCleaner-<version>-win-x64.zip` and `SHA256SUMS.txt`, and attaches both to a
-GitHub release. A tag with a suffix such as `v1.0.0-beta.1` produces a pre-release. Before
-it builds anything it refuses a commit that is not part of `main`, or whose CI run for that
+The workflow builds and tests the single-file executable, and writes
+`NorlithCleaner-<version>-win-x64.zip` and `SHA256SUMS.txt`. For a stable tag it also writes
+`NorlithCleaner-<version>-win-x64.manifest.json` and creates a draft GitHub release with
+those three files. A tag with a suffix such as `v1.0.0-beta.1` publishes a pre-release
+without an update manifest, because the update feed never offers prereleases. Before it
+builds anything it refuses a commit that is not part of `main`, or whose CI run for that
 exact commit — the workflow file itself, triggered by a push — has not finished and passed.
 It also refuses to publish if the tag no longer points at the commit it tested.
 
@@ -302,6 +305,30 @@ cannot cover is Windows 11 itself: a real Explorer restart, signing in, sleep an
 long run with the window open. So a release candidate also goes through
 [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md) on a real Windows 11 machine
 before the first stable release.
+
+### Signing a stable update
+
+The release workflow never receives the private Ed25519 key. Fetch
+`NorlithCleaner-<version>-win-x64.manifest.json` from the draft release or the
+`norlithcleaner-update-release` workflow artifact, check that the archive hash matches
+`SHA256SUMS.txt`, then sign those exact manifest bytes offline with Node.js 18 or newer:
+
+```text
+node tools/update_signature.mjs sign NorlithCleaner-1.0.0-win-x64.manifest.json <private-key.pem> NorlithCleaner-1.0.0-win-x64.zip.sig
+```
+
+Convert the 64-byte signature to base64 and run the **Finalize signed release** workflow with
+the stable tag and that string:
+
+```text
+[Convert]::ToBase64String([IO.File]::ReadAllBytes('NorlithCleaner-1.0.0-win-x64.zip.sig'))
+```
+
+The workflow checks the draft assets, verifies the signature against
+`crates/app/update-signing-public-key.pem`, uploads the `.sig` asset, and publishes the
+draft. To check a signature locally without the private key, run
+`node tools/update_signature.mjs verify NorlithCleaner-1.0.0-win-x64.manifest.json NorlithCleaner-1.0.0-win-x64.zip.sig --tag v1.0.0`.
+A draft that does not pass verification stays unpublished.
 
 ## Licence
 
