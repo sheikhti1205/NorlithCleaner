@@ -4061,7 +4061,7 @@ impl PageContext<'_> {
     /// right edge; inspected windows ignore the fill mode.
     pub fn chart_time_window(&self) -> Option<HistoryWindow> {
         if self.shell.preview_data() {
-            None
+            Some(self.chart_window())
         } else {
             Some(charts::resolve_fill_window(
                 self.chart_window(),
@@ -6864,13 +6864,15 @@ pub fn metric_entry<'a>(bundle: &'a TelemetryBundle, metric: MetricId) -> Option
     bundle.pages.iter().find_map(|page| page.metric(metric))
 }
 
-/// Builds a deterministic preview series through `norlith_core::preview`.
-pub fn preview_series(
+/// Builds a deterministic preview series through `norlith_core::preview` for
+/// an explicit chart window, so preview samples sit on the same selected
+/// timeline window and timestamps as recorded data.
+pub fn preview_series_in_window(
     metric: MetricId,
     unit: MetricUnit,
     range: Range,
+    window: HistoryWindow,
     seed: u64,
-    now_unix: i64,
 ) -> Series {
     let (min, max) = match unit {
         MetricUnit::Percent => (0.0, 100.0),
@@ -6883,23 +6885,39 @@ pub fn preview_series(
         _ => (0.0, 100.0),
     };
     let points = 48usize;
-    let step = match range {
-        Range::Live => 5i64,
-        Range::Day => 1_800,
-        Range::Week => 12_600,
-        Range::Month => 54_000,
-        Range::Lifetime => 86_400,
-    };
+    let span = window.duration_seconds().max(1);
+    let step = (span / (points as i64 - 1)).max(1);
+    let start = window
+        .end
+        .saturating_sub(step.saturating_mul(points as i64 - 1));
     let range_offset = Range::ALL
         .iter()
         .position(|item| *item == range)
         .unwrap_or(0) as u64;
-    let start = now_unix.saturating_sub(step.saturating_mul(points as i64 - 1));
     PreviewSpec::new(metric, unit, min, max, points)
         .with_seed(seed.wrapping_add(range_offset + 1))
         .with_start_at(start)
         .with_step_seconds(step)
         .series()
+}
+
+/// Builds a deterministic preview series ending at `now_unix` over the default
+/// window of `range`.
+pub fn preview_series(
+    metric: MetricId,
+    unit: MetricUnit,
+    range: Range,
+    seed: u64,
+    now_unix: i64,
+) -> Series {
+    let window = match range {
+        Range::Live => {
+            HistoryWindow::ending_at(now_unix, i64::from(CHART_LIVE_WINDOW_DEFAULT_SECONDS))
+        }
+        Range::Month => HistoryWindow::calendar_month_ending_at(now_unix),
+        other => ChartRangeSpec::for_range(other).window_ending_at(now_unix),
+    };
+    preview_series_in_window(metric, unit, range, window, seed)
 }
 
 const OVERVIEW_TIMELINE_METRICS: [(MetricId, MetricUnit, u64); 3] = [
@@ -6965,12 +6983,12 @@ pub fn series_for_metric(
     preview_seed: u64,
 ) -> Series {
     let mut series = if context.shell.preview_data() {
-        preview_series(
+        preview_series_in_window(
             metric,
             unit,
             context.range(),
+            context.chart_window(),
             preview_seed,
-            context.telemetry.captured_at,
         )
     } else {
         let plan = timeline_chart_plan_for_metrics(context, &[(metric, unit, preview_seed)]);
@@ -6992,12 +7010,12 @@ pub fn timeline_chart_for_metrics(
         let mut series: Vec<Series> = metrics
             .iter()
             .map(|&(metric, unit, seed)| {
-                preview_series(
+                preview_series_in_window(
                     metric,
                     unit,
                     context.range(),
+                    context.chart_window(),
                     seed,
-                    context.telemetry.captured_at,
                 )
             })
             .collect();
@@ -8664,6 +8682,25 @@ mod tests {
     }
 
     #[test]
+    fn preview_series_sit_on_the_selected_timeline_window() {
+        let window = HistoryWindow::new(1_000, 1_600);
+        let series = preview_series_in_window(
+            MetricId("cpu.total"),
+            MetricUnit::Percent,
+            Range::Live,
+            window,
+            3,
+        );
+        assert_eq!(series.provenance, Provenance::Preview);
+        assert_eq!(series.len(), 48);
+        assert!(series
+            .points
+            .iter()
+            .all(|point| point.at >= window.start && point.at <= window.end));
+        assert!(series.points.last().expect("last point").at > window.start);
+    }
+
+    #[test]
     fn history_range_series_show_enough_data_and_report_insufficient_short_data() {
         let shell = layout_shell();
         shell.set_preview_data(false);
@@ -8897,9 +8934,10 @@ mod tests {
         let preview_shell = layout_shell();
         preview_shell.set_preview_data(true);
         let fresh = PageViewState::default();
-        let (preview_span, preview_window, _) = window_for(&preview_shell, &fresh, &history);
+        let (preview_span, preview_window, preview_base) =
+            window_for(&preview_shell, &fresh, &history);
         assert_eq!(preview_span, None);
-        assert_eq!(preview_window, None);
+        assert_eq!(preview_window, Some(preview_base));
     }
 
     #[test]

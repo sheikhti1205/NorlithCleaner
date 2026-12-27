@@ -35,6 +35,36 @@ pub fn local_timestamp_ms(unix_ms: u64) -> String {
     format_system_time(local)
 }
 
+/// Converts Unix seconds to the local calendar parts `(year, month, day, hour,
+/// minute, second)`. Returns `None` for negative or unconvertible instants so
+/// callers can fall back to UTC arithmetic.
+pub fn local_parts_from_unix_seconds(unix_seconds: i64) -> Option<(i64, i64, i64, i64, i64, i64)> {
+    if unix_seconds < 0 {
+        return None;
+    }
+    let ticks = filetime_ticks_from_unix_ms((unix_seconds as u64).saturating_mul(1_000));
+    let filetime = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let mut utc = SYSTEMTIME::default();
+    if unsafe { FileTimeToSystemTime(&filetime, &mut utc) }.is_err() {
+        return None;
+    }
+    let mut local = SYSTEMTIME::default();
+    if unsafe { SystemTimeToTzSpecificLocalTime(None, &utc, &mut local) }.is_err() {
+        return None;
+    }
+    Some((
+        i64::from(local.wYear),
+        i64::from(local.wMonth),
+        i64::from(local.wDay),
+        i64::from(local.wHour),
+        i64::from(local.wMinute),
+        i64::from(local.wSecond),
+    ))
+}
+
 fn format_system_time(time: SYSTEMTIME) -> String {
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",

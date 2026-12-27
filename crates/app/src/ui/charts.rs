@@ -2262,12 +2262,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 
 /// Formats a timestamp compactly for the selected range, in UTC.
 pub fn format_time_label(at: i64, range: Range) -> String {
-    let days = at.div_euclid(86_400);
-    let day_seconds = at.rem_euclid(86_400);
-    let hour = day_seconds / 3_600;
-    let minute = (day_seconds % 3_600) / 60;
-    let second = day_seconds % 60;
-    let (year, month, day) = civil_from_days(days);
+    let (year, month, day, hour, minute, second) = local_parts_or_utc(at);
     match range {
         Range::Live => format!("{hour:02}:{minute:02}:{second:02}"),
         Range::Day => format!("{hour:02}:{minute:02}"),
@@ -2276,16 +2271,30 @@ pub fn format_time_label(at: i64, range: Range) -> String {
     }
 }
 
+/// Local calendar parts for axis labels and tooltips, falling back to UTC
+/// arithmetic when the platform conversion is unavailable.
+fn local_parts_or_utc(at: i64) -> (i64, i64, i64, i64, i64, i64) {
+    if let Some(parts) = crate::clock::local_parts_from_unix_seconds(at) {
+        return parts;
+    }
+    let days = at.div_euclid(86_400);
+    let day_seconds = at.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    (
+        year,
+        i64::from(month),
+        i64::from(day),
+        day_seconds / 3_600,
+        (day_seconds % 3_600) / 60,
+        day_seconds % 60,
+    )
+}
+
 /// Formats a timestamp for the visible duration, independent of the range
 /// name: short connected windows show clock time, multi-day windows dates and
 /// year-scale windows months.
 pub fn format_time_label_for_duration(at: i64, duration_seconds: i64) -> String {
-    let days = at.div_euclid(86_400);
-    let day_seconds = at.rem_euclid(86_400);
-    let hour = day_seconds / 3_600;
-    let minute = (day_seconds % 3_600) / 60;
-    let second = day_seconds % 60;
-    let (year, month, day) = civil_from_days(days);
+    let (year, month, day, hour, minute, second) = local_parts_or_utc(at);
     let duration = duration_seconds.max(0);
     if duration <= 2 * 3_600 {
         format!("{hour:02}:{minute:02}:{second:02}")
