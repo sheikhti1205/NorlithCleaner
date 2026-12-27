@@ -2135,6 +2135,14 @@ impl App {
             PageCommand::AcknowledgeAlerts => {
                 self.acknowledge_alerts();
             }
+            PageCommand::ReplayOnboarding => {
+                self.open_dialog(Dialog::onboarding(), DialogAction::Onboarding);
+                return;
+            }
+            PageCommand::ReplayWhatsNew => {
+                self.open_dialog(Dialog::whats_new(), DialogAction::WhatsNew);
+                return;
+            }
             PageCommand::StopProcess(pid) => {
                 #[cfg(feature = "product")]
                 self.begin_process_action(HostProcessAction::Stop, Some(pid));

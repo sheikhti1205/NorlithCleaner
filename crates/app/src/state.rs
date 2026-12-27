@@ -408,6 +408,8 @@ pub enum PageCommand {
     ClearActivity,
     ClearHistory,
     ClearUsage,
+    ReplayOnboarding,
+    ReplayWhatsNew,
     Export {
         range: Range,
         json: bool,
@@ -2640,6 +2642,7 @@ impl Shell {
             }
             PageCommand::ClearHistory => {}
             PageCommand::ClearUsage => {}
+            PageCommand::ReplayOnboarding | PageCommand::ReplayWhatsNew => {}
             PageCommand::ExportUsage { json } => {
                 let _ = self.export_usage_archive(json);
             }

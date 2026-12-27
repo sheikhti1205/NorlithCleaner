@@ -171,6 +171,8 @@ const PROTECTED_FOCUS: [FocusId; 3] = [
 const ACK_FOCUS: FocusId = FocusId::new("settings-acknowledge-alerts");
 const CLEAR_HISTORY_FOCUS: FocusId = FocusId::new("settings-clear-history");
 const RETENTION_FOCUS: FocusId = FocusId::new("settings-retention");
+const REPLAY_WELCOME_FOCUS: FocusId = FocusId::new("settings-replay-welcome");
+const REPLAY_WHATS_NEW_FOCUS: FocusId = FocusId::new("settings-replay-whats-new");
 const CLEAR_USAGE_FOCUS: FocusId = FocusId::new("settings-clear-usage");
 const IMPORT_FOCUS: FocusId = FocusId::new("settings-import-legacy");
 const COPY_FOCUS: FocusId = FocusId::new("settings-copy-diagnostics");
@@ -451,6 +453,7 @@ pub struct SettingsLayout {
     pub retention_row: SegmentRowLayout,
     pub protected_rows: [ToggleRowLayout; 3],
     pub data_buttons: [D2D_RECT_F; 4],
+    pub replay_buttons: [D2D_RECT_F; 2],
     pub history_note: D2D_RECT_F,
     pub import_note: D2D_RECT_F,
     pub content_height: f32,
@@ -1251,6 +1254,34 @@ fn layout_with_scale(width: f32, text_scale: f32) -> SettingsLayout {
         [first, second, third, fourth]
     };
     row_y += SPACE_2;
+    let replay_buttons = if inner_width >= 360.0 {
+        let button_width = ((inner_width - button_gap) * 0.5).max(0.0);
+        let first = rect(
+            inner_left,
+            row_y,
+            inner_left + button_width,
+            row_y + BUTTON_HEIGHT,
+        );
+        let second = rect(
+            first.right + button_gap,
+            row_y,
+            inner_right,
+            row_y + BUTTON_HEIGHT,
+        );
+        row_y = first.bottom;
+        [first, second]
+    } else {
+        let first = rect(inner_left, row_y, inner_right, row_y + BUTTON_HEIGHT);
+        let second = rect(
+            inner_left,
+            first.bottom + button_gap,
+            inner_right,
+            first.bottom + button_gap + BUTTON_HEIGHT,
+        );
+        row_y = second.bottom;
+        [first, second]
+    };
+    row_y += SPACE_2;
     let history_note = rect(inner_left, row_y, inner_right, row_y + 18.0);
     row_y += 22.0;
     let import_note = rect(inner_left, row_y, inner_right, row_y + 18.0);
@@ -1329,6 +1360,7 @@ fn layout_with_scale(width: f32, text_scale: f32) -> SettingsLayout {
         retention_row,
         protected_rows,
         data_buttons,
+        replay_buttons,
         history_note,
         import_note,
         content_height,
@@ -2078,6 +2110,22 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Action::Command(PageCommand::ClearUsage),
         Some(CLEAR_USAGE_FOCUS),
         !context.shell.usage_archive().is_empty(),
+    );
+    command_hit(
+        &mut hits,
+        context,
+        measured.replay_buttons[0],
+        Action::Command(PageCommand::ReplayOnboarding),
+        Some(REPLAY_WELCOME_FOCUS),
+        true,
+    );
+    command_hit(
+        &mut hits,
+        context,
+        measured.replay_buttons[1],
+        Action::Command(PageCommand::ReplayWhatsNew),
+        Some(REPLAY_WHATS_NEW_FOCUS),
+        true,
     );
     hits
 }
@@ -3857,6 +3905,28 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             Action::Command(PageCommand::ClearUsage),
             Some(CLEAR_USAGE_FOCUS),
             clear_usage_enabled,
+        );
+        draw_command_button_icon(
+            canvas,
+            context,
+            measured.replay_buttons[0],
+            Icon::Info,
+            "Show welcome again",
+            ButtonKind::Secondary,
+            Action::Command(PageCommand::ReplayOnboarding),
+            Some(REPLAY_WELCOME_FOCUS),
+            true,
+        );
+        draw_command_button_icon(
+            canvas,
+            context,
+            measured.replay_buttons[1],
+            Icon::Bell,
+            "Show what's new",
+            ButtonKind::Secondary,
+            Action::Command(PageCommand::ReplayWhatsNew),
+            Some(REPLAY_WHATS_NEW_FOCUS),
+            true,
         );
         let history_bounds = screen_rect(
             context.viewport,

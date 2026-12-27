@@ -457,7 +457,9 @@ The first launch shows a welcome popup and then asks how long reading history sh
 finishing either choice sets `onboardingSeen`. A short "What's new" notice is shown once to an
 existing profile when `whatsNewSeen` does not match the current notice identifier
 (`WHATS_NEW_ID`), and every close path (confirm, cancel, dismiss) records it so the notice
-never repeats uninvited.
+never repeats uninvited. Settings → Data & maintenance offers "Show welcome again" and
+"Show what's new" buttons that reopen the same dialogs; replaying never resets the seen state
+and acknowledging an already-seen notice is a no-op.
 
 Displayed timeline buckets carry their explicit `[start, end)` interval and aggregate metadata
 (average, min, max, observations and source resolution) from the shared bucket plan through

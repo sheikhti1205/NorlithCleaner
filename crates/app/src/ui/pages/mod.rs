@@ -2835,7 +2835,7 @@ pub const ACTIVITY_FOCUS: [FocusEntry; 7] = [
     },
 ];
 
-pub const SETTINGS_FOCUS: [FocusEntry; 99] = [
+pub const SETTINGS_FOCUS: [FocusEntry; 101] = [
     FocusEntry {
         focus: FocusId::new("settings-theme"),
         page: Page::Settings,
@@ -3275,6 +3275,18 @@ pub const SETTINGS_FOCUS: [FocusEntry; 99] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::CopyDiagnostics),
         label: "Copy diagnostics",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-replay-welcome"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ReplayOnboarding),
+        label: "Show welcome again",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-replay-whats-new"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::ReplayWhatsNew),
+        label: "Show what's new",
     },
     FocusEntry {
         focus: FocusId::new("settings-rail-variant"),
