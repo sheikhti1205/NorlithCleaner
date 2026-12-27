@@ -2482,6 +2482,13 @@ mod motion_frame_tests {
 
         shell.navigate(Page::Cpu);
         shell.set_preview_data(true);
+        // Scroll so the chart card and its animated plot stay inside the
+        // 760x620 motion capture viewport.
+        let chart_options = render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(300.0),
+            ..render::CaptureOptions::default()
+        };
         assert_motion_frames(
             &shell,
             &root,
@@ -2489,13 +2496,14 @@ mod motion_frame_tests {
             motion::CHART,
             0.0,
             1.0,
-            &options,
+            &chart_options,
         );
         let mut view = pages::PageViewState::default();
         view.set_presentation(Page::Cpu, crate::ui::charts::ChartPresentation::Bars);
         let bar_options = render::CaptureOptions {
             telemetry: Some(bundle.clone()),
             view: Some(view),
+            scroll_offset: Some(300.0),
             ..render::CaptureOptions::default()
         };
         assert_motion_frames(

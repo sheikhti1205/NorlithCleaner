@@ -405,6 +405,11 @@ pub fn live_window_label(seconds: u32) -> String {
 }
 
 /// Selector label for one range, including the saved Live duration.
+/// Ranges offered by the range menu. Live is chosen with its own button, not
+/// as a dropdown option.
+pub const CHART_RANGE_CHOICES: [Range; 4] =
+    [Range::Day, Range::Week, Range::Month, Range::Lifetime];
+
 pub fn range_selector_label(range: Range, live_seconds: u32) -> String {
     match range {
         Range::Live => format!("Live · {}", live_window_label(live_seconds)),
@@ -446,7 +451,7 @@ pub fn open_chart_menu_state(
 /// Option count of one chart menu.
 pub fn chart_menu_len(page: Page, kind: ChartMenuKind) -> usize {
     match kind {
-        ChartMenuKind::Range => Range::ALL.len(),
+        ChartMenuKind::Range => CHART_RANGE_CHOICES.len(),
         ChartMenuKind::Presentation => presentations_for_page(page).len(),
     }
 }
@@ -454,7 +459,7 @@ pub fn chart_menu_len(page: Page, kind: ChartMenuKind) -> usize {
 /// Initial highlighted option index for a newly opened menu.
 pub fn chart_menu_selected_index(view: &PageViewState, page: Page, kind: ChartMenuKind) -> usize {
     match kind {
-        ChartMenuKind::Range => Range::ALL
+        ChartMenuKind::Range => CHART_RANGE_CHOICES
             .iter()
             .position(|range| *range == view.range(page))
             .unwrap_or(0),
@@ -608,7 +613,7 @@ pub fn presentation_option_id(page: Page, presentation: ChartPresentation) -> St
 
 pub fn chart_menu_option_index_for_id(page: Page, kind: ChartMenuKind, id: &str) -> Option<usize> {
     match kind {
-        ChartMenuKind::Range => Range::ALL
+        ChartMenuKind::Range => CHART_RANGE_CHOICES
             .iter()
             .position(|range| range_option_id(page, *range) == id),
         ChartMenuKind::Presentation => presentations_for_page(page)
@@ -619,7 +624,7 @@ pub fn chart_menu_option_index_for_id(page: Page, kind: ChartMenuKind, id: &str)
 
 pub fn chart_menu_action_for_id(page: Page, kind: ChartMenuKind, id: &str) -> Option<Action> {
     match kind {
-        ChartMenuKind::Range => Range::ALL
+        ChartMenuKind::Range => CHART_RANGE_CHOICES
             .iter()
             .copied()
             .find(|range| range_option_id(page, *range) == id)
@@ -2021,7 +2026,7 @@ pub fn chart_controls_for_context(context: &PageContext<'_>) -> Option<ChartCont
 /// Options of one chart selector menu as actions with their visible labels.
 pub fn chart_menu_entries(context: &PageContext<'_>, kind: ChartMenuKind) -> Vec<(Action, String)> {
     match kind {
-        ChartMenuKind::Range => Range::ALL
+        ChartMenuKind::Range => CHART_RANGE_CHOICES
             .iter()
             .copied()
             .map(|range| {
@@ -2081,7 +2086,7 @@ pub fn paint_chart_menu(canvas: &Canvas<'_>, context: &PageContext<'_>, menu: &C
     let entries = chart_menu_entries(context, menu.kind);
     let labels: Vec<&str> = entries.iter().map(|(_, label)| label.as_str()).collect();
     let selected = match menu.kind {
-        ChartMenuKind::Range => Range::ALL
+        ChartMenuKind::Range => CHART_RANGE_CHOICES
             .iter()
             .position(|range| *range == context.range()),
         ChartMenuKind::Presentation => presentations_for_page(context.page)
@@ -2363,12 +2368,18 @@ pub struct FocusEntry {
     pub label: &'static str,
 }
 
-pub const OVERVIEW_FOCUS: [FocusEntry; 8] = [
+pub const OVERVIEW_FOCUS: [FocusEntry; 9] = [
     FocusEntry {
         focus: FocusId::new("page-overview-range"),
         page: Page::Overview,
         control: PageControl::Range,
         label: "Overview chart range",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-overview-live"),
+        page: Page::Overview,
+        control: PageControl::Command(PageCommand::GoLive),
+        label: "Show live Overview chart",
     },
     FocusEntry {
         focus: FocusId::new("page-overview-presentation"),
@@ -2416,12 +2427,18 @@ pub const OVERVIEW_FOCUS: [FocusEntry; 8] = [
     },
 ];
 
-pub const CPU_FOCUS: [FocusEntry; 8] = [
+pub const CPU_FOCUS: [FocusEntry; 9] = [
     FocusEntry {
         focus: FocusId::new("page-cpu-range"),
         page: Page::Cpu,
         control: PageControl::Range,
         label: "CPU chart range",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-cpu-live"),
+        page: Page::Cpu,
+        control: PageControl::Command(PageCommand::GoLive),
+        label: "Show live CPU chart",
     },
     FocusEntry {
         focus: FocusId::new("page-cpu-presentation"),
@@ -2469,12 +2486,18 @@ pub const CPU_FOCUS: [FocusEntry; 8] = [
     },
 ];
 
-pub const MEMORY_FOCUS: [FocusEntry; 8] = [
+pub const MEMORY_FOCUS: [FocusEntry; 9] = [
     FocusEntry {
         focus: FocusId::new("page-memory-range"),
         page: Page::Memory,
         control: PageControl::Range,
         label: "Memory chart range",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-memory-live"),
+        page: Page::Memory,
+        control: PageControl::Command(PageCommand::GoLive),
+        label: "Show live Memory chart",
     },
     FocusEntry {
         focus: FocusId::new("page-memory-presentation"),
@@ -2522,12 +2545,18 @@ pub const MEMORY_FOCUS: [FocusEntry; 8] = [
     },
 ];
 
-pub const GPU_FOCUS: [FocusEntry; 8] = [
+pub const GPU_FOCUS: [FocusEntry; 9] = [
     FocusEntry {
         focus: FocusId::new("page-gpu-range"),
         page: Page::Gpu,
         control: PageControl::Range,
         label: "GPU chart range",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-gpu-live"),
+        page: Page::Gpu,
+        control: PageControl::Command(PageCommand::GoLive),
+        label: "Show live GPU chart",
     },
     FocusEntry {
         focus: FocusId::new("page-gpu-presentation"),
@@ -2575,12 +2604,18 @@ pub const GPU_FOCUS: [FocusEntry; 8] = [
     },
 ];
 
-pub const NPU_FOCUS: [FocusEntry; 6] = [
+pub const NPU_FOCUS: [FocusEntry; 7] = [
     FocusEntry {
         focus: FocusId::new("page-npu-range"),
         page: Page::Npu,
         control: PageControl::Range,
         label: "NPU chart range",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-npu-live"),
+        page: Page::Npu,
+        control: PageControl::Command(PageCommand::GoLive),
+        label: "Show live NPU chart",
     },
     FocusEntry {
         focus: FocusId::new("page-npu-presentation"),
@@ -2616,12 +2651,18 @@ pub const NPU_FOCUS: [FocusEntry; 6] = [
     },
 ];
 
-pub const STORAGE_FOCUS: [FocusEntry; 6] = [
+pub const STORAGE_FOCUS: [FocusEntry; 7] = [
     FocusEntry {
         focus: FocusId::new("page-storage-range"),
         page: Page::Storage,
         control: PageControl::Range,
         label: "Storage chart range",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-storage-live"),
+        page: Page::Storage,
+        control: PageControl::Command(PageCommand::GoLive),
+        label: "Show live Storage chart",
     },
     FocusEntry {
         focus: FocusId::new("page-storage-presentation"),
@@ -2657,12 +2698,18 @@ pub const STORAGE_FOCUS: [FocusEntry; 6] = [
     },
 ];
 
-pub const BATTERY_FOCUS: [FocusEntry; 6] = [
+pub const BATTERY_FOCUS: [FocusEntry; 7] = [
     FocusEntry {
         focus: FocusId::new("page-battery-range"),
         page: Page::Battery,
         control: PageControl::Range,
         label: "Battery chart range",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-battery-live"),
+        page: Page::Battery,
+        control: PageControl::Command(PageCommand::GoLive),
+        label: "Show live Battery chart",
     },
     FocusEntry {
         focus: FocusId::new("page-battery-presentation"),
@@ -2698,12 +2745,18 @@ pub const BATTERY_FOCUS: [FocusEntry; 6] = [
     },
 ];
 
-pub const NETWORK_FOCUS: [FocusEntry; 6] = [
+pub const NETWORK_FOCUS: [FocusEntry; 7] = [
     FocusEntry {
         focus: FocusId::new("page-network-range"),
         page: Page::Network,
         control: PageControl::Range,
         label: "Network chart range",
+    },
+    FocusEntry {
+        focus: FocusId::new("page-network-live"),
+        page: Page::Network,
+        control: PageControl::Command(PageCommand::GoLive),
+        label: "Show live Network chart",
     },
     FocusEntry {
         focus: FocusId::new("page-network-presentation"),
@@ -3889,6 +3942,14 @@ pub fn range_focus_id(page: Page) -> Option<FocusId> {
         .map(|entry| entry.focus)
 }
 
+/// Focus id of a page's standalone Live button, when present.
+pub fn live_focus_id(page: Page) -> Option<FocusId> {
+    focus_entries(page)
+        .iter()
+        .find(|entry| entry.control == PageControl::Command(PageCommand::GoLive))
+        .map(|entry| entry.focus)
+}
+
 /// Focus id of a page's presentation control, when present.
 pub fn presentation_focus_id(page: Page) -> Option<FocusId> {
     focus_entries(page)
@@ -4318,26 +4379,30 @@ pub fn grid_layout(
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChartControlsLayout {
     pub range: D2D_RECT_F,
+    pub live: D2D_RECT_F,
     pub presentation: D2D_RECT_F,
     pub range_label: D2D_RECT_F,
     pub presentation_label: D2D_RECT_F,
     pub height: f32,
 }
 
-/// Lays out the time-range and presentation dropdown fields above a chart,
-/// stacking them when the width cannot fit both at the current text scale.
+/// Lays out the time-range dropdown, standalone Live button and presentation
+/// dropdown above a chart, stacking them when the width cannot fit them.
 pub fn chart_controls_layout(width: f32, y: f32) -> ChartControlsLayout {
     let width = width.max(0.0);
     let scale = charts::text_scale_factor().clamp(0.8, 2.0);
-    let range_label_w = (76.0 * scale).max(52.0);
-    let presentation_label_w = (86.0 * scale).max(62.0);
-    let range_field_w = (150.0 * scale).max(110.0);
-    let presentation_field_w = (132.0 * scale).max(96.0);
+    let range_label_w = (64.0 * scale).max(48.0);
+    let presentation_label_w = (74.0 * scale).max(58.0);
+    let range_field_w = (130.0 * scale).max(104.0);
+    let live_w = (88.0 * scale).max(92.0);
+    let presentation_field_w = (112.0 * scale).max(92.0);
     let label_gap = SPACE_1;
-    let group_gap = SPACE_4;
+    let group_gap = SPACE_3;
     let total = range_label_w
         + label_gap
         + range_field_w
+        + label_gap
+        + live_w
         + group_gap
         + presentation_label_w
         + label_gap
@@ -4347,7 +4412,9 @@ pub fn chart_controls_layout(width: f32, y: f32) -> ChartControlsLayout {
         let range_label = rect(x, y, x + range_label_w, y + CONTROL_HEIGHT);
         x += range_label_w + label_gap;
         let range = rect(x, y, x + range_field_w, y + CONTROL_HEIGHT);
-        x += range_field_w + group_gap;
+        x += range_field_w + label_gap;
+        let live = rect(x, y, x + live_w, y + CONTROL_HEIGHT);
+        x += live_w + group_gap;
         let presentation_label = rect(x, y, x + presentation_label_w, y + CONTROL_HEIGHT);
         x += presentation_label_w + label_gap;
         let presentation = rect(
@@ -4358,6 +4425,7 @@ pub fn chart_controls_layout(width: f32, y: f32) -> ChartControlsLayout {
         );
         ChartControlsLayout {
             range,
+            live,
             presentation,
             range_label,
             presentation_label,
@@ -4369,7 +4437,14 @@ pub fn chart_controls_layout(width: f32, y: f32) -> ChartControlsLayout {
         let presentation_label_w = presentation_label_w.min(label_cap);
         let range_label = rect(0.0, y, range_label_w, y + CONTROL_HEIGHT);
         let range_left = (range_label.right + label_gap).min(width);
-        let range = rect(range_left, y, width, y + CONTROL_HEIGHT);
+        let live_left = (width - live_w).max(range_left);
+        let range = rect(
+            range_left,
+            y,
+            (live_left - SPACE_2).max(range_left),
+            y + CONTROL_HEIGHT,
+        );
+        let live = rect(live_left, y, width, y + CONTROL_HEIGHT);
         let presentation_top = y + CONTROL_HEIGHT + SPACE_2;
         let presentation_label = rect(
             0.0,
@@ -4386,6 +4461,7 @@ pub fn chart_controls_layout(width: f32, y: f32) -> ChartControlsLayout {
         );
         ChartControlsLayout {
             range,
+            live,
             presentation,
             range_label,
             presentation_label,
@@ -4597,6 +4673,16 @@ pub fn control_hits(
             focus: range_focus_id(page),
         });
     }
+    let live_screen = screen_rect(viewport, controls.live, scroll_offset);
+    if let Some(bounds) = clip_rect(live_screen, viewport) {
+        if let Some(focus) = live_focus_id(page) {
+            hits.push(HitRegion {
+                bounds,
+                action: Action::Command(PageCommand::GoLive),
+                focus: Some(focus),
+            });
+        }
+    }
     let presentation_screen = screen_rect(viewport, controls.presentation, scroll_offset);
     if let Some(bounds) = clip_rect(presentation_screen, viewport) {
         hits.push(HitRegion {
@@ -4642,6 +4728,22 @@ pub fn draw_chart_controls(
         range_open,
         range_hover,
         context.focused == range_focus_id(context.page),
+    );
+    let live_active = context.range() == Range::Live && !context.is_inspecting();
+    draw_command_button_icon(
+        canvas,
+        context,
+        controls.live,
+        Icon::Play,
+        if live_active { "Live" } else { "Go live" },
+        if live_active {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Secondary
+        },
+        Action::Command(PageCommand::GoLive),
+        live_focus_id(context.page),
+        true,
     );
     let presentation_label = screen_rect(
         context.viewport,
@@ -4793,11 +4895,16 @@ pub fn chart_control_bounds(context: &PageContext<'_>, focus: FocusId) -> Option
     }
     let chart = main_chart_bounds(context)?;
     let card_width = (chart.right - chart.left).max(0.0);
-    if range_focus_id(page) == Some(focus) || presentation_focus_id(page) == Some(focus) {
+    if range_focus_id(page) == Some(focus)
+        || live_focus_id(page) == Some(focus)
+        || presentation_focus_id(page) == Some(focus)
+    {
         let height = chart_controls_layout(card_width, 0.0).height;
         let controls = chart_controls_layout(card_width, (chart.top - SPACE_2 - height).max(0.0));
         return Some(if range_focus_id(page) == Some(focus) {
             controls.range
+        } else if live_focus_id(page) == Some(focus) {
+            controls.live
         } else {
             controls.presentation
         });
@@ -8246,13 +8353,18 @@ mod tests {
         assert!(compact.range.bottom < compact.presentation.top);
         let viewport = rect(20.0, 40.0, 340.0, 600.0);
         let hits = control_hits(Page::Overview, viewport, 0.0, &compact);
-        assert_eq!(hits.len(), 2);
+        assert_eq!(hits.len(), 3);
         assert!(hits
             .iter()
             .any(|hit| hit.action == Action::OpenChartMenu(Page::Overview, ChartMenuKind::Range)));
+        assert!(hits
+            .iter()
+            .any(|hit| hit.action == Action::Command(PageCommand::GoLive)));
         assert!(hits.iter().any(|hit| {
             hit.action == Action::OpenChartMenu(Page::Overview, ChartMenuKind::Presentation)
         }));
+        assert!(wide.range.right <= wide.live.left);
+        assert!(wide.live.right <= wide.presentation.left);
         for hit in &hits {
             assert!(contains(viewport, hit.bounds.left, hit.bounds.top));
             assert!(hit.bounds.right <= viewport.right + 1e-3);
@@ -8329,9 +8441,18 @@ mod tests {
         let other = open_chart_menu_state(Some(opened), Page::Cpu, ChartMenuKind::Presentation, 0)
             .expect("other field replaces menu");
         assert_eq!(other.kind, ChartMenuKind::Presentation);
-        assert_eq!(move_chart_menu_highlight(opened, -1).highlighted, 4);
+        assert_eq!(move_chart_menu_highlight(opened, -1).highlighted, 3);
         assert_eq!(move_chart_menu_highlight(opened, 1).highlighted, 1);
-        assert_eq!(set_chart_menu_highlight(opened, 99).highlighted, 4);
+        assert_eq!(set_chart_menu_highlight(opened, 99).highlighted, 3);
+        assert_eq!(chart_menu_len(Page::Cpu, ChartMenuKind::Range), 4);
+        assert_eq!(
+            chart_menu_action_for_id(
+                Page::Cpu,
+                ChartMenuKind::Range,
+                &range_option_id(Page::Cpu, Range::Live)
+            ),
+            None
+        );
         assert_eq!(chart_menu_click(Some(2), false), ChartMenuClick::Option(2));
         assert_eq!(chart_menu_click(None, true), ChartMenuClick::Field);
         assert_eq!(chart_menu_click(None, false), ChartMenuClick::Dismiss);
@@ -8532,7 +8653,7 @@ mod tests {
             Page::Battery,
             Page::Network,
         ] {
-            for range in Range::ALL {
+            for range in CHART_RANGE_CHOICES {
                 let id = range_option_id(page, range);
                 assert!(id.starts_with(&format!("page-{}-range-", page_route_slug(page))));
                 assert_eq!(
@@ -8540,6 +8661,14 @@ mod tests {
                     Some(Action::SetRange(page, range))
                 );
             }
+            assert_eq!(
+                chart_menu_action_for_id(
+                    page,
+                    ChartMenuKind::Range,
+                    &range_option_id(page, Range::Live)
+                ),
+                None
+            );
             for &presentation in presentations_for_page(page) {
                 let id = presentation_option_id(page, presentation);
                 assert_eq!(
@@ -8578,9 +8707,14 @@ mod tests {
         let state = PageViewState::default();
         assert_eq!(state.chart_height(), CHART_CARD_DEFAULT_HEIGHT);
         for page in [Page::Overview, Page::Cpu, Page::Memory, Page::Gpu] {
-            assert_eq!(focus_order(page).len(), 8);
+            assert_eq!(focus_order(page).len(), 9);
             assert!(range_focus_id(page).is_some());
             assert!(presentation_focus_id(page).is_some());
+            let live = live_focus_id(page).expect("live focus");
+            assert_eq!(
+                focus_action(page, live, &state),
+                Some(Action::Command(PageCommand::GoLive))
+            );
             let decrease = chart_height_decrease_focus_id(page).expect("chart height decrease");
             assert_eq!(
                 focus_action(page, decrease, &state),
@@ -8620,16 +8754,17 @@ mod tests {
             assert_eq!(surface(page), PageSurface::Rich);
         }
         for page in [Page::Npu, Page::Storage, Page::Battery] {
-            assert_eq!(focus_order(page).len(), 6);
+            assert_eq!(focus_order(page).len(), 7);
             assert!(range_focus_id(page).is_some());
             assert!(presentation_focus_id(page).is_some());
+            assert!(live_focus_id(page).is_some());
             assert!(chart_height_decrease_focus_id(page).is_some());
             assert!(chart_height_handle_focus_id(page).is_some());
             assert!(chart_height_increase_focus_id(page).is_some());
             assert_eq!(surface(page), PageSurface::Rich);
         }
         for (page, len) in [
-            (Page::Network, 6),
+            (Page::Network, 7),
             (Page::Usage, 22),
             (Page::Cleanup, 10),
             (Page::Schedule, 4),

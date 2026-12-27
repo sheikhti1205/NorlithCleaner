@@ -406,6 +406,7 @@ pub enum PageCommand {
     ClearActivity,
     ClearHistory,
     ClearUsage,
+    GoLive,
     ReplayOnboarding,
     ReplayWhatsNew,
     Export {
@@ -2648,6 +2649,7 @@ impl Shell {
             }
             PageCommand::ClearHistory => {}
             PageCommand::ClearUsage => {}
+            PageCommand::GoLive => {}
             PageCommand::ReplayOnboarding | PageCommand::ReplayWhatsNew => {}
             PageCommand::ExportUsage { json } => {
                 let _ = self.export_usage_archive(json);

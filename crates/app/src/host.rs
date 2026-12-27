@@ -459,7 +459,7 @@ fn chart_resize_handle_region(page: Page, region: &pages::HitRegion) -> bool {
 /// Action for one chart selector menu option index.
 fn chart_menu_action_at(menu: pages::ChartMenuState, index: usize) -> Option<pages::Action> {
     match menu.kind {
-        pages::ChartMenuKind::Range => Range::ALL
+        pages::ChartMenuKind::Range => pages::CHART_RANGE_CHOICES
             .get(index)
             .copied()
             .map(|range| pages::Action::SetRange(menu.page, range)),
@@ -2134,6 +2134,22 @@ impl App {
             }
             PageCommand::AcknowledgeAlerts => {
                 self.acknowledge_alerts();
+            }
+            PageCommand::GoLive => {
+                let page = self.shell.current_page();
+                let changed = if self.page_view.range(page) != Range::Live {
+                    let previous = self.page_view.selection(page);
+                    self.page_view.set_range(page, Range::Live);
+                    self.page_view.selection(page) != previous
+                } else {
+                    self.page_view.resume_chart_view(page)
+                };
+                if changed {
+                    self.persist_chart_view();
+                    self.refresh_chart_focus_order();
+                    self.restart_chart_motion();
+                    self.hover.page_action = None;
+                }
             }
             PageCommand::ReplayOnboarding => {
                 self.open_dialog(Dialog::onboarding(), DialogAction::Onboarding);
@@ -8451,7 +8467,7 @@ mod tests {
                 right: 220.0,
                 bottom: 152.0,
             },
-            5,
+            4,
             ui::content_viewport(&layout),
             0.0,
         );
@@ -8460,16 +8476,16 @@ mod tests {
             menu: pages::ChartMenuState {
                 page: Page::Overview,
                 kind: pages::ChartMenuKind::Range,
-                highlighted: 2,
+                highlighted: 1,
                 scroll_start: 0,
             },
-            options: Range::ALL
+            options: pages::CHART_RANGE_CHOICES
                 .iter()
                 .copied()
                 .map(|range| A11yChartMenuOption {
                     id: pages::range_option_id(Page::Overview, range),
                     label: pages::range_selector_label(range, 21_600),
-                    selected: range == Range::Live,
+                    selected: range == Range::Week,
                 })
                 .collect(),
         };
@@ -8508,11 +8524,9 @@ mod tests {
         assert_eq!(option.role, A11yRole::ListItem);
         assert_eq!(option.name, "1W · 7 days");
         let live_id = pages::range_option_id(Page::Overview, Range::Live);
-        let live = tree.node_by_id(&live_id).expect("live option");
-        assert_eq!(live.state.selected, Some(true));
+        assert!(tree.node_by_id(&live_id).is_none());
         let highlighted = tree.node_by_id(&week_id).expect("highlighted week option");
         assert!(highlighted.state.focused);
-        assert!(!live.state.focused);
     }
 
     #[test]

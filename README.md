@@ -52,9 +52,10 @@ until a stable release exists here.
   once the selected duration fills, only real recorded timestamps are labelled, and inspecting
   ignores the fill direction. A single retained aggregate renders instead of being reported as
   empty.
-  Time range and presentation are dropdowns; Combo opens a Customize Combo popup that
-  assigns Bars, Line, Area, Dots or Dotted to each series (and an optional overlay for a
-  single series), saved per page and keyed by metric id.
+  Time range (1D, 1W, 1M and All) and presentation are dropdowns, with a separate Live
+  button that switches to the live window or resumes a Live inspection; Combo opens a
+  Customize Combo popup that assigns Bars, Line, Area, Dots or Dotted to each series (and
+  an optional overlay for a single series), saved per page and keyed by metric id.
 - The Network page chart plots Receive, Send and a combined Total series; a bucket missing
   either direction stays a gap rather than under-reporting the total.
 - Settings groups its controls into six sections with a compact jump bar: Appearance & display,

@@ -407,7 +407,10 @@ Ctrl+0 or double-click on the plot returns to Following. Missing buckets stay no
 markers instead of zero, and axis labels follow the visible duration rather than the range
 name. Legacy fractional `chartZooms` still load without becoming a saved Live duration.
 The timeline range and presentation selectors are dropdown fields rather than segmented
-controls; each opens a transient option list, and choosing Combo opens the Customize Combo
+controls; the range dropdown offers only 1D, 1W, 1M and All (one year), and Live is a
+separate button beside it that reads Live while following the live window and Go live
+otherwise; clicking it switches any other range to Live or resumes a Live inspection.
+Each dropdown opens a transient option list, and choosing Combo opens the Customize Combo
 popup. That popup edits a draft of per-series Combo styles (Bars, Line, Area, Dots or
 Dotted; single-series charts add an optional overlay), with Reset, Cancel and Apply.
 Apply saves the styles and Combo presentation together as `chartComboStyles`, an array in
