@@ -170,7 +170,9 @@ until a stable release exists here.
   and scrolls when more than four items are enabled.
 - Records a complete local usage archive (foreground apps, sessions, battery sessions and
   metric day summaries) with calendar browsing, day timelines, search, sorting and JSON/CSV
-  export, separate from cleanup Activity and metric history.
+  export, separate from cleanup Activity and metric history. Usage history opens on the
+  latest recorded archive day (or today when there is no history); browsing calendar months
+  changes only the visible month until a date is selected.
 - Copies a diagnostics description that contains no user name, computer name, path or
   list of running programs.
 - Can copy the operation selection and the start-with-Windows choice from Windows Memory

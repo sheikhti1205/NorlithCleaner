@@ -1277,7 +1277,8 @@ impl Shell {
     }
 
     /// Current Usage history calendar month and selected day. Defaults to the
-    /// current UTC day and keeps the selected day inside the visible month.
+    /// latest recorded archive day, or the current UTC day when there is no
+    /// history yet, and keeps the selected day inside the visible month.
     pub fn usage_calendar(&self) -> UsageCalendarState {
         if let Some(state) = self.ui.lock().unwrap().usage_calendar.clone() {
             return state;
@@ -1285,7 +1286,13 @@ impl Shell {
         let today = norlith_core::usage::utc_day_index_from_ms(
             crate::activity_store::system_time_to_unix_ms(std::time::SystemTime::now()) as i64,
         );
-        let state = UsageCalendarState::new(today);
+        let latest = self
+            .usage_archive
+            .lock()
+            .unwrap()
+            .period_summary(norlith_core::usage::UsageRange::AllTime)
+            .last_recorded_day;
+        let state = UsageCalendarState::opening(today, latest);
         self.ui.lock().unwrap().usage_calendar = Some(state.clone());
         state
     }
@@ -4736,6 +4743,27 @@ mod tests {
             ui.data_chart_modes[DataChartSection::ActivitySchedules.index()],
             DataChartMode::List
         );
+    }
+
+    #[test]
+    fn usage_calendar_opens_on_the_latest_recorded_day_from_the_archive() {
+        let (shell, _) = draft_shell(Vec::new());
+        let today = norlith_core::usage::utc_day_index_from_ms(
+            crate::activity_store::system_time_to_unix_ms(std::time::SystemTime::now()) as i64,
+        );
+        assert_eq!(shell.usage_calendar().selected_day, today);
+
+        let (shell, _) = draft_shell(Vec::new());
+        let recorded_day = today - 5;
+        let mut archive = norlith_core::usage::UsageStore::new(0);
+        assert!(archive.record_metric_sample(
+            "cpu.total",
+            "percent",
+            recorded_day * 86_400_000 + 12 * 3_600_000,
+            42.0
+        ));
+        shell.set_usage_archive(archive);
+        assert_eq!(shell.usage_calendar().selected_day, recorded_day);
     }
 
     #[test]

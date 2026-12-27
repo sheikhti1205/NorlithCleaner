@@ -74,23 +74,22 @@ pub struct UsageCalendarState {
 
 impl UsageCalendarState {
     pub fn new(today_day: i64) -> Self {
+        Self::opening(today_day, None)
+    }
+
+    /// Opens on the latest recorded day when there is history, otherwise on today.
+    pub fn opening(today_day: i64, latest_recorded_day: Option<i64>) -> Self {
         let mut state = Self {
             visible_month: 0,
             selected_day: today_day,
         };
-        state.select_day(today_day);
+        state.select_day(latest_recorded_day.unwrap_or(today_day));
         state
     }
 
-    /// Moves the visible month. When the selected day is not in the new month,
-    /// the new month's first day becomes selected.
+    /// Moves the visible month without silently changing the selected day.
     pub fn navigate_month(&mut self, delta: i32) {
         self.visible_month = self.visible_month.saturating_add(i64::from(delta));
-        if let Some((start, end)) = month_day_bounds(self.visible_month) {
-            if self.selected_day < start || self.selected_day >= end {
-                self.selected_day = start;
-            }
-        }
     }
 
     pub fn select_day(&mut self, day: i64) {
@@ -2694,20 +2693,28 @@ mod tests {
     }
 
     #[test]
-    fn usage_calendar_starts_on_today_and_navigates_months() {
+    fn usage_calendar_opens_on_latest_recorded_day_and_browses_without_selecting() {
         let mut state = UsageCalendarState::new(20_000);
         assert_eq!(state.selected_day, 20_000);
         assert_eq!(state.month_label().len(), 7);
         let original_month = state.visible_month;
         state.navigate_month(-1);
         assert_eq!(state.visible_month, original_month - 1);
-        let (year, month) = month_parts(state.visible_month);
+        assert_eq!(state.selected_day, 20_000);
+
+        let latest = UsageCalendarState::opening(20_000, Some(19_900));
+        assert_eq!(latest.selected_day, 19_900);
+        let saved_day = civil_date_from_day(19_900);
         assert_eq!(
-            state.selected_day,
-            month_day_bounds(month_index(year, month).unwrap())
-                .unwrap()
-                .0
+            latest.visible_month,
+            month_index(saved_day.year, saved_day.month).unwrap()
         );
+        assert_eq!(latest.selected_date_label(), "2024-06-26");
+        assert_eq!(
+            UsageCalendarState::opening(20_000, None).selected_day,
+            20_000
+        );
+
         state.navigate_month(1);
         assert_eq!(state.visible_month, original_month);
         state.select_day(20_010);

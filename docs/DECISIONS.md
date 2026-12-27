@@ -775,6 +775,11 @@ geometry and ring sizes remain controlled only by Rail size, and the settings ra
 uses the same rail scale. Each control has minus/plus buttons and a stepped slider in
 Settings and applies live while dragged or changed.
 
+Usage history opens on the latest recorded archive day, falling back to today only when the
+archive has no recorded days. Browsing calendar months changes the visible month without
+selecting day one, so an older month is never mistaken for the selected date until a day is
+picked.
+
 ## Known upstream failure modes
 
 The upstream project has reports of the window freezing, of Optimize getting stuck, and of
