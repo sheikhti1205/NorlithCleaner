@@ -592,7 +592,8 @@ the contrast checks passing. The secondary palette mirrors these roles so shell,
 pages agree.
 
 Settings replaces the wrapping jump-chip bar with a pinned dropdown section picker that
-shows one selected section at a time (Appearance by default). Layout moves only the selected
+shows one selected section at a time (Appearance by default). The Settings column is capped
+at 880 DIP on wide windows. Layout moves only the selected
 section directly below the picker and sizes the scrollable content to that card; unselected
 sections are neither drawn nor hit-tested, and their controls are excluded from focus order
 and accessibility nodes. The picker menu lists all six full section names with the current

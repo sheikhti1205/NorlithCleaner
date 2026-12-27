@@ -288,6 +288,9 @@ impl SettingsSection {
     }
 }
 
+/// Settings uses one readable column even when the window is wider.
+pub const SETTINGS_COLUMN_MAX_WIDTH: f32 = 880.0;
+
 const TOGGLE_ROW_HEIGHT: f32 = 56.0;
 const SEGMENT_ROW_HEIGHT: f32 = 64.0;
 const ADJUST_ROW_HEIGHT: f32 = 48.0;
@@ -1248,7 +1251,7 @@ fn layout_with_scale(
     alert_visible: bool,
     selected_section: Option<SettingsSection>,
 ) -> SettingsLayout {
-    let width = width.max(0.0);
+    let width = width.max(0.0).min(SETTINGS_COLUMN_MAX_WIDTH);
     let scale = sanitize_text_scale(text_scale);
     let header = page_header_layout(width);
     let inner_left = SPACE_4.min(width);
@@ -5519,6 +5522,22 @@ mod tests {
                 < large_text_narrow.chart_fill_tiles[1].top
         );
         assert!(large_text_narrow.chart_card.bottom <= large_text_narrow.rail_card.top);
+    }
+
+    #[test]
+    fn settings_column_caps_at_880_dip_on_wide_windows() {
+        for width in [720.0_f32, 880.0, 1024.0, 1600.0] {
+            let layout = layout_for(width);
+            let expected = width.min(SETTINGS_COLUMN_MAX_WIDTH);
+            assert!(layout.appearance_card.right <= expected + 1e-3);
+            assert!(layout.header.right <= expected + 1e-3);
+            assert!(layout.section_picker.right <= expected + 1e-3);
+            assert!(layout.content_height.is_finite() && layout.content_height > 0.0);
+        }
+        let wide = layout_for(1600.0);
+        let capped = layout_for(SETTINGS_COLUMN_MAX_WIDTH);
+        assert!((wide.appearance_card.right - capped.appearance_card.right).abs() < 1e-3);
+        assert!((wide.content_height - capped.content_height).abs() < 1e-3);
     }
 
     #[test]
