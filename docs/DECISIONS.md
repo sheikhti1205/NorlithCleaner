@@ -521,8 +521,11 @@ a versioned tab-separated `machine-samples.log` under the machine data folder, o
 FNV-1a-checksummed batch line per machine sample (boot id, sequence, UTC time, uptime,
 CPU percent, memory, disk and network totals; never app names or user identity). Appends
 are bounded to 256 samples and flushed; reads ignore a torn final line, skip and count
-interior corrupt lines, and reject an unknown header. The service registration and Settings
-controls remain to be wired once the recorder backend is complete.
+interior corrupt lines, and reject an unknown header. Service registration and control
+commands are built and parsed in `platform::service` (`NorlithCleanerRecorder`, automatic
+start under `NT AUTHORITY\LocalService`, `--service` binary path, create/delete/start/stop/
+query with injected runner tests). The service host loop and Settings controls remain to be
+wired once the recorder backend is complete.
 
 The first launch shows a welcome popup and then asks how long reading history should be kept;
 finishing either choice sets `onboardingSeen`. A short "What's new" notice is shown once to an

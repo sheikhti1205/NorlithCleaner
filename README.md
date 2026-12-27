@@ -69,7 +69,8 @@ until a stable release exists here.
 - Settings hides its alert banner while there are no active alerts and shows it with the
   active count and Acknowledge action when an issue is open.
 - The boot recorder backend starts with a versioned, checksummed machine-only sample log
-  contract under ProgramData (no app names); service registration and controls are next.
+  contract under ProgramData (no app names); service registration/control commands are in
+  place; the service host loop and Settings controls are next.
 - The Network page chart plots Receive, Send and a combined Total series; a bucket missing
   either direction stays a gap rather than under-reporting the total.
 - Settings groups its controls into six sections with a compact jump bar: Appearance & display,
