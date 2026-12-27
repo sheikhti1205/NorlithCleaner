@@ -1,4 +1,4 @@
-﻿//! Shared page framework for the dashboard.
+//! Shared page framework for the dashboard.
 //!
 //! Pages receive one [`PageContext`], paint through the shared widget and chart
 //! modules, and return a [`PageOutput`] whose content height and hit regions use
@@ -407,18 +407,18 @@ pub fn live_window_label(seconds: u32) -> String {
 /// Selector label for one range, including the saved Live duration.
 pub fn range_selector_label(range: Range, live_seconds: u32) -> String {
     match range {
-        Range::Live => format!("Live Â· {}", live_window_label(live_seconds)),
-        Range::Day => "1D Â· 24 hours".to_string(),
-        Range::Week => "1W Â· 7 days".to_string(),
-        Range::Month => "1M Â· Month".to_string(),
-        Range::Lifetime => "All Â· 365 days".to_string(),
+        Range::Live => format!("Live · {}", live_window_label(live_seconds)),
+        Range::Day => "1D · 24 hours".to_string(),
+        Range::Week => "1W · 7 days".to_string(),
+        Range::Month => "1M · Month".to_string(),
+        Range::Lifetime => "All · 365 days".to_string(),
     }
 }
 
 /// Label shown in the presentation selector; Combo advertises its editor.
 pub fn presentation_selector_label(presentation: ChartPresentation) -> &'static str {
     if presentation == ChartPresentation::Combo {
-        "Combo Â· Edit"
+        "Combo · Edit"
     } else {
         presentation.label()
     }
@@ -1089,8 +1089,8 @@ impl PageViewState {
 
     /// Pans by wheel notches in absolute time, keeping the visible duration.
     /// Panning can move back through every retained reading (`earliest_at`)
-    /// even when no zoom was applied first. Reaching the newest edge resumes
-    /// Following; otherwise the page enters or stays in `Inspecting`.
+    /// even when no zoom was applied first. Reaching the newest edge on Live
+    /// resumes Following; otherwise the page enters or stays in `Inspecting`.
     pub fn pan_chart_time(
         &mut self,
         page: Page,
@@ -8222,7 +8222,7 @@ mod tests {
         }
         assert_eq!(
             presentation_selector_label(ChartPresentation::Combo),
-            "Combo Â· Edit"
+            "Combo · Edit"
         );
         assert_eq!(
             presentation_selector_label(ChartPresentation::Bars),
@@ -8302,16 +8302,16 @@ mod tests {
 
     #[test]
     fn range_labels_reflect_live_duration_and_fixed_ranges() {
-        assert_eq!(range_selector_label(Range::Live, 21_600), "Live Â· 6 hours");
-        assert_eq!(range_selector_label(Range::Live, 5_400), "Live Â· 90 min");
-        assert_eq!(range_selector_label(Range::Live, 60), "Live Â· 1 min");
-        assert_eq!(range_selector_label(Range::Live, 3_600), "Live Â· 1 hour");
-        assert_eq!(range_selector_label(Range::Day, 21_600), "1D Â· 24 hours");
-        assert_eq!(range_selector_label(Range::Week, 21_600), "1W Â· 7 days");
-        assert_eq!(range_selector_label(Range::Month, 21_600), "1M Â· Month");
+        assert_eq!(range_selector_label(Range::Live, 21_600), "Live · 6 hours");
+        assert_eq!(range_selector_label(Range::Live, 5_400), "Live · 90 min");
+        assert_eq!(range_selector_label(Range::Live, 60), "Live · 1 min");
+        assert_eq!(range_selector_label(Range::Live, 3_600), "Live · 1 hour");
+        assert_eq!(range_selector_label(Range::Day, 21_600), "1D · 24 hours");
+        assert_eq!(range_selector_label(Range::Week, 21_600), "1W · 7 days");
+        assert_eq!(range_selector_label(Range::Month, 21_600), "1M · Month");
         assert_eq!(
             range_selector_label(Range::Lifetime, 21_600),
-            "All Â· 365 days"
+            "All · 365 days"
         );
         assert_eq!(live_window_label(90), "90 s");
         assert_eq!(live_window_label(45), "1 min");
