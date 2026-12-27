@@ -569,7 +569,9 @@ fill with accent outline and optional focus ring); Settings chart-fill and rail-
 plus Usage history calendar day cells now share that primitive. Segmented selectors use
 `Canvas::segment_choice` for selected/hovered segments over their shared track, and process
 table hover/selection rows use `choice_tile` so table highlighting matches other selectable
-surfaces.
+surfaces. Text inputs (Settings rail accent and protected-name fields, Usage history search,
+Schedule name field) share `Canvas::field_surface` for fill/hover/active outlines, and
+Schedule calendar day cells use `choice_tile` with the today outline layered on top.
 
 Overview summary cards now lead with Memory available (with a "used of total" detail
 when both readings are available), followed by CPU, Disk activity, Network download

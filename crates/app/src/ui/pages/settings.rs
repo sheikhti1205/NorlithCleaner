@@ -3228,19 +3228,11 @@ fn draw_rail_accent_row(
     );
     let value_bounds = screen_rect(context.viewport, row.value, context.scroll_offset);
     if width(value_bounds) > 0.0 && height(value_bounds) > 0.0 {
-        canvas.fill_round(
+        canvas.field_surface(
             value_bounds,
+            context.focused == Some(focus),
+            false,
             RADIUS_CONTROL,
-            brush_ref(&canvas.brushes.card_alt),
-        );
-        canvas.stroke_round(
-            value_bounds,
-            RADIUS_CONTROL,
-            brush_ref(if context.focused == Some(focus) {
-                &canvas.brushes.accent
-            } else {
-                &canvas.brushes.border
-            }),
             1.0,
         );
         let color = accent_color(accent, canvas.tokens.accent);
@@ -4504,25 +4496,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             if width(field_bounds) > 0.0 && height(field_bounds) > 0.0 {
                 let editing = context.shell.protected_name_editing();
                 let draft = context.shell.protected_name_draft();
-                canvas.fill_round(
-                    field_bounds,
-                    RADIUS_CONTROL,
-                    brush_ref(if editing {
-                        &canvas.brushes.card_hover
-                    } else {
-                        &canvas.brushes.card_alt
-                    }),
-                );
-                canvas.stroke_round(
-                    field_bounds,
-                    RADIUS_CONTROL,
-                    brush_ref(if editing {
-                        &canvas.brushes.accent
-                    } else {
-                        &canvas.brushes.border
-                    }),
-                    1.0,
-                );
+                canvas.field_surface(field_bounds, editing, false, RADIUS_CONTROL, 1.0);
                 if editing || Some(PROTECTED_NAME_FOCUS) == context.focused {
                     canvas.focus_ring(field_bounds, RADIUS_CONTROL);
                 }

@@ -1934,25 +1934,7 @@ fn draw_toolbar_card(
         context.scroll_offset,
     );
     if width(search) > 0.0 && height(search) > 0.0 {
-        canvas.fill_round(
-            search,
-            RADIUS_CONTROL,
-            brush_ref(if editing {
-                &canvas.brushes.card_hover
-            } else {
-                &canvas.brushes.card_alt
-            }),
-        );
-        canvas.stroke_round(
-            search,
-            RADIUS_CONTROL,
-            brush_ref(if editing {
-                &canvas.brushes.accent
-            } else {
-                &canvas.brushes.border
-            }),
-            1.0,
-        );
+        canvas.field_surface(search, editing, false, RADIUS_CONTROL, 1.0);
         let text_bounds = rect(
             search.left + SPACE_2,
             search.top,

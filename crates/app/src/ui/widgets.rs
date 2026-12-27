@@ -550,6 +550,42 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Shared text field/input surface: alternate fill, hover outline and an
+    /// accent outline while active/editing, with the caller adding a focus ring.
+    pub fn field_surface(
+        &self,
+        bounds: D2D_RECT_F,
+        active: bool,
+        hovered: bool,
+        radius: f32,
+        active_stroke: f32,
+    ) {
+        if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+            return;
+        }
+        self.fill_round(
+            bounds,
+            radius,
+            brush_ref(if active {
+                &self.brushes.card_hover
+            } else {
+                &self.brushes.card_alt
+            }),
+        );
+        self.stroke_round(
+            bounds,
+            radius,
+            brush_ref(if active {
+                &self.brushes.accent
+            } else if hovered {
+                &self.brushes.border_strong
+            } else {
+                &self.brushes.border
+            }),
+            if active { active_stroke } else { 1.0 },
+        );
+    }
+
     /// One selectable segment inside a shared segmented track: only the
     /// selected or hovered segment paints a surface, leaving the track visible.
     pub fn segment_choice(&self, bounds: D2D_RECT_F, selected: bool, hovered: bool, radius: f32) {

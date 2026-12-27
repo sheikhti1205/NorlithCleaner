@@ -2400,12 +2400,8 @@ fn draw_calendar_cell(
     let summary = calendar_day_summary(date, activity, schedules, now_unix_ms);
     let selected = date == state.selected_date;
     let today = date == state.today;
-    if selected {
-        canvas.fill_round(bounds, RADIUS_SMALL, brush_ref(&canvas.brushes.accent_soft));
-    }
-    if selected {
-        canvas.stroke_round(bounds, RADIUS_SMALL, brush_ref(&canvas.brushes.accent), 1.5);
-    } else if today {
+    canvas.choice_tile(bounds, selected, false, false, RADIUS_SMALL, 1.5);
+    if today && !selected {
         canvas.stroke_round(
             bounds,
             RADIUS_SMALL,
@@ -3139,23 +3135,12 @@ pub fn paint_popup(
     if shown.is_empty() {
         shown = "Name this schedule".to_string();
     }
-    canvas.fill_round(
+    canvas.field_surface(
         layout.name_field,
+        editing,
+        popup_context.hover == Some(Action::Command(PageCommand::BeginScheduleNameEdit)),
         RADIUS_CONTROL,
-        brush_ref(&canvas.brushes.card_alt),
-    );
-    let border = if editing {
-        brush_ref(&canvas.brushes.accent)
-    } else if popup_context.hover == Some(Action::Command(PageCommand::BeginScheduleNameEdit)) {
-        brush_ref(&canvas.brushes.border_strong)
-    } else {
-        brush_ref(&canvas.brushes.border)
-    };
-    canvas.stroke_round(
-        layout.name_field,
-        RADIUS_CONTROL,
-        border,
-        if editing { 2.0 } else { 1.0 },
+        2.0,
     );
     let text_height = POPUP_LABEL_HEIGHT.min(height(layout.name_field).max(0.0));
     let text_top = layout.name_field.top + (height(layout.name_field) - text_height) / 2.0;
