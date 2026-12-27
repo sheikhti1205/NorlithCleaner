@@ -3228,13 +3228,31 @@ impl Shell {
         }
     }
 
-    /// Records that the first-launch onboarding popup was acknowledged.
+    /// Records that the first-launch onboarding popup was acknowledged and
+    /// marks the current what's-new notice as seen for this new install.
     pub fn complete_onboarding(&self) {
         if self.settings.current().onboarding_seen {
             return;
         }
+        let notice = crate::ui::dialogs::WHATS_NEW_ID.to_string();
         match self.settings.change(|settings| CleanerSettings {
             onboarding_seen: true,
+            whats_new_seen: notice,
+            ..settings.clone()
+        }) {
+            Ok(()) => self.post(WM_APP_SETTINGS_CHANGED),
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
+    /// Records that the current what's-new notice was acknowledged.
+    pub fn mark_whats_new_seen(&self, notice_id: &str) {
+        if self.settings.current().whats_new_seen == notice_id {
+            return;
+        }
+        let notice = notice_id.to_string();
+        match self.settings.change(|settings| CleanerSettings {
+            whats_new_seen: notice,
             ..settings.clone()
         }) {
             Ok(()) => self.post(WM_APP_SETTINGS_CHANGED),

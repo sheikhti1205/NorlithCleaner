@@ -25,6 +25,8 @@ use crate::ui::widgets::{
 pub const DIALOG_CONFIRM_ID: FocusId = FocusId::new("dialog-confirm");
 pub const DIALOG_CANCEL_ID: FocusId = FocusId::new("dialog-cancel");
 pub const DIALOG_CLOSE_ID: FocusId = FocusId::new("dialog-close");
+/// Identifier of the current "what's new" notice, persisted once seen.
+pub const WHATS_NEW_ID: &str = "2026-12-27";
 
 /// What the modal is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,6 +144,27 @@ impl Dialog {
                 "Settings lets you change appearance, charts, the edge rail, alerts, schedules and stored history at any time.".to_string(),
             ],
             confirm_label: Some("Continue".to_string()),
+            cancel_label: None,
+            destructive: false,
+        }
+    }
+
+    /// The short "what's new" notice shown once after an update. It can be
+    /// replayed later from About.
+    pub fn whats_new() -> Self {
+        Self {
+            kind: DialogKind::Alert,
+            title: "What's new in Norlith Cleaner".to_string(),
+            body: "This update changes chart defaults, history controls and the first launch. You can reopen this notice from About.".to_string(),
+            detail_lines: vec![
+                "Charts start with 1 minute Live and 320 DIP height; Settings → Charts picks Left, Center or Right alignment."
+                    .to_string(),
+                "1M now follows the calendar month, and memory or percentage charts no longer dip below zero."
+                    .to_string(),
+                "Settings → Data & maintenance keeps all reading history by default; choose 1 year, 6 months or 3 months there."
+                    .to_string(),
+            ],
+            confirm_label: Some("Got it".to_string()),
             cancel_label: None,
             destructive: false,
         }

@@ -64,6 +64,8 @@ until a stable release exists here.
 - The first launch shows a short welcome popup, then asks how long reading history should be
   kept. Keeping everything is the default; choosing "Change in Settings" opens the control.
   The first step of the answer is remembered so the popup does not return every launch.
+- After an update, a short "What's new" notice appears once and is remembered by its notice
+  identifier (`whatsNewSeen` in `settings.json`).
 - Scales the app interface (App UI scale, 80-150%), app text (80-125%) and rail text
   (Rail text scale, 80-140%) independently from Settings, remembered separately from
   the rail size.

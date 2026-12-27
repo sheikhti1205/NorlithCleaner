@@ -811,6 +811,8 @@ pub struct CleanerSettings {
     pub update_latency_ms: u32,
     /// Whether the first-launch onboarding has been acknowledged.
     pub onboarding_seen: bool,
+    /// Identifier of the latest what's-new notice the user has seen.
+    pub whats_new_seen: String,
     /// User-chosen policy for how long stored reading history is kept.
     pub retention_mode: RetentionMode,
     pub health_alerts: HealthAlertSettings,
@@ -870,6 +872,7 @@ impl CleanerSettings {
             toast_duration_ms: TOAST_DURATION_DEFAULT_MS,
             update_latency_ms: UPDATE_LATENCY_DEFAULT_MS,
             onboarding_seen: false,
+            whats_new_seen: String::new(),
             retention_mode: RetentionMode::KeepAll,
             health_alerts: HealthAlertSettings::default_settings(),
             schedules: Vec::new(),
@@ -1207,6 +1210,11 @@ impl SettingsStore for JsonSettingsStore {
         let onboarding_seen = get_ci(&document, "onboardingSeen")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let whats_new_seen = get_ci(&document, "whatsNewSeen")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         let retention_mode = get_ci(&document, "retentionMode")
             .and_then(Value::as_str)
             .map(RetentionMode::parse)
@@ -1276,6 +1284,7 @@ impl SettingsStore for JsonSettingsStore {
                 chart_height_dip,
                 chart_fill_direction,
                 onboarding_seen,
+                whats_new_seen,
                 retention_mode,
                 data_chart_modes,
                 icon_pack,
@@ -1479,6 +1488,7 @@ impl SettingsStore for JsonSettingsStore {
             "onboardingSeen".to_string(),
             json!(settings.onboarding_seen),
         );
+        document.insert("whatsNewSeen".to_string(), json!(settings.whats_new_seen));
         document.insert(
             "retentionMode".to_string(),
             json!(settings.retention_mode.key()),

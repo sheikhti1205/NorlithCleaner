@@ -449,6 +449,12 @@ that window on startup and whenever settings change, then persists the result. U
 and cleanup receipts are separate archives with their own clear actions, so this control never
 removes them. The default remains "all" until the user changes it.
 
+The first launch shows a welcome popup and then asks how long reading history should be kept;
+finishing either choice sets `onboardingSeen`. A short "What's new" notice is shown once to an
+existing profile when `whatsNewSeen` does not match the current notice identifier
+(`WHATS_NEW_ID`), and every close path (confirm, cancel, dismiss) records it so the notice
+never repeats uninvited.
+
 Displayed timeline buckets carry their explicit `[start, end)` interval and aggregate metadata
 (average, min, max, observations and source resolution) from the shared bucket plan through
 drawing, hover and hit testing. Hover tooltips name the interval, series and presentation

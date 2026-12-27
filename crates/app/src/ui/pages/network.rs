@@ -1,12 +1,12 @@
 //! Network page: live aggregate transfer rates, session totals and every
 //! reported adapter with its link speed and current rates.
 
-use norlith_core::metrics::MetricUnit;
+use norlith_core::metrics::{MetricId, MetricUnit, Provenance, Series, SeriesPoint};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use crate::sampler::telemetry::{ids, MetricEntry, NetworkSection};
 use crate::state::Page;
-use crate::ui::charts::{ChartInput, SeriesColor};
+use crate::ui::charts::{ChartBucketMeta, ChartInput, SeriesColor};
 use crate::ui::tokens::{SPACE_2, SPACE_3};
 use crate::ui::widgets::{rect, Canvas};
 
@@ -66,6 +66,74 @@ pub fn layout_for(width: f32, adapter_count: usize, chart_height: f32) -> Networ
         adapters,
         content_height,
     }
+}
+
+const NETWORK_TOTAL_METRIC: MetricId = MetricId("network.total");
+
+/// Sums the receive and send timelines into one combined "Total" series where
+/// both directions were measured. Points missing either direction become gaps
+/// instead of under-reporting the total.
+fn network_total_series(series: &[Series]) -> Option<Series> {
+    let (down, up) = (series.first()?, series.get(1)?);
+    if down.unit != MetricUnit::BytesPerSecond || up.unit != MetricUnit::BytesPerSecond {
+        return None;
+    }
+    let mut points = Vec::with_capacity(down.points.len().min(up.points.len()));
+    for (a, b) in down.points.iter().zip(up.points.iter()) {
+        if a.at != b.at {
+            continue;
+        }
+        let value = if a.value.is_finite() && b.value.is_finite() {
+            a.value + b.value
+        } else {
+            f64::NAN
+        };
+        points.push(SeriesPoint { at: a.at, value });
+    }
+    if points.iter().all(|point| !point.value.is_finite()) {
+        return None;
+    }
+    let provenance = if down.provenance == up.provenance {
+        down.provenance
+    } else {
+        Provenance::History
+    };
+    Some(Series::new(
+        NETWORK_TOTAL_METRIC,
+        MetricUnit::BytesPerSecond,
+        provenance,
+        points,
+    ))
+}
+
+/// Bucket metadata for the combined total series: average, min and max add up
+/// only when both directions carry that value, matching the live point sum.
+fn network_total_buckets(buckets: &[Vec<ChartBucketMeta>]) -> Vec<ChartBucketMeta> {
+    let (down, up) = match (buckets.first(), buckets.get(1)) {
+        (Some(down), Some(up)) if down.len() == up.len() => (down, up),
+        _ => return Vec::new(),
+    };
+    down.iter()
+        .zip(up.iter())
+        .filter(|(a, b)| a.start == b.start && a.end == b.end)
+        .map(|(a, b)| {
+            let sum = |x: Option<f64>, y: Option<f64>| match (x, y) {
+                (Some(x), Some(y)) => Some(x + y),
+                _ => None,
+            };
+            ChartBucketMeta {
+                start: a.start,
+                end: a.end,
+                average: sum(a.average, b.average),
+                min: sum(a.min, b.min),
+                max: sum(a.max, b.max),
+                observations: a.observations.min(b.observations),
+                resolution: a.resolution,
+                partial: a.partial || b.partial,
+                current: a.current || b.current,
+            }
+        })
+        .collect()
 }
 
 fn rate_text(rate: Option<f64>) -> String {
@@ -183,9 +251,16 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         );
     }
     let metrics = timeline_metrics_for_page(Page::Network).unwrap_or(&[]);
-    let timeline = timeline_chart_for_metrics(context, metrics);
-    let labels = ["Receive", "Send"];
-    let colors = [SeriesColor::Blue, SeriesColor::Teal];
+    let mut timeline = timeline_chart_for_metrics(context, metrics);
+    let mut labels: Vec<&str> = vec!["Receive", "Send"];
+    let mut colors: Vec<SeriesColor> = vec![SeriesColor::Blue, SeriesColor::Teal];
+    if let Some(total) = network_total_series(&timeline.series) {
+        let total_buckets = network_total_buckets(&timeline.buckets);
+        timeline.series.push(total);
+        timeline.buckets.push(total_buckets);
+        labels.push("Total");
+        colors.push(SeriesColor::Mauve);
+    }
     let reason = metric_entry(context.telemetry, ids::NETWORK_RECEIVE_RATE)
         .and_then(|entry| entry.reason())
         .unwrap_or("No live network transfer reading is available.");
@@ -277,5 +352,60 @@ mod tests {
             assert!(card.right <= 220.0 + 1e-3);
         }
         assert!(layout.content_height > layout.adapters.card.bottom);
+    }
+
+    #[test]
+    fn network_total_series_sums_directions_and_skips_incomplete_points() {
+        let down = Series::new(
+            ids::NETWORK_RECEIVE_RATE,
+            MetricUnit::BytesPerSecond,
+            Provenance::History,
+            vec![
+                SeriesPoint { at: 10, value: 100.0 },
+                SeriesPoint { at: 20, value: 200.0 },
+                SeriesPoint { at: 30, value: 300.0 },
+            ],
+        );
+        let up_series = Series::new(
+            ids::NETWORK_SEND_RATE,
+            MetricUnit::BytesPerSecond,
+            Provenance::History,
+            vec![
+                SeriesPoint { at: 10, value: 50.0 },
+                SeriesPoint { at: 20, value: f64::NAN },
+                SeriesPoint { at: 30, value: 25.0 },
+            ],
+        );
+        let total = network_total_series(&[down, up_series]).expect("total series");
+        assert_eq!(total.metric, NETWORK_TOTAL_METRIC);
+        assert_eq!(total.points.len(), 2);
+        assert_eq!(total.points[0], SeriesPoint { at: 10, value: 150.0 });
+        assert_eq!(total.points[1], SeriesPoint { at: 30, value: 325.0 });
+    }
+
+    #[test]
+    fn network_total_buckets_add_values_only_when_both_directions_have_them() {
+        let meta = |start: i64, average: Option<f64>, observations: u64| ChartBucketMeta {
+            start,
+            end: start + 60,
+            average,
+            min: average.map(|value| value - 1.0),
+            max: average.map(|value| value + 1.0),
+            observations,
+            resolution: norlith_core::history::HistoryResolution::Minute,
+            partial: false,
+            current: false,
+        };
+        let down = vec![meta(0, Some(100.0), 4), meta(60, Some(10.0), 2)];
+        let up_buckets = vec![meta(0, Some(50.0), 3), meta(60, None, 0)];
+        let combined = network_total_buckets(&[down, up_buckets]);
+        assert_eq!(combined.len(), 2);
+        assert_eq!(combined[0].average, Some(150.0));
+        assert_eq!(combined[0].min, Some(148.0));
+        assert_eq!(combined[0].max, Some(152.0));
+        assert_eq!(combined[0].observations, 3);
+        assert_eq!(combined[1].average, None);
+        assert_eq!(combined[1].min, None);
+        assert_eq!(combined[1].max, None);
     }
 }

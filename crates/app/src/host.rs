@@ -229,6 +229,7 @@ enum DialogAction {
     None,
     Onboarding,
     OnboardingRetention,
+    WhatsNew,
     StartCleanup,
     ClearActivity,
     ClearHistory,
@@ -261,6 +262,7 @@ enum DialogEffect {
     OnboardingRetention {
         open_settings: bool,
     },
+    WhatsNew,
     StartCleanup,
     ClearActivity,
     ClearHistory,
@@ -4143,6 +4145,10 @@ impl App {
                     self.jump_settings_section(pages::settings::SettingsSection::Data);
                 }
             }
+            DialogEffect::WhatsNew => {
+                self.shell
+                    .mark_whats_new_seen(crate::ui::dialogs::WHATS_NEW_ID);
+            }
             DialogEffect::StartCleanup => {
                 self.shell.navigate(Page::Overview);
                 let inspecting = self.page_view.is_inspecting(Page::Overview);
@@ -5426,6 +5432,7 @@ fn dialog_effect(choice: DialogChoice, action: DialogAction, kind: DialogKind) -
                     open_settings: false,
                 },
             ),
+            DialogAction::WhatsNew => alert_only(kind, DialogEffect::WhatsNew),
             DialogAction::StartCleanup => confirmation_only(kind, DialogEffect::StartCleanup),
             DialogAction::ClearActivity => confirmation_only(kind, DialogEffect::ClearActivity),
             DialogAction::ClearHistory => confirmation_only(kind, DialogEffect::ClearHistory),
@@ -5444,6 +5451,7 @@ fn dialog_effect(choice: DialogChoice, action: DialogAction, kind: DialogKind) -
                     open_settings: true,
                 },
             ),
+            DialogAction::WhatsNew => alert_only(kind, DialogEffect::WhatsNew),
             _ => DialogEffect::None,
         },
         DialogChoice::Dismiss => match action {
@@ -5453,6 +5461,7 @@ fn dialog_effect(choice: DialogChoice, action: DialogAction, kind: DialogKind) -
                     open_settings: false,
                 },
             ),
+            DialogAction::WhatsNew => alert_only(kind, DialogEffect::WhatsNew),
             _ => DialogEffect::None,
         },
     }
@@ -7164,6 +7173,9 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
     crate::ui::charts::set_text_scale_percent(shell.current_settings().app_text_scale_percent);
     let run_schedules_at_startup = options.self_check.is_none();
     let show_onboarding = options.self_check.is_none() && !shell.current_settings().onboarding_seen;
+    let show_whats_new = options.self_check.is_none()
+        && shell.current_settings().onboarding_seen
+        && shell.current_settings().whats_new_seen != crate::ui::dialogs::WHATS_NEW_ID;
     #[cfg(feature = "product")]
     let process_audit = AuditLog::open_default();
     APP.with(|state| {
@@ -7238,6 +7250,8 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
         };
         if show_onboarding {
             app.open_dialog(Dialog::onboarding(), DialogAction::Onboarding);
+        } else if show_whats_new {
+            app.open_dialog(Dialog::whats_new(), DialogAction::WhatsNew);
         }
         app.apply_retention_policy();
         app.evaluate_live_alerts();
@@ -8198,6 +8212,24 @@ mod tests {
                 open_settings: false
             }
         );
+    }
+
+    #[test]
+    fn whats_new_effect_acknowledges_on_confirm_cancel_or_dismiss() {
+        for choice in [
+            DialogChoice::Confirm,
+            DialogChoice::Cancel,
+            DialogChoice::Dismiss,
+        ] {
+            assert_eq!(
+                dialog_effect(choice, DialogAction::WhatsNew, DialogKind::Alert),
+                DialogEffect::WhatsNew
+            );
+            assert_eq!(
+                dialog_effect(choice, DialogAction::WhatsNew, DialogKind::Confirmation),
+                DialogEffect::None
+            );
+        }
     }
 
     #[test]
