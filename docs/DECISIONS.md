@@ -460,7 +460,9 @@ everything), `year`, `half-year` or `quarter`. The Data & maintenance card expos
 everything performs no deletion; any other choice trims stored samples and rollups older than
 that window on startup and whenever settings change, then persists the result. Usage history
 and cleanup receipts are separate archives with their own clear actions, so this control never
-removes them. The default remains "all" until the user changes it.
+removes them. The default remains "all" until the user changes it. The Data & maintenance
+storage note reports how many metrics are stored, the local date the oldest reading was
+recorded, and the active "Keep reading history" choice.
 
 The first launch shows a welcome popup and then asks how long reading history should be kept;
 finishing either choice sets `onboardingSeen`. A short "What's new" notice is shown once to an

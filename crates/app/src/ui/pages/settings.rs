@@ -3934,10 +3934,23 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             context.scroll_offset,
         );
         let metric_count = context.history.metric_names().len();
+        let kept = settings.retention_mode.label();
+        let oldest_date = context.history.tracking_started_at().map(|started| {
+            let millis = (started.max(0) as u64).saturating_mul(1_000);
+            crate::clock::local_timestamp_ms(millis)
+                .chars()
+                .take(10)
+                .collect::<String>()
+        });
         let history_text = if metric_count == 0 {
-            "Metric history is empty.".to_string()
+            format!("Metric history is empty. Keep reading history: {kept}.")
         } else if context.history.is_persistent() {
-            format!("Metric history: {metric_count} metrics stored locally.")
+            match oldest_date {
+                Some(date) => {
+                    format!("Metric history: {metric_count} metrics since {date}. Kept: {kept}.")
+                }
+                None => format!("Metric history: {metric_count} metrics stored locally."),
+            }
         } else {
             format!("Metric history: {metric_count} metrics in memory only (diagnostic).")
         };
