@@ -20,6 +20,7 @@ pub mod rail;
 pub mod report;
 pub mod schedule;
 pub mod settings;
+pub mod sha256;
 pub mod startup;
 pub mod update;
 pub mod update_journal;

@@ -77,6 +77,10 @@ until a stable release exists here.
   phases (`prepared`, `swapped`, `committed`, `rolled-back`, `needs-manual`) with a startup
   recovery action; its fixed file is replaced atomically and a damaged journal is never
   overwritten.
+- The update feed requires the archive, signed manifest and 64-byte signature together;
+  downloads stay on approved GitHub HTTPS hosts, follow redirects manually, fetch and
+  verify the manifest/signature first, and stage the archive by streaming it through
+  SHA-256 into a verified temporary file before an atomic move.
 - Overview leads with Memory available (used of total), then CPU, Disk activity, Network
   download (with Upload), GPU, NPU and Battery; each card still opens its detail page.
   Two trend plots share the time controls, height strip, hover/zoom and inspected window:

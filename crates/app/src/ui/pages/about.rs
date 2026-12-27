@@ -619,7 +619,7 @@ fn update_status_lines(status: &UpdateStatus) -> Vec<(String, AboutLineStyle)> {
                         AboutLineStyle::Note,
                     ),
                     (
-                        "In-app install is not enabled until the download is authenticated. Open the release page to download it manually."
+                        "The release lists a signed update manifest and detached signature. In-app download and install are not enabled yet; open the release page to download it manually."
                             .to_string(),
                         AboutLineStyle::Note,
                     ),
@@ -1036,6 +1036,16 @@ mod tests {
                     name: "NorlithCleaner-0.2.0-win-x64.zip".to_string(),
                     size_bytes: 12_345_678,
                     download_url: "https://github.com/sheikhti1205/NorlithCleaner/releases/download/v0.2.0/NorlithCleaner-0.2.0-win-x64.zip".to_string(),
+                },
+                manifest: norlith_core::update::ReleaseAsset {
+                    name: "NorlithCleaner-0.2.0-win-x64.manifest.json".to_string(),
+                    size_bytes: 2048,
+                    download_url: "https://github.com/sheikhti1205/NorlithCleaner/releases/download/v0.2.0/NorlithCleaner-0.2.0-win-x64.manifest.json".to_string(),
+                },
+                signature: norlith_core::update::ReleaseAsset {
+                    name: "NorlithCleaner-0.2.0-win-x64.zip.sig".to_string(),
+                    size_bytes: 64,
+                    download_url: "https://github.com/sheikhti1205/NorlithCleaner/releases/download/v0.2.0/NorlithCleaner-0.2.0-win-x64.zip.sig".to_string(),
                 },
             }),
             UpdateStatus::Failed("The update server returned HTTP 500.".to_string()),

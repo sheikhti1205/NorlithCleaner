@@ -99,6 +99,8 @@ pub enum UpdateCheck {
         title: String,
         notes: String,
         asset: ReleaseAsset,
+        manifest: ReleaseAsset,
+        signature: ReleaseAsset,
     },
     NoNewerRelease {
         current: ReleaseVersion,
@@ -163,38 +165,54 @@ pub fn evaluate_latest_release(current: ReleaseVersion, json: &str) -> Result<Up
         .take(MAX_NOTES_CHARS)
         .collect::<String>();
     let expected_name = expected_asset_name(version);
+    let expected_manifest = expected_manifest_name(version);
+    let expected_signature = expected_signature_name(version);
     let assets = object
         .get("assets")
         .and_then(serde_json::Value::as_array)
         .ok_or_else(|| "The release feed did not list any assets.".to_string())?;
     let mut matched_asset: Option<ReleaseAsset> = None;
+    let mut matched_manifest: Option<ReleaseAsset> = None;
+    let mut matched_signature: Option<ReleaseAsset> = None;
     for asset in assets {
         let Some(name) = asset.get("name").and_then(serde_json::Value::as_str) else {
             continue;
         };
-        if name != expected_name {
+        let kind = if name == expected_name {
+            0
+        } else if name == expected_manifest {
+            1
+        } else if name == expected_signature {
+            2
+        } else {
             continue;
+        };
+        let slot = match kind {
+            0 => &mut matched_asset,
+            1 => &mut matched_manifest,
+            _ => &mut matched_signature,
+        };
+        if slot.is_some() {
+            return Err(format!("The release lists more than one {name} asset."));
         }
-        if matched_asset.is_some() {
-            return Err(format!(
-                "The release lists more than one {expected_name} asset."
-            ));
-        }
-        let size = asset
-            .get("size")
-            .and_then(serde_json::Value::as_u64)
-            .filter(|size| *size > 0)
-            .ok_or_else(|| format!("The {expected_name} asset has no usable size."))?;
+        let size = asset.get("size").and_then(serde_json::Value::as_u64);
+        let size = match kind {
+            0 => size
+                .filter(|size| *size > 0 && *size <= MAX_ARCHIVE_BYTES)
+                .ok_or_else(|| format!("The {name} asset has no usable size."))?,
+            1 => size
+                .filter(|size| *size > 0 && *size <= MAX_MANIFEST_BYTES as u64)
+                .ok_or_else(|| format!("The {name} asset has no usable size."))?,
+            _ => size
+                .filter(|size| *size == ED25519_SIGNATURE_BYTES as u64)
+                .ok_or_else(|| format!("The {name} asset must be exactly 64 bytes."))?,
+        };
         let url = asset
             .get("browser_download_url")
             .and_then(serde_json::Value::as_str)
             .unwrap_or_default();
-        if !url.starts_with("https://") {
-            return Err(format!(
-                "The {expected_name} asset does not have an HTTPS download link."
-            ));
-        }
-        matched_asset = Some(ReleaseAsset {
+        validate_release_asset_url(url, name)?;
+        *slot = Some(ReleaseAsset {
             name: name.to_string(),
             size_bytes: size,
             download_url: url.to_string(),
@@ -205,6 +223,16 @@ pub fn evaluate_latest_release(current: ReleaseVersion, json: &str) -> Result<Up
             "Release {version} does not include {expected_name} for Windows x64."
         ));
     };
+    let Some(manifest) = matched_manifest else {
+        return Err(format!(
+            "Release {version} does not include the signed manifest {expected_manifest}."
+        ));
+    };
+    let Some(signature) = matched_signature else {
+        return Err(format!(
+            "Release {version} does not include the detached signature {expected_signature}."
+        ));
+    };
     if version > current {
         Ok(UpdateCheck::NewerAvailable {
             current,
@@ -212,6 +240,8 @@ pub fn evaluate_latest_release(current: ReleaseVersion, json: &str) -> Result<Up
             title,
             notes,
             asset,
+            manifest,
+            signature,
         })
     } else if version == current {
         Ok(UpdateCheck::UpToDate { current })
@@ -246,6 +276,105 @@ pub fn expected_manifest_name(version: ReleaseVersion) -> String {
 /// Detached Ed25519 signature asset name attached beside a release archive.
 pub fn expected_signature_name(version: ReleaseVersion) -> String {
     format!("NorlithCleaner-{version}-win-x64.zip.sig")
+}
+
+/// Accepts only the exact official GitHub release asset URL under the product
+/// repository, with no query, fragment, alternate host or path traversal.
+pub fn validate_release_asset_url(url: &str, asset_name: &str) -> Result<(), String> {
+    let prefix = format!("https://github.com/{UPDATE_REPOSITORY}/releases/download/");
+    let Some(rest) = url.strip_prefix(&prefix) else {
+        return Err(format!(
+            "The {asset_name} asset does not have the official HTTPS GitHub release download link."
+        ));
+    };
+    let Some((tag, file)) = rest.split_once('/') else {
+        return Err(format!(
+            "The {asset_name} asset does not have the official HTTPS GitHub release download link."
+        ));
+    };
+    if tag.is_empty()
+        || tag.contains('/')
+        || tag.contains(['?', '#', '@', '\\'])
+        || file != asset_name
+    {
+        return Err(format!(
+            "The {asset_name} asset does not have the official HTTPS GitHub release download link."
+        ));
+    }
+    Ok(())
+}
+
+/// Checks that a release feed's archive entry matches the verified manifest.
+pub fn verify_release_asset_against_manifest(
+    asset: &ReleaseAsset,
+    manifest: &UpdateManifest,
+) -> Result<(), String> {
+    if asset.name != manifest.archive.name {
+        return Err(format!(
+            "The release archive '{}' does not match the manifest archive '{}'.",
+            asset.name, manifest.archive.name
+        ));
+    }
+    if asset.size_bytes != manifest.archive.size_bytes {
+        return Err(format!(
+            "The release archive size {} does not match the manifest size {}.",
+            asset.size_bytes, manifest.archive.size_bytes
+        ));
+    }
+    validate_release_asset_url(&asset.download_url, &asset.name)
+}
+
+/// Checks a downloaded archive's length and SHA-256 against the signed manifest.
+pub fn verify_archive_download(
+    manifest: &UpdateManifest,
+    size_bytes: u64,
+    sha256: &str,
+) -> Result<(), String> {
+    if size_bytes != manifest.archive.size_bytes {
+        return Err(format!(
+            "The downloaded archive is {size_bytes} bytes; the manifest requires {}.",
+            manifest.archive.size_bytes
+        ));
+    }
+    if sha256.len() != 64
+        || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !sha256.eq_ignore_ascii_case(&manifest.archive.sha256)
+    {
+        return Err(
+            "The downloaded archive SHA-256 does not match the signed manifest.".to_string(),
+        );
+    }
+    Ok(())
+}
+
+/// Checks one extracted archive file's name, length and SHA-256 against the
+/// signed manifest before replacement.
+pub fn verify_staged_file(
+    manifest: &UpdateManifest,
+    file_name: &str,
+    size_bytes: u64,
+    sha256: &str,
+) -> Result<(), String> {
+    let Some(expected) = manifest.files.iter().find(|file| file.name == file_name) else {
+        return Err(format!(
+            "The staged file '{file_name}' is not listed in the signed update manifest."
+        ));
+    };
+    if size_bytes != expected.size_bytes {
+        return Err(format!(
+            "The staged file '{file_name}' is {size_bytes} bytes; the manifest requires {}.",
+            expected.size_bytes
+        ));
+    }
+    if sha256.len() != 64
+        || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !sha256.eq_ignore_ascii_case(&expected.sha256)
+    {
+        return Err(format!(
+            "The staged file '{file_name}' SHA-256 does not match the signed update manifest."
+        ));
+    }
+    Ok(())
 }
 
 /// One file entry bound by the signed manifest.
@@ -601,6 +730,9 @@ mod tests {
     }
 
     fn release_json(tag: &str, draft: bool, prerelease: bool, asset_name: &str) -> String {
+        let version = tag.trim_start_matches(['v', 'V']);
+        let manifest = format!("NorlithCleaner-{version}-win-x64.manifest.json");
+        let signature = format!("NorlithCleaner-{version}-win-x64.zip.sig");
         format!(
             r##"{{
                 "tag_name": "{tag}",
@@ -613,6 +745,16 @@ mod tests {
                         "name": "{asset_name}",
                         "size": 123456,
                         "browser_download_url": "https://github.com/sheikhti1205/NorlithCleaner/releases/download/{tag}/{asset_name}"
+                    }},
+                    {{
+                        "name": "{manifest}",
+                        "size": 2048,
+                        "browser_download_url": "https://github.com/sheikhti1205/NorlithCleaner/releases/download/{tag}/{manifest}"
+                    }},
+                    {{
+                        "name": "{signature}",
+                        "size": 64,
+                        "browser_download_url": "https://github.com/sheikhti1205/NorlithCleaner/releases/download/{tag}/{signature}"
                     }}
                 ]
             }}"##
@@ -657,6 +799,8 @@ mod tests {
                 version,
                 title,
                 asset,
+                manifest,
+                signature,
                 notes,
                 ..
             } => {
@@ -664,6 +808,10 @@ mod tests {
                 assert_eq!(title, "Norlith Cleaner v0.2.0");
                 assert_eq!(asset.size_bytes, 123456);
                 assert!(asset.download_url.starts_with("https://github.com/"));
+                assert_eq!(manifest.name, "NorlithCleaner-0.2.0-win-x64.manifest.json");
+                assert_eq!(manifest.size_bytes, 2048);
+                assert_eq!(signature.name, "NorlithCleaner-0.2.0-win-x64.zip.sig");
+                assert_eq!(signature.size_bytes, 64);
                 assert_eq!(notes, "Chart and update notes.");
             }
             other => panic!("expected a newer release, got {other:?}"),
@@ -718,6 +866,111 @@ mod tests {
         assert!(evaluate_latest_release(current, &insecure.to_string())
             .unwrap_err()
             .contains("HTTPS"));
+        let mut missing_manifest: serde_json::Value = serde_json::from_str(&release_json(
+            "v0.2.0",
+            false,
+            false,
+            "NorlithCleaner-0.2.0-win-x64.zip",
+        ))
+        .unwrap();
+        missing_manifest["assets"].as_array_mut().unwrap().remove(1);
+        assert!(
+            evaluate_latest_release(current, &missing_manifest.to_string())
+                .unwrap_err()
+                .contains("signed manifest")
+        );
+        let mut missing_signature: serde_json::Value = serde_json::from_str(&release_json(
+            "v0.2.0",
+            false,
+            false,
+            "NorlithCleaner-0.2.0-win-x64.zip",
+        ))
+        .unwrap();
+        missing_signature["assets"]
+            .as_array_mut()
+            .unwrap()
+            .remove(2);
+        assert!(
+            evaluate_latest_release(current, &missing_signature.to_string())
+                .unwrap_err()
+                .contains("detached signature")
+        );
+        let mut wrong_signature_size: serde_json::Value = serde_json::from_str(&release_json(
+            "v0.2.0",
+            false,
+            false,
+            "NorlithCleaner-0.2.0-win-x64.zip",
+        ))
+        .unwrap();
+        wrong_signature_size["assets"][2]["size"] = serde_json::json!(63);
+        assert!(
+            evaluate_latest_release(current, &wrong_signature_size.to_string())
+                .unwrap_err()
+                .contains("exactly 64 bytes")
+        );
+        let mut wrong_host: serde_json::Value = serde_json::from_str(&release_json(
+            "v0.2.0",
+            false,
+            false,
+            "NorlithCleaner-0.2.0-win-x64.zip",
+        ))
+        .unwrap();
+        wrong_host["assets"][0]["browser_download_url"] =
+            serde_json::json!("https://example.test/NorlithCleaner-0.2.0-win-x64.zip");
+        assert!(evaluate_latest_release(current, &wrong_host.to_string())
+            .unwrap_err()
+            .contains("official HTTPS"));
+    }
+
+    #[test]
+    fn archive_and_staged_file_checks_match_the_signed_manifest() {
+        let manifest =
+            parse_update_manifest(manifest_value("0.2.0").to_string().as_bytes()).unwrap();
+        let asset = ReleaseAsset {
+            name: "NorlithCleaner-0.2.0-win-x64.zip".to_string(),
+            size_bytes: 4096,
+            download_url: "https://github.com/sheikhti1205/NorlithCleaner/releases/download/v0.2.0/NorlithCleaner-0.2.0-win-x64.zip".to_string(),
+        };
+        verify_release_asset_against_manifest(&asset, &manifest).unwrap();
+        let mut wrong = asset.clone();
+        wrong.size_bytes = 4095;
+        assert!(verify_release_asset_against_manifest(&wrong, &manifest)
+            .unwrap_err()
+            .contains("size"));
+        let mut wrong = asset;
+        wrong.download_url = "https://github.com/other/repo/releases/download/v0.2.0/NorlithCleaner-0.2.0-win-x64.zip".to_string();
+        assert!(verify_release_asset_against_manifest(&wrong, &manifest)
+            .unwrap_err()
+            .contains("official HTTPS"));
+
+        verify_archive_download(&manifest, 4096, &hex_digest('a')).unwrap();
+        verify_archive_download(&manifest, 4096, &"A".repeat(64)).unwrap();
+        assert!(verify_archive_download(&manifest, 4095, &hex_digest('a'))
+            .unwrap_err()
+            .contains("4095"));
+        assert!(verify_archive_download(&manifest, 4096, &hex_digest('b'))
+            .unwrap_err()
+            .contains("SHA-256"));
+        assert!(verify_archive_download(&manifest, 4096, "bad")
+            .unwrap_err()
+            .contains("SHA-256"));
+
+        verify_staged_file(&manifest, "NorlithCleaner.exe", 2048, &hex_digest('b')).unwrap();
+        assert!(
+            verify_staged_file(&manifest, "NorlithCleaner.exe", 2048, &hex_digest('c'))
+                .unwrap_err()
+                .contains("SHA-256")
+        );
+        assert!(
+            verify_staged_file(&manifest, "LICENSE", 2047, &hex_digest('c'))
+                .unwrap_err()
+                .contains("2047")
+        );
+        assert!(
+            verify_staged_file(&manifest, "extra.dll", 1, &hex_digest('b'))
+                .unwrap_err()
+                .contains("not listed")
+        );
     }
 
     #[test]
