@@ -3539,6 +3539,7 @@ fn read_summary(folder: &std::path::Path) -> u32 {
         "settings-alerts",
         "settings-quiet",
         "settings-schedule",
+        "settings-data",
         "settings-rail-preview",
         "settings-rail-preview-text-140",
         "settings-icons-lucide",

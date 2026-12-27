@@ -601,7 +601,9 @@ selection; choosing one saves the current section's scroll offset, restores the 
 section's remembered offset clamped to its content, closes menus and restores focus to the
 picker. Search results that target a Settings row select the owning section before
 calculating the row's scroll offset and focus, update the target section's remembered
-offset, and Settings captures prepare the relevant section explicitly. The Settings heading, active alert card and section picker stay pinned
+offset, and Settings captures prepare the relevant section explicitly. Self-check captures
+include the Data & maintenance section as well as Appearance, Charts, Rail, Alerts and
+Schedule. The Settings heading, active alert card and section picker stay pinned
 at the top of the viewport while only the selected section body scrolls underneath a clip;
 pinned hit regions ignore the scroll offset, body hits are clipped below the pinned band,
 and row scroll calculations account for the pinned height. Full-scroll Settings captures

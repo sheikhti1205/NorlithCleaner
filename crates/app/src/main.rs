@@ -1724,6 +1724,23 @@ fn run_self_check(
         &mut summary,
         &mut failures,
     );
+    let data_shell = capture_shell(folder, CleanerSettings::default_settings());
+    data_shell.navigate(Page::Settings);
+    data_shell.select_settings_section(pages::settings::SettingsSection::Data);
+    capture_with(
+        &data_shell,
+        folder,
+        "settings-data",
+        SELF_CHECK_WIDTH,
+        SELF_CHECK_HEIGHT,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            scroll_offset: Some(0.0),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
     capture_with(
         &schedule_shell,
         folder,

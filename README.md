@@ -132,7 +132,8 @@ until a stable release exists here.
   section picker that stays fixed with the heading and alert banner while the section body
   scrolls (Appearance first), remembering each section's scroll position for the session;
   hidden sections are not drawn, hit-tested or in the tab order, and search jumps select and
-  reveal the owning section's row.
+  reveal the owning section's row. The self-check captures Data & maintenance alongside the
+  other Settings sections.
 - Shared nested-row surfaces, selectable choice tiles, segmented segment styling, field
   and inset-panel surfaces and capsule controls are used across Settings, Cleanup,
   Schedule, Activity, monitor/history bar rows, process tables and dialog detail blocks for
