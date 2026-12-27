@@ -704,7 +704,9 @@ section rather than the summary.
 
 Settings omits the alert banner entirely when there are no active health alerts, moving the
 section picker and cards up; the banner appears again with the live count and
-Acknowledge alerts action when an issue is active.
+Acknowledge alerts action when an issue is active. The clear metric-history, usage-history
+and activity-runs confirmations state that exported files and local profile backups remain
+after the clear.
 
 The optional boot recorder's machine log format is implemented (`platform::machine_log`):
 a versioned tab-separated `machine-samples.log` under the machine data folder, one

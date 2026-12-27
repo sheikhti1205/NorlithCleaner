@@ -2270,7 +2270,7 @@ impl App {
             PageCommand::ClearActivity => {
                 let dialog = Dialog::confirmation(
                     "Clear activity runs?",
-                    "Remove all recorded cleanup activity runs?",
+                    "Remove all recorded cleanup runs and receipts? Exported reports and local profile backups are not deleted.",
                     "Clear",
                     true,
                 );
@@ -2280,7 +2280,7 @@ impl App {
             PageCommand::ClearHistory => {
                 let dialog = Dialog::confirmation(
                     "Clear metric history?",
-                    "Remove all stored metric history and rollups?",
+                    "Remove all stored metric history and rollups? Exported files and local profile backups are not deleted.",
                     "Clear",
                     true,
                 );
@@ -2290,7 +2290,7 @@ impl App {
             PageCommand::ClearUsage => {
                 let dialog = Dialog::confirmation(
                     "Clear usage history?",
-                    "Remove all recorded app, battery and usage data?",
+                    "Remove all recorded app, battery and usage data? Exported files and local profile backups are not deleted.",
                     "Clear",
                     true,
                 );

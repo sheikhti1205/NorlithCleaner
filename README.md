@@ -143,6 +143,8 @@ until a stable release exists here.
 - Settings hides its alert banner while there are no active alerts and shows it with the
   active count and Acknowledge action when an issue is open; an alert-count chip beside
   the pinned section picker also opens Alerts & quiet hours when active.
+- Clear metric history, Clear usage history and Clear activity runs confirm before removing
+  anything and say that exported files and local profile backups are not deleted.
 - The optional boot recorder uses a versioned, checksummed machine-only sample log under
   ProgramData (no app names), a `--service` host loop that samples from boot, and a Settings
   card with explicit admin consent to turn on, Start/Stop, Remove registration and Delete
