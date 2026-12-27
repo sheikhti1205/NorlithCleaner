@@ -572,6 +572,9 @@ table hover/selection rows use `choice_tile` so table highlighting matches other
 surfaces. Text inputs (Settings rail accent and protected-name fields, Usage history search,
 Schedule name field) share `Canvas::field_surface` for fill/hover/active outlines, and
 Schedule calendar day cells use `choice_tile` with the today outline layered on top.
+Shared composition/history bar rows now use inset nested-row surfaces with horizontal text
+padding, and inset preview/diagram panels use `Canvas::inset_panel` (card fill + soft
+border); Settings rail previews and chart diagrams use the shared field/inset surfaces.
 
 Overview summary cards now lead with Memory available (with a "used of total" detail
 when both readings are available), followed by CPU, Disk activity, Network download

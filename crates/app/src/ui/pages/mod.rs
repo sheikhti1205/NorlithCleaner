@@ -5778,25 +5778,40 @@ pub fn draw_bar_row(
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return;
     }
-    let label_width = (width(bounds) * 0.30).clamp(72.0, 170.0).min(width(bounds));
-    let value_width = (width(bounds) * 0.22)
-        .clamp(56.0, 110.0)
-        .min((width(bounds) - label_width).max(0.0));
-    let label_bounds = rect(
+    let surface = rect(
         bounds.left,
-        bounds.top,
-        bounds.left + label_width,
-        bounds.bottom,
+        bounds.top + 2.0,
+        bounds.right,
+        bounds.bottom - 2.0,
+    );
+    canvas.nested_row(surface, false, false);
+    let content = rect(
+        surface.left + SPACE_3,
+        bounds.top + 2.0,
+        (surface.right - SPACE_3).max(surface.left + SPACE_3),
+        bounds.bottom - 2.0,
+    );
+    let label_width = (width(content) * 0.30)
+        .clamp(72.0, 170.0)
+        .min(width(content));
+    let value_width = (width(content) * 0.22)
+        .clamp(56.0, 110.0)
+        .min((width(content) - label_width).max(0.0));
+    let label_bounds = rect(
+        content.left,
+        content.top,
+        content.left + label_width,
+        content.bottom,
     );
     let value_bounds = rect(
-        bounds.right - value_width,
-        bounds.top,
-        bounds.right,
-        bounds.bottom,
+        content.right - value_width,
+        content.top,
+        content.right,
+        content.bottom,
     );
-    let text_top = bounds.top + ((height(bounds) - 16.0) * 0.5).max(0.0);
+    let text_top = content.top + ((height(content) - 16.0) * 0.5).max(0.0);
     let line_bounds =
-        |left: f32, right: f32| rect(left, text_top, right, (text_top + 16.0).min(bounds.bottom));
+        |left: f32, right: f32| rect(left, text_top, right, (text_top + 16.0).min(content.bottom));
     canvas.text_small(
         &charts::fit_text(label, width(label_bounds), TYPE_SMALL),
         line_bounds(label_bounds.left, label_bounds.right),
@@ -5809,10 +5824,10 @@ pub fn draw_bar_row(
     );
     let track_left = (label_bounds.right + SPACE_2)
         .min((value_bounds.left - SPACE_2).max(label_bounds.right))
-        .max(bounds.left);
+        .max(content.left);
     let track_right = (value_bounds.left - SPACE_2).max(track_left);
-    let center_y = bounds.top + height(bounds) * 0.5;
-    let track_height = 8.0_f32.min(height(bounds)).max(2.0);
+    let center_y = content.top + height(content) * 0.5;
+    let track_height = 8.0_f32.min(height(content)).max(2.0);
     let track = rect(
         track_left,
         center_y - track_height * 0.5,

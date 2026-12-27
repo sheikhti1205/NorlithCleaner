@@ -3285,8 +3285,7 @@ fn draw_rail_preview(
     let frame = screen_rect(context.viewport, layout.rail_preview, context.scroll_offset);
     let suppressed = context.shell.quiet_for_rail() || crate::rail::fullscreen_suppressed();
     if width(frame) > 0.0 && height(frame) > 0.0 {
-        canvas.fill_round(frame, RADIUS_SMALL, brush_ref(&canvas.brushes.card_alt));
-        canvas.stroke_round(frame, RADIUS_SMALL, brush_ref(&canvas.brushes.border), 1.0);
+        canvas.field_surface(frame, false, false, RADIUS_SMALL, 1.0);
         let settings = context.shell.rail_settings();
         let geometry = rail_preview_geometry_at(
             frame,
@@ -3574,13 +3573,7 @@ fn draw_chart_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &Se
             bounds.bottom - 10.0,
         );
         if width(diagram) > 0.0 && height(diagram) > 0.0 {
-            canvas.fill_round(diagram, RADIUS_SMALL, brush_ref(&canvas.brushes.card));
-            canvas.stroke_round(
-                diagram,
-                RADIUS_SMALL,
-                brush_ref(&canvas.brushes.border),
-                1.0,
-            );
+            canvas.inset_panel(diagram, RADIUS_SMALL);
             draw_fill_preview(canvas, diagram, direction);
         }
     }

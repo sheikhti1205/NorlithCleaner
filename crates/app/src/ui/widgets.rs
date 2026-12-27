@@ -600,6 +600,16 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Shared inset panel inside a group card: card-toned fill with the soft
+    /// border, used for previews and diagrams.
+    pub fn inset_panel(&self, bounds: D2D_RECT_F, radius: f32) {
+        if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+            return;
+        }
+        self.fill_round(bounds, radius, &self.brushes.card);
+        self.stroke_round(bounds, radius, &self.brushes.border, 1.0);
+    }
+
     pub fn section_header(&self, bounds: D2D_RECT_F, title: &str, subtitle: Option<&str>) {
         let title_bounds = rect(bounds.left, bounds.top, bounds.right, bounds.top + 22.0);
         self.text_section(title, title_bounds, &self.brushes.ink);
