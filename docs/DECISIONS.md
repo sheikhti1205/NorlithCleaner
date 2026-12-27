@@ -661,6 +661,13 @@ shown only when both directions are available from the same sample (otherwise "N
 and one nested Received / Sent transferred-bytes row; local Updated time; then the transfer
 chart and adapter list.
 
+The Storage page now leads with one "Storage now" activity panel (Busy now, Reading and
+Writing in three equal columns, stacked below 340 DIP inner width, local Updated time), then
+one Drives panel with one nested row per physical disk (or logical drive fallback): title and
+model/kind, volume capacity/free/used detail or honest "space not reported"/"No drive letter
+reported", health and temperature (with not-reported fallbacks), and Busy value; one honest
+message row when no drives exist. The disk-activity chart follows the drives.
+
 Settings omits the alert banner entirely when there are no active health alerts, moving the
 section picker and cards up; the banner appears again with the live count and
 Acknowledge alerts action when an issue is active.

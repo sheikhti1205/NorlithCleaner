@@ -8385,7 +8385,7 @@ mod tests {
             }
             Page::Storage => {
                 let l = storage::layout_for(content_width, 2, chart_height);
-                (l.chart, l.resize, l.drives.card.top, l.content_height)
+                (l.chart, l.resize, l.content_height, l.content_height)
             }
             Page::Battery => {
                 let l = battery::layout_for(content_width, 8, chart_height);

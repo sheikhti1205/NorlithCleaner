@@ -108,6 +108,9 @@ until a stable release exists here.
 - The Network page leads with a single Network now panel showing Total (only when both
   directions exist in the same sample), Download and Upload rates, local Updated time and a
   nested Received/Sent transferred row, followed by the transfer chart and adapter list.
+- The Storage page leads with a Storage now activity panel and a Drives panel with nested
+  per-disk rows (model, volume capacity detail, health/temperature, busy value), followed
+  by the disk-activity chart.
 - Damaged or newer `settings.json`, `history.json`, `usage.json` or `activity.txt` files
   stay byte-for-byte intact in read-only recovery; saves, clears and new activity records
   are refused with a message instead of overwriting the original data with an empty file.
