@@ -783,7 +783,8 @@ archive has no recorded days. Browsing calendar months changes the visible month
 selecting day one, so an older month is never mistaken for the selected date until a day is
 picked. Calendar day dots and the selected-day summary use the same merged recorded-day
 index as the recorded-days list (usage archive days plus metric-history day buckets), so a
-readings-only day is visible in the calendar and reports its sample count. Recent comparison
+readings-only day is visible in the calendar and reports its sample count, and the newest
+recorded day is labelled "Latest recorded day" in the summary. Recent comparison
 compares the selected day with the day before, prints both dates with formatted
 durations/counts, omits the unrelated Metric samples row, and hides the rows when neither
 day has recorded data.

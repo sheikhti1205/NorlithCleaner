@@ -174,9 +174,9 @@ until a stable release exists here.
   export, separate from cleanup Activity and metric history. Usage history opens on the
   latest recorded archive day (or today when there is no history); browsing calendar months
   changes only the visible month until a date is selected; calendar dots and the selected-day
-  summary share the merged archive/metric-history recorded-day index, and Recent comparison
-  follows the selected day against the day before with formatted durations and no Metric
-  samples row.
+  summary share the merged archive/metric-history recorded-day index (the newest recorded
+  day is labelled "Latest recorded day"), and Recent comparison follows the selected day
+  against the day before with formatted durations and no Metric samples row.
 - Copies a diagnostics description that contains no user name, computer name, path or
   list of running programs.
 - Can copy the operation selection and the start-with-Windows choice from Windows Memory
