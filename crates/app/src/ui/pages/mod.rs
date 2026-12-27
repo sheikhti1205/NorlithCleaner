@@ -123,8 +123,8 @@ pub const PROCESS_EMPTY_HEIGHT: f32 = 44.0;
 pub const PROCESS_ACTION_BUTTON_SIZE: f32 = 26.0;
 /// Gap between process action icon buttons in DIPs.
 pub const PROCESS_ACTION_BUTTON_GAP: f32 = 4.0;
-/// Every process row shows Start, Stop, Restart and Restart Explorer.
-pub const PROCESS_ACTION_COUNT: usize = 4;
+/// Every process row shows Protect, Start, Stop, Restart and Restart Explorer.
+pub const PROCESS_ACTION_COUNT: usize = 5;
 /// Trailing action column reserved in inline process tables.
 pub const PROCESS_ACTION_COLUMN_WIDTH: f32 = PROCESS_ACTION_BUTTON_SIZE
     * PROCESS_ACTION_COUNT as f32
@@ -2934,7 +2934,7 @@ pub const ACTIVITY_FOCUS: [FocusEntry; 7] = [
     },
 ];
 
-pub const SETTINGS_FOCUS: [FocusEntry; 101] = [
+pub const SETTINGS_FOCUS: [FocusEntry; 106] = [
     FocusEntry {
         focus: FocusId::new("settings-theme"),
         page: Page::Settings,
@@ -3344,6 +3344,36 @@ pub const SETTINGS_FOCUS: [FocusEntry; 101] = [
         page: Page::Settings,
         control: PageControl::Command(PageCommand::ToggleProtectedProcess(2)),
         label: "Protect dwm.exe",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-protected-name"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::BeginProtectedNameEdit),
+        label: "Protected process name",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-protected-name-add"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::CommitProtectedName),
+        label: "Add protected process",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-protected-custom-0"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::RemoveProtectedProcess(0)),
+        label: "Remove protected process 1",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-protected-custom-1"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::RemoveProtectedProcess(1)),
+        label: "Remove protected process 2",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-protected-custom-2"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::RemoveProtectedProcess(2)),
+        label: "Remove protected process 3",
     },
     FocusEntry {
         focus: FocusId::new("settings-acknowledge-alerts"),
@@ -5973,7 +6003,18 @@ pub fn process_action_buttons(
     }
     let pid = entry.pid;
     let row_allowed = pid.is_some() && !user_protected;
+    let protect_label = if user_protected {
+        "Unprotect"
+    } else {
+        "Protect"
+    };
     let specs: [(&'static str, Icon, Option<PageCommand>, bool); PROCESS_ACTION_COUNT] = [
+        (
+            protect_label,
+            Icon::Shield,
+            pid.map(PageCommand::ToggleProcessProtection),
+            pid.is_some(),
+        ),
         (
             "Start",
             Icon::Play,
@@ -6028,7 +6069,7 @@ pub fn process_action_buttons(
             command,
             label,
             icon,
-            enabled: row_allowed && allowed && command.is_some(),
+            enabled: command.is_some() && allowed && (index == 0 || row_allowed),
         });
         cursor += size
             + if index + 1 < PROCESS_ACTION_COUNT {
@@ -9227,12 +9268,18 @@ mod tests {
         assert_eq!(wide.action_mode, ProcessActionMode::Inline);
         assert!(wide.rows[0].bottom <= wide.card.bottom);
         let row = wide.rows[0];
-        let labels = ["Start", "Stop", "Restart", "Restart Explorer"];
-        let icons = [Icon::Play, Icon::Stop, Icon::Restart, Icon::RestartExplorer];
+        let labels = ["Protect", "Start", "Stop", "Restart", "Restart Explorer"];
+        let icons = [
+            Icon::Shield,
+            Icon::Play,
+            Icon::Stop,
+            Icon::Restart,
+            Icon::RestartExplorer,
+        ];
 
         let grouped = process_reading(None, "explorer.exe");
         let grouped_buttons = process_action_buttons(wide.action_mode, row, &grouped, false);
-        assert_eq!(grouped_buttons.len(), 4);
+        assert_eq!(grouped_buttons.len(), 5);
         for (index, button) in grouped_buttons.iter().enumerate() {
             assert_eq!(button.label, labels[index]);
             assert_eq!(button.icon, icons[index]);
@@ -9241,19 +9288,25 @@ mod tests {
 
         let normal = process_reading(Some(101), "sample.exe");
         let buttons = process_action_buttons(wide.action_mode, row, &normal, false);
-        assert_eq!(buttons.len(), 4);
-        assert_eq!(buttons[0].label, "Start");
-        assert_eq!(buttons[0].command, Some(PageCommand::StartProcess(101)));
-        assert_eq!(buttons[1].label, "Stop");
-        assert_eq!(buttons[1].command, Some(PageCommand::StopProcess(101)));
-        assert_eq!(buttons[2].label, "Restart");
-        assert_eq!(buttons[2].command, Some(PageCommand::RestartProcess(101)));
-        assert_eq!(buttons[3].label, "Restart Explorer");
-        assert_eq!(buttons[3].command, Some(PageCommand::RestartExplorer));
+        assert_eq!(buttons.len(), 5);
+        assert_eq!(buttons[0].label, "Protect");
+        assert_eq!(
+            buttons[0].command,
+            Some(PageCommand::ToggleProcessProtection(101))
+        );
+        assert_eq!(buttons[1].label, "Start");
+        assert_eq!(buttons[1].command, Some(PageCommand::StartProcess(101)));
+        assert_eq!(buttons[2].label, "Stop");
+        assert_eq!(buttons[2].command, Some(PageCommand::StopProcess(101)));
+        assert_eq!(buttons[3].label, "Restart");
+        assert_eq!(buttons[3].command, Some(PageCommand::RestartProcess(101)));
+        assert_eq!(buttons[4].label, "Restart Explorer");
+        assert_eq!(buttons[4].command, Some(PageCommand::RestartExplorer));
         assert!(buttons[0].enabled);
         assert!(buttons[1].enabled);
         assert!(buttons[2].enabled);
-        assert!(!buttons[3].enabled);
+        assert!(buttons[3].enabled);
+        assert!(!buttons[4].enabled);
         let text = process_row_text_bounds(wide.action_mode, row);
         assert!(text.right <= buttons[0].bounds.left + 1e-3);
         let select = process_row_select_bounds(wide.action_mode, row, &buttons);
@@ -9273,34 +9326,41 @@ mod tests {
 
         let explorer = process_reading(Some(202), "EXPLORER.EXE");
         let explorer_buttons = process_action_buttons(wide.action_mode, row, &explorer, false);
-        assert_eq!(explorer_buttons.len(), 4);
-        assert!(!explorer_buttons[0].enabled);
+        assert_eq!(explorer_buttons.len(), 5);
+        assert!(explorer_buttons[0].enabled);
         assert!(!explorer_buttons[1].enabled);
         assert!(!explorer_buttons[2].enabled);
-        assert!(explorer_buttons[3].enabled);
+        assert!(!explorer_buttons[3].enabled);
+        assert!(explorer_buttons[4].enabled);
         assert_eq!(
-            explorer_buttons[3].command,
+            explorer_buttons[4].command,
             Some(PageCommand::RestartExplorer)
         );
-        assert!(explorer_buttons[3].bounds.right <= row.right + 1e-3);
+        assert!(explorer_buttons[4].bounds.right <= row.right + 1e-3);
 
         let allowed = process_reading_masked(Some(303), "game.exe", true, true, true, None);
         let protected_buttons = process_action_buttons(wide.action_mode, row, &allowed, true);
-        assert_eq!(protected_buttons.len(), 4);
-        assert!(protected_buttons.iter().all(|button| !button.enabled));
+        assert_eq!(protected_buttons.len(), 5);
+        assert_eq!(protected_buttons[0].label, "Unprotect");
+        assert!(protected_buttons[0].enabled);
+        assert!(protected_buttons[1..].iter().all(|button| !button.enabled));
         let open_buttons = process_action_buttons(wide.action_mode, row, &allowed, false);
-        assert_eq!(open_buttons.len(), 4);
+        assert_eq!(open_buttons.len(), 5);
         assert!(open_buttons.iter().all(|button| button.enabled));
         assert_eq!(
             open_buttons[0].command,
+            Some(PageCommand::ToggleProcessProtection(303))
+        );
+        assert_eq!(
+            open_buttons[1].command,
             Some(PageCommand::StartProcess(303))
         );
-        assert_eq!(open_buttons[1].command, Some(PageCommand::StopProcess(303)));
+        assert_eq!(open_buttons[2].command, Some(PageCommand::StopProcess(303)));
         assert_eq!(
-            open_buttons[2].command,
+            open_buttons[3].command,
             Some(PageCommand::RestartProcess(303))
         );
-        assert_eq!(open_buttons[3].command, Some(PageCommand::RestartExplorer));
+        assert_eq!(open_buttons[4].command, Some(PageCommand::RestartExplorer));
         for pair in open_buttons.windows(2) {
             assert!(pair[0].bounds.right <= pair[1].bounds.left + 1e-3);
         }
@@ -9323,7 +9383,7 @@ mod tests {
             process_reading(Some(404), "explorer.exe"),
         ] {
             let buttons = process_action_buttons(narrow.action_mode, narrow.rows[0], &entry, false);
-            assert_eq!(buttons.len(), 4);
+            assert_eq!(buttons.len(), 5);
             for pair in buttons.windows(2) {
                 assert!(pair[0].bounds.right <= pair[1].bounds.left + 1e-3);
             }
@@ -9595,7 +9655,7 @@ mod tests {
             explorer_entry,
             false,
         );
-        let disabled_stop = screen_rect(tile.viewport, buttons[1].bounds, tile.scroll_offset);
+        let disabled_stop = screen_rect(tile.viewport, buttons[2].bounds, tile.scroll_offset);
         let center = (
             (disabled_stop.left + disabled_stop.right) * 0.5,
             (disabled_stop.top + disabled_stop.bottom) * 0.5,
@@ -9603,7 +9663,8 @@ mod tests {
         assert!(!matches!(
             hit_test(&tile, center.0, center.1),
             Some(Action::Command(
-                PageCommand::StartProcess(_)
+                PageCommand::ToggleProcessProtection(_)
+                    | PageCommand::StartProcess(_)
                     | PageCommand::StopProcess(_)
                     | PageCommand::RestartProcess(_)
                     | PageCommand::RestartExplorer

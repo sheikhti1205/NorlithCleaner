@@ -476,6 +476,13 @@ deletes nothing and offers "Open storage settings"; confirming it opens Settings
 retention control. All chart selector lists with overflowing options draw a draggable
 scrollbar wired to the same option scrolling as the keyboard and wheel.
 
+The protected-process list is editable beyond the three quick toggles (explorer.exe,
+csrss.exe, dwm.exe): every process row carries a Protect/Unprotect shield action, and
+Settings > Data & maintenance has a validated executable-name field (bare `.exe` names
+only, normalized lower-case) plus removable rows for saved custom names. Saved names
+apply to manual cleanup, scheduled cleanup and process actions, while critical-process and
+system denylist refusals remain independent.
+
 The first launch shows a welcome popup and then asks how long reading history should be kept;
 finishing either choice sets `onboardingSeen`. A short "What's new" notice is shown once to an
 existing profile when `whatsNewSeen` does not match the current notice identifier

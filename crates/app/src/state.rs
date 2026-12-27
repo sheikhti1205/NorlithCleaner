@@ -241,6 +241,36 @@ pub enum RailTimingField {
 /// Process names offered as quick protected-process choices in Settings.
 pub const PROTECTED_PROCESS_CANDIDATES: [&str; 3] = ["explorer.exe", "csrss.exe", "dwm.exe"];
 
+/// Validates and normalizes one typed executable name for the protected list.
+/// Only a bare `.exe` file name is accepted; folders, separators and spaces
+/// are refused.
+pub fn normalize_protected_process_name(input: &str) -> Result<String, &'static str> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err("Enter an executable name such as notepad.exe.");
+    }
+    if trimmed.chars().count() > 128 {
+        return Err("Process names are limited to 128 characters.");
+    }
+    if trimmed
+        .chars()
+        .any(|character| character.is_whitespace() || character.is_control())
+    {
+        return Err("Enter just the executable file name, without spaces.");
+    }
+    if trimmed
+        .chars()
+        .any(|character| matches!(character, '/' | '\\' | ':'))
+    {
+        return Err("Enter just the executable file name, without a folder.");
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.ends_with(".exe") || lower.len() <= 4 {
+        return Err("Process names must end with .exe, for example notepad.exe.");
+    }
+    Ok(lower)
+}
+
 /// Process-table sort columns backed by real per-process telemetry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProcessSortKey {
@@ -533,6 +563,10 @@ pub enum PageCommand {
     ImportLegacy,
     CopyDiagnostics,
     AcknowledgeAlerts,
+    ToggleProcessProtection(u32),
+    BeginProtectedNameEdit,
+    CommitProtectedName,
+    RemoveProtectedProcess(usize),
     StartProcess(u32),
     StopProcess(u32),
     RestartProcess(u32),
@@ -577,6 +611,8 @@ pub struct UiSessionState {
     pub schedule_name_editing: bool,
     pub schedule_name_draft: String,
     pub schedule_name_caret: usize,
+    pub protected_name_editing: bool,
+    pub protected_name_draft: String,
     pub update_latency_open: bool,
     pub chart_menu: Option<ChartMenuState>,
     pub combo_customize: Option<ComboCustomizeDraft>,
@@ -612,6 +648,8 @@ impl Default for UiSessionState {
             schedule_name_editing: false,
             schedule_name_draft: String::new(),
             schedule_name_caret: 0,
+            protected_name_editing: false,
+            protected_name_draft: String::new(),
             update_latency_open: false,
             chart_menu: None,
             combo_customize: None,
@@ -2423,6 +2461,101 @@ impl Shell {
         self.set_protected_process_names(&names);
     }
 
+    /// Saved protected names that are not among the three quick candidates.
+    pub fn custom_protected_process_names(&self) -> Vec<String> {
+        self.settings
+            .current()
+            .protected_process_names
+            .into_iter()
+            .filter(|name| {
+                !PROTECTED_PROCESS_CANDIDATES
+                    .iter()
+                    .any(|candidate| candidate.eq_ignore_ascii_case(name.trim()))
+            })
+            .collect()
+    }
+
+    pub fn protected_name_editing(&self) -> bool {
+        self.ui.lock().unwrap().protected_name_editing
+    }
+
+    pub fn protected_name_draft(&self) -> String {
+        self.ui.lock().unwrap().protected_name_draft.clone()
+    }
+
+    pub fn begin_protected_name_edit(&self) -> bool {
+        self.ui.lock().unwrap().protected_name_editing = true;
+        true
+    }
+
+    pub fn end_protected_name_edit(&self) {
+        let mut ui = self.ui.lock().unwrap();
+        ui.protected_name_editing = false;
+        ui.protected_name_draft.clear();
+    }
+
+    pub fn append_protected_name(&self, text: &str) {
+        let mut ui = self.ui.lock().unwrap();
+        if !ui.protected_name_editing {
+            return;
+        }
+        let cleaned: String = text
+            .chars()
+            .filter(|character| !character.is_control())
+            .collect();
+        if cleaned.is_empty() {
+            return;
+        }
+        if ui.protected_name_draft.chars().count() < 128 {
+            ui.protected_name_draft.push_str(&cleaned);
+            ui.protected_name_draft = ui.protected_name_draft.chars().take(128).collect();
+        }
+    }
+
+    pub fn backspace_protected_name(&self) {
+        let mut ui = self.ui.lock().unwrap();
+        if ui.protected_name_editing {
+            ui.protected_name_draft.pop();
+        }
+    }
+
+    pub fn clear_protected_name(&self) {
+        self.ui.lock().unwrap().protected_name_draft.clear();
+    }
+
+    /// Validates the typed name and adds it to the protected list. Clears the
+    /// field and ends editing on success; keeps the draft on failure.
+    pub fn commit_protected_name(&self) -> Result<String, String> {
+        let draft = self.protected_name_draft();
+        let name = normalize_protected_process_name(&draft).map_err(str::to_string)?;
+        let current = self.settings.current();
+        let already = current
+            .protected_process_names
+            .iter()
+            .any(|item| item.eq_ignore_ascii_case(&name));
+        if !already {
+            let mut names = current.protected_process_names.clone();
+            names.push(name.clone());
+            self.set_protected_process_names(&names);
+        }
+        self.end_protected_name_edit();
+        Ok(name)
+    }
+
+    pub fn remove_custom_protected_process(&self, index: usize) {
+        let custom = self.custom_protected_process_names();
+        let Some(name) = custom.get(index) else {
+            return;
+        };
+        let current = self.settings.current();
+        let names: Vec<String> = current
+            .protected_process_names
+            .into_iter()
+            .filter(|item| !item.eq_ignore_ascii_case(name))
+            .collect();
+        self.set_protected_process_names(&names);
+    }
+
     pub fn set_protected_process_names(&self, names: &[String]) {
         let mut cleaned: Vec<String> = Vec::new();
         for name in names {
@@ -2874,6 +3007,18 @@ impl Shell {
                 if let Some(name) = PROTECTED_PROCESS_CANDIDATES.get(index) {
                     self.toggle_protected_process_name(name);
                 }
+            }
+            PageCommand::ToggleProcessProtection(_) => {
+                self.set_status("Process protection is handled by the desktop host.");
+            }
+            PageCommand::BeginProtectedNameEdit => {
+                let _ = self.begin_protected_name_edit();
+            }
+            PageCommand::CommitProtectedName => {
+                let _ = self.commit_protected_name();
+            }
+            PageCommand::RemoveProtectedProcess(index) => {
+                self.remove_custom_protected_process(index);
             }
             PageCommand::ImportLegacy => self.import_legacy(),
             PageCommand::CopyDiagnostics => self.copy_diagnostics(),
@@ -4768,5 +4913,19 @@ mod tests {
         let manual = shell.manual_cleanup_coordinator();
         assert!(Arc::ptr_eq(&manual, &shell.coordinator));
         assert!(!shell.native_protected_cleanup);
+    }
+
+    #[test]
+    fn protected_process_names_validate_bare_executables() {
+        assert_eq!(
+            normalize_protected_process_name("  NotePad.EXE "),
+            Ok("notepad.exe".to_string())
+        );
+        assert!(normalize_protected_process_name("").is_err());
+        assert!(normalize_protected_process_name("C:\\Tools\\notepad.exe").is_err());
+        assert!(normalize_protected_process_name("my app.exe").is_err());
+        assert!(normalize_protected_process_name("explorer").is_err());
+        assert!(normalize_protected_process_name(".exe").is_err());
+        assert!(normalize_protected_process_name(&format!("{}.exe", "a".repeat(130))).is_err());
     }
 }

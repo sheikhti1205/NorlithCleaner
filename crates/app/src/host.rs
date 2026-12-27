@@ -81,7 +81,10 @@ use crate::process_audit::{self, AuditLog, AuditRecord, AuditResult};
 use crate::rail::{self, RailIdentity};
 use crate::sampler::telemetry::{TelemetryBundle, TelemetryCollector};
 use crate::sampler::Sampler;
-use crate::state::{Page, PageCommand, Shell, WM_APP_CLEAN_DONE, WM_APP_SETTINGS_CHANGED};
+use crate::state::{
+    normalize_protected_process_name, Page, PageCommand, Shell, WM_APP_CLEAN_DONE,
+    WM_APP_SETTINGS_CHANGED,
+};
 use crate::theme;
 use crate::tray::{
     Tray, TrayIdentity, WM_APP_TRAY_ACTIVATED, WM_APP_TRAY_CLEAN, WM_APP_TRAY_EXIT,
@@ -2288,6 +2291,46 @@ impl App {
                 }
                 return;
             }
+            PageCommand::ToggleProcessProtection(pid) => {
+                let name = self
+                    .telemetry
+                    .cpu
+                    .top_processes
+                    .iter()
+                    .find(|process| process.pid == Some(pid))
+                    .map(|process| process.name.clone());
+                match name.map(|value| normalize_protected_process_name(&value)) {
+                    Some(Ok(name)) => self.shell.toggle_protected_process_name(&name),
+                    Some(Err(error)) => self.shell.set_status(error),
+                    None => self.shell.set_status("That process is no longer listed."),
+                }
+                self.refresh_tooltip();
+                self.sync_a11y();
+                invalidate(self.window);
+                return;
+            }
+            PageCommand::BeginProtectedNameEdit => {
+                if self.dialog.is_none() {
+                    self.shell.end_usage_search_edit();
+                    self.shell.end_process_search_edit();
+                    self.shell.cancel_schedule_name_edit();
+                    if self.shell.begin_protected_name_edit() {
+                        if self.focus.focus(pages::settings::PROTECTED_NAME_FOCUS) {
+                            self.sync_focus();
+                        } else {
+                            self.sync_a11y();
+                        }
+                        self.hover.page_action = None;
+                        self.sync_a11y();
+                        invalidate(self.window);
+                    }
+                }
+                return;
+            }
+            PageCommand::CommitProtectedName => {
+                let _ = self.commit_protected_name_edit();
+                return;
+            }
             PageCommand::BeginUsageSearchEdit => {
                 if self.dialog.is_none() && self.shell.begin_usage_search_edit() {
                     let search_focus = FocusId::new("page-usage-search");
@@ -2395,6 +2438,7 @@ impl App {
         }
         self.shell.end_usage_search_edit();
         self.shell.end_process_search_edit();
+        self.shell.end_protected_name_edit();
         self.shell.cancel_schedule_name_edit();
         let opened = match index {
             Some(index) => self.shell.open_schedule_draft_existing(index),
@@ -3433,7 +3477,10 @@ impl App {
         }
         let viewport = ui::content_viewport(&self.layout);
         let content_width = pages::page_content_width(viewport);
-        let measured = pages::settings::layout_for(content_width);
+        let measured = pages::settings::layout_for_custom(
+            content_width,
+            self.shell.custom_protected_process_names().len(),
+        );
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let scroll = ui::widgets::clamp_scroll_offset(
             self.shell.scroll_offset(Page::Settings),
@@ -3449,7 +3496,10 @@ impl App {
             return None;
         }
         let viewport = ui::content_viewport(&self.layout);
-        let measured = pages::settings::layout_for(pages::page_content_width(viewport));
+        let measured = pages::settings::layout_for_custom(
+            pages::page_content_width(viewport),
+            self.shell.custom_protected_process_names().len(),
+        );
         let slider = pages::screen_rect(viewport, measured.rail_size_row.slider, 0.0);
         let steps = crate::state::RAIL_SIZE_STEPS;
         let fraction = ((x - slider.left) / (slider.right - slider.left).max(1.0)).clamp(0.0, 1.0);
@@ -3462,7 +3512,10 @@ impl App {
         }
         let viewport = ui::content_viewport(&self.layout);
         let content_width = pages::page_content_width(viewport);
-        let measured = pages::settings::layout_for(content_width);
+        let measured = pages::settings::layout_for_custom(
+            content_width,
+            self.shell.custom_protected_process_names().len(),
+        );
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let scroll = ui::widgets::clamp_scroll_offset(
             self.shell.scroll_offset(Page::Settings),
@@ -3519,7 +3572,10 @@ impl App {
         }
         let viewport = ui::content_viewport(&self.layout);
         let content_width = pages::page_content_width(viewport);
-        let measured = pages::settings::layout_for(content_width);
+        let measured = pages::settings::layout_for_custom(
+            content_width,
+            self.shell.custom_protected_process_names().len(),
+        );
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let scroll = ui::widgets::clamp_scroll_offset(
             self.shell.scroll_offset(Page::Settings),
@@ -4046,6 +4102,7 @@ impl App {
         self.shell.cancel_schedule_name_edit();
         self.shell.end_usage_search_edit();
         self.shell.end_process_search_edit();
+        self.shell.end_protected_name_edit();
         self.shell.clear_selected_process();
         self.shell.navigate(page);
         self.reveal_sidebar_page(page);
@@ -4121,6 +4178,7 @@ impl App {
         self.shell.cancel_schedule_name_edit();
         self.shell.end_usage_search_edit();
         self.shell.end_process_search_edit();
+        self.shell.end_protected_name_edit();
         self.shell.open_search();
         self.search_caret = 0;
         if !self
@@ -4195,6 +4253,7 @@ impl App {
         self.shell.cancel_schedule_name_edit();
         self.shell.end_usage_search_edit();
         self.shell.end_process_search_edit();
+        self.shell.end_protected_name_edit();
         if self.shell.search_open() {
             self.close_search();
         }
@@ -4574,7 +4633,10 @@ impl App {
         }
         let viewport = ui::content_viewport(&self.layout);
         let content_width = pages::page_content_width(viewport);
-        let measured = pages::settings::layout_for(content_width);
+        let measured = pages::settings::layout_for_custom(
+            content_width,
+            self.shell.custom_protected_process_names().len(),
+        );
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let current = self.shell.scroll_offset(Page::Settings);
         let top = pages::settings::section_top(&measured, section);
@@ -4611,7 +4673,10 @@ impl App {
         self.navigate(Page::Settings);
         let viewport = ui::content_viewport(&self.layout);
         let content_width = pages::page_content_width(viewport);
-        let measured = pages::settings::layout_for(content_width);
+        let measured = pages::settings::layout_for_custom(
+            content_width,
+            self.shell.custom_protected_process_names().len(),
+        );
         let bounds = settings_row_bounds(&measured, row);
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let current = self.shell.scroll_offset(Page::Settings);
@@ -4805,6 +4870,26 @@ impl App {
         }
     }
 
+    fn commit_protected_name_edit(&mut self) -> bool {
+        if !self.shell.protected_name_editing() {
+            return true;
+        }
+        match self.shell.commit_protected_name() {
+            Ok(name) => {
+                self.shell.set_status(format!("Protected {name}."));
+                self.sync_a11y();
+                invalidate(self.window);
+                true
+            }
+            Err(error) => {
+                self.shell.set_status(error);
+                self.sync_a11y();
+                invalidate(self.window);
+                false
+            }
+        }
+    }
+
     fn cancel_schedule_name_edit(&mut self) {
         if !self.shell.schedule_name_editing() {
             return;
@@ -4820,6 +4905,10 @@ impl App {
                 self.insert_search_text(&text);
             } else if self.shell.schedule_name_editing() {
                 self.insert_schedule_name_text(&text);
+            } else if self.shell.protected_name_editing() {
+                self.shell.append_protected_name(&text);
+                self.sync_a11y();
+                invalidate(self.window);
             } else if self.shell.usage_search_editing() {
                 self.shell.append_usage_search(&text);
                 invalidate(self.window);
@@ -4845,6 +4934,7 @@ impl App {
             && !self.shell.search_open()
             && !self.shell.schedule_draft_open()
             && !self.shell.schedule_name_editing()
+            && !self.shell.protected_name_editing()
             && !self.shell.usage_search_editing()
             && !self.shell.process_search_editing()
             && self.shell.combo_customize().is_none()
@@ -4866,6 +4956,10 @@ impl App {
             self.insert_search_text(&text);
         } else if self.shell.schedule_name_editing() {
             self.insert_schedule_name_text(&text);
+        } else if self.shell.protected_name_editing() {
+            self.shell.append_protected_name(&text);
+            self.sync_a11y();
+            invalidate(self.window);
         } else if self.shell.usage_search_editing() {
             self.shell.append_usage_search(&text);
             self.sync_a11y();
@@ -4987,6 +5081,28 @@ impl App {
                     .map(|draft| draft.len())
                     .unwrap_or(0);
                 self.move_schedule_name_caret_to(end);
+            } else if ctrl && key == b'V' as u16 {
+                self.paste_clipboard();
+            }
+            return;
+        }
+        if self.shell.protected_name_editing() {
+            if key == VK_ESCAPE.0 {
+                self.shell.end_protected_name_edit();
+                self.sync_a11y();
+                invalidate(self.window);
+            } else if key == VK_RETURN.0 {
+                let _ = self.commit_protected_name_edit();
+            } else if key == VK_TAB.0 {
+                let _ = self.commit_protected_name_edit();
+                self.shell.end_protected_name_edit();
+                self.move_focus(if shift { -1 } else { 1 });
+            } else if key == VK_BACK.0 {
+                self.shell.backspace_protected_name();
+                invalidate(self.window);
+            } else if key == VK_DELETE.0 {
+                self.shell.clear_protected_name();
+                invalidate(self.window);
             } else if ctrl && key == b'V' as u16 {
                 self.paste_clipboard();
             }
@@ -5270,6 +5386,18 @@ impl App {
             }
             if !self.commit_schedule_name_edit() {
                 self.cancel_schedule_name_edit();
+            }
+        }
+        if self.shell.protected_name_editing() {
+            let on_name_control = self.page_hit_region(x, y).is_some_and(|region| {
+                matches!(
+                    region.action,
+                    pages::Action::Command(PageCommand::BeginProtectedNameEdit)
+                        | pages::Action::Command(PageCommand::CommitProtectedName)
+                )
+            });
+            if !on_name_control {
+                let _ = self.commit_protected_name_edit();
             }
         }
         if self.shell.usage_search_editing() {

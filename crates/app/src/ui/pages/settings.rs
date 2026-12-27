@@ -168,6 +168,13 @@ const PROTECTED_FOCUS: [FocusId; 3] = [
     FocusId::new("settings-protected-1"),
     FocusId::new("settings-protected-2"),
 ];
+pub const PROTECTED_NAME_FOCUS: FocusId = FocusId::new("settings-protected-name");
+pub const PROTECTED_NAME_ADD_FOCUS: FocusId = FocusId::new("settings-protected-name-add");
+const CUSTOM_PROTECTED_FOCUS: [FocusId; 3] = [
+    FocusId::new("settings-protected-custom-0"),
+    FocusId::new("settings-protected-custom-1"),
+    FocusId::new("settings-protected-custom-2"),
+];
 const ACK_FOCUS: FocusId = FocusId::new("settings-acknowledge-alerts");
 const CLEAR_HISTORY_FOCUS: FocusId = FocusId::new("settings-clear-history");
 const RETENTION_FOCUS: FocusId = FocusId::new("settings-retention");
@@ -452,11 +459,25 @@ pub struct SettingsLayout {
     pub data_subtitle: D2D_RECT_F,
     pub retention_row: SegmentRowLayout,
     pub protected_rows: [ToggleRowLayout; 3],
+    pub protected_name_label: D2D_RECT_F,
+    pub protected_name_hint: D2D_RECT_F,
+    pub protected_name_field: D2D_RECT_F,
+    pub protected_name_add: D2D_RECT_F,
+    pub custom_protected_rows: Vec<ProtectedNameRowLayout>,
+    pub custom_protected_empty: Option<D2D_RECT_F>,
     pub data_buttons: [D2D_RECT_F; 4],
     pub replay_buttons: [D2D_RECT_F; 2],
     pub history_note: D2D_RECT_F,
     pub import_note: D2D_RECT_F,
     pub content_height: f32,
+}
+
+/// One custom protected executable row: name label and its Remove button.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProtectedNameRowLayout {
+    pub row: D2D_RECT_F,
+    pub label: D2D_RECT_F,
+    pub remove: D2D_RECT_F,
 }
 
 /// One row in the rail item visibility and order editor.
@@ -968,10 +989,10 @@ pub fn section_jump_scroll_offset(
 }
 
 fn layout_with(width: f32) -> SettingsLayout {
-    layout_with_scale(width, charts::text_scale_factor())
+    layout_with_scale(width, charts::text_scale_factor(), 0)
 }
 
-fn layout_with_scale(width: f32, text_scale: f32) -> SettingsLayout {
+fn layout_with_scale(width: f32, text_scale: f32, custom_protected: usize) -> SettingsLayout {
     let width = width.max(0.0);
     let scale = sanitize_text_scale(text_scale);
     let header = page_header_layout(width);
@@ -1196,6 +1217,50 @@ fn layout_with_scale(width: f32, text_scale: f32) -> SettingsLayout {
         toggle_row(row_y + TOGGLE_ROW_HEIGHT * 2.0, inner_left, inner_right),
     ];
     row_y += TOGGLE_ROW_HEIGHT * 3.0;
+    let protected_name_label = rect(inner_left, row_y, inner_right, row_y + 20.0);
+    let protected_name_hint = rect(inner_left, row_y + 20.0, inner_right, row_y + 36.0);
+    row_y += 42.0;
+    let add_width = 96.0_f32.min((inner_width * 0.32).max(64.0));
+    let protected_name_add = rect(
+        (inner_right - add_width).max(inner_left),
+        row_y,
+        inner_right,
+        row_y + BUTTON_HEIGHT,
+    );
+    let protected_name_field = rect(
+        inner_left,
+        row_y,
+        (protected_name_add.left - SPACE_2).max(inner_left),
+        row_y + BUTTON_HEIGHT,
+    );
+    row_y += BUTTON_HEIGHT + SPACE_2;
+    let custom_protected_rows: Vec<ProtectedNameRowLayout> = (0..custom_protected)
+        .map(|index| {
+            let top = row_y + index as f32 * 40.0;
+            let row = rect(inner_left, top, inner_right, top + 40.0);
+            let remove = rect(
+                (inner_right - 96.0).max(inner_left),
+                top + 6.0,
+                inner_right,
+                top + 34.0,
+            );
+            let label = rect(
+                inner_left,
+                top + 8.0,
+                (remove.left - SPACE_2).max(inner_left),
+                top + 32.0,
+            );
+            ProtectedNameRowLayout { row, label, remove }
+        })
+        .collect();
+    if custom_protected == 0 {
+        row_y += 24.0;
+    } else {
+        row_y += 40.0 * custom_protected as f32;
+    }
+    let custom_protected_empty =
+        (custom_protected == 0).then(|| rect(inner_left, row_y - 24.0, inner_right, row_y - 6.0));
+    row_y += SPACE_2;
     let button_gap = SPACE_2;
     let data_buttons = if inner_width >= 560.0 {
         let button_width = ((inner_width - button_gap * 3.0) / 4.0).max(0.0);
@@ -1359,6 +1424,12 @@ fn layout_with_scale(width: f32, text_scale: f32) -> SettingsLayout {
         data_subtitle,
         retention_row,
         protected_rows,
+        protected_name_label,
+        protected_name_hint,
+        protected_name_field,
+        protected_name_add,
+        custom_protected_rows,
+        custom_protected_empty,
         data_buttons,
         replay_buttons,
         history_note,
@@ -1373,9 +1444,15 @@ pub fn layout_for(width: f32) -> SettingsLayout {
     layout_with(width)
 }
 
+/// Lays out Settings with a known number of saved custom protected names.
+pub fn layout_for_custom(width: f32, custom_protected: usize) -> SettingsLayout {
+    layout_with_scale(width, charts::text_scale_factor(), custom_protected)
+}
+
 /// Measures the Settings page.
 pub fn layout(context: &PageContext<'_>) -> SettingsLayout {
-    layout_with(context.content_width)
+    let custom = context.shell.custom_protected_process_names().len();
+    layout_with_scale(context.content_width, charts::text_scale_factor(), custom)
 }
 
 fn theme_index(theme: AppTheme) -> usize {
@@ -2076,6 +2153,34 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
                 row.row,
                 Action::Command(PageCommand::ToggleProtectedProcess(index)),
                 Some(focus),
+            );
+        }
+    }
+    add_hit(
+        &mut hits,
+        context,
+        measured.protected_name_field,
+        Action::Command(PageCommand::BeginProtectedNameEdit),
+        Some(PROTECTED_NAME_FOCUS),
+    );
+    command_hit(
+        &mut hits,
+        context,
+        measured.protected_name_add,
+        Action::Command(PageCommand::CommitProtectedName),
+        Some(PROTECTED_NAME_ADD_FOCUS),
+        true,
+    );
+    let custom_count = context.shell.custom_protected_process_names().len();
+    for (index, row) in measured.custom_protected_rows.iter().enumerate() {
+        if index < custom_count {
+            command_hit(
+                &mut hits,
+                context,
+                row.remove,
+                Action::Command(PageCommand::RemoveProtectedProcess(index)),
+                CUSTOM_PROTECTED_FOCUS.get(index).copied(),
+                true,
             );
         }
     }
@@ -3859,6 +3964,153 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
                 true,
             );
         }
+        let name_label_bounds = screen_rect(
+            context.viewport,
+            measured.protected_name_label,
+            context.scroll_offset,
+        );
+        if width(name_label_bounds) > 0.0 {
+            let _ = canvas.text(
+                &charts::fit_text(
+                    "Protect a process by name",
+                    width(name_label_bounds),
+                    TYPE_SMALL,
+                ),
+                name_label_bounds,
+                TYPE_SMALL,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                TextAlign::Leading,
+                true,
+                brush_ref(&canvas.brushes.ink),
+            );
+        }
+        let hint_bounds = screen_rect(
+            context.viewport,
+            measured.protected_name_hint,
+            context.scroll_offset,
+        );
+        if width(hint_bounds) > 0.0 {
+            canvas.text_caption(
+                &charts::fit_text(
+                    "Type an executable name such as notepad.exe.",
+                    width(hint_bounds),
+                    TYPE_CAPTION,
+                ),
+                hint_bounds,
+                brush_ref(&canvas.brushes.muted),
+            );
+        }
+        let field_bounds = screen_rect(
+            context.viewport,
+            measured.protected_name_field,
+            context.scroll_offset,
+        );
+        if width(field_bounds) > 0.0 && height(field_bounds) > 0.0 {
+            let editing = context.shell.protected_name_editing();
+            let draft = context.shell.protected_name_draft();
+            canvas.fill_round(
+                field_bounds,
+                RADIUS_CONTROL,
+                brush_ref(if editing {
+                    &canvas.brushes.card_hover
+                } else {
+                    &canvas.brushes.card_alt
+                }),
+            );
+            canvas.stroke_round(
+                field_bounds,
+                RADIUS_CONTROL,
+                brush_ref(if editing {
+                    &canvas.brushes.accent
+                } else {
+                    &canvas.brushes.border
+                }),
+                1.0,
+            );
+            if editing || Some(PROTECTED_NAME_FOCUS) == context.focused {
+                canvas.focus_ring(field_bounds, RADIUS_CONTROL);
+            }
+            let text_bounds = rect(
+                field_bounds.left + SPACE_2,
+                field_bounds.top,
+                (field_bounds.right - SPACE_2).max(field_bounds.left + SPACE_2),
+                field_bounds.bottom,
+            );
+            let (text, brush) = if draft.is_empty() && !editing {
+                (
+                    charts::fit_text("e.g. notepad.exe", width(text_bounds), TYPE_SMALL),
+                    brush_ref(&canvas.brushes.muted),
+                )
+            } else {
+                (
+                    charts::fit_text(&draft, width(text_bounds), TYPE_SMALL),
+                    brush_ref(&canvas.brushes.ink),
+                )
+            };
+            let _ = canvas.text(
+                &text,
+                text_bounds,
+                TYPE_SMALL,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                TextAlign::Leading,
+                true,
+                brush,
+            );
+        }
+        draw_command_button_icon(
+            canvas,
+            context,
+            measured.protected_name_add,
+            Icon::Shield,
+            "Protect",
+            ButtonKind::Secondary,
+            Action::Command(PageCommand::CommitProtectedName),
+            Some(PROTECTED_NAME_ADD_FOCUS),
+            true,
+        );
+        let custom_names = context.shell.custom_protected_process_names();
+        if let Some(empty_bounds) = measured.custom_protected_empty {
+            let bounds = screen_rect(context.viewport, empty_bounds, context.scroll_offset);
+            if width(bounds) > 0.0 {
+                canvas.text_caption(
+                    &charts::fit_text(
+                        "No custom protected processes.",
+                        width(bounds),
+                        TYPE_CAPTION,
+                    ),
+                    bounds,
+                    brush_ref(&canvas.brushes.muted),
+                );
+            }
+        }
+        for (index, row) in measured.custom_protected_rows.iter().enumerate() {
+            let Some(name) = custom_names.get(index) else {
+                break;
+            };
+            let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
+            if width(label_bounds) > 0.0 {
+                let _ = canvas.text(
+                    &charts::fit_text(name, width(label_bounds), TYPE_SMALL),
+                    label_bounds,
+                    TYPE_SMALL,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    TextAlign::Leading,
+                    true,
+                    brush_ref(&canvas.brushes.ink),
+                );
+            }
+            draw_command_button_icon(
+                canvas,
+                context,
+                row.remove,
+                Icon::Trash,
+                "Remove",
+                ButtonKind::Ghost,
+                Action::Command(PageCommand::RemoveProtectedProcess(index)),
+                CUSTOM_PROTECTED_FOCUS.get(index).copied(),
+                true,
+            );
+        }
         let clear_history_enabled = !context.history.is_empty();
         draw_command_button_icon(
             canvas,
@@ -4473,11 +4725,31 @@ mod tests {
         let last = section_jump_scroll_offset(0.0, data_top, viewport_height, content_height)
             .expect("last section jumps");
         assert!(last <= max_scroll + 0.001);
-        assert!((last - max_scroll).abs() < 0.001);
+        let expected_last = ((data_top - SPACE_5).max(0.0)).min(max_scroll);
+        assert!((last - expected_last).abs() < 0.001);
         assert_eq!(
             section_jump_scroll_offset(last, data_top, viewport_height, content_height),
             None,
             "being at the destination is not a new jump"
+        );
+    }
+
+    #[test]
+    fn custom_protected_rows_extend_settings_layout_without_overflow() {
+        let base = layout_for(720.0);
+        assert_eq!(base.custom_protected_rows.len(), 0);
+        assert!(base.custom_protected_empty.is_some());
+        let custom = layout_for_custom(720.0, 4);
+        assert_eq!(custom.custom_protected_rows.len(), 4);
+        assert!(custom.custom_protected_empty.is_none());
+        assert!(custom.content_height > base.content_height);
+        for row in &custom.custom_protected_rows {
+            assert!(row.remove.right <= 720.0 + 1e-3);
+            assert!(row.label.right <= row.remove.left - SPACE_2 + 1e-3);
+            assert!(row.row.bottom <= custom.data_card.bottom + 1e-3);
+        }
+        assert!(
+            custom.protected_name_field.right <= custom.protected_name_add.left - SPACE_2 + 1e-3
         );
     }
 
@@ -4526,7 +4798,7 @@ mod tests {
         assert!((wide.chart_fill_tiles[0].top - wide.chart_fill_tiles[1].top).abs() < 1e-3);
         let narrow = layout_for(300.0);
         assert!(narrow.chart_fill_tiles[0].bottom < narrow.chart_fill_tiles[1].top);
-        let large_text_narrow = layout_with_scale(480.0, 2.0);
+        let large_text_narrow = layout_with_scale(480.0, 2.0, 0);
         assert!(
             large_text_narrow.chart_fill_tiles[0].bottom
                 < large_text_narrow.chart_fill_tiles[1].top
@@ -4542,7 +4814,7 @@ mod tests {
             (300.0, 2.0),
             (200.0, 2.0),
         ] {
-            let layout = layout_with_scale(page_width, scale);
+            let layout = layout_with_scale(page_width, scale, 0);
             let bar = layout.jump_bar;
             assert!(bar.top < bar.bottom);
             assert!(bar.left >= 0.0 && bar.right <= page_width + 1e-3);
@@ -4567,12 +4839,12 @@ mod tests {
                 }
             }
         }
-        let wide = layout_with_scale(720.0, 1.0);
+        let wide = layout_with_scale(720.0, 1.0, 0);
         assert!(wide
             .jump_chips
             .iter()
             .all(|chip| (chip.top - wide.jump_chips[0].top).abs() < 1e-3));
-        let narrow_large = layout_with_scale(300.0, 2.0);
+        let narrow_large = layout_with_scale(300.0, 2.0, 0);
         assert!(narrow_large
             .jump_chips
             .iter()
