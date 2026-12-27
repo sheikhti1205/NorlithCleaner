@@ -976,6 +976,7 @@ impl<T: SettingsStore + ?Sized> SettingsStore for std::sync::Arc<T> {
 /// Stores the settings as JSON in one file.
 pub struct JsonSettingsStore {
     path: PathBuf,
+    read_only: std::sync::Mutex<Option<String>>,
 }
 
 impl JsonSettingsStore {
@@ -983,17 +984,22 @@ impl JsonSettingsStore {
     pub const CURRENT_VERSION: i64 = 1;
 
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            read_only: std::sync::Mutex::new(None),
+        }
     }
 
     pub fn file_path(&self) -> &PathBuf {
         &self.path
     }
 
-    fn fallback(warning: impl Into<String>) -> SettingsLoadResult {
+    fn fallback(&self, warning: impl Into<String>) -> SettingsLoadResult {
+        let message = warning.into();
+        *self.read_only.lock().unwrap() = Some(message.clone());
         SettingsLoadResult {
             settings: CleanerSettings::default_settings(),
-            warning: Some(warning.into()),
+            warning: Some(message),
         }
     }
 }
@@ -1003,19 +1009,19 @@ impl SettingsStore for JsonSettingsStore {
         let text = match fs::read_to_string(&self.path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                *self.read_only.lock().unwrap() = None;
                 return SettingsLoadResult {
                     settings: CleanerSettings::default_settings(),
                     warning: None,
-                }
+                };
             }
             Err(error) => {
-                return JsonSettingsStore::fallback(format!(
-                    "The settings file could not be read: {error}"
-                ))
+                return self.fallback(format!("The settings file could not be read: {error}"))
             }
         };
 
         if text.trim().is_empty() {
+            *self.read_only.lock().unwrap() = None;
             return SettingsLoadResult {
                 settings: CleanerSettings::default_settings(),
                 warning: None,
@@ -1026,18 +1032,16 @@ impl SettingsStore for JsonSettingsStore {
         let document: Value = match serde_json::from_str(&cleaned) {
             Ok(value) => value,
             Err(error) => {
-                return JsonSettingsStore::fallback(format!(
-                    "The settings file is not valid JSON: {error}"
-                ))
+                return self.fallback(format!("The settings file is not valid JSON: {error}"))
             }
         };
 
         if document.is_null() {
-            return JsonSettingsStore::fallback("The settings file was empty.");
+            return self.fallback("The settings file was empty.");
         }
 
         if !document.is_object() {
-            return JsonSettingsStore::fallback("The settings file was not a JSON object.");
+            return self.fallback("The settings file was not a JSON object.");
         }
 
         let mut warnings: Vec<String> = Vec::new();
@@ -1047,9 +1051,19 @@ impl SettingsStore for JsonSettingsStore {
             .unwrap_or(JsonSettingsStore::CURRENT_VERSION);
 
         if version > JsonSettingsStore::CURRENT_VERSION {
-            warnings.push(format!(
-                "The settings file was written by a newer version of the program (format {version})."
-            ));
+            let message = format!(
+                "The settings file was written by a newer version of the program (format {version}) and is read-only so it is not overwritten."
+            );
+            *self.read_only.lock().unwrap() = Some(message.clone());
+            warnings.push(message);
+        } else if version < 0 {
+            let message = format!(
+                "The settings file has an invalid format version ({version}) and is read-only."
+            );
+            *self.read_only.lock().unwrap() = Some(message.clone());
+            warnings.push(message);
+        } else {
+            *self.read_only.lock().unwrap() = None;
         }
 
         let mut operations: Vec<MemoryOperation> = Vec::new();
@@ -1309,6 +1323,9 @@ impl SettingsStore for JsonSettingsStore {
     }
 
     fn save(&self, settings: &CleanerSettings) -> Result<(), SettingsStoreError> {
+        if let Some(message) = self.read_only.lock().unwrap().clone() {
+            return Err(SettingsStoreError::new(message));
+        }
         let mut document = Map::new();
         document.insert(
             "version".to_string(),
@@ -4255,5 +4272,34 @@ mod tests {
         )
         .unwrap();
         assert!(!store.load().settings.boot_recorder_enabled);
+    }
+
+    #[test]
+    fn newer_or_damaged_settings_file_is_read_only_and_unchanged() {
+        let dir = TempDir::new();
+        let original = r#"{ "version": 99, "theme": "Dark" }"#;
+        fs::write(dir.file(), original).unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        let loaded = store.load();
+        let warning = loaded.warning.expect("newer version warning");
+        assert!(warning.contains("read-only"));
+        let error = store
+            .save(&CleanerSettings::default_settings())
+            .unwrap_err();
+        assert!(error.to_string().contains("read-only"));
+        assert_eq!(fs::read_to_string(dir.file()).unwrap(), original);
+
+        let broken = "{ not json";
+        fs::write(dir.file(), broken).unwrap();
+        let store = JsonSettingsStore::new(dir.file());
+        assert!(store.load().warning.is_some());
+        assert!(store.save(&CleanerSettings::default_settings()).is_err());
+        assert_eq!(fs::read_to_string(dir.file()).unwrap(), broken);
+
+        // A later clean load clears the read-only state.
+        fs::write(dir.file(), r#"{ "version": 1, "theme": "Dark" }"#).unwrap();
+        let warning = store.load().warning.unwrap_or_default();
+        assert!(!warning.contains("read-only"));
+        assert!(store.save(&CleanerSettings::default_settings()).is_ok());
     }
 }

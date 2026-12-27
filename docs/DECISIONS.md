@@ -528,8 +528,10 @@ Damaged or newer local data files are protected from silent replacement: when
 unsupported version/format (or activity rows were malformed), the store keeps the original
 file bytes untouched and enters read-only recovery. Autosave, flush, clear and activity
 push return an explicit read-only message instead of writing an empty replacement, so a
-later version's data or a damaged file can be recovered or downgraded safely. Settings
-fallback still keeps its existing warning path.
+later version's data or a damaged file can be recovered or downgraded safely. The same
+guard applies to `settings.json`: a newer format version (or negative version), invalid
+JSON or unreadable file falls back to defaults with a warning and refuses saves with the
+read-only message until a clean load succeeds, leaving the original bytes untouched.
 
 Overview summary cards now lead with Memory available (with a "used of total" detail
 when both readings are available), followed by CPU, Disk activity, Network download

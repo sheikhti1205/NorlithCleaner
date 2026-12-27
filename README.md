@@ -71,9 +71,9 @@ until a stable release exists here.
   are refused, and nothing is downloaded or installed automatically yet.
 - Overview leads with Memory available (used of total), then CPU, Disk activity, Network
   download (with Upload), GPU, NPU and Battery; each card still opens its detail page.
-- Damaged or newer `history.json`, `usage.json` or `activity.txt` files stay byte-for-byte
-  intact in read-only recovery; saves, clears and new activity records are refused with a
-  message instead of overwriting the original data with an empty file.
+- Damaged or newer `settings.json`, `history.json`, `usage.json` or `activity.txt` files
+  stay byte-for-byte intact in read-only recovery; saves, clears and new activity records
+  are refused with a message instead of overwriting the original data with an empty file.
 - Settings hides its alert banner while there are no active alerts and shows it with the
   active count and Acknowledge action when an issue is open.
 - The optional boot recorder uses a versioned, checksummed machine-only sample log under
