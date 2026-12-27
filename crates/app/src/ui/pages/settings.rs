@@ -3146,6 +3146,8 @@ fn draw_rail_items(
     let rows = rail_item_display(enabled);
     let enabled_count = enabled.len();
     for (row, (metric, visible)) in measured.rail_item_rows.iter().zip(rows.into_iter()) {
+        let row_bounds = screen_rect(context.viewport, row.row, context.scroll_offset);
+        canvas.nested_row(row_bounds, false, false);
         let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
         if width(label_bounds) <= 0.0 || height(label_bounds) <= 0.0 {
             continue;
@@ -3579,6 +3581,8 @@ fn draw_chart_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &Se
     }
 
     let row = &measured.chart_height_row;
+    let chart_height_row_bounds = screen_rect(context.viewport, row.row, context.scroll_offset);
+    canvas.nested_row(chart_height_row_bounds, false, false);
     let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
     if width(label_bounds) > 0.0 && height(label_bounds) > 0.0 {
         let label = charts::fit_text("Chart height", width(label_bounds), TYPE_SMALL);

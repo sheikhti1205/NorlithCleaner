@@ -6538,25 +6538,7 @@ fn draw_process_table_body(
     let editing = context.shell.process_search_editing();
     let search_bounds = screen_rect(context.viewport, layout.search_field, context.scroll_offset);
     if width(search_bounds) > 0.0 && height(search_bounds) > 0.0 {
-        canvas.fill_round(
-            search_bounds,
-            RADIUS_CONTROL,
-            brush_ref(if editing {
-                &canvas.brushes.card_hover
-            } else {
-                &canvas.brushes.card_alt
-            }),
-        );
-        canvas.stroke_round(
-            search_bounds,
-            RADIUS_CONTROL,
-            brush_ref(if editing {
-                &canvas.brushes.accent
-            } else {
-                &canvas.brushes.border
-            }),
-            1.0,
-        );
+        canvas.field_surface(search_bounds, editing, false, RADIUS_CONTROL, 1.0);
         if editing
             || process_search_focus_id(context.page).map_or(false, |id| Some(id) == context.focused)
         {
