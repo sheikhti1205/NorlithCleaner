@@ -58,7 +58,12 @@ until a stable release exists here.
 - Settings groups its controls into six sections with a compact jump bar: Appearance & display,
   Charts, Edge rail, Alerts & quiet hours, Schedule, and Data & maintenance. The Charts card
   offers the three fill-direction tiles (Left, Center, Right) with small labelled diagrams of
-  each fixed-scale mode and the shared chart height with minus, plus and Reset.
+  each fixed-scale mode and the shared chart height with minus, plus and Reset. Data &
+  maintenance includes "Keep reading history" with All (default), 1 year, 6 months and
+  3 months; a shorter choice trims stored metric readings older than that window.
+- The first launch shows a short welcome popup, then asks how long reading history should be
+  kept. Keeping everything is the default; choosing "Change in Settings" opens the control.
+  The first step of the answer is remembered so the popup does not return every launch.
 - Scales the app interface (App UI scale, 80-150%), app text (80-125%) and rail text
   (Rail text scale, 80-140%) independently from Settings, remembered separately from
   the rail size.

@@ -141,8 +141,28 @@ impl Dialog {
                 "Cleanup always shows a preview first; Run cleanup is a separate step.".to_string(),
                 "Settings lets you change appearance, charts, the edge rail, alerts, schedules and stored history at any time.".to_string(),
             ],
-            confirm_label: Some("Explore Overview".to_string()),
+            confirm_label: Some("Continue".to_string()),
             cancel_label: None,
+            destructive: false,
+        }
+    }
+
+    /// The onboarding step that asks how long recorded reading history is kept.
+    /// Keeping everything is the default; the alternative opens Settings where
+    /// the full choice lives.
+    pub fn retention_question() -> Self {
+        Self {
+            kind: DialogKind::Alert,
+            title: "Keep reading history?".to_string(),
+            body: "Norlith Cleaner stores your readings on this PC. Keep all history by default, or choose a shorter window later in Settings \u{2192} Data & maintenance.".to_string(),
+            detail_lines: vec![
+                "Keeping everything is the default; nothing is deleted unless you pick a shorter window."
+                    .to_string(),
+                "Cleanup receipts and usage history stay separate and have their own clear controls."
+                    .to_string(),
+            ],
+            confirm_label: Some("Keep all history".to_string()),
+            cancel_label: Some("Change in Settings".to_string()),
             destructive: false,
         }
     }

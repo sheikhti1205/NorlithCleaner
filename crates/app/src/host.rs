@@ -228,6 +228,7 @@ impl Default for HostOptions {
 enum DialogAction {
     None,
     Onboarding,
+    OnboardingRetention,
     StartCleanup,
     ClearActivity,
     ClearHistory,
@@ -257,6 +258,9 @@ struct UsageTracker {
 enum DialogEffect {
     None,
     Onboarding,
+    OnboardingRetention {
+        open_settings: bool,
+    },
     StartCleanup,
     ClearActivity,
     ClearHistory,
@@ -4127,7 +4131,17 @@ impl App {
         match effect {
             DialogEffect::None => {}
             DialogEffect::Onboarding => {
+                self.open_dialog(
+                    Dialog::retention_question(),
+                    DialogAction::OnboardingRetention,
+                );
+            }
+            DialogEffect::OnboardingRetention { open_settings } => {
                 self.shell.complete_onboarding();
+                if open_settings {
+                    self.navigate(Page::Settings);
+                    self.jump_settings_section(pages::settings::SettingsSection::Data);
+                }
             }
             DialogEffect::StartCleanup => {
                 self.shell.navigate(Page::Overview);
@@ -5406,6 +5420,12 @@ fn dialog_effect(choice: DialogChoice, action: DialogAction, kind: DialogKind) -
         DialogChoice::Confirm => match action {
             DialogAction::None => DialogEffect::None,
             DialogAction::Onboarding => alert_only(kind, DialogEffect::Onboarding),
+            DialogAction::OnboardingRetention => alert_only(
+                kind,
+                DialogEffect::OnboardingRetention {
+                    open_settings: false,
+                },
+            ),
             DialogAction::StartCleanup => confirmation_only(kind, DialogEffect::StartCleanup),
             DialogAction::ClearActivity => confirmation_only(kind, DialogEffect::ClearActivity),
             DialogAction::ClearHistory => confirmation_only(kind, DialogEffect::ClearHistory),
@@ -5417,7 +5437,24 @@ fn dialog_effect(choice: DialogChoice, action: DialogAction, kind: DialogKind) -
             #[cfg(feature = "product")]
             DialogAction::Process => confirmation_only(kind, DialogEffect::Process),
         },
-        DialogChoice::Cancel | DialogChoice::Dismiss => DialogEffect::None,
+        DialogChoice::Cancel => match action {
+            DialogAction::OnboardingRetention => alert_only(
+                kind,
+                DialogEffect::OnboardingRetention {
+                    open_settings: true,
+                },
+            ),
+            _ => DialogEffect::None,
+        },
+        DialogChoice::Dismiss => match action {
+            DialogAction::OnboardingRetention => alert_only(
+                kind,
+                DialogEffect::OnboardingRetention {
+                    open_settings: false,
+                },
+            ),
+            _ => DialogEffect::None,
+        },
     }
 }
 
@@ -8111,6 +8148,56 @@ mod tests {
                 DialogEffect::None
             );
         }
+    }
+
+    #[test]
+    fn onboarding_effect_opens_retention_question_and_only_alert_kind_runs() {
+        assert_eq!(
+            dialog_effect(
+                DialogChoice::Confirm,
+                DialogAction::Onboarding,
+                DialogKind::Alert
+            ),
+            DialogEffect::Onboarding
+        );
+        assert_eq!(
+            dialog_effect(
+                DialogChoice::Confirm,
+                DialogAction::Onboarding,
+                DialogKind::Confirmation
+            ),
+            DialogEffect::None
+        );
+        assert_eq!(
+            dialog_effect(
+                DialogChoice::Confirm,
+                DialogAction::OnboardingRetention,
+                DialogKind::Alert
+            ),
+            DialogEffect::OnboardingRetention {
+                open_settings: false
+            }
+        );
+        assert_eq!(
+            dialog_effect(
+                DialogChoice::Cancel,
+                DialogAction::OnboardingRetention,
+                DialogKind::Alert
+            ),
+            DialogEffect::OnboardingRetention {
+                open_settings: true
+            }
+        );
+        assert_eq!(
+            dialog_effect(
+                DialogChoice::Dismiss,
+                DialogAction::OnboardingRetention,
+                DialogKind::Alert
+            ),
+            DialogEffect::OnboardingRetention {
+                open_settings: false
+            }
+        );
     }
 
     #[test]

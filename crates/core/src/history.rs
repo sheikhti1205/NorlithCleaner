@@ -1148,13 +1148,12 @@ impl History {
             if before != after {
                 removed = true;
             }
-            let still_has_data = after > 0 || !history.lifetime.is_empty();
             history.lifetime = if after > 0 {
                 derive_lifetime(history)
             } else {
                 RollupAggregate::EMPTY
             };
-            still_has_data
+            after > 0
         });
         self.started_at = infer_started_at(&self.metrics);
         removed
