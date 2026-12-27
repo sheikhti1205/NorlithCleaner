@@ -681,6 +681,13 @@ bytes used, "of budget available · percent" note or budget-unavailable note, bl
 clamped when over budget), with local Updated time; the activity chart, engines, adapters
 and top processes follow.
 
+The Battery page now leads with one "Battery now" panel instead of four summary tiles: local
+Updated time, charge value with 0%/<1%/No reading handling, AC/charging status line (honest
+unavailable fallback), estimated remaining or Windows-estimate fallback (otherwise Time
+remaining unavailable), mint charge meter, then the charge chart; Battery details uses
+nested label/value rows with no empty tracks for non-percentage fields and omits the
+duplicate Charge row.
+
 Settings omits the alert banner entirely when there are no active health alerts, moving the
 section picker and cards up; the banner appears again with the live count and
 Acknowledge alerts action when an issue is active.

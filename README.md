@@ -117,6 +117,9 @@ until a stable release exists here.
 - The GPU & devices page leads with a GPU now panel (activity percent and busiest task;
   graphics memory used and budget with meters), then the activity chart, engines, adapters
   and top processes.
+- The Battery page leads with a Battery now panel (charge percent, AC/charging status,
+  estimated remaining with Windows fallback, Updated time and mint meter), then the charge
+  chart and nested Battery details rows without empty tracks.
 - Damaged or newer `settings.json`, `history.json`, `usage.json` or `activity.txt` files
   stay byte-for-byte intact in read-only recovery; saves, clears and new activity records
   are refused with a message instead of overwriting the original data with an empty file.
