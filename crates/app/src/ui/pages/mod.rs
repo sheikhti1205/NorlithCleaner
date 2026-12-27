@@ -7235,14 +7235,22 @@ fn tween_series_value(context: &PageContext<'_>, series: &mut Series) {
                 None
             }
         });
-    tween_series_with_previous(series, context.range(), previous, factor);
+    tween_series_with_previous(
+        series,
+        context.range(),
+        context.is_inspecting(),
+        previous,
+        factor,
+    );
 }
 
 /// Blends the newest live-range point (including history-recorded live points)
-/// from the previous telemetry sample; non-live ranges stay authoritative.
+/// from the previous telemetry sample; non-live ranges and inspected windows
+/// stay authoritative and never mix in a live reading.
 fn tween_series_with_previous(
     series: &mut Series,
     range: Range,
+    inspecting: bool,
     previous: Option<f64>,
     factor: f32,
 ) -> bool {
@@ -7251,7 +7259,7 @@ fn tween_series_with_previous(
     } else {
         1.0
     };
-    if factor >= 0.999 || range != Range::Live {
+    if inspecting || factor >= 0.999 || range != Range::Live {
         return false;
     }
     let Some(previous) = previous.filter(|value| value.is_finite()) else {
@@ -9541,6 +9549,7 @@ mod tests {
         assert!(tween_series_with_previous(
             &mut recorded_live,
             Range::Live,
+            false,
             Some(40.0),
             0.5
         ));
@@ -9548,10 +9557,20 @@ mod tests {
         assert!(!tween_series_with_previous(
             &mut recorded_live,
             Range::Day,
+            false,
             Some(40.0),
             1.0
         ));
         assert!((recorded_live.points[0].value - 50.0).abs() < 1e-9);
+        recorded_live.points[0].value = 60.0;
+        assert!(!tween_series_with_previous(
+            &mut recorded_live,
+            Range::Live,
+            true,
+            Some(40.0),
+            0.5
+        ));
+        assert!((recorded_live.points[0].value - 60.0).abs() < 1e-9);
     }
 
     #[test]
