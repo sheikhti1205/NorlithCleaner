@@ -413,6 +413,9 @@ pub struct SettingsLayout {
     pub selected_section: SettingsSection,
     pub section_picker_caption: D2D_RECT_F,
     pub section_picker: D2D_RECT_F,
+    /// Content-space top of the scrolling section body; everything above it
+    /// (heading, alert card and section picker) stays fixed while scrolling.
+    pub body_top: f32,
     pub appearance_card: D2D_RECT_F,
     pub appearance_title: D2D_RECT_F,
     pub appearance_subtitle: D2D_RECT_F,
@@ -1675,6 +1678,7 @@ fn layout_with_scale(
         selected_section: selected_section.unwrap_or(SettingsSection::Appearance),
         section_picker_caption,
         section_picker,
+        body_top: section_target_top,
         appearance_card,
         appearance_title,
         appearance_subtitle,
@@ -1973,26 +1977,49 @@ fn add_segment_hits(
     }
 }
 
+/// Adds a hit region for a pinned control drawn without the body scroll offset.
+fn fixed_hit(
+    hits: &mut Vec<HitRegion>,
+    context: &PageContext<'_>,
+    world: D2D_RECT_F,
+    action: Action,
+    focus: Option<FocusId>,
+    enabled: bool,
+) {
+    if !enabled {
+        return;
+    }
+    let bounds = screen_rect(context.viewport, world, 0.0);
+    if let Some(clipped) = clip_rect(bounds, context.viewport) {
+        hits.push(HitRegion {
+            bounds: clipped,
+            action,
+            focus,
+        });
+    }
+}
+
 /// Interactive regions returned by the Settings page.
 pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
     let measured = layout(context);
+    let max_scroll = (measured.content_height - height(context.viewport)).max(0.0);
+    if context.scroll_offset.is_finite() && context.scroll_offset > max_scroll + 0.5 {
+        return Vec::new();
+    }
     let settings = context.shell.current_settings();
     let status = context.shell.alert_status();
     let mut hits = Vec::new();
     let selected_section = context.shell.settings_section();
-    add_hit(
+    fixed_hit(
         &mut hits,
         context,
         measured.section_picker,
         Action::Command(PageCommand::ToggleSettingsSectionMenu),
         Some(SETTINGS_SECTION_PICKER_FOCUS),
+        true,
     );
     if context.shell.settings_section_menu_open() {
-        let field = screen_rect(
-            context.viewport,
-            measured.section_picker,
-            context.scroll_offset,
-        );
+        let field = screen_rect(context.viewport, measured.section_picker, 0.0);
         let layout = dropdown_layout(field, SettingsSection::ALL.len(), context.viewport, 0.0);
         for (index, section) in SettingsSection::ALL.iter().copied().enumerate() {
             if let Some(bounds) = layout.options.get(index).copied() {
@@ -2055,7 +2082,7 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
     );
 
     if measured.alert_ack.bottom > measured.alert_ack.top {
-        command_hit(
+        fixed_hit(
             &mut hits,
             context,
             measured.alert_ack,
@@ -2662,13 +2689,41 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
             );
         }
     }
-    hits.retain(|hit| match hit.action {
-        Action::Command(PageCommand::AcknowledgeAlerts) => true,
-        Action::Command(command) => match command_section(command) {
-            Some(section) => section == selected_section,
-            None => true,
-        },
-        _ => true,
+    let body_viewport = rect(
+        context.viewport.left,
+        context.viewport.top + measured.body_top,
+        context.viewport.right,
+        context.viewport.bottom,
+    );
+    hits.retain_mut(|hit| {
+        let pinned = matches!(
+            hit.action,
+            Action::Command(
+                PageCommand::ToggleSettingsSectionMenu
+                    | PageCommand::SelectSettingsSection(_)
+                    | PageCommand::AcknowledgeAlerts
+            )
+        );
+        if pinned {
+            return true;
+        }
+        match hit.action {
+            Action::Command(command) => {
+                if let Some(section) = command_section(command) {
+                    if section != selected_section {
+                        return false;
+                    }
+                }
+            }
+            _ => {}
+        }
+        match clip_rect(hit.bounds, body_viewport) {
+            Some(clipped) => {
+                hit.bounds = clipped;
+                true
+            }
+            None => false,
+        }
     });
     hits
 }
@@ -3767,11 +3822,27 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let measured = layout(context);
     let settings = context.shell.current_settings();
     let health = &settings.health_alerts;
-    draw_page_heading(canvas, context);
+    let pinned = PageContext {
+        scroll_offset: 0.0,
+        ..*context
+    };
+    draw_page_heading(canvas, &pinned);
 
-    draw_alert_card(canvas, context, &measured);
-    draw_section_picker(canvas, context, &measured);
+    draw_alert_card(canvas, &pinned, &measured);
+    draw_section_picker(canvas, &pinned, &measured);
     let selected = measured.selected_section;
+    let body_viewport = rect(
+        context.viewport.left,
+        context.viewport.top + measured.body_top,
+        context.viewport.right,
+        context.viewport.bottom,
+    );
+    unsafe {
+        canvas.target.PushAxisAlignedClip(
+            &body_viewport,
+            windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+        );
+    }
 
     if selected == SettingsSection::Appearance {
         with_card_entrance(
@@ -4750,7 +4821,10 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         );
     }
 
-    draw_section_picker_menu(canvas, context, &measured);
+    unsafe {
+        canvas.target.PopAxisAlignedClip();
+    }
+    draw_section_picker_menu(canvas, &pinned, &measured);
 
     PageOutput {
         content_height: measured.content_height,

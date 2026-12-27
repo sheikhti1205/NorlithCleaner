@@ -2737,6 +2737,7 @@ mod motion_frame_tests {
         std::fs::create_dir_all(&root).expect("the capture folder should be created");
         let shell = capture_shell(&root, CleanerSettings::default_settings());
         shell.navigate(Page::Settings);
+        shell.select_settings_section(pages::settings::SettingsSection::Rail);
         let options = render::CaptureOptions {
             telemetry: Some(capture_bundle()),
             ..render::CaptureOptions::default()

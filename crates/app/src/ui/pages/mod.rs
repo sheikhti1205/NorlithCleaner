@@ -10360,6 +10360,55 @@ mod tests {
         assert!(reset_hits.iter().any(|hit| hit.action == minus_action));
         assert!(reset_hits.iter().any(|hit| hit.action == plus_action));
         assert!(!reset_hits.iter().any(|hit| hit.action == reset_action));
+
+        // Scrolling moves only the section body; the section picker hit and
+        // drawn bounds stay fixed, and body hits are clipped below the pin.
+        let body_view_height = 400.0_f32;
+        let scroll = 50.0_f32.min((layout.content_height - body_view_height).max(0.0));
+        assert!(
+            scroll > 0.0,
+            "the Charts section must scroll in this viewport"
+        );
+        let scrolled_viewport = rect(0.0, 0.0, content_width, body_view_height);
+        let scrolled = PageContext {
+            viewport: scrolled_viewport,
+            viewport_height: body_view_height,
+            scroll_offset: scroll,
+            ..context
+        };
+        let scrolled_hits = settings::hit_regions(&scrolled);
+        let scrolled_picker = scrolled_hits
+            .iter()
+            .find(|hit| hit.focus == Some(settings::SETTINGS_SECTION_PICKER_FOCUS))
+            .expect("sticky picker hit");
+        assert_eq!(scrolled_picker.bounds, picker_hit.bounds);
+        let scrolled_tile = scrolled_hits
+            .iter()
+            .find(|hit| hit.focus == Some(settings::CHART_FILL_FOCUS[0]))
+            .expect("scrolled fill tile hit");
+        assert!(
+            (scrolled_tile.bounds.top
+                - (layout.chart_fill_tiles[0].top - scroll).max(layout.body_top))
+            .abs()
+                < 1e-3
+        );
+        for hit in &scrolled_hits {
+            let pinned = matches!(
+                hit.action,
+                Action::Command(
+                    PageCommand::ToggleSettingsSectionMenu
+                        | PageCommand::SelectSettingsSection(_)
+                        | PageCommand::AcknowledgeAlerts
+                )
+            );
+            if !pinned {
+                assert!(
+                    hit.bounds.top >= layout.body_top - 1e-3,
+                    "body hit {:?} must stay below the pinned region",
+                    hit.action
+                );
+            }
+        }
     }
 
     #[test]

@@ -5061,6 +5061,7 @@ impl App {
             current,
             bounds.top,
             bounds.bottom,
+            measured.body_top,
             viewport_height,
             measured.content_height,
         );
@@ -6309,11 +6310,13 @@ fn settings_row_bounds(layout: &pages::settings::SettingsLayout, row: SettingsRo
     }
 }
 
-/// Scroll offset that reveals a Settings row while leaving it in place when already visible.
+/// Scroll offset that reveals a Settings row in the scrolling body below the
+/// pinned heading/alert/picker while leaving it in place when already visible.
 fn settings_row_scroll_offset(
     current: f32,
     row_top: f32,
     row_bottom: f32,
+    body_top: f32,
     viewport_height: f32,
     content_height: f32,
 ) -> f32 {
@@ -6327,12 +6330,17 @@ fn settings_row_scroll_offset(
     } else {
         0.0
     };
-    let above = (row_top - SETTINGS_ROW_SCROLL_MARGIN).max(0.0);
-    let below = (row_bottom - height + SETTINGS_ROW_SCROLL_MARGIN).max(0.0);
-    let target = if row_top < current + SETTINGS_ROW_SCROLL_MARGIN {
-        above
-    } else if row_bottom > current + height - SETTINGS_ROW_SCROLL_MARGIN {
-        below
+    let body_top = if body_top.is_finite() {
+        body_top.clamp(0.0, height)
+    } else {
+        0.0
+    };
+    let visible_top = current + body_top + SETTINGS_ROW_SCROLL_MARGIN;
+    let visible_bottom = current + height - SETTINGS_ROW_SCROLL_MARGIN;
+    let target = if row_top < visible_top {
+        (row_top - body_top - SETTINGS_ROW_SCROLL_MARGIN).max(0.0)
+    } else if row_bottom > visible_bottom {
+        (row_bottom - height + SETTINGS_ROW_SCROLL_MARGIN).max(0.0)
     } else {
         current
     };
@@ -9137,19 +9145,26 @@ mod tests {
 
     #[test]
     fn settings_row_scroll_offset_keeps_visible_rows_and_reveals_hidden_ones() {
+        // A row above the pinned body top cannot be revealed by scrolling up.
         assert_eq!(
-            settings_row_scroll_offset(0.0, 40.0, 80.0, 400.0, 1000.0),
+            settings_row_scroll_offset(0.0, 40.0, 80.0, 100.0, 400.0, 1000.0),
+            0.0
+        );
+        // A row inside the visible body below the pinned region stays in place.
+        assert_eq!(
+            settings_row_scroll_offset(0.0, 110.0, 150.0, 100.0, 400.0, 1000.0),
             0.0
         );
         assert_eq!(
-            settings_row_scroll_offset(100.0, 120.0, 160.0, 400.0, 1000.0),
+            settings_row_scroll_offset(100.0, 250.0, 290.0, 100.0, 400.0, 1000.0),
             100.0
         );
-        let above = settings_row_scroll_offset(300.0, 40.0, 80.0, 400.0, 1000.0);
+        let above = settings_row_scroll_offset(300.0, 140.0, 180.0, 100.0, 400.0, 1000.0);
         assert!(above < 100.0);
-        let below = settings_row_scroll_offset(0.0, 520.0, 560.0, 400.0, 1000.0);
+        assert_eq!(above, 28.0);
+        let below = settings_row_scroll_offset(0.0, 520.0, 560.0, 100.0, 400.0, 1000.0);
         assert_eq!(below, 172.0);
-        let clamped = settings_row_scroll_offset(0.0, 950.0, 1020.0, 400.0, 1000.0);
+        let clamped = settings_row_scroll_offset(0.0, 950.0, 1020.0, 100.0, 400.0, 1000.0);
         assert_eq!(clamped, 600.0);
     }
 

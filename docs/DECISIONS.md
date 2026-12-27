@@ -547,7 +547,12 @@ and accessibility nodes. The picker menu lists all six full section names with t
 selection; choosing one resets the scroll offset, closes menus and restores focus to the
 picker. Search results that target a Settings row select the owning section before
 calculating the row's scroll offset and focus, and Settings captures prepare the relevant
-section explicitly.
+section explicitly. The Settings heading, active alert card and section picker stay pinned
+at the top of the viewport while only the selected section body scrolls underneath a clip;
+pinned hit regions ignore the scroll offset, body hits are clipped below the pinned band,
+and row scroll calculations account for the pinned height. Full-scroll Settings captures
+stitch only the scrolling body strips below the pinned band so fixed chrome is not compared
+twice.
 
 Overview summary cards now lead with Memory available (with a "used of total" detail
 when both readings are available), followed by CPU, Disk activity, Network download

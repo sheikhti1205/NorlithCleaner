@@ -555,7 +555,26 @@ pub fn capture_full_scroll_page(
     let mut stitched = vec![0u8; crop_width * content_px * 4];
     let mut filled_rows = 0usize;
     let overlap_dip = 8.0_f32;
-    let step_dip = (viewport_height - overlap_dip).max(16.0);
+    // Pages with fixed chrome (Settings heading/alert/picker) keep that band
+    // drawn at the same screen rows in every strip. Stitch only the scrolling
+    // body below it and advance by the body's visible height.
+    let pinned_top_px = if shell.current_page() == crate::state::Page::Settings {
+        let layout = pages::settings::layout_for_state_selected(
+            content_width,
+            shell.custom_protected_process_names().len(),
+            !shell.alert_status().active.is_empty(),
+            shell.settings_section(),
+        );
+        layout.body_top * ui_scale
+    } else {
+        0.0
+    };
+    let pinned_top_dip = pinned_top_px / ui_scale;
+    let step_dip = if pinned_top_px > 0.0 {
+        ((viewport_height - pinned_top_dip).max(16.0) - overlap_dip).max(16.0)
+    } else {
+        (viewport_height - overlap_dip).max(16.0)
+    };
     let max_scroll = (content_height - viewport_height).max(0.0);
     let mut scroll = 0.0_f32;
     let mut strips = 0usize;
@@ -580,6 +599,9 @@ pub fn capture_full_scroll_page(
         for out_row in out_start..out_end {
             let content_y_dip = (out_row as f32 + 0.5) / ui_scale;
             let src_y_dip = viewport_top_px / ui_scale + content_y_dip - scroll;
+            if strips > 0 && pinned_top_px > 0.0 && src_y_dip < viewport.top + pinned_top_dip {
+                continue;
+            }
             let src_row = (src_y_dip * ui_scale).floor() as i32;
             if src_row < 0 || src_row >= rendered.height as i32 {
                 continue;
