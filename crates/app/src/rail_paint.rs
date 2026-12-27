@@ -23,9 +23,9 @@ use windows::Win32::Graphics::Direct2D::Common::{
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Brush, ID2D1Factory, ID2D1GeometrySink, ID2D1PathGeometry, ID2D1RenderTarget,
     ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
-    D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_CLIP,
-    D2D1_ELLIPSE, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
-    D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND, D2D1_COMBINE_MODE_INTERSECT, D2D1_DASH_STYLE_SOLID,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT,
+    D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
@@ -1920,8 +1920,18 @@ fn draw_music(
             sink.Close()?;
         }
     }
+    // Clip the clock flare to the body silhouette so it can never protrude
+    // past the music panel edge.
+    let tab_clipped: ID2D1PathGeometry = unsafe { factory.CreatePathGeometry()? };
+    {
+        let sink = unsafe { tab_clipped.Open()? };
+        unsafe {
+            body.CombineWithGeometry(&tab, D2D1_COMBINE_MODE_INTERSECT, None, 0.25, &sink)?;
+            sink.Close()?;
+        }
+    }
     let tab_fill = brush(target, palette.time_tab)?;
-    let _ = unsafe { target.FillGeometry(&tab, &tab_fill, None::<&ID2D1Brush>) };
+    let _ = unsafe { target.FillGeometry(&tab_clipped, &tab_fill, None::<&ID2D1Brush>) };
 
     let ink = brush(target, palette.ink)?;
     let ink2 = brush(target, palette.ink2)?;

@@ -1893,18 +1893,12 @@ impl RailRuntime {
                     }
                     self.dirty = true;
                 } else if self.layout.music_visible && self.layout.in_music_disc(rx, ry) {
-                    self.panel = if self.panel == RailPanel::Music {
-                        RailPanel::None
-                    } else {
-                        RailPanel::Music
-                    };
+                    // A hover-opened panel stays open when its disc is clicked
+                    // and closes when the pointer leaves the rail and its panel.
+                    self.panel = RailPanel::Music;
                     self.dirty = true;
                 } else if self.layout.in_settings_disc(rx, ry) {
-                    self.panel = if self.panel == RailPanel::Sheet {
-                        RailPanel::None
-                    } else {
-                        RailPanel::Sheet
-                    };
+                    self.panel = RailPanel::Sheet;
                     self.dirty = true;
                 } else if self.panel == RailPanel::Sheet {
                     let area = self.layout.sheet_rect();
