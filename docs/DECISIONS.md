@@ -560,7 +560,10 @@ with hover tint and optional focus ring, and segmented controls draw true capsul
 pills derived from their height. Settings toggle/adjust/accent/custom-protected rows, Cleanup
 operation rows, and Schedule toggle/upcoming rows now use the shared nested row surface.
 Activity's scheduled-cleanup list rows and dialog detail blocks also use the shared nested
-row surface, keeping detail paths and receipts grouped inside the modal's body.
+row surface, keeping detail paths and receipts grouped inside the modal's body. Shared
+data-chart List/Bars rows (used by Usage history and Activity) use inset nested-row surfaces
+with a four-DIP gap between rows, horizontal content padding and no per-row divider line, so
+every data list follows the same group/row hierarchy.
 
 Overview summary cards now lead with Memory available (with a "used of total" detail
 when both readings are available), followed by CPU, Disk activity, Network download

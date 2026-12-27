@@ -16,7 +16,7 @@ use crate::ui::charts::{
     self, ChartMotion, ChartPresentation, DonutHover, DonutSlice, SeriesColor,
 };
 use crate::ui::focus::FocusId;
-use crate::ui::tokens::{RADIUS_CONTROL, RADIUS_SMALL, SPACE_2, TYPE_CAPTION, TYPE_SMALL};
+use crate::ui::tokens::{RADIUS_CONTROL, RADIUS_SMALL, SPACE_2, SPACE_3, TYPE_CAPTION, TYPE_SMALL};
 use crate::ui::widgets::{brush_ref, height, rect, segment_rect, width, Canvas, TextAlign};
 
 use super::{add_hit, screen_rect, Action, HitRegion, PageContext};
@@ -495,6 +495,29 @@ fn series_color_for(index: usize) -> SeriesColor {
     }
 }
 
+/// Shared inset row surface for one List/Bars data row: full row width with a
+/// small vertical gap so adjacent rows read as nested rows in their group card.
+pub fn visual_row_surface(bounds: D2D_RECT_F) -> D2D_RECT_F {
+    rect(
+        bounds.left,
+        bounds.top + 2.0,
+        bounds.right,
+        bounds.bottom - 2.0,
+    )
+}
+
+/// Content bounds inside a visual row surface, inset horizontally so text and
+/// bars clear the rounded corners.
+pub fn visual_row_content(bounds: D2D_RECT_F) -> D2D_RECT_F {
+    let surface = visual_row_surface(bounds);
+    rect(
+        surface.left + SPACE_3,
+        bounds.top + 2.0,
+        (surface.right - SPACE_3).max(surface.left + SPACE_3),
+        bounds.bottom - 2.0,
+    )
+}
+
 /// Draws one List/Bars row with explicit non-overlapping label, value, bar and
 /// detail bounds.
 pub fn draw_visual_row(
@@ -506,17 +529,19 @@ pub fn draw_visual_row(
     if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
         return;
     }
+    canvas.nested_row(visual_row_surface(bounds), false, false);
+    let content = visual_row_content(bounds);
     let line_top = bounds.top + 2.0;
     let line_bottom = (line_top + 18.0).min(bounds.bottom);
-    let line_bounds = rect(bounds.left, line_top, bounds.right, line_bottom);
+    let line_bounds = rect(content.left, line_top, content.right, line_bottom);
     let gap = SPACE_2;
-    let value_width = (width(bounds) * 0.30)
+    let value_width = (width(content) * 0.30)
         .clamp(64.0, 150.0)
-        .min((width(bounds) - 48.0).max(0.0));
-    let value_left = (bounds.right - value_width).max(bounds.left);
-    let label_right = (value_left - gap).max(bounds.left);
+        .min((width(content) - 48.0).max(0.0));
+    let value_left = (content.right - value_width).max(content.left);
+    let label_right = (value_left - gap).max(content.left);
     let label_bounds = rect(
-        bounds.left,
+        content.left,
         line_bounds.top,
         label_right,
         line_bounds.bottom,
@@ -524,7 +549,7 @@ pub fn draw_visual_row(
     let value_bounds = rect(
         value_left,
         line_bounds.top,
-        bounds.right,
+        content.right,
         line_bounds.bottom,
     );
     if width(label_bounds) > 0.0 {
@@ -556,7 +581,7 @@ pub fn draw_visual_row(
         if let Some(fraction) = row.fraction {
             let track_top = line_bounds.bottom + 4.0;
             let track_bottom = (track_top + 6.0).min(bounds.bottom);
-            let track = rect(bounds.left, track_top, bounds.right, track_bottom);
+            let track = rect(content.left, track_top, content.right, track_bottom);
             canvas.fill_round(track, RADIUS_SMALL, brush_ref(&canvas.brushes.track));
             let fraction = if fraction.is_finite() {
                 fraction.clamp(0.0, 1.0)
@@ -580,19 +605,11 @@ pub fn draw_visual_row(
         detail_top = line_bounds.bottom + 4.0;
     }
     let detail_bottom = (bounds.bottom - 2.0).max(detail_top);
-    let detail_bounds = rect(bounds.left, detail_top, bounds.right, detail_bottom);
+    let detail_bounds = rect(content.left, detail_top, content.right, detail_bottom);
     if height(detail_bounds) > 0.0 && !row.detail.is_empty() {
         let detail = charts::fit_text(&row.detail, width(detail_bounds), TYPE_CAPTION);
         canvas.text_caption(&detail, detail_bounds, brush_ref(&canvas.brushes.muted));
     }
-    canvas.line(
-        bounds.left,
-        bounds.bottom - 1.0,
-        bounds.right,
-        bounds.bottom - 1.0,
-        1.0,
-        brush_ref(&canvas.brushes.border),
-    );
 }
 
 fn format_amount(value: f64, format: ChartValueFormat) -> String {
@@ -1139,6 +1156,25 @@ mod tests {
         assert_eq!(hovered_plot_index(plot, 4, Some((111.0, 70.0))), None);
         assert_eq!(hovered_plot_index(plot, 0, Some((60.0, 70.0))), None);
         assert_eq!(hovered_plot_index(plot, 4, None), None);
+    }
+
+    #[test]
+    fn visual_row_surface_leaves_gaps_and_content_stays_inside() {
+        let rows = body_rows(bounds(0.0, 0.0, 100.0, 190.0), 3);
+        for pair in rows.windows(2) {
+            let first = visual_row_surface(pair[0]);
+            let second = visual_row_surface(pair[1]);
+            assert_eq!(second.top - first.bottom, 4.0);
+        }
+        for row in &rows {
+            let surface = visual_row_surface(*row);
+            let content = visual_row_content(*row);
+            assert!(surface.top > row.top && surface.bottom < row.bottom);
+            assert!(content.left >= surface.left + SPACE_3 - 1e-3);
+            assert!(content.right <= surface.right - SPACE_3 + 1e-3);
+            assert!(content.top >= surface.top - 1e-3);
+            assert!(content.bottom <= surface.bottom + 1e-3);
+        }
     }
 
     #[test]

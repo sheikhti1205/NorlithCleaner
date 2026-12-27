@@ -81,8 +81,8 @@ until a stable release exists here.
   hidden sections are not drawn, hit-tested or in the tab order, and search jumps select
   the owning section before focusing the row.
 - Shared nested-row surfaces and capsule segmented controls are used across Settings,
-  Cleanup, Schedule, Activity and dialog detail blocks for consistent group/row/control
-  hierarchy.
+  Cleanup, Schedule, Activity, Usage history/data-chart rows and dialog detail blocks for
+  consistent group/row/control hierarchy.
 - Settings hides its alert banner while there are no active alerts and shows it with the
   active count and Acknowledge action when an issue is open.
 - The optional boot recorder uses a versioned, checksummed machine-only sample log under
