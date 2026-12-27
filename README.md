@@ -97,8 +97,9 @@ until a stable release exists here.
 - No registry cleaner, no driver or service changes, no disk cleanup, no game mode, and no
   animated or cloud dashboard.
 - No telemetry, no cloud service, no account, no ads, and no AI features.
-- Not a general-purpose Task Manager replacement; process actions are limited to Stop,
-  Restart and Explorer Restart with fail-closed safety checks.
+- Not a general-purpose Task Manager replacement; process actions cover starting another
+  copy, Stop, Restart and Explorer Restart with fail-closed safety checks, confirmation
+  and audit logging.
 
 ## Requirements
 

@@ -533,6 +533,7 @@ pub enum PageCommand {
     ImportLegacy,
     CopyDiagnostics,
     AcknowledgeAlerts,
+    StartProcess(u32),
     StopProcess(u32),
     RestartProcess(u32),
     RestartExplorer,
@@ -2879,7 +2880,8 @@ impl Shell {
             PageCommand::AcknowledgeAlerts => {
                 let _ = self.acknowledge_all_alerts();
             }
-            PageCommand::StopProcess(_)
+            PageCommand::StartProcess(_)
+            | PageCommand::StopProcess(_)
             | PageCommand::RestartProcess(_)
             | PageCommand::RestartExplorer => {
                 self.set_status("Process actions are handled by the desktop host.");

@@ -141,6 +141,7 @@ pub struct ProcessActionMask {
     pub stop: bool,
     pub restart: bool,
     pub restart_explorer: bool,
+    pub start: bool,
 }
 
 /// Raw CPU process sample used by the collector.

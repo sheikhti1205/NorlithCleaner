@@ -540,6 +540,7 @@ fn cancel_chart_resize(
 #[cfg(feature = "product")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HostProcessAction {
+    Start,
     Stop,
     Restart,
     RestartExplorer,
@@ -549,6 +550,7 @@ enum HostProcessAction {
 impl HostProcessAction {
     fn platform(self) -> norlith_platform::process::ProcessAction {
         match self {
+            HostProcessAction::Start => norlith_platform::process::ProcessAction::Start,
             HostProcessAction::Stop => norlith_platform::process::ProcessAction::Stop,
             HostProcessAction::Restart => norlith_platform::process::ProcessAction::Restart,
             HostProcessAction::RestartExplorer => {
@@ -559,6 +561,7 @@ impl HostProcessAction {
 
     fn audit_name(self) -> &'static str {
         match self {
+            HostProcessAction::Start => "start",
             HostProcessAction::Stop => "stop",
             HostProcessAction::Restart => "restart",
             HostProcessAction::RestartExplorer => "restart_explorer",
@@ -567,6 +570,7 @@ impl HostProcessAction {
 
     fn progress_label(self) -> &'static str {
         match self {
+            HostProcessAction::Start => "Starting",
             HostProcessAction::Stop => "Stopping",
             HostProcessAction::Restart => "Restarting",
             HostProcessAction::RestartExplorer => "Restarting",
@@ -575,6 +579,7 @@ impl HostProcessAction {
 
     fn failure_label(self) -> &'static str {
         match self {
+            HostProcessAction::Start => "Start",
             HostProcessAction::Stop => "Stop",
             HostProcessAction::Restart => "Restart",
             HostProcessAction::RestartExplorer => "Restart Explorer",
@@ -2233,6 +2238,16 @@ impl App {
                 self.open_dialog(Dialog::whats_new(), DialogAction::WhatsNew);
                 return;
             }
+            PageCommand::StartProcess(pid) => {
+                #[cfg(feature = "product")]
+                self.begin_process_action(HostProcessAction::Start, Some(pid));
+                #[cfg(not(feature = "product"))]
+                {
+                    let _ = pid;
+                    self.process_action_unavailable();
+                }
+                return;
+            }
             PageCommand::StopProcess(pid) => {
                 #[cfg(feature = "product")]
                 self.begin_process_action(HostProcessAction::Stop, Some(pid));
@@ -2717,6 +2732,11 @@ impl App {
             .name("Norlith Cleaner process action".to_string())
             .spawn(move || {
                 let result = match action {
+                    HostProcessAction::Start => {
+                        norlith_platform::process::start_process(&fresh).map(|new_pid| {
+                            format!("Started another {worker_name} as PID {new_pid}.")
+                        })
+                    }
                     HostProcessAction::Stop => norlith_platform::process::stop_process(&fresh)
                         .map(|()| format!("Stopped {worker_name} (PID {pid}).")),
                     HostProcessAction::Restart => {
@@ -3286,6 +3306,7 @@ impl App {
             self.hover.page_action,
             Some(pages::Action::Command(
                 PageCommand::SelectProcess(_)
+                    | PageCommand::StartProcess(_)
                     | PageCommand::StopProcess(_)
                     | PageCommand::RestartProcess(_)
                     | PageCommand::RestartExplorer
@@ -5647,11 +5668,16 @@ fn process_confirmation_dialog(
     facts: &norlith_platform::process::ProcessFacts,
 ) -> Dialog {
     let verb = match action {
+        HostProcessAction::Start => "Start",
         HostProcessAction::Stop => "Stop",
         HostProcessAction::Restart | HostProcessAction::RestartExplorer => "Restart",
     };
     let title = format!("{verb} {} (PID {})?", facts.name, facts.pid);
     let (body, confirm_label) = match action {
+        HostProcessAction::Start => (
+            "Another copy of the same executable starts de-elevated. The running process is not stopped.",
+            "Start",
+        ),
         HostProcessAction::Stop => (
             "The process is terminated without starting it again.",
             "Stop",
@@ -8540,6 +8566,11 @@ mod tests {
         let restart = process_confirmation_dialog(HostProcessAction::Restart, &facts);
         assert!(restart.body.contains("Command-line arguments"));
         assert!(restart.body.contains("not restored"));
+
+        let start = process_confirmation_dialog(HostProcessAction::Start, &facts);
+        assert!(start.title.starts_with("Start sample.exe"));
+        assert!(start.body.contains("not stopped"));
+        assert_eq!(start.confirm_label.as_deref(), Some("Start"));
 
         let explorer_facts = norlith_platform::process::ProcessFacts {
             pid: 5_000,

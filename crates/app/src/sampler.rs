@@ -1332,6 +1332,7 @@ fn enrich_process_identities(mut samples: Vec<ProcessSample>) -> Vec<ProcessSamp
             stop: allowed.stop,
             restart: allowed.restart,
             restart_explorer: allowed.restart_explorer,
+            start: allowed.start,
         };
     }
     samples

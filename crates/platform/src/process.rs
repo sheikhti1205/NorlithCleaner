@@ -93,6 +93,9 @@ pub enum ProcessAction {
     Restart,
     /// Restart the desktop `explorer.exe` under the Windows directory.
     RestartExplorer,
+    /// Launch another copy of the same executable de-elevated without
+    /// stopping the running process.
+    Start,
 }
 
 /// Facts read for one process, used to decide whether an action is safe.
@@ -205,6 +208,7 @@ pub struct AllowedProcessActions {
     pub stop: bool,
     pub restart: bool,
     pub restart_explorer: bool,
+    pub start: bool,
 }
 
 /// Runs the same fail-closed policy as the action executor for the current
@@ -226,6 +230,7 @@ pub fn allowed_process_actions(facts: &ProcessFacts) -> AllowedProcessActions {
         stop: allowed(ProcessAction::Stop),
         restart: allowed(ProcessAction::Restart),
         restart_explorer: allowed(ProcessAction::RestartExplorer),
+        start: allowed(ProcessAction::Start),
     }
 }
 
@@ -369,7 +374,7 @@ fn classify_policy(
                 ));
             }
         }
-        ProcessAction::Stop | ProcessAction::Restart => {
+        ProcessAction::Stop | ProcessAction::Restart | ProcessAction::Start => {
             if path_is_within(&path_lower, &windows_dir_lower) {
                 return Err(format!(
                     "Refusing to {label} PID {}: executable path is inside the Windows directory: {}",
@@ -478,6 +483,31 @@ pub fn launch_detached(path: &str) -> Result<u32, String> {
 /// directory and its shell token must be captured before it is stopped.
 pub fn restart_process(facts: &ProcessFacts) -> Result<u32, String> {
     stop_process(facts)?;
+    launch_detached(&facts.executable_path)
+}
+
+/// Launches another copy of a validated process executable de-elevated without
+/// stopping the running process. The caller must run [`classify_process_action`]
+/// for [`ProcessAction::Start`] first.
+pub fn start_process(facts: &ProcessFacts) -> Result<u32, String> {
+    if facts.pid == 0 || facts.pid == 4 {
+        return Err(format!(
+            "Refusing to start PID {}: system idle and kernel processes are never touched",
+            facts.pid
+        ));
+    }
+    if facts.critical {
+        return Err(format!(
+            "Refusing to start PID {}: Windows marks this process as critical",
+            facts.pid
+        ));
+    }
+    if facts.protection_level != UNPROTECTED_PROTECTION_LEVEL {
+        return Err(format!(
+            "Refusing to start PID {}: protection level {} is protected or unknown",
+            facts.pid, facts.protection_level
+        ));
+    }
     launch_detached(&facts.executable_path)
 }
 
@@ -786,6 +816,7 @@ fn action_label(action: ProcessAction) -> &'static str {
         ProcessAction::Stop => "stop",
         ProcessAction::Restart => "restart",
         ProcessAction::RestartExplorer => "restart Explorer for",
+        ProcessAction::Start => "start",
     }
 }
 
@@ -985,6 +1016,7 @@ mod tests {
         let notepad = facts(5_000, "notepad.exe", r"C:\Windows\System32\notepad.exe");
         assert!(policy(ProcessAction::Stop, &notepad).is_err());
         assert!(policy(ProcessAction::Restart, &notepad).is_err());
+        assert!(policy(ProcessAction::Start, &notepad).is_err());
         assert!(policy(ProcessAction::RestartExplorer, &notepad).is_err());
 
         let disguised = facts(5_000, "explorer.exe", r"C:\Windows\System32\explorer.exe");
