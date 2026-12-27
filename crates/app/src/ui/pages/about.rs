@@ -25,6 +25,28 @@ use super::{
 pub const CHECK_UPDATES_FOCUS: FocusId = FocusId::new("about-check-updates");
 /// Focus id of the manual release-page fallback button on About.
 pub const OPEN_RELEASE_FOCUS: FocusId = FocusId::new("about-open-release");
+/// Focus id of the authenticated update download button on About.
+pub const DOWNLOAD_UPDATE_FOCUS: FocusId = FocusId::new("about-download-update");
+/// Focus id of the install-and-restart button on About.
+pub const INSTALL_UPDATE_FOCUS: FocusId = FocusId::new("about-install-update");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UpdateAction {
+    Download { enabled: bool },
+    Install { enabled: bool },
+}
+
+fn update_action(status: &UpdateStatus) -> Option<UpdateAction> {
+    match status {
+        UpdateStatus::Checked(norlith_core::update::UpdateCheck::NewerAvailable { .. }) => {
+            Some(UpdateAction::Download { enabled: true })
+        }
+        UpdateStatus::Downloading(_) => Some(UpdateAction::Download { enabled: false }),
+        UpdateStatus::ReadyToInstall(_) => Some(UpdateAction::Install { enabled: true }),
+        UpdateStatus::Installing(_) => Some(UpdateAction::Install { enabled: false }),
+        _ => None,
+    }
+}
 const UPDATE_BUTTON_HEIGHT: f32 = 36.0;
 
 const TWO_COLUMN_MIN_WIDTH: f32 = 640.0;
@@ -452,7 +474,7 @@ pub struct AboutUpdateLayout {
     pub card: D2D_RECT_F,
     pub title: D2D_RECT_F,
     pub lines: Vec<AboutLine>,
-    pub buttons: [D2D_RECT_F; 2],
+    pub buttons: Vec<D2D_RECT_F>,
 }
 
 /// Measured content-space geometry of the About page.
@@ -619,7 +641,7 @@ fn update_status_lines(status: &UpdateStatus) -> Vec<(String, AboutLineStyle)> {
                         AboutLineStyle::Note,
                     ),
                     (
-                        "The release lists a signed update manifest and detached signature. In-app download and install are not enabled yet; open the release page to download it manually."
+                        "Download update verifies the signed manifest, signature and archive before staging files under the protected update folder. Install and restart keeps the previous version in a protected backup and restores it if the trial fails."
                             .to_string(),
                         AboutLineStyle::Note,
                     ),
@@ -643,6 +665,62 @@ fn update_status_lines(status: &UpdateStatus) -> Vec<(String, AboutLineStyle)> {
             ),
             (
                 "Open the release page manually to download a later release.".to_string(),
+                AboutLineStyle::Note,
+            ),
+        ],
+        UpdateStatus::Downloading(version) => vec![
+            (
+                format!("Downloading and verifying Norlith Cleaner {version}..."),
+                AboutLineStyle::Paragraph,
+            ),
+            (
+                "The signed manifest, signature and archive are checked before files are staged under the protected update folder."
+                    .to_string(),
+                AboutLineStyle::Note,
+            ),
+        ],
+        UpdateStatus::ReadyToInstall(version) => vec![
+            (
+                format!("Norlith Cleaner {version} is downloaded and verified and ready to install."),
+                AboutLineStyle::Paragraph,
+            ),
+            (
+                "Install and restart backs up your profile, swaps the program with a protected helper, runs a trial, and restores the previous version if the trial fails."
+                    .to_string(),
+                AboutLineStyle::Note,
+            ),
+        ],
+        UpdateStatus::DownloadFailed(error) => vec![
+            (
+                format!("The update couldn't be downloaded safely: {error}"),
+                AboutLineStyle::Paragraph,
+            ),
+            (
+                "Nothing was installed. Check your connection or open the release page manually."
+                    .to_string(),
+                AboutLineStyle::Note,
+            ),
+        ],
+        UpdateStatus::Installing(version) => vec![
+            (
+                format!(
+                    "Installing Norlith Cleaner {version}. The app will close and reopen when the trial is ready."
+                ),
+                AboutLineStyle::Paragraph,
+            ),
+            (
+                "If the trial fails, the previous version is restored and this version is not offered again."
+                    .to_string(),
+                AboutLineStyle::Note,
+            ),
+        ],
+        UpdateStatus::InstallFailed(error) => vec![
+            (
+                format!("The update couldn't be started: {error}"),
+                AboutLineStyle::Paragraph,
+            ),
+            (
+                "Nothing was replaced; the manual release page is still available.".to_string(),
                 AboutLineStyle::Note,
             ),
         ],
@@ -690,28 +768,42 @@ fn layout_update_card(status: &UpdateStatus, left: f32, top: f32, right: f32) ->
         y += ENTRY_GAP;
     }
     let gap = SPACE_2;
-    let buttons = if inner_right - inner_left >= 360.0 {
-        let button_width = ((inner_right - inner_left - gap) / 2.0).max(0.0);
-        let first = rect(
-            inner_left,
-            y,
-            inner_left + button_width,
-            y + UPDATE_BUTTON_HEIGHT,
-        );
-        let second = rect(first.right + gap, y, inner_right, y + UPDATE_BUTTON_HEIGHT);
-        y = first.bottom;
-        [first, second]
+    let count = if update_action(status).is_some() {
+        3
     } else {
-        let first = rect(inner_left, y, inner_right, y + UPDATE_BUTTON_HEIGHT);
-        let second = rect(
-            inner_left,
-            first.bottom + gap,
-            inner_right,
-            first.bottom + gap + UPDATE_BUTTON_HEIGHT,
-        );
-        y = second.bottom;
-        [first, second]
+        2
     };
+    let inner_width = inner_right - inner_left;
+    let horizontal = if count == 3 {
+        inner_width >= 520.0
+    } else {
+        inner_width >= 360.0
+    };
+    let mut buttons = Vec::with_capacity(count);
+    if horizontal {
+        let button_width = ((inner_width - gap * (count as f32 - 1.0)) / count as f32).max(0.0);
+        for index in 0..count {
+            let left_edge = inner_left + index as f32 * (button_width + gap);
+            buttons.push(rect(
+                left_edge,
+                y,
+                (left_edge + button_width).min(inner_right),
+                y + UPDATE_BUTTON_HEIGHT,
+            ));
+        }
+        y += UPDATE_BUTTON_HEIGHT;
+    } else {
+        for index in 0..count {
+            let top_edge = y + index as f32 * (UPDATE_BUTTON_HEIGHT + gap);
+            buttons.push(rect(
+                inner_left,
+                top_edge,
+                inner_right,
+                top_edge + UPDATE_BUTTON_HEIGHT,
+            ));
+        }
+        y += UPDATE_BUTTON_HEIGHT * count as f32 + gap * (count as f32 - 1.0);
+    }
     AboutUpdateLayout {
         card: rect(left, top, right, y + pad),
         title,
@@ -793,8 +885,9 @@ pub fn content_height(context: &PageContext<'_>) -> f32 {
 /// Interactive regions returned by the About page.
 pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
     let measured = layout(context);
+    let status = context.shell.update_status();
     let mut hits = Vec::new();
-    let checking = matches!(context.shell.update_status(), UpdateStatus::Checking);
+    let checking = matches!(status, UpdateStatus::Checking);
     command_hit(
         &mut hits,
         context,
@@ -803,10 +896,32 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Some(CHECK_UPDATES_FOCUS),
         !checking,
     );
+    let action = update_action(&status);
+    if let Some(action) = action {
+        let (command, focus, enabled) = match action {
+            UpdateAction::Download { enabled } => {
+                (PageCommand::DownloadUpdate, DOWNLOAD_UPDATE_FOCUS, enabled)
+            }
+            UpdateAction::Install { enabled } => (
+                PageCommand::InstallUpdateAndRestart,
+                INSTALL_UPDATE_FOCUS,
+                enabled,
+            ),
+        };
+        command_hit(
+            &mut hits,
+            context,
+            measured.update.buttons[1],
+            Action::Command(command),
+            Some(focus),
+            enabled,
+        );
+    }
+    let open_index = if action.is_some() { 2 } else { 1 };
     command_hit(
         &mut hits,
         context,
-        measured.update.buttons[1],
+        measured.update.buttons[open_index],
         Action::Command(PageCommand::OpenLatestReleasePage),
         Some(OPEN_RELEASE_FOCUS),
         true,
@@ -880,22 +995,58 @@ fn draw_update_card(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Abo
             }
         }
     }
-    let checking = matches!(context.shell.update_status(), UpdateStatus::Checking);
+    let status = context.shell.update_status();
+    let checking = matches!(status, UpdateStatus::Checking);
+    let action = update_action(&status);
     draw_command_button_icon(
         canvas,
         context,
         layout.buttons[0],
         Icon::Download,
         "Check for updates",
-        ButtonKind::Primary,
+        if action.is_some() {
+            ButtonKind::Secondary
+        } else {
+            ButtonKind::Primary
+        },
         Action::Command(PageCommand::CheckForUpdates),
         Some(CHECK_UPDATES_FOCUS),
         !checking,
     );
+    if let Some(action) = action {
+        let (label, icon, command, focus, enabled) = match action {
+            UpdateAction::Download { enabled } => (
+                "Download update",
+                Icon::Download,
+                PageCommand::DownloadUpdate,
+                DOWNLOAD_UPDATE_FOCUS,
+                enabled,
+            ),
+            UpdateAction::Install { enabled } => (
+                "Install and restart",
+                Icon::Download,
+                PageCommand::InstallUpdateAndRestart,
+                INSTALL_UPDATE_FOCUS,
+                enabled,
+            ),
+        };
+        draw_command_button_icon(
+            canvas,
+            context,
+            layout.buttons[1],
+            icon,
+            label,
+            ButtonKind::Primary,
+            Action::Command(command),
+            Some(focus),
+            enabled,
+        );
+    }
+    let open_index = if action.is_some() { 2 } else { 1 };
     draw_command_button_icon(
         canvas,
         context,
-        layout.buttons[1],
+        layout.buttons[open_index],
         Icon::Info,
         "Open release page",
         ButtonKind::Secondary,
@@ -1061,6 +1212,13 @@ mod tests {
                 },
             }),
             UpdateStatus::Blocked(norlith_core::update::ReleaseVersion::parse("0.2.0").unwrap()),
+            UpdateStatus::Downloading(norlith_core::update::ReleaseVersion::parse("0.2.0").unwrap()),
+            UpdateStatus::ReadyToInstall(
+                norlith_core::update::ReleaseVersion::parse("0.2.0").unwrap(),
+            ),
+            UpdateStatus::DownloadFailed("The download was truncated.".to_string()),
+            UpdateStatus::Installing(norlith_core::update::ReleaseVersion::parse("0.2.0").unwrap()),
+            UpdateStatus::InstallFailed("The update helper could not be started.".to_string()),
             UpdateStatus::Failed("The update server returned HTTP 500.".to_string()),
         ];
         for width in [720.0_f32, 400.0, 300.0] {
@@ -1083,10 +1241,14 @@ mod tests {
                     assert!(button.bottom <= layout.update.card.bottom + 1e-3);
                     assert!(button.top >= layout.update.title.bottom - 1e-3);
                 }
-                assert!(!rects_overlap(
-                    layout.update.buttons[0],
-                    layout.update.buttons[1]
-                ));
+                for first in 0..layout.update.buttons.len() {
+                    for second in first + 1..layout.update.buttons.len() {
+                        assert!(!rects_overlap(
+                            layout.update.buttons[first],
+                            layout.update.buttons[second]
+                        ));
+                    }
+                }
                 assert!(layout.content_height >= layout.update.card.bottom);
             }
         }

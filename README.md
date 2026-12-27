@@ -90,6 +90,11 @@ until a stable release exists here.
   readiness signal; startup (GUI and scheduled launch) recovers pending updates before
   opening stores, restores old files on uncommitted swaps, blocks repeat offers of rolled
   back versions and stops with manual instructions when verification fails.
+- About's Updates card offers Download update (fetches and verifies the signed manifest,
+  signature and archive, then stages files) and Install and restart: a protected helper
+  copy waits for this process to exit, performs the journaled swap, runs a trial-mode
+  validation, commits on private readiness or restores the old pair and blocks the failed
+  version; an installation lock prevents scheduled launches racing an update.
 - Overview leads with Memory available (used of total), then CPU, Disk activity, Network
   download (with Upload), GPU, NPU and Battery; each card still opens its detail page.
   Two trend plots share the time controls, height strip, hover/zoom and inspected window:

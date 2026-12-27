@@ -3810,12 +3810,24 @@ pub fn settings_focus_entries_for(section: settings::SettingsSection) -> Vec<&'s
         .collect()
 }
 
-pub const ABOUT_FOCUS: [FocusEntry; 2] = [
+pub const ABOUT_FOCUS: [FocusEntry; 4] = [
     FocusEntry {
         focus: about::CHECK_UPDATES_FOCUS,
         page: Page::About,
         control: PageControl::Command(PageCommand::CheckForUpdates),
         label: "Check for updates",
+    },
+    FocusEntry {
+        focus: about::DOWNLOAD_UPDATE_FOCUS,
+        page: Page::About,
+        control: PageControl::Command(PageCommand::DownloadUpdate),
+        label: "Download update",
+    },
+    FocusEntry {
+        focus: about::INSTALL_UPDATE_FOCUS,
+        page: Page::About,
+        control: PageControl::Command(PageCommand::InstallUpdateAndRestart),
+        label: "Install and restart",
     },
     FocusEntry {
         focus: about::OPEN_RELEASE_FOCUS,

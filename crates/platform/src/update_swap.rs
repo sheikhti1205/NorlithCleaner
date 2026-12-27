@@ -138,6 +138,47 @@ pub fn swap_installed_files(
     Ok(swapped)
 }
 
+/// Verifies a prepared journal's staging and installed hashes for the exit
+/// helper before it accepts the waiting job.
+pub fn verify_prepared_update(
+    update_root: &Path,
+    install_dir: &Path,
+) -> Result<UpdateJournal, String> {
+    let Some(journal) = read_journal(update_root)? else {
+        return Err("No prepared update journal was found.".to_string());
+    };
+    if journal.phase != JournalPhase::Prepared {
+        return Err("The pending update journal is not prepared.".to_string());
+    }
+    ensure_protected_path(update_root)?;
+    ensure_protected_path(install_dir)?;
+    verify_directory_files(
+        &staging_folder(update_root, journal.to_version),
+        &journal.new,
+        "staged",
+    )?;
+    verify_directory_files(install_dir, &journal.old, "installed")?;
+    Ok(journal)
+}
+
+/// Verifies a swapped journal and the installed new files during trial
+/// readiness before the helper records the commit decision.
+pub fn verify_swapped_update(
+    update_root: &Path,
+    install_dir: &Path,
+) -> Result<UpdateJournal, String> {
+    let Some(journal) = read_journal(update_root)? else {
+        return Err("No swapped update journal was found.".to_string());
+    };
+    if journal.phase != JournalPhase::Swapped {
+        return Err("The pending update journal is not swapped.".to_string());
+    }
+    ensure_protected_path(update_root)?;
+    ensure_protected_path(install_dir)?;
+    verify_directory_files(install_dir, &journal.new, "updated install")?;
+    Ok(journal)
+}
+
 /// Writes the private trial readiness signal after the swapped install files
 /// still verify against the journal.
 pub fn write_readiness_signal(
@@ -187,6 +228,11 @@ pub fn commit_swapped_update(
     committed.commit(signal.profile_generation_after)?;
     write_journal(update_root, &committed)?;
     Ok(committed)
+}
+
+/// Adds a rolled-back version to the suppressed repeat-offer list.
+pub fn block_update_version(update_root: &Path, version: ReleaseVersion) -> Result<(), String> {
+    record_failed_version(update_root, version)
 }
 
 fn record_failed_version(update_root: &Path, version: ReleaseVersion) -> Result<(), String> {

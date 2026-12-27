@@ -560,8 +560,19 @@ and blocks repeat offers on uncommitted swaps, finishes committed cleanup, or st
 manual instructions and the backup path when verification fails. Both the GUI startup and
 headless scheduled launch run update recovery before profile backup/stores open, and
 About's update check shows a rolled-back version as blocked rather than offering it
-again. In-app download/replacement stays disabled until the install UI and protected
-helper process are wired to this backend.
+again. The protected exit-helper flow (`platform::update_helper`) copies the running
+executable to the fixed protected `.NorlithCleaner-update-helper.exe` beside it after
+verifying the prepared journal/old/new hashes, creates a shared `update.lock`, launches
+the helper with only the fixed `--update-helper <parent-pid>` role, and asks this window
+to close. The helper waits for the original process, swaps staged files via the journal,
+launches the installed executable with `--update-trial`, and waits up to 60 seconds for a
+trial that backs up/validates the profile and initializes the shell without normal writes
+before writing the private readiness signal. The helper commits the journal on success and
+starts the new normal program, or blocks the failed version, restores the old verified
+pair and removes the lock on failure; normal and scheduled startups honor the lock and
+clean stale helper copies. About's Updates card now offers Download update (worker thread
+fetches/verifies/stages) and Install and restart (launches the helper and exits) beside
+the Check for updates and Open release page fallback buttons.
 
 Damaged or newer local data files are protected from silent replacement: when
 `history.json`, `usage.json` or `activity.txt` cannot be read/parsed or reports an

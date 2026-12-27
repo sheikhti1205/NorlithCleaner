@@ -2198,6 +2198,14 @@ impl App {
                 self.start_update_check();
                 return;
             }
+            PageCommand::DownloadUpdate => {
+                self.start_update_download();
+                return;
+            }
+            PageCommand::InstallUpdateAndRestart => {
+                self.start_update_install();
+                return;
+            }
             PageCommand::OpenLatestReleasePage => {
                 self.open_latest_release_page();
                 return;
@@ -4425,6 +4433,118 @@ impl App {
             shell.set_update_status(status);
             shell.post(WM_APP_UPDATE_RESULT);
         });
+    }
+
+    /// Downloads the signed manifest/signature and verified archive, then
+    /// stages the three files under the protected update folder.
+    fn start_update_download(&mut self) {
+        let UpdateStatus::Checked(norlith_core::update::UpdateCheck::NewerAvailable {
+            version,
+            asset,
+            manifest,
+            signature,
+            ..
+        }) = self.shell.update_status()
+        else {
+            return;
+        };
+        self.shell
+            .set_update_status(UpdateStatus::Downloading(version));
+        self.sync_a11y();
+        invalidate(self.window);
+        let shell = Arc::clone(&self.shell);
+        std::thread::spawn(move || {
+            #[cfg(feature = "product")]
+            let result =
+                (|| -> std::result::Result<norlith_core::update::ReleaseVersion, String> {
+                    let key = norlith_core::update::decode_ed25519_public_key(include_str!(
+                        "../update-signing-public-key.pem"
+                    ))?;
+                    let program_data = std::env::var_os("PROGRAMDATA").ok_or_else(|| {
+                        "The update download could not find ProgramData.".to_string()
+                    })?;
+                    let root = norlith_platform::update::update_root_from_programdata(
+                        &program_data.to_string_lossy(),
+                    )
+                    .ok_or_else(|| {
+                        "The update download could not resolve the update folder.".to_string()
+                    })?;
+                    let current_exe = std::env::current_exe().map_err(|error| {
+                        format!("The running program path could not be checked: {error}")
+                    })?;
+                    let install_dir = current_exe.parent().ok_or_else(|| {
+                        "The update download has no installation folder.".to_string()
+                    })?;
+                    let current =
+                        norlith_core::update::ReleaseVersion::current(env!("CARGO_PKG_VERSION"))?;
+                    norlith_platform::update_helper::download_and_stage_update(
+                        current,
+                        &manifest,
+                        &signature,
+                        &asset,
+                        &key,
+                        &root,
+                        install_dir,
+                        0,
+                    )?;
+                    Ok(version)
+                })();
+            #[cfg(not(feature = "product"))]
+            let result: std::result::Result<
+                norlith_core::update::ReleaseVersion,
+                String,
+            > = Err("Update downloads are unavailable in this build.".to_string());
+            let status = match result {
+                Ok(version) => UpdateStatus::ReadyToInstall(version),
+                Err(error) => UpdateStatus::DownloadFailed(error),
+            };
+            shell.set_update_status(status);
+            shell.post(WM_APP_UPDATE_RESULT);
+        });
+    }
+
+    /// Launches the protected exit helper for a staged verified update and
+    /// closes this window so the helper can replace the executable.
+    fn start_update_install(&mut self) {
+        let UpdateStatus::ReadyToInstall(version) = self.shell.update_status() else {
+            return;
+        };
+        self.shell
+            .set_update_status(UpdateStatus::Installing(version));
+        self.sync_a11y();
+        invalidate(self.window);
+        #[cfg(feature = "product")]
+        let result = (|| -> std::result::Result<(), String> {
+            let program_data = std::env::var_os("PROGRAMDATA")
+                .ok_or_else(|| "The update install could not find ProgramData.".to_string())?;
+            let root = norlith_platform::update::update_root_from_programdata(
+                &program_data.to_string_lossy(),
+            )
+            .ok_or_else(|| "The update install could not resolve the update folder.".to_string())?;
+            let current_exe = std::env::current_exe().map_err(|error| {
+                format!("The running program path could not be checked: {error}")
+            })?;
+            let install_dir = current_exe
+                .parent()
+                .ok_or_else(|| "The update install has no installation folder.".to_string())?;
+            norlith_platform::update_helper::launch_update_helper(&root, install_dir, &current_exe)
+                .map(|_| ())
+        })();
+        #[cfg(not(feature = "product"))]
+        let result: std::result::Result<(), String> =
+            Err("Update installs are unavailable in this build.".to_string());
+        match result {
+            Ok(()) => {
+                self.exit_requested = true;
+                let _ = unsafe { PostMessageW(Some(self.window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            }
+            Err(error) => {
+                self.shell
+                    .set_update_status(UpdateStatus::InstallFailed(error));
+                self.sync_a11y();
+                invalidate(self.window);
+            }
+        }
     }
 
     /// Opens the official release page as the manual download fallback.

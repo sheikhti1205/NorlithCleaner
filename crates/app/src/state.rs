@@ -484,6 +484,8 @@ pub enum PageCommand {
     DeleteRecorderData,
     RefreshRecorderStatus,
     CheckForUpdates,
+    DownloadUpdate,
+    InstallUpdateAndRestart,
     OpenLatestReleasePage,
     JumpSettingsSection(SettingsSection),
     SelectSettingsSection(SettingsSection),
@@ -786,6 +788,11 @@ pub enum UpdateStatus {
     Checking,
     Checked(norlith_core::update::UpdateCheck),
     Blocked(norlith_core::update::ReleaseVersion),
+    Downloading(norlith_core::update::ReleaseVersion),
+    ReadyToInstall(norlith_core::update::ReleaseVersion),
+    DownloadFailed(String),
+    Installing(norlith_core::update::ReleaseVersion),
+    InstallFailed(String),
     Failed(String),
 }
 
@@ -2988,6 +2995,8 @@ impl Shell {
             | PageCommand::DeleteRecorderData
             | PageCommand::RefreshRecorderStatus
             | PageCommand::CheckForUpdates
+            | PageCommand::DownloadUpdate
+            | PageCommand::InstallUpdateAndRestart
             | PageCommand::OpenLatestReleasePage => {}
             PageCommand::JumpSettingsSection(section)
             | PageCommand::SelectSettingsSection(section) => self.select_settings_section(section),

@@ -17,6 +17,7 @@ pub mod metrics;
 pub mod motion;
 pub mod operations;
 pub mod preview;
+pub mod profile_check;
 pub mod rail;
 pub mod report;
 pub mod schedule;

@@ -115,6 +115,12 @@ fn ensure_update_recovery() -> Result<(), String> {
     else {
         return Ok(());
     };
+    if norlith_platform::update_helper::update_in_progress(&update_root) {
+        return Err(
+            "An update is already being installed. Start Norlith Cleaner again once it finishes."
+                .to_string(),
+        );
+    }
     let executable = std::env::current_exe()
         .map_err(|error| format!("The running program path could not be checked: {error}"))?;
     let Some(install_dir) = executable.parent() else {
@@ -129,8 +135,81 @@ fn ensure_update_recovery() -> Result<(), String> {
                 "Norlith Cleaner stopped to protect your data while recovering an update.\n\n{reason}{backup_text}"
             ))
         }
-        _ => Ok(()),
+        _ => {
+            let _ = norlith_platform::update_helper::cleanup_helper_copy(install_dir);
+            Ok(())
+        }
     }
+}
+
+/// Trial-mode validation for a swapped update: back up the old profile,
+/// validate the profile stores and initialize the shell without normal writes,
+/// then write the private readiness signal for the helper to commit.
+fn trial_validate_profile() -> Result<(), String> {
+    let settings_path = settings_location::default_path();
+    let Some(profile_dir) = settings_path.parent() else {
+        return Ok(());
+    };
+    for name in profile_backup::PROFILE_FILES {
+        let path = profile_dir.join(name);
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(format!(
+                    "The profile file '{name}' could not be read: {error}"
+                ))
+            }
+        };
+        norlith_core::profile_check::validate_profile_file(name, &bytes)?;
+    }
+    // Constructing the shell loads settings, stores, legacy import and the
+    // sign-in state; it does not run cleanup, schedules or ordinary writes.
+    let _shell = Shell::new(settings_location::default_path());
+    Ok(())
+}
+
+fn run_update_trial() -> u8 {
+    match run_update_trial_inner() {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("Norlith Cleaner update trial: {error}");
+            1
+        }
+    }
+}
+
+fn run_update_trial_inner() -> Result<(), String> {
+    let program_data = std::env::var_os("PROGRAMDATA")
+        .ok_or_else(|| "The trial could not find the ProgramData folder.".to_string())?;
+    let update_root =
+        norlith_platform::update::update_root_from_programdata(&program_data.to_string_lossy())
+            .ok_or_else(|| "The trial could not resolve the update folder.".to_string())?;
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("The trial program path could not be read: {error}"))?;
+    let install_dir = executable
+        .parent()
+        .ok_or_else(|| "The trial has no installation folder.".to_string())?;
+    let journal = norlith_platform::update_swap::verify_swapped_update(&update_root, install_dir)?;
+    if let Err(error) = ensure_profile_backup() {
+        return Err(format!(
+            "The profile could not be backed up before the trial: {error}"
+        ));
+    }
+    trial_validate_profile()?;
+    let generation = journal
+        .profile_generation_before
+        .checked_add(1)
+        .ok_or_else(|| "The profile generation overflowed.".to_string())?;
+    let now = crate::activity_store::system_time_to_unix_ms(SystemTime::now());
+    norlith_platform::update_swap::write_readiness_signal(
+        &update_root,
+        install_dir,
+        &journal,
+        generation,
+        now,
+    )?;
+    Ok(())
 }
 
 /// Copies the local profile files into `backups/` before a new program version
@@ -606,6 +685,32 @@ fn run() -> u8 {
     }
 
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments
+        .iter()
+        .any(|argument| argument == "--update-helper")
+    {
+        let Some(pid_text) = named_value(&arguments, "--update-helper") else {
+            eprintln!("Norlith Cleaner update helper: --update-helper needs a parent process id.");
+            return 2;
+        };
+        let Ok(parent_pid) = pid_text.parse::<u32>() else {
+            eprintln!("Norlith Cleaner update helper: the parent process id is invalid.");
+            return 2;
+        };
+        return match norlith_platform::update_helper::run_update_helper(parent_pid) {
+            Ok(()) => 0,
+            Err(error) => {
+                eprintln!("Norlith Cleaner update helper: {error}");
+                1
+            }
+        };
+    }
+    if arguments
+        .iter()
+        .any(|argument| argument == "--update-trial")
+    {
+        return run_update_trial();
+    }
     if norlith_platform::service_host::is_service_launch(&arguments) {
         return match norlith_platform::service_host::run_service_host() {
             Ok(()) => 0,
