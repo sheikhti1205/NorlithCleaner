@@ -184,22 +184,22 @@ pub fn for_settings(
 }
 
 pub fn light() -> Tokens {
-    let card = color(0xffffff);
+    let row = color(0xffffff);
     Tokens {
         bg: color(0xf3f5f8),
         sidebar: color(0xe9edf2),
-        sidebar_active: card,
-        card,
-        card_alt: color(0xf4f6f9),
-        card_hover: color(0xf7f9fc),
-        border: color(0xe0e5eb),
-        border_strong: color(0xcfd7e1),
+        sidebar_active: row,
+        card: color(0xe9eef5),
+        card_alt: row,
+        card_hover: color(0xeff3f8),
+        border: color(0xccd6e2),
+        border_strong: color(0xb9c5d4),
         ink: color(0x161c24),
         muted: color(0x5e6875),
         faint: color(0x5f6b79),
         accent: color(0x2a65df),
         accent_soft: color(0xeaf1ff),
-        on_accent: card,
+        on_accent: row,
         track: color(0xe6ebf1),
         chart_blue: color(0x3b82f6),
         chart_teal: color(0x16ad8e),
@@ -213,9 +213,9 @@ pub fn light() -> Tokens {
         danger_soft: color(0xfcecef),
         veil: with_alpha(color(0x0b1017), 0.42),
         tooltip_bg: color(0x1d2633),
-        tooltip_ink: card,
+        tooltip_ink: row,
         toast_bg: color(0x1d2633),
-        toast_ink: card,
+        toast_ink: row,
         focus_ring: color(0x2a65df),
         scrollbar: color(0xc1cad6),
     }

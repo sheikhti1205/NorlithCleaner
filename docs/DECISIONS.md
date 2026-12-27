@@ -533,6 +533,12 @@ guard applies to `settings.json`: a newer format version (or negative version), 
 JSON or unreadable file falls back to defaults with a warning and refuses saves with the
 read-only message until a clean load succeeds, leaving the original bytes untouched.
 
+The Light theme now separates outer groups from inset rows the same way Dark and AMOLED
+already did: `card` is a soft group tint (`#E9EEF5`), `card_alt` is white for rows, fields
+and secondary buttons, `card_hover` is a light hover tint, and borders are adjusted to keep
+the contrast checks passing. The secondary palette mirrors these roles so shell, widgets and
+pages agree.
+
 Overview summary cards now lead with Memory available (with a "used of total" detail
 when both readings are available), followed by CPU, Disk activity, Network download
 (with an Upload detail when available), GPU, NPU and Battery (with the charging state
