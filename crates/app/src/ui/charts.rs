@@ -2104,6 +2104,11 @@ fn bucket_entry_detail(input: &ChartInput<'_>, bucket: &ChartBucketMeta) -> Stri
     if bucket.observations == 0 || bucket.average.is_none() {
         return "No readings in this interval".to_string();
     }
+    if bucket.observations == 1 {
+        if let Some(value) = bucket.average.or(bucket.min).or(bucket.max) {
+            return format!("{} · 1 reading", input.unit.format_value(value));
+        }
+    }
     let min = bucket
         .min
         .map(|value| input.unit.format_value(value))
@@ -2112,12 +2117,7 @@ fn bucket_entry_detail(input: &ChartInput<'_>, bucket: &ChartBucketMeta) -> Stri
         .max
         .map(|value| input.unit.format_value(value))
         .unwrap_or_else(|| UNAVAILABLE_TEXT.to_string());
-    let count = if bucket.observations == 1 {
-        "1 reading".to_string()
-    } else {
-        format!("{} readings", bucket.observations)
-    };
-    format!("min {min} · max {max} · {count}")
+    format!("min {min} · max {max} · {} readings", bucket.observations)
 }
 
 fn chart_hit_entry(
