@@ -516,6 +516,14 @@ Settings omits the alert banner entirely when there are no active health alerts,
 section picker and cards up; the banner appears again with the live count and
 Acknowledge alerts action when an issue is active.
 
+The optional boot recorder's machine log format is implemented (`platform::machine_log`):
+a versioned tab-separated `machine-samples.log` under the machine data folder, one
+FNV-1a-checksummed batch line per machine sample (boot id, sequence, UTC time, uptime,
+CPU percent, memory, disk and network totals; never app names or user identity). Appends
+are bounded to 256 samples and flushed; reads ignore a torn final line, skip and count
+interior corrupt lines, and reject an unknown header. The service registration and Settings
+controls remain to be wired once the recorder backend is complete.
+
 The first launch shows a welcome popup and then asks how long reading history should be kept;
 finishing either choice sets `onboardingSeen`. A short "What's new" notice is shown once to an
 existing profile when `whatsNewSeen` does not match the current notice identifier

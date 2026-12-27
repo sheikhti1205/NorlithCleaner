@@ -16,6 +16,7 @@ pub mod diagnostics;
 pub mod export;
 #[cfg(feature = "product")]
 pub mod import;
+pub mod machine_log;
 pub mod memory;
 pub mod network;
 pub mod npu;
