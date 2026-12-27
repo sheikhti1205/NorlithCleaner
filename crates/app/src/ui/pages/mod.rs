@@ -6693,29 +6693,13 @@ fn draw_process_table_body(
                     )
                 })
         });
-        if hovered && !selected {
-            canvas.fill_round(
+        if hovered || selected {
+            canvas.choice_tile(
                 row_bounds,
+                selected,
+                hovered && !selected,
+                false,
                 RADIUS_CONTROL,
-                brush_ref(&canvas.brushes.card_hover),
-            );
-            canvas.stroke_round(
-                row_bounds,
-                RADIUS_CONTROL,
-                brush_ref(&canvas.brushes.border_strong),
-                1.0,
-            );
-        }
-        if selected {
-            canvas.fill_round(
-                row_bounds,
-                RADIUS_CONTROL,
-                brush_ref(&canvas.brushes.card_hover),
-            );
-            canvas.stroke_round(
-                row_bounds,
-                RADIUS_CONTROL,
-                brush_ref(&canvas.brushes.accent),
                 1.0,
             );
         }

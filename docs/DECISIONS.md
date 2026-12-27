@@ -566,7 +566,10 @@ with a four-DIP gap between rows, horizontal content padding and no per-row divi
 every data list follows the same group/row hierarchy. Selectable tiles and cells use the
 shared `Canvas::choice_tile` primitive (alternate surface, hover tint, accent-soft selected
 fill with accent outline and optional focus ring); Settings chart-fill and rail-theme tiles
-plus Usage history calendar day cells now share that primitive.
+plus Usage history calendar day cells now share that primitive. Segmented selectors use
+`Canvas::segment_choice` for selected/hovered segments over their shared track, and process
+table hover/selection rows use `choice_tile` so table highlighting matches other selectable
+surfaces.
 
 Overview summary cards now lead with Memory available (with a "used of total" detail
 when both readings are available), followed by CPU, Disk activity, Network download

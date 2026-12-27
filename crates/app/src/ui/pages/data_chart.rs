@@ -363,21 +363,12 @@ pub fn draw_mode_selector(
         }
         canvas.fill_round(row.bounds, RADIUS_CONTROL, brush_ref(&canvas.brushes.track));
         for (mode, segment) in row.segments {
-            if mode == selected {
-                canvas.fill_round(
-                    segment,
-                    RADIUS_SMALL,
-                    brush_ref(&canvas.brushes.accent_soft),
-                );
-                canvas.stroke_round(
-                    segment,
-                    RADIUS_SMALL,
-                    brush_ref(&canvas.brushes.accent),
-                    1.0,
-                );
-            } else if hovered == Some(mode) {
-                canvas.fill_round(segment, RADIUS_SMALL, brush_ref(&canvas.brushes.card_hover));
-            }
+            canvas.segment_choice(
+                segment,
+                mode == selected,
+                hovered == Some(mode),
+                RADIUS_SMALL,
+            );
             let label = charts::fit_text(mode.label(), (width(segment) - 4.0).max(0.0), TYPE_SMALL);
             let brush = if mode == selected || hovered == Some(mode) {
                 brush_ref(&canvas.brushes.ink)

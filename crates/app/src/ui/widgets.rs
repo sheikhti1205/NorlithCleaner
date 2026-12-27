@@ -550,6 +550,20 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// One selectable segment inside a shared segmented track: only the
+    /// selected or hovered segment paints a surface, leaving the track visible.
+    pub fn segment_choice(&self, bounds: D2D_RECT_F, selected: bool, hovered: bool, radius: f32) {
+        if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+            return;
+        }
+        if selected {
+            self.fill_round(bounds, radius, &self.brushes.accent_soft);
+            self.stroke_round(bounds, radius, &self.brushes.accent, 1.0);
+        } else if hovered {
+            self.fill_round(bounds, radius, &self.brushes.card_hover);
+        }
+    }
+
     pub fn section_header(&self, bounds: D2D_RECT_F, title: &str, subtitle: Option<&str>) {
         let title_bounds = rect(bounds.left, bounds.top, bounds.right, bounds.top + 22.0);
         self.text_section(title, title_bounds, &self.brushes.ink);
