@@ -70,7 +70,6 @@ fn summary_layout(width: f32, top: f32) -> NetworkSummaryLayout {
     let width = width.max(0.0);
     let inner_left = SUMMARY_CARD_PADDING.min(width * 0.5);
     let inner_right = (width - SUMMARY_CARD_PADDING).max(inner_left);
-    let inner_width = inner_right - inner_left;
     let title = rect(
         inner_left,
         top + SUMMARY_CARD_PADDING,

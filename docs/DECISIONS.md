@@ -668,6 +668,12 @@ model/kind, volume capacity/free/used detail or honest "space not reported"/"No 
 reported", health and temperature (with not-reported fallbacks), and Busy value; one honest
 message row when no drives exist. The disk-activity chart follows the drives.
 
+The NPU page now leads with one Activity panel instead of three summary tiles: local Updated
+time, "Activity now" with the reported model (or an honest no-NPU explanation), and a large
+current percentage showing exact 0%, <1% for positive sub-1% readings, or No reading; then
+the utilization chart, NPU memory rows, and device details last. Memory and device tests
+were updated for the new order and activity value formatting.
+
 Settings omits the alert banner entirely when there are no active health alerts, moving the
 section picker and cards up; the banner appears again with the live count and
 Acknowledge alerts action when an issue is active.

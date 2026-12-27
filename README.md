@@ -111,6 +111,9 @@ until a stable release exists here.
 - The Storage page leads with a Storage now activity panel and a Drives panel with nested
   per-disk rows (model, volume capacity detail, health/temperature, busy value), followed
   by the disk-activity chart.
+- The NPU page leads with one Activity panel (Updated time, Activity now with model or
+  honest no-NPU text, large current percentage with 0%/<1%/No reading handling), then the
+  utilization chart, NPU memory rows and device details.
 - Damaged or newer `settings.json`, `history.json`, `usage.json` or `activity.txt` files
   stay byte-for-byte intact in read-only recovery; saves, clears and new activity records
   are refused with a message instead of overwriting the original data with an empty file.

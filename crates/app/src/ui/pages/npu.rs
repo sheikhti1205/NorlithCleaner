@@ -15,23 +15,39 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::sampler::telemetry::{ids, MetricEntry, NpuDetailRow, NpuSection};
 use crate::state::Page;
 use crate::ui::charts::{chars_for_width, fit_text, wrap_lines, ChartInput, SeriesColor};
+use crate::ui::icons::Icon;
 use crate::ui::tokens::{
-    SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_SECTION, TYPE_SMALL,
+    RADIUS_CONTROL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_HEADING, TYPE_SECTION,
+    TYPE_SMALL,
 };
-use crate::ui::widgets::{brush_ref, height, rect, width, Canvas};
+use crate::ui::widgets::{brush_ref, height, rect, width, Canvas, TextAlign};
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+};
 
 use super::{
     chart_controls_layout, chart_resize_hits, chart_resize_layout, clamped_chart_height,
-    composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
-    draw_metric_card_entrance, draw_page_heading, grid_layout, metric_entry, page_header_layout,
-    screen_rect, timeline_chart_for_metrics, timeline_metrics_for_page, unavailable_message,
-    BarListRow, ChartControlsLayout, ChartResizeLayout, CompositionLayout, GridLayout, HitRegion,
-    PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP, SUMMARY_CARD_HEIGHT,
-    SUMMARY_CARD_MIN_WIDTH,
+    composition_layout, control_hits, draw_bar_list_card, draw_card_title, draw_chart_card,
+    draw_page_heading, metric_entry, page_header_layout, screen_rect, timeline_chart_for_metrics,
+    timeline_metrics_for_page, unavailable_message, BarListRow, ChartControlsLayout,
+    ChartResizeLayout, CompositionLayout, HitRegion, PageContext, PageOutput, BOTTOM_PADDING,
+    SECTION_GAP,
 };
 
-const SUMMARY_CARDS: usize = 3;
-const MEMORY_CARD_INDEX: usize = SUMMARY_CARDS + 2;
+const ACTIVITY_PANEL_HEIGHT: f32 = 88.0;
+
+/// Geometry of the single NPU activity-now panel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NpuActivityLayout {
+    pub card: D2D_RECT_F,
+    pub title: D2D_RECT_F,
+    pub updated: D2D_RECT_F,
+    pub panel: D2D_RECT_F,
+    pub label: D2D_RECT_F,
+    pub model: D2D_RECT_F,
+    pub value: D2D_RECT_F,
+    pub height: f32,
+}
 
 /// Row height for an inline label/value device detail row.
 const DEVICE_ROW_INLINE_HEIGHT: f32 = 28.0;
@@ -61,13 +77,62 @@ pub struct DeviceSectionLayout {
 #[derive(Clone, Debug, PartialEq)]
 pub struct NpuLayout {
     pub header: D2D_RECT_F,
-    pub summary: GridLayout,
+    pub activity: NpuActivityLayout,
     pub controls: ChartControlsLayout,
     pub chart: D2D_RECT_F,
     pub resize: ChartResizeLayout,
-    pub device: Option<DeviceSectionLayout>,
     pub memory: CompositionLayout,
+    pub device: Option<DeviceSectionLayout>,
     pub content_height: f32,
+}
+
+fn activity_layout(width: f32, top: f32) -> NpuActivityLayout {
+    let width = width.max(0.0);
+    let inner_left = SPACE_4.min(width * 0.5);
+    let inner_right = (width - SPACE_4).max(inner_left);
+    let title = rect(inner_left, top + SPACE_4, inner_right, top + SPACE_4 + 24.0);
+    let updated = title;
+    let panel = rect(
+        inner_left,
+        title.bottom + SPACE_2,
+        inner_right,
+        title.bottom + SPACE_2 + ACTIVITY_PANEL_HEIGHT,
+    );
+    let inner = rect(
+        panel.left + SPACE_3,
+        panel.top,
+        (panel.right - SPACE_3).max(panel.left + SPACE_3),
+        panel.bottom,
+    );
+    let inner_width = crate::ui::widgets::width(inner);
+    let value_width = (inner_width * 0.30).clamp(76.0, 150.0).min(inner_width);
+    let left_right = (inner.right - value_width - SPACE_2).max(inner.left);
+    let label_top = inner.top + 16.0;
+    let label = rect(inner.left, label_top, left_right, label_top + 16.0);
+    let model = rect(
+        inner.left,
+        label.bottom + SPACE_2,
+        left_right,
+        (label.bottom + SPACE_2 + 16.0).min(inner.bottom),
+    );
+    let value_top = inner.top + ((height(inner) - 40.0) * 0.5).max(0.0);
+    let value = rect(
+        inner.right - value_width,
+        value_top,
+        inner.right,
+        (value_top + 40.0).min(inner.bottom),
+    );
+    let bottom = panel.bottom + SPACE_4;
+    NpuActivityLayout {
+        card: rect(0.0, top, width, bottom),
+        title,
+        updated,
+        panel,
+        label,
+        model,
+        value,
+        height: bottom - top,
+    }
 }
 
 /// Lays out the NPU page for a content width, NPU memory row count and chart height.
@@ -86,36 +151,30 @@ pub fn layout_page(
     let width = width.max(0.0);
     let chart_height = clamped_chart_height(chart_height);
     let header = page_header_layout(width);
-    let mut y = header.bottom + SECTION_GAP;
-    let summary = grid_layout(
-        width,
-        y,
-        SUMMARY_CARDS,
-        SUMMARY_CARD_HEIGHT,
-        SUMMARY_CARD_MIN_WIDTH,
-        SPACE_3,
-        3,
-    );
-    y += summary.height + SECTION_GAP;
+    let activity = activity_layout(width, header.bottom + SECTION_GAP);
+    let mut y = activity.card.bottom + SECTION_GAP;
     let controls = chart_controls_layout(width, y);
     y += controls.height + SPACE_2;
     let chart = rect(0.0, y, width, y + chart_height);
     let resize = chart_resize_layout(width, chart.bottom);
     y = resize.bounds.bottom + SECTION_GAP;
+    let memory = composition_layout(width, y, memory_row_count);
+    y = memory.card.bottom + SECTION_GAP;
     let device = device_section_layout(width, y, device_row_count, device_note);
     if let Some(device_layout) = &device {
-        y = device_layout.card.bottom + SECTION_GAP;
+        y = device_layout.card.bottom;
+    } else {
+        y -= SECTION_GAP;
     }
-    let memory = composition_layout(width, y, memory_row_count);
-    let content_height = memory.card.bottom + BOTTOM_PADDING;
+    let content_height = y + BOTTOM_PADDING;
     NpuLayout {
         header,
-        summary,
+        activity,
         controls,
         chart,
         resize,
-        device,
         memory,
+        device,
         content_height,
     }
 }
@@ -322,42 +381,114 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
     hits
 }
 
+fn activity_value_text(npu: &NpuSection) -> String {
+    if !npu.present {
+        return "No NPU".to_string();
+    }
+    let entry = &npu.utilization;
+    if !entry.is_available() || !entry.value.value.is_finite() {
+        return "No reading".to_string();
+    }
+    let value = entry.value.value;
+    if value <= 0.0 {
+        "0%".to_string()
+    } else if value < 1.0 {
+        "<1%".to_string()
+    } else {
+        format!("{value:.0}%")
+    }
+}
+
+fn format_updated(context: &PageContext<'_>) -> String {
+    let captured = context.telemetry.captured_at.max(0) as u64;
+    let full = crate::clock::local_timestamp_ms(captured.saturating_mul(1_000));
+    let time = full.split_whitespace().nth(1).unwrap_or(full.as_str());
+    format!("Updated {time}")
+}
+
+fn draw_activity_panel(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &NpuActivityLayout) {
+    let card = screen_rect(context.viewport, layout.card, context.scroll_offset);
+    if width(card) <= 0.0 || height(card) <= 0.0 {
+        return;
+    }
+    canvas.card(card);
+    let npu = &context.telemetry.npu;
+    let title = screen_rect(context.viewport, layout.title, context.scroll_offset);
+    let updated = screen_rect(context.viewport, layout.updated, context.scroll_offset);
+    draw_card_title(canvas, Icon::Npu, title, "Activity");
+    let updated_text = format_updated(context);
+    let _ = canvas.text(
+        &fit_text(&updated_text, width(updated) * 0.5, TYPE_CAPTION),
+        updated,
+        TYPE_CAPTION,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        TextAlign::Trailing,
+        true,
+        brush_ref(&canvas.brushes.muted),
+    );
+    let panel = screen_rect(context.viewport, layout.panel, context.scroll_offset);
+    canvas.inset_panel(panel, RADIUS_CONTROL);
+    let label_bounds = screen_rect(context.viewport, layout.label, context.scroll_offset);
+    if width(label_bounds) > 0.0 && height(label_bounds) > 0.0 {
+        let _ = canvas.text(
+            &fit_text("Activity now", width(label_bounds), TYPE_CAPTION),
+            label_bounds,
+            TYPE_CAPTION,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Leading,
+            true,
+            brush_ref(&canvas.brushes.muted),
+        );
+    }
+    let model = if !npu.present {
+        "No NPU detected. Some PCs don't have a separate AI processor.".to_string()
+    } else {
+        let name = npu.name.trim();
+        if name.is_empty() || name == "NPU" {
+            "Neural processing unit".to_string()
+        } else {
+            name.to_string()
+        }
+    };
+    let model_bounds = screen_rect(context.viewport, layout.model, context.scroll_offset);
+    if width(model_bounds) > 0.0 && height(model_bounds) > 0.0 {
+        let _ = canvas.text(
+            &fit_text(&model, width(model_bounds), TYPE_SMALL),
+            model_bounds,
+            TYPE_SMALL,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            TextAlign::Leading,
+            true,
+            brush_ref(&canvas.brushes.muted),
+        );
+    }
+    let value_bounds = screen_rect(context.viewport, layout.value, context.scroll_offset);
+    if width(value_bounds) > 0.0 && height(value_bounds) > 0.0 {
+        let value = activity_value_text(npu);
+        let live = npu.present && npu.utilization.is_available();
+        let fitted = fit_text(&value, width(value_bounds), TYPE_HEADING);
+        let _ = canvas.text(
+            &fitted,
+            value_bounds,
+            TYPE_HEADING,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            TextAlign::Trailing,
+            true,
+            brush_ref(if live {
+                &canvas.brushes.ink
+            } else {
+                &canvas.brushes.muted
+            }),
+        );
+    }
+}
+
 /// Paints the NPU page and returns its content height and hits.
 pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let measured = layout(context);
     draw_page_heading(canvas, context);
     let npu = &context.telemetry.npu;
-
-    let cards: [(&'static str, &MetricEntry); SUMMARY_CARDS] = [
-        ("NPU utilization", &npu.utilization),
-        ("Dedicated NPU memory used", &npu.dedicated_memory),
-        ("Shared NPU memory used", &npu.shared_memory),
-    ];
-    for (index, ((title, entry), bounds)) in cards
-        .into_iter()
-        .zip(measured.summary.cards.iter())
-        .enumerate()
-    {
-        let detail = if index == 0 && npu.present {
-            let name = npu.name.trim();
-            if name.is_empty() || name == "NPU" {
-                Some("Neural processing unit")
-            } else {
-                Some(name)
-            }
-        } else {
-            None
-        };
-        draw_metric_card_entrance(
-            canvas,
-            context,
-            index,
-            screen_rect(context.viewport, *bounds, context.scroll_offset),
-            title,
-            entry,
-            detail,
-        );
-    }
+    draw_activity_panel(canvas, context, &measured.activity);
 
     let metrics = timeline_metrics_for_page(Page::Npu).unwrap_or(&[]);
     let timeline = timeline_chart_for_metrics(context, metrics);
@@ -387,17 +518,11 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_chart_card(
         canvas,
         context,
-        SUMMARY_CARDS,
+        1,
         &measured.controls,
         measured.chart,
         &input,
     );
-
-    if let Some(device_layout) = &measured.device {
-        let details = device_detail_rows(context);
-        let note = device_note(context);
-        draw_device_card(canvas, context, device_layout, &details, note.as_deref());
-    }
 
     let rows = memory_rows(context);
     let memory_message = unavailable_message(
@@ -411,13 +536,19 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_bar_list_card(
         canvas,
         context,
-        MEMORY_CARD_INDEX,
+        2,
         &measured.memory,
         "NPU memory",
         &rows,
         &memory_message,
         !npu.present || npu.unavailable_reason.is_some(),
     );
+
+    if let Some(device_layout) = &measured.device {
+        let details = device_detail_rows(context);
+        let note = device_note(context);
+        draw_device_card(canvas, context, device_layout, &details, note.as_deref());
+    }
 
     let mut hits = control_hits(
         context.page,
@@ -585,9 +716,11 @@ mod tests {
     }
 
     #[test]
-    fn layout_keeps_chart_and_memory_inside_content_and_page_height() {
+    fn layout_keeps_activity_plot_memory_and_device_in_reading_order() {
         let layout = layout_for(720.0, 2, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
-        assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
+        assert!(layout.activity.panel.top >= layout.activity.card.top);
+        assert!(layout.activity.panel.bottom <= layout.activity.card.bottom);
+        assert!(layout.controls.range.top >= layout.activity.card.bottom);
         assert!(layout.chart.top >= layout.controls.presentation.bottom);
         assert!(layout.memory.card.top >= layout.resize.bounds.bottom);
         assert!(layout.memory.card.top > layout.chart.bottom);
@@ -602,11 +735,38 @@ mod tests {
         assert!(layout.memory.message.is_some());
         assert!(layout.content_height > layout.chart.bottom);
         assert!(NPU_UNAVAILABLE.contains("No NPU"));
-        assert!(layout
-            .summary
-            .cards
-            .iter()
-            .all(|card| card.right <= 320.0 + 1e-3));
+        assert!(layout.activity.card.left >= 0.0);
+        assert!(layout.activity.card.right <= 320.0 + 1e-3);
+        let npu = npu_for_test(None, None, None, None);
+        assert_eq!(activity_value_text(&npu), "No reading");
+        assert_eq!(
+            activity_value_text(&NpuSection {
+                present: false,
+                ..npu
+            }),
+            "No NPU"
+        );
+    }
+
+    #[test]
+    fn activity_value_formats_measured_zero_small_and_missing_readings() {
+        let mut npu = npu_for_test(None, None, None, None);
+        for (value, expected) in [(0.0, "0%"), (0.4, "<1%"), (15.0, "15%"), (100.0, "100%")] {
+            npu.utilization = MetricEntry {
+                value: MetricValue::new(
+                    ids::NPU_UTILIZATION,
+                    value,
+                    MetricUnit::Percent,
+                    Provenance::Live,
+                ),
+                captured_at: 100,
+                stale: false,
+                error: None,
+            };
+            assert_eq!(activity_value_text(&npu), expected);
+        }
+        npu.utilization = unavailable_percent();
+        assert_eq!(activity_value_text(&npu), "No reading");
     }
 
     #[test]
@@ -646,7 +806,8 @@ mod tests {
             assert!(note.top >= previous_bottom);
             assert!(note.right <= device.card.right + 1e-3);
             assert!(note.bottom <= device.card.bottom + 1e-3);
-            assert!(layout.memory.card.top > device.card.bottom);
+            assert!(device.card.top >= layout.memory.card.bottom);
+            assert!(layout.content_height > device.card.bottom);
             assert!(layout.content_height > layout.memory.card.bottom);
         }
         let without_device = layout_page(

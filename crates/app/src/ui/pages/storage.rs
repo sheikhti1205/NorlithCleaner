@@ -75,7 +75,6 @@ fn now_layout(width: f32, top: f32) -> StorageNowLayout {
     let width = width.max(0.0);
     let inner_left = CARD_PADDING.min(width * 0.5);
     let inner_right = (width - CARD_PADDING).max(inner_left);
-    let inner_width = inner_right - inner_left;
     let title = rect(
         inner_left,
         top + CARD_PADDING,
@@ -83,7 +82,7 @@ fn now_layout(width: f32, top: f32) -> StorageNowLayout {
         top + CARD_PADDING + TITLE_HEIGHT,
     );
     let updated = title;
-    let mut y = title.bottom + SPACE_3;
+    let y = title.bottom + SPACE_3;
     let panel_top = y;
     let pad = SPACE_3;
     let content_left = inner_left + pad;
