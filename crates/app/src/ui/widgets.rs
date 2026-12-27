@@ -511,6 +511,45 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Shared selectable tile/cell: alternate surface at rest, hover tint,
+    /// accent-soft selected state with accent outline and optional focus ring.
+    pub fn choice_tile(
+        &self,
+        bounds: D2D_RECT_F,
+        selected: bool,
+        hovered: bool,
+        focused: bool,
+        radius: f32,
+        selected_stroke: f32,
+    ) {
+        if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+            return;
+        }
+        let fill = if selected {
+            brush_ref(&self.brushes.accent_soft)
+        } else if hovered {
+            brush_ref(&self.brushes.card_hover)
+        } else {
+            brush_ref(&self.brushes.card_alt)
+        };
+        self.fill_round(bounds, radius, fill);
+        self.stroke_round(
+            bounds,
+            radius,
+            brush_ref(if selected {
+                &self.brushes.accent
+            } else if hovered {
+                &self.brushes.border_strong
+            } else {
+                &self.brushes.border
+            }),
+            if selected { selected_stroke } else { 1.0 },
+        );
+        if focused {
+            self.focus_ring(bounds, radius);
+        }
+    }
+
     pub fn section_header(&self, bounds: D2D_RECT_F, title: &str, subtitle: Option<&str>) {
         let title_bounds = rect(bounds.left, bounds.top, bounds.right, bounds.top + 22.0);
         self.text_section(title, title_bounds, &self.brushes.ink);

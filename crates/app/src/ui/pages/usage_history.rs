@@ -1857,12 +1857,7 @@ fn draw_calendar_card(
         let summary = archive.calendar_day(day);
         let selected = day == calendar.selected_day;
         let hovered = context.hover == Some(Action::Command(PageCommand::SelectUsageDate { day }));
-        if selected {
-            canvas.fill_round(bounds, RADIUS_SMALL, brush_ref(&canvas.brushes.accent_soft));
-            canvas.stroke_round(bounds, RADIUS_SMALL, brush_ref(&canvas.brushes.accent), 1.0);
-        } else if hovered {
-            canvas.fill_round(bounds, RADIUS_SMALL, brush_ref(&canvas.brushes.card_hover));
-        }
+        canvas.choice_tile(bounds, selected, hovered, false, RADIUS_SMALL, 1.0);
         let date = civil_date_from_day(day);
         let date_bounds = rect(
             bounds.left,

@@ -2829,23 +2829,13 @@ fn draw_rail_theme_picker(
         let action = Action::Command(PageCommand::SetRailTheme(theme));
         let hovered = context.hover == Some(action);
         let active = theme == selected;
-        let fill = if active {
-            &canvas.brushes.accent_soft
-        } else if hovered {
-            &canvas.brushes.card_hover
-        } else {
-            &canvas.brushes.card_alt
-        };
-        canvas.fill_round(bounds, RADIUS_CONTROL, brush_ref(fill));
-        canvas.stroke_round(
+        canvas.choice_tile(
             bounds,
+            active,
+            hovered,
+            context.focused == Some(RAIL_THEME_FOCUS) && active,
             RADIUS_CONTROL,
-            brush_ref(if active {
-                &canvas.brushes.accent
-            } else {
-                &canvas.brushes.border
-            }),
-            if active { 1.5 } else { 1.0 },
+            1.5,
         );
         // Three stop dots preview the theme's gradient colours.
         let dot_radius = 3.5_f32;
@@ -2882,9 +2872,6 @@ fn draw_rail_theme_picker(
                 &canvas.brushes.muted
             }),
         );
-        if context.focused == Some(RAIL_THEME_FOCUS) && active {
-            canvas.focus_ring(bounds, RADIUS_CONTROL);
-        }
     }
 }
 
@@ -3565,26 +3552,7 @@ fn draw_chart_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &Se
         let selected = settings.chart_fill_direction == direction;
         let hovered = context.hover == Some(action);
         let focused = context.focused == Some(CHART_FILL_FOCUS[index]);
-        let fill = if selected {
-            &canvas.brushes.accent_soft
-        } else if hovered {
-            &canvas.brushes.card_hover
-        } else {
-            &canvas.brushes.card_alt
-        };
-        canvas.fill_round(bounds, RADIUS_CONTROL, brush_ref(fill));
-        canvas.stroke_round(
-            bounds,
-            RADIUS_CONTROL,
-            brush_ref(if selected {
-                &canvas.brushes.accent
-            } else if hovered {
-                &canvas.brushes.border_strong
-            } else {
-                &canvas.brushes.border
-            }),
-            if selected { 1.5 } else { 1.0 },
-        );
+        canvas.choice_tile(bounds, selected, hovered, focused, RADIUS_CONTROL, 1.5);
         let label_top = bounds.top + 10.0;
         let label_bottom = (label_top + 24.0 * scale).min(bounds.bottom);
         let label_bounds = rect(
@@ -3622,9 +3590,6 @@ fn draw_chart_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &Se
                 1.0,
             );
             draw_fill_preview(canvas, diagram, direction);
-        }
-        if focused {
-            canvas.focus_ring(bounds, RADIUS_CONTROL);
         }
     }
 

@@ -563,7 +563,10 @@ Activity's scheduled-cleanup list rows and dialog detail blocks also use the sha
 row surface, keeping detail paths and receipts grouped inside the modal's body. Shared
 data-chart List/Bars rows (used by Usage history and Activity) use inset nested-row surfaces
 with a four-DIP gap between rows, horizontal content padding and no per-row divider line, so
-every data list follows the same group/row hierarchy.
+every data list follows the same group/row hierarchy. Selectable tiles and cells use the
+shared `Canvas::choice_tile` primitive (alternate surface, hover tint, accent-soft selected
+fill with accent outline and optional focus ring); Settings chart-fill and rail-theme tiles
+plus Usage history calendar day cells now share that primitive.
 
 Overview summary cards now lead with Memory available (with a "used of total" detail
 when both readings are available), followed by CPU, Disk activity, Network download
