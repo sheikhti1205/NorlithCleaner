@@ -2407,6 +2407,13 @@ fn draw_toggle_row(
     enabled: bool,
 ) {
     let row_bounds = screen_rect(context.viewport, row.row, context.scroll_offset);
+    if width(row_bounds) > 0.0 && height(row_bounds) > 0.0 {
+        canvas.fill_round(
+            row_bounds,
+            RADIUS_SMALL,
+            brush_ref(&canvas.brushes.card_alt),
+        );
+    }
     if enabled && context.hover == Some(action) {
         canvas.fill_round(
             row_bounds,
@@ -2452,6 +2459,14 @@ fn draw_adjust_row(
     minus_focus: FocusId,
     plus_focus: FocusId,
 ) {
+    let row_bounds = screen_rect(context.viewport, row.row, context.scroll_offset);
+    if width(row_bounds) > 0.0 && height(row_bounds) > 0.0 {
+        canvas.fill_round(
+            row_bounds,
+            RADIUS_SMALL,
+            brush_ref(&canvas.brushes.card_alt),
+        );
+    }
     let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
     canvas.text_small(
         &charts::fit_text(label, width(label_bounds), TYPE_SMALL),
@@ -4087,6 +4102,14 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             let Some(name) = custom_names.get(index) else {
                 break;
             };
+            let row_bounds = screen_rect(context.viewport, row.row, context.scroll_offset);
+            if width(row_bounds) > 0.0 && height(row_bounds) > 0.0 {
+                canvas.fill_round(
+                    row_bounds,
+                    RADIUS_SMALL,
+                    brush_ref(&canvas.brushes.card_alt),
+                );
+            }
             let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
             if width(label_bounds) > 0.0 {
                 let _ = canvas.text(
