@@ -69,6 +69,10 @@ until a stable release exists here.
 - About offers a read-only Check for updates against the official GitHub Releases feed plus
   an Open release page fallback; drafts, prereleases, wrong archive names and downgrades
   are refused, and nothing is downloaded or installed automatically yet.
+- Authenticated update manifests are verified with a pinned Ed25519 key (SPKI PEM), a
+  detached 64-byte signature over the exact manifest bytes, stable x64 product/version/file
+  shape, exact archive name and bounded sizes/hashes; only a strictly newer release is
+  accepted.
 - Overview leads with Memory available (used of total), then CPU, Disk activity, Network
   download (with Upload), GPU, NPU and Battery; each card still opens its detail page.
   Two trend plots share the time controls, height strip, hover/zoom and inspected window:

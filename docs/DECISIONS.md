@@ -520,7 +520,13 @@ malformed or downgrade/equal versions and releases without the exact
 reason. The response is bounded to 512 KiB and release notes to 4,000 characters. About has
 an Updates card with "Check for updates" (background worker, disabled while checking) and
 "Open release page" (manual fallback via the shell). Results show the installed version,
-the candidate version and archive, or the concrete failure; in-app download/replacement
+the candidate version and archive, or the concrete failure; authenticated update manifest
+support now verifies detached Ed25519 signatures (`core::ed25519`, RFC 8032 vectors) over
+the exact manifest bytes with a pinned key decoded from Ed25519 SPKI PEM, and accepts only
+the `norlith-cleaner` stable x64 schema naming the exact archive and the three root files
+(`NorlithCleaner.exe`, `LICENSE`, `NOTICE`) with positive sizes, 64-hex SHA-256 digests,
+bounded totals, no duplicates or path names, and a strictly newer version; manifest and
+signature asset names are fixed beside the archive. In-app download/replacement
 stays disabled until authenticated installation is implemented.
 
 Damaged or newer local data files are protected from silent replacement: when

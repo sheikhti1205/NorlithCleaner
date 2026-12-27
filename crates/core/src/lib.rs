@@ -7,6 +7,7 @@ pub mod alerts;
 pub mod chart;
 pub mod cleanup_plan;
 pub mod diagnostics;
+mod ed25519;
 pub mod estimate;
 pub mod history;
 pub mod import;
