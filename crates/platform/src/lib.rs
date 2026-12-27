@@ -38,6 +38,8 @@ pub mod startup;
 pub mod storage;
 #[cfg(feature = "product")]
 pub mod update;
+#[cfg(feature = "product")]
+pub mod update_journal;
 pub mod usage;
 #[cfg(feature = "product")]
 pub mod xml;

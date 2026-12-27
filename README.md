@@ -73,6 +73,10 @@ until a stable release exists here.
   detached 64-byte signature over the exact manifest bytes, stable x64 product/version/file
   shape, exact archive name and bounded sizes/hashes; only a strictly newer release is
   accepted.
+- The update transaction journal records old/new program hashes, profile generations and
+  phases (`prepared`, `swapped`, `committed`, `rolled-back`, `needs-manual`) with a startup
+  recovery action; its fixed file is replaced atomically and a damaged journal is never
+  overwritten.
 - Overview leads with Memory available (used of total), then CPU, Disk activity, Network
   download (with Upload), GPU, NPU and Battery; each card still opens its detail page.
   Two trend plots share the time controls, height strip, hover/zoom and inspected window:

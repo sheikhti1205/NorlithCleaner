@@ -22,4 +22,5 @@ pub mod schedule;
 pub mod settings;
 pub mod startup;
 pub mod update;
+pub mod update_journal;
 pub mod usage;

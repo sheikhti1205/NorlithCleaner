@@ -526,7 +526,14 @@ the exact manifest bytes with a pinned key decoded from Ed25519 SPKI PEM, and ac
 the `norlith-cleaner` stable x64 schema naming the exact archive and the three root files
 (`NorlithCleaner.exe`, `LICENSE`, `NOTICE`) with positive sizes, 64-hex SHA-256 digests,
 bounded totals, no duplicates or path names, and a strictly newer version; manifest and
-signature asset names are fixed beside the archive. In-app download/replacement
+signature asset names are fixed beside the archive. The crash-recovery
+update journal (`core::update_journal`) records old/new version, old/new EXE+LICENSE+NOTICE
+hashes, archive hash, profile generations and a strict phase (`prepared`, `swapped`,
+`committed`, `rolled-back`, `needs-manual`) with validated transitions and a startup
+recovery action (remove staging, restore old, finish commit, clean temporary, stop manual);
+`platform::update_journal` stores one fixed `update-journal.json` in the update folder via
+flushed, read-back-verified sibling temporary bytes and `MoveFileExW`, refuses to overwrite
+a damaged journal and leaves it unchanged for manual recovery. In-app download/replacement
 stays disabled until authenticated installation is implemented.
 
 Damaged or newer local data files are protected from silent replacement: when
