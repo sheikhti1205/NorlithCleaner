@@ -533,8 +533,15 @@ hashes, archive hash, profile generations and a strict phase (`prepared`, `swapp
 recovery action (remove staging, restore old, finish commit, clean temporary, stop manual);
 `platform::update_journal` stores one fixed `update-journal.json` in the update folder via
 flushed, read-back-verified sibling temporary bytes and `MoveFileExW`, refuses to overwrite
-a damaged journal and leaves it unchanged for manual recovery. In-app download/replacement
-stays disabled until authenticated installation is implemented.
+a damaged journal and leaves it unchanged for manual recovery. The release feed now
+requires the archive, signed manifest and detached 64-byte signature assets together with
+exact official GitHub release URLs and bounded sizes; the manifest archive/files are
+checked by size and SHA-256 (`core::sha256`). The download path restricts redirects to
+approved HTTPS GitHub release hosts, resolves redirects manually with WinHTTP redirects
+disabled, fetches bounded manifest/signature bytes, verifies them before use, and streams
+archives into a sibling temporary file that is flushed, hashed, verified against the
+manifest and moved into place with `MoveFileExW` only after verification. In-app
+download/replacement stays disabled until authenticated installation is implemented.
 
 Damaged or newer local data files are protected from silent replacement: when
 `history.json`, `usage.json` or `activity.txt` cannot be read/parsed or reports an
