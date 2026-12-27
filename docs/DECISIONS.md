@@ -548,9 +548,20 @@ length+SHA-256 verification against the signed manifest before bytes are returne
 `platform::update_staging` rejects relative paths and junctions/reparse points, stages
 each verified file into the fixed `staging/v<version>` folder with flushed read-back
 atomic writes, hashes installed files for the journal, and writes the `Prepared` journal
-last so recovery can remove staging if the transaction never advances. In-app
-download/replacement stays disabled until protected swap and readiness integration is
-implemented.
+last so recovery can remove staging if the transaction never advances.
+`core::update_journal` also defines the strict private trial `ReadinessSignal` (schema 1,
+target version, new executable SHA-256, newer profile generation, timestamp) and validates
+it within the 60-second private window against a `Swapped` journal. `platform::update_swap`
+verifies staged and installed file hashes, backs up old program files under the protected
+`backup/v<from>-to-v<to>` folder, durably records `Swapped`, replaces and verifies new
+files, writes/validates the private readiness signal and records `Committed` before
+normal writes; startup recovery removes prepared staging, restores the verified old pair
+and blocks repeat offers on uncommitted swaps, finishes committed cleanup, or stops with
+manual instructions and the backup path when verification fails. Both the GUI startup and
+headless scheduled launch run update recovery before profile backup/stores open, and
+About's update check shows a rolled-back version as blocked rather than offering it
+again. In-app download/replacement stays disabled until the install UI and protected
+helper process are wired to this backend.
 
 Damaged or newer local data files are protected from silent replacement: when
 `history.json`, `usage.json` or `activity.txt` cannot be read/parsed or reports an

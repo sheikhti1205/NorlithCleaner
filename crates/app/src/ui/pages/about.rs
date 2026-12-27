@@ -634,6 +634,18 @@ fn update_status_lines(status: &UpdateStatus) -> Vec<(String, AboutLineStyle)> {
                 ("No update is offered.".to_string(), AboutLineStyle::Note),
             ],
         },
+        UpdateStatus::Blocked(version) => vec![
+            (
+                format!(
+                    "Norlith Cleaner {version} was rolled back on this PC after failing its trial, so it will not be offered for in-app install again."
+                ),
+                AboutLineStyle::Paragraph,
+            ),
+            (
+                "Open the release page manually to download a later release.".to_string(),
+                AboutLineStyle::Note,
+            ),
+        ],
         UpdateStatus::Failed(error) => vec![
             (
                 format!("Couldn't check for updates: {error}"),
@@ -1048,6 +1060,7 @@ mod tests {
                     download_url: "https://github.com/sheikhti1205/NorlithCleaner/releases/download/v0.2.0/NorlithCleaner-0.2.0-win-x64.zip.sig".to_string(),
                 },
             }),
+            UpdateStatus::Blocked(norlith_core::update::ReleaseVersion::parse("0.2.0").unwrap()),
             UpdateStatus::Failed("The update server returned HTTP 500.".to_string()),
         ];
         for width in [720.0_f32, 400.0, 300.0] {

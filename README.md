@@ -85,6 +85,11 @@ until a stable release exists here.
   stored or bounded raw-DEFLATE, no links/paths/extra entries/ZIP64) and verified against
   the signed manifest; verified files are staged under the protected update folder with a
   `Prepared` journal written last.
+- Protected update swap/readiness backend verifies staged and installed hashes, backs up
+  old files, records `Swapped`/`Committed` durably and validates a private 60-second
+  readiness signal; startup (GUI and scheduled launch) recovers pending updates before
+  opening stores, restores old files on uncommitted swaps, blocks repeat offers of rolled
+  back versions and stops with manual instructions when verification fails.
 - Overview leads with Memory available (used of total), then CPU, Disk activity, Network
   download (with Upload), GPU, NPU and Battery; each card still opens its detail page.
   Two trend plots share the time controls, height strip, hover/zoom and inspected window:

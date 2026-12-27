@@ -785,6 +785,7 @@ pub enum UpdateStatus {
     Idle,
     Checking,
     Checked(norlith_core::update::UpdateCheck),
+    Blocked(norlith_core::update::ReleaseVersion),
     Failed(String),
 }
 

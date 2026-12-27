@@ -104,6 +104,35 @@ fn folder_from(arguments: &[String]) -> Option<PathBuf> {
     named_folder(arguments, "--self-check")
 }
 
+/// Recovers any pending update journal transaction before profile backup or
+/// stores open. A manual-recovery outcome stops startup with instructions.
+fn ensure_update_recovery() -> Result<(), String> {
+    let Some(program_data) = std::env::var_os("PROGRAMDATA") else {
+        return Ok(());
+    };
+    let Some(update_root) =
+        norlith_platform::update::update_root_from_programdata(&program_data.to_string_lossy())
+    else {
+        return Ok(());
+    };
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("The running program path could not be checked: {error}"))?;
+    let Some(install_dir) = executable.parent() else {
+        return Ok(());
+    };
+    match norlith_platform::update_swap::recover_update(&update_root, install_dir)? {
+        norlith_platform::update_swap::RecoveryOutcome::Manual { reason, backup } => {
+            let backup_text = backup
+                .map(|path| format!("\nProtected backup: {}", path.display()))
+                .unwrap_or_default();
+            Err(format!(
+                "Norlith Cleaner stopped to protect your data while recovering an update.\n\n{reason}{backup_text}"
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Copies the local profile files into `backups/` before a new program version
 /// opens its stores. A failed copy stops startup rather than risking overwrites.
 fn ensure_profile_backup() -> Result<(), String> {
@@ -129,6 +158,10 @@ fn named_value(arguments: &[String], flag: &str) -> Option<String> {
 /// and the global protected names, records the real report in Activity and updates
 /// the schedule's last-run time before returning.
 fn run_schedule_launch(schedule_id: &str) -> u8 {
+    if let Err(error) = ensure_update_recovery() {
+        eprintln!("Norlith Cleaner schedule: {error}");
+        return 1;
+    }
     if let Err(error) = ensure_profile_backup() {
         eprintln!("Norlith Cleaner schedule: {error}");
         return 1;
@@ -621,6 +654,19 @@ fn run() -> u8 {
     if !instance.is_first_instance() {
         instance.signal_owner();
         return 0;
+    }
+
+    if let Err(error) = ensure_update_recovery() {
+        unsafe {
+            let message: Vec<u16> = error.encode_utf16().chain(std::iter::once(0)).collect();
+            let _ = MessageBoxW(
+                None,
+                PCWSTR(message.as_ptr()),
+                w!("Norlith Cleaner"),
+                MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+            );
+        }
+        return 1;
     }
 
     if let Err(error) = ensure_profile_backup() {

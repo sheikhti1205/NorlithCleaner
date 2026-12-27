@@ -108,7 +108,7 @@ pub fn staging_folder(update_root: &Path, version: ReleaseVersion) -> PathBuf {
     update_root.join(STAGING_SUBDIR).join(format!("v{version}"))
 }
 
-fn atomic_staged_write(destination: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn atomic_staged_write(destination: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = destination
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -227,7 +227,7 @@ pub fn stage_verified_update_from_path(
     )
 }
 
-fn hash_file(path: &Path) -> Result<String, String> {
+pub(crate) fn hash_file(path: &Path) -> Result<String, String> {
     let mut file = fs::File::open(path).map_err(|error| {
         format!(
             "The installed file {} could not be read: {error}",

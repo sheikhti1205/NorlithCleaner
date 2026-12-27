@@ -10,6 +10,10 @@ use crate::update::{ReleaseVersion, UpdateManifest};
 
 /// Longest journal document accepted from disk.
 pub const MAX_JOURNAL_BYTES: usize = 32 * 1024;
+/// Private trial readiness must arrive within this window after migration.
+pub const READINESS_TIMEOUT_MS: u64 = 60_000;
+/// Longest readiness signal document accepted from disk.
+pub const MAX_READINESS_BYTES: usize = 4 * 1024;
 
 /// Transaction stage recorded durably before the matching filesystem work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -276,6 +280,135 @@ impl UpdateJournal {
     }
 }
 
+/// Private readiness signal written by a validated trial generation before the
+/// commit decision becomes durable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadinessSignal {
+    pub version: ReleaseVersion,
+    pub exe_sha256: String,
+    pub profile_generation_after: u64,
+    pub written_at_unix_ms: u64,
+}
+
+impl ReadinessSignal {
+    pub fn new(
+        version: ReleaseVersion,
+        exe_sha256: &str,
+        profile_generation_after: u64,
+        written_at_unix_ms: u64,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            version,
+            exe_sha256: normalize_sha256(exe_sha256, "executable")?,
+            profile_generation_after,
+            written_at_unix_ms,
+        })
+    }
+
+    pub fn to_json_string(&self) -> String {
+        serde_json::json!({
+            "schema": 1,
+            "version": self.version.to_string(),
+            "exeSha256": self.exe_sha256,
+            "profileGenerationAfter": self.profile_generation_after,
+            "writtenAtUnixMs": self.written_at_unix_ms,
+        })
+        .to_string()
+    }
+}
+
+/// Parses one strict readiness signal document.
+pub fn parse_readiness_signal(bytes: &[u8]) -> Result<ReadinessSignal, String> {
+    if bytes.is_empty() || bytes.len() > MAX_READINESS_BYTES {
+        return Err("The update readiness signal size is out of bounds.".to_string());
+    }
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "The update readiness signal is not UTF-8 text.".to_string())?;
+    let document: serde_json::Value = serde_json::from_str(text)
+        .map_err(|error| format!("The update readiness signal is not valid JSON: {error}"))?;
+    let object = document
+        .as_object()
+        .ok_or_else(|| "The update readiness signal is not a JSON object.".to_string())?;
+    reject_unknown_keys(
+        object,
+        &[
+            "schema",
+            "version",
+            "exeSha256",
+            "profileGenerationAfter",
+            "writtenAtUnixMs",
+        ],
+        "the readiness signal",
+    )?;
+    if object.get("schema").and_then(serde_json::Value::as_u64) != Some(1) {
+        return Err("The update readiness signal schema version is not supported.".to_string());
+    }
+    let version = object
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| "The update readiness signal has no version.".to_string())?;
+    let version = ReleaseVersion::parse(version)?;
+    let exe_sha256 = object
+        .get("exeSha256")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| "The update readiness signal has no executable digest.".to_string())?;
+    let exe_sha256 = normalize_sha256(exe_sha256, "readiness executable")?;
+    let profile_generation_after = object
+        .get("profileGenerationAfter")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| "The update readiness signal has no new profile generation.".to_string())?;
+    let written_at_unix_ms = object
+        .get("writtenAtUnixMs")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| "The update readiness signal has no timestamp.".to_string())?;
+    Ok(ReadinessSignal {
+        version,
+        exe_sha256,
+        profile_generation_after,
+        written_at_unix_ms,
+    })
+}
+
+/// Validates a readiness signal against a `Swapped` journal and the current
+/// time, including the private 60-second window.
+pub fn validate_readiness_signal(
+    signal: &ReadinessSignal,
+    journal: &UpdateJournal,
+    now_unix_ms: u64,
+) -> Result<(), String> {
+    if journal.phase != JournalPhase::Swapped {
+        return Err("Trial readiness only commits a swapped update journal.".to_string());
+    }
+    if signal.version != journal.to_version {
+        return Err(format!(
+            "The update readiness signal is for version {} but the journal targets {}.",
+            signal.version, journal.to_version
+        ));
+    }
+    if !signal
+        .exe_sha256
+        .eq_ignore_ascii_case(&journal.new.exe_sha256)
+    {
+        return Err(
+            "The update readiness signal does not match the journal's new executable hash."
+                .to_string(),
+        );
+    }
+    if signal.profile_generation_after <= journal.profile_generation_before {
+        return Err(format!(
+            "The update readiness profile generation {} is not newer than {}.",
+            signal.profile_generation_after, journal.profile_generation_before
+        ));
+    }
+    if signal.written_at_unix_ms > now_unix_ms {
+        return Err("The update readiness signal is in the future.".to_string());
+    }
+    if now_unix_ms.saturating_sub(signal.written_at_unix_ms) > READINESS_TIMEOUT_MS {
+        return Err("The update readiness signal expired before the commit decision.".to_string());
+    }
+    Ok(())
+}
+
 fn reject_unknown_keys(
     object: &serde_json::Map<String, serde_json::Value>,
     allowed: &[&str],
@@ -538,6 +671,63 @@ mod tests {
             7,
         )
         .is_err());
+    }
+
+    #[test]
+    fn readiness_signal_round_trips_and_enforces_window_and_binding() {
+        let mut journal = sample();
+        journal.set_phase(JournalPhase::Swapped).unwrap();
+        let signal =
+            ReadinessSignal::new(journal.to_version, &journal.new.exe_sha256, 8, 1_000).unwrap();
+        let parsed = parse_readiness_signal(signal.to_json_string().as_bytes()).unwrap();
+        assert_eq!(parsed, signal);
+        validate_readiness_signal(&signal, &journal, 1_000).unwrap();
+        validate_readiness_signal(&signal, &journal, 1_000 + READINESS_TIMEOUT_MS).unwrap();
+        assert!(
+            validate_readiness_signal(&signal, &journal, 1_000 + READINESS_TIMEOUT_MS + 1)
+                .unwrap_err()
+                .contains("expired")
+        );
+        assert!(validate_readiness_signal(&signal, &journal, 999)
+            .unwrap_err()
+            .contains("future"));
+
+        let wrong_version = ReadinessSignal::new(
+            ReleaseVersion::parse("9.9.9").unwrap(),
+            &journal.new.exe_sha256,
+            8,
+            1_000,
+        )
+        .unwrap();
+        assert!(validate_readiness_signal(&wrong_version, &journal, 1_000)
+            .unwrap_err()
+            .contains("targets"));
+        let wrong_hash = ReadinessSignal::new(journal.to_version, &hash('9'), 8, 1_000).unwrap();
+        assert!(validate_readiness_signal(&wrong_hash, &journal, 1_000)
+            .unwrap_err()
+            .contains("executable hash"));
+        let old_generation =
+            ReadinessSignal::new(journal.to_version, &journal.new.exe_sha256, 7, 1_000).unwrap();
+        assert!(validate_readiness_signal(&old_generation, &journal, 1_000)
+            .unwrap_err()
+            .contains("not newer"));
+        let prepared = sample();
+        assert!(validate_readiness_signal(&signal, &prepared, 1_000)
+            .unwrap_err()
+            .contains("swapped"));
+
+        assert!(parse_readiness_signal(b"").is_err());
+        assert!(parse_readiness_signal(b"not json").is_err());
+        let mut value: serde_json::Value = serde_json::from_str(&signal.to_json_string()).unwrap();
+        value["extra"] = serde_json::json!(true);
+        assert!(parse_readiness_signal(value.to_string().as_bytes())
+            .unwrap_err()
+            .contains("unexpected field"));
+        let mut value: serde_json::Value = serde_json::from_str(&signal.to_json_string()).unwrap();
+        value["exeSha256"] = serde_json::json!("bad");
+        assert!(parse_readiness_signal(value.to_string().as_bytes())
+            .unwrap_err()
+            .contains("invalid"));
     }
 
     #[test]

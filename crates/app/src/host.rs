@@ -468,6 +468,29 @@ impl ChartResizeDrag {
 }
 
 /// Whether a page hit region is a timeline chart's resize drag handle.
+#[cfg(feature = "product")]
+fn blocked_update_version(
+    check: &norlith_core::update::UpdateCheck,
+) -> Option<norlith_core::update::ReleaseVersion> {
+    let norlith_core::update::UpdateCheck::NewerAvailable { version, .. } = check else {
+        return None;
+    };
+    let program_data = std::env::var_os("PROGRAMDATA")?;
+    let root =
+        norlith_platform::update::update_root_from_programdata(&program_data.to_string_lossy())?;
+    norlith_platform::update_swap::is_update_blocked(&root, *version)
+        .ok()
+        .filter(|blocked| *blocked)
+        .map(|_| *version)
+}
+
+#[cfg(not(feature = "product"))]
+fn blocked_update_version(
+    _check: &norlith_core::update::UpdateCheck,
+) -> Option<norlith_core::update::ReleaseVersion> {
+    None
+}
+
 fn chart_resize_handle_region(page: Page, region: &pages::HitRegion) -> bool {
     pages::chart_height_handle_focus_id(page).is_some_and(|id| region.focus == Some(id))
 }
@@ -4393,7 +4416,10 @@ impl App {
             let result: std::result::Result<norlith_core::update::UpdateCheck, String> =
                 Err("Update checks are unavailable in this build.".to_string());
             let status = match result {
-                Ok(check) => UpdateStatus::Checked(check),
+                Ok(check) => match blocked_update_version(&check) {
+                    Some(version) => UpdateStatus::Blocked(version),
+                    None => UpdateStatus::Checked(check),
+                },
                 Err(error) => UpdateStatus::Failed(error),
             };
             shell.set_update_status(status);
