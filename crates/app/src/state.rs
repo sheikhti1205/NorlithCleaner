@@ -201,7 +201,7 @@ impl Page {
 
     pub fn subtitle(self) -> &'static str {
         match self {
-            Page::Overview => "In use, out of the memory installed on this PC.",
+            Page::Overview => "Current readings at a glance, with cleanup and recent activity.",
             Page::Cpu => "Processor activity, per core and in total.",
             Page::Memory => "Physical and committed memory, with the load ramp.",
             Page::Gpu => "Graphics adapters and their memory use.",
