@@ -8357,7 +8357,7 @@ mod tests {
             }
             Page::Cpu => {
                 let l = cpu::layout_for(content_width, 8, 4, chart_height);
-                (l.chart, l.resize, l.cores.title.top, l.content_height)
+                (l.chart, l.resize, l.processes.card.top, l.content_height)
             }
             Page::Memory => {
                 let l = memory::layout_for(content_width, 4, 3, chart_height);

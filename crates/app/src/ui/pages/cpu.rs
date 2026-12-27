@@ -197,10 +197,10 @@ pub fn layout_for(
     let chart = rect(0.0, y, width, y + chart_height);
     let resize = chart_resize_layout(width, chart.bottom);
     y = resize.bounds.bottom + SECTION_GAP;
-    let cores = core_section_layout(width, y, core_count);
-    y += cores.height + SECTION_GAP;
     let processes = process_table_layout_with_actions(width, y, process_count);
-    let content_height = processes.card.bottom + BOTTOM_PADDING;
+    y = processes.card.bottom + SECTION_GAP;
+    let cores = core_section_layout(width, y, core_count);
+    let content_height = cores.title.top + cores.height + BOTTOM_PADDING;
     CpuLayout {
         header,
         summary,
@@ -346,14 +346,6 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         &input,
     );
 
-    draw_core_section(
-        canvas,
-        context,
-        &measured.cores,
-        &context.telemetry.cpu.cores,
-        context.telemetry.cpu.cores_unavailable_reason.as_deref(),
-    );
-
     draw_process_table(
         canvas,
         context,
@@ -369,6 +361,14 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             .as_deref(),
     );
 
+    draw_core_section(
+        canvas,
+        context,
+        &measured.cores,
+        &context.telemetry.cpu.cores,
+        context.telemetry.cpu.cores_unavailable_reason.as_deref(),
+    );
+
     PageOutput {
         content_height: measured.content_height,
         hits: hit_regions(context),
@@ -382,18 +382,21 @@ mod tests {
     use norlith_core::metrics::MetricValue;
 
     #[test]
-    fn layout_reaches_process_rows_after_per_core_cards() {
+    fn layout_puts_processes_before_per_core_cards() {
         let layout = layout_for(720.0, 8, 5, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
         assert_eq!(layout.cores.cards.len(), 8);
         assert_eq!(layout.processes.rows.len(), 5);
-        assert!(layout.cores.title.top >= layout.resize.bounds.bottom);
-        assert!(layout.cores.title.top > layout.chart.bottom);
-        assert!(layout.processes.card.top > layout.cores.cards[0].top);
-        assert!(layout.content_height > layout.processes.card.bottom);
+        assert!(layout.processes.card.top >= layout.resize.bounds.bottom);
+        assert!(layout.processes.card.top > layout.chart.bottom);
+        assert!(layout.cores.title.top > layout.processes.card.bottom);
+        assert!(layout.cores.title.top >= layout.processes.card.bottom + SECTION_GAP - 1e-3);
         let last = layout.processes.rows.last().expect("process row");
         assert!(last.bottom <= layout.processes.card.bottom);
-        assert!(layout.content_height >= last.bottom);
+        assert!(layout.content_height > layout.cores.title.top);
+        let last_core = layout.cores.cards.last().expect("core card");
+        assert!(last_core.bottom <= layout.content_height);
+        assert!(layout.content_height >= layout.cores.title.top + layout.cores.height);
     }
 
     #[test]
@@ -401,9 +404,10 @@ mod tests {
         let layout = layout_for(720.0, 0, 0, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         assert!(layout.cores.cards.is_empty());
         let message = layout.cores.message.expect("core message");
-        assert!(message.top >= layout.chart.bottom);
+        assert!(message.top > layout.processes.card.bottom);
         assert!(layout.processes.message.is_some());
-        assert!(layout.content_height > layout.processes.card.bottom);
+        assert!(layout.content_height > message.bottom);
+        assert!(layout.content_height >= layout.processes.card.bottom);
     }
 
     #[test]
@@ -690,11 +694,12 @@ mod tests {
                 .fold(0.0_f32, f32::min),
             0.0
         );
+        assert!(layout.processes.card.top > layout.chart.bottom);
         for card in &layout.cores.cards {
             assert!(card.left >= 0.0);
             assert!(card.right <= content_width + 1e-3);
+            assert!(card.top >= layout.processes.card.bottom);
             assert!(card.bottom <= layout.cores.title.top + layout.cores.height + 1e-3);
-            assert!(card.bottom <= layout.processes.card.top + 1e-3);
         }
         assert!(layout
             .cores

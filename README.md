@@ -78,6 +78,8 @@ until a stable release exists here.
   Two trend plots share the time controls, height strip, hover/zoom and inspected window:
   System activity (CPU and disk, 0-100%) and Network traffic (download and upload on one
   speed axis).
+- The CPU page puts the CPU activity chart first, then processes using CPU, and the
+  individual-cores grid last.
 - Damaged or newer `settings.json`, `history.json`, `usage.json` or `activity.txt` files
   stay byte-for-byte intact in read-only recovery; saves, clears and new activity records
   are refused with a message instead of overwriting the original data with an empty file.

@@ -597,6 +597,11 @@ both plots), and each plot keeps its own empty/unavailable state instead of borr
 other's error. `chart_plot_at`, resize focus scrolling and bar-bucket lookup check both
 plots.
 
+The CPU page now reads CPU usage, then processes using CPU (Now, with search/sort/actions),
+then individual cores last, so the long per-core grid cannot push the process list below a
+scroll tail; the page height is measured from the core section and its layout tests assert
+the new order.
+
 Settings omits the alert banner entirely when there are no active health alerts, moving the
 section picker and cards up; the banner appears again with the live count and
 Acknowledge alerts action when an issue is active.
