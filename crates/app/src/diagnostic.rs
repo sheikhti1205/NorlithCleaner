@@ -147,6 +147,7 @@ fn diagnostic_shell() -> Arc<Shell> {
         import_refusal: Some(
             "NorlithCleanerDiagnostic does not read or import legacy settings.".to_string(),
         ),
+        native_protected_cleanup: false,
     })
 }
 

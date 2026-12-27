@@ -1305,6 +1305,23 @@ fn timeline_x_for_at(input: &ChartInput<'_>, at: i64, plot: chart::Rect) -> Opti
     Some(plot.x + fraction * plot.width)
 }
 
+/// Bucket interval width in seconds for the bucket centred on `at`, if a
+/// matching bucket metadata row is present.
+fn bucket_duration_at(input: &ChartInput<'_>, at: i64) -> Option<i64> {
+    for row in input.buckets {
+        for meta in row {
+            let center = meta.start + (meta.end - meta.start) / 2;
+            if center == at {
+                let duration = meta.end - meta.start;
+                if duration > 0 {
+                    return Some(duration);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn position_timeline_bars(
     input: &ChartInput<'_>,
     categories: &[BarCategory],
@@ -1314,6 +1331,16 @@ fn position_timeline_bars(
     if input.time_window.is_none() {
         return;
     }
+    let durations: Vec<Option<i64>> = categories
+        .iter()
+        .map(|category| bucket_duration_at(input, category.at))
+        .collect();
+    let nominal = durations
+        .iter()
+        .flatten()
+        .copied()
+        .max()
+        .unwrap_or(0);
     for (category_index, category) in categories.iter().enumerate() {
         let Some(target_x) = timeline_x_for_at(input, category.at, plot) else {
             continue;
@@ -1336,6 +1363,23 @@ fn position_timeline_bars(
             .filter(|segment| segment.category == category_index)
         {
             segment.rect.x += dx;
+        }
+        // A shorter partial bucket narrows its bars in proportion to its
+        // duration instead of keeping a full-width slot.
+        if nominal > 0 {
+            if let Some(duration) = durations.get(category_index).copied().flatten() {
+                if duration > 0 && duration < nominal {
+                    let ratio = duration as f64 / nominal as f64;
+                    for segment in segments
+                        .iter_mut()
+                        .filter(|segment| segment.category == category_index)
+                    {
+                        let offset = segment.rect.x - target_x;
+                        segment.rect.x = target_x + offset * ratio;
+                        segment.rect.width *= ratio;
+                    }
+                }
+            }
         }
     }
 }
@@ -7466,5 +7510,39 @@ mod tests {
         // Degenerate widths clamp to zero instead of negative space.
         assert_eq!(status_width_budget(0.0, 100.0), 0.0);
         assert_eq!(status_width_budget(10.0, 0.0), (10.0 - SPACE_2).max(0.0));
+    }
+
+    #[test]
+    fn partial_timeline_bucket_bars_are_narrower_than_full_buckets() {
+        let data = [series(Provenance::History, &[(30, 2.0), (75, 4.0)])];
+        let mut spec = input(&data, ChartPresentation::Bars);
+        spec.time_window = Some(HistoryWindow::new(0, 90));
+        let meta = |start: i64, end: i64, partial: bool| ChartBucketMeta {
+            start,
+            end,
+            average: Some(1.0),
+            min: Some(1.0),
+            max: Some(1.0),
+            observations: 1,
+            resolution: norlith_core::history::HistoryResolution::Minute,
+            partial,
+            current: partial,
+        };
+        let buckets = vec![vec![meta(0, 60, false), meta(60, 90, true)]];
+        spec.buckets = &buckets;
+        let geometry = bar_geometry(&spec, rect(0.0, 0.0, 300.0, 140.0));
+        assert_eq!(geometry.segments.len(), 2);
+        let full = geometry
+            .segments
+            .iter()
+            .find(|segment| segment.category == 0)
+            .expect("full bucket bar");
+        let partial = geometry
+            .segments
+            .iter()
+            .find(|segment| segment.category == 1)
+            .expect("partial bucket bar");
+        assert!(partial.rect.width < full.rect.width);
+        assert!((partial.rect.width / full.rect.width - 0.5).abs() < 0.05);
     }
 }

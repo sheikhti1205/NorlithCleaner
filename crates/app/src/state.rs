@@ -663,6 +663,7 @@ pub struct Shell {
     pub import_preview: Option<LegacyImportPreview>,
     pub cleanup_refusal: Option<String>,
     pub import_refusal: Option<String>,
+    pub native_protected_cleanup: bool,
     pub diagnostic: bool,
     page: AtomicU8,
     running: AtomicBool,
@@ -706,6 +707,10 @@ pub struct Capabilities {
     pub import_preview: Option<LegacyImportPreview>,
     pub cleanup_refusal: Option<String>,
     pub import_refusal: Option<String>,
+    /// True when the injected executor is the native Windows executor, so a
+    /// manual cleanup can build a fresh one carrying the current protected
+    /// process names. Injected test executors keep using the shared coordinator.
+    pub native_protected_cleanup: bool,
 }
 
 fn export_error_message(error: &norlith_platform::export::ExportError) -> String {
@@ -813,6 +818,7 @@ impl Shell {
             import_preview,
             cleanup_refusal: None,
             import_refusal: None,
+            native_protected_cleanup: true,
         })
     }
 
@@ -827,6 +833,7 @@ impl Shell {
             import_preview,
             cleanup_refusal,
             import_refusal,
+            native_protected_cleanup,
         } = capabilities;
 
         let settings = SettingsSession::new(store);
@@ -859,6 +866,7 @@ impl Shell {
             import_preview,
             cleanup_refusal,
             import_refusal,
+            native_protected_cleanup,
             diagnostic: cfg!(feature = "diagnostic"),
             page: AtomicU8::new(Page::Overview as u8),
             running: AtomicBool::new(false),
@@ -3912,6 +3920,23 @@ impl Shell {
             .unwrap_or_else(|| self.settings.current().rail_text_scale_percent)
     }
 
+    /// Manual cleanup uses a fresh native executor carrying the current
+    /// protected-process names; injected test executors keep the shared one.
+    fn manual_cleanup_coordinator(&self) -> Arc<CleanupCoordinator> {
+        if !self.native_protected_cleanup {
+            return Arc::clone(&self.coordinator);
+        }
+        let executor: Arc<dyn MemoryOperationExecutor> = Arc::new(
+            WindowsMemoryOperationExecutor::with_protected_process_names(
+                self.settings.current().protected_process_names.clone(),
+            ),
+        );
+        Arc::new(CleanupCoordinator::new(
+            Arc::clone(&self.snapshots),
+            executor,
+        ))
+    }
+
     pub fn start_cleanup(self: &Arc<Self>) {
         if let Some(reason) = self.cleanup_refusal.as_deref() {
             self.set_status(reason);
@@ -3932,7 +3957,7 @@ impl Shell {
         self.set_status("Cleaning…");
 
         let shell = Arc::clone(self);
-        let coordinator = Arc::clone(&self.coordinator);
+        let coordinator = self.manual_cleanup_coordinator();
         let started = std::thread::Builder::new()
             .name("Norlith Cleaner cleanup".to_string())
             .spawn(move || {
@@ -4443,6 +4468,7 @@ mod tests {
             import_preview: None,
             cleanup_refusal: None,
             import_refusal: Some("draft test".to_string()),
+            native_protected_cleanup: false,
         });
         (shell, state)
     }
@@ -4732,5 +4758,13 @@ mod tests {
         shell.cancel_schedule_draft();
         assert_eq!(shell.current_settings().schedules.len(), 1);
         assert_eq!(state.saves.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn manual_cleanup_keeps_injected_coordinator_when_not_native() {
+        let (shell, _) = draft_shell(Vec::new());
+        let manual = shell.manual_cleanup_coordinator();
+        assert!(Arc::ptr_eq(&manual, &shell.coordinator));
+        assert!(!shell.native_protected_cleanup);
     }
 }

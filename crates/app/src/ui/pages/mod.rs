@@ -7577,6 +7577,7 @@ mod tests {
             import_preview: None,
             cleanup_refusal: None,
             import_refusal: Some("layout audit fixture".to_string()),
+            native_protected_cleanup: false,
         })
     }
 

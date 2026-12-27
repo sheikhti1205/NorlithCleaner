@@ -689,6 +689,7 @@ fn capture_shell(folder: &Path, settings: CleanerSettings) -> Arc<Shell> {
         import_refusal: Some(
             "The capture shell does not read or import legacy settings.".to_string(),
         ),
+        native_protected_cleanup: false,
     })
 }
 
