@@ -2248,10 +2248,9 @@ impl App {
                 return;
             }
             PageCommand::SelectProcess(pid) => {
+                let page = self.shell.current_page();
                 let identity = self
-                    .telemetry
-                    .cpu
-                    .top_processes
+                    .page_process_entries(page)
                     .iter()
                     .find(|entry| entry.pid == Some(pid))
                     .and_then(|entry| entry.identity.clone());
@@ -2380,10 +2379,9 @@ impl App {
                 return;
             }
             PageCommand::ToggleProcessProtection(pid) => {
+                let page = self.shell.current_page();
                 let name = self
-                    .telemetry
-                    .cpu
-                    .top_processes
+                    .page_process_entries(page)
                     .iter()
                     .find(|process| process.pid == Some(pid))
                     .map(|process| process.name.clone());
@@ -3456,17 +3454,25 @@ impl App {
         )
     }
 
+    fn page_process_entries(&self, page: Page) -> &[crate::sampler::telemetry::ProcessReading] {
+        match page {
+            Page::Overview | Page::Memory => &self.telemetry.memory.top_processes,
+            Page::Cpu => &self.telemetry.cpu.top_processes,
+            Page::Gpu => &self.telemetry.gpu.top_processes,
+            _ => &[],
+        }
+    }
+
     fn on_telemetry_timer(&mut self) {
         self.drain_a11y_actions();
         let interacting = self.process_interaction_active();
         if interacting && self.shell.process_order_snapshot().is_none() {
-            let order: Vec<u32> = pages::sorted_processes(
-                &self.telemetry.cpu.top_processes,
-                self.shell.process_sort(),
-            )
-            .into_iter()
-            .filter_map(|entry| entry.pid)
-            .collect();
+            let page = self.shell.current_page();
+            let order: Vec<u32> =
+                pages::sorted_processes(self.page_process_entries(page), self.shell.process_sort())
+                    .into_iter()
+                    .filter_map(|entry| entry.pid)
+                    .collect();
             self.shell
                 .set_process_order_snapshot((!order.is_empty()).then_some(order));
         } else if !interacting {

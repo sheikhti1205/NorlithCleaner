@@ -97,7 +97,7 @@ pub fn layout_for(width: f32, process_count: usize, chart_height: f32) -> Overvi
 pub fn layout(context: &PageContext<'_>) -> OverviewLayout {
     layout_for(
         context.content_width,
-        visible_process_count(context, &context.telemetry.cpu.top_processes),
+        visible_process_count(context, &context.telemetry.memory.top_processes),
         context.chart_height(),
     )
 }
@@ -215,8 +215,8 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         &mut hits,
         context,
         &measured.processes,
-        &context.telemetry.cpu.top_processes,
-        ProcessEmphasis::Cpu,
+        &context.telemetry.memory.top_processes,
+        ProcessEmphasis::Memory,
     );
     hits
 }
@@ -425,11 +425,11 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         SUMMARY_CARDS + 2,
         &measured.processes,
         "Top processes",
-        &context.telemetry.cpu.top_processes,
-        ProcessEmphasis::Cpu,
+        &context.telemetry.memory.top_processes,
+        ProcessEmphasis::Memory,
         context
             .telemetry
-            .cpu
+            .memory
             .processes_unavailable_reason
             .as_deref(),
     );

@@ -8093,8 +8093,8 @@ mod tests {
             shell.navigate(page);
             let mut telemetry = layout_telemetry();
             match page {
-                Page::Overview | Page::Cpu => telemetry.cpu.top_processes = processes,
-                Page::Memory => telemetry.memory.top_processes = processes,
+                Page::Overview | Page::Memory => telemetry.memory.top_processes = processes,
+                Page::Cpu => telemetry.cpu.top_processes = processes,
                 Page::Gpu => telemetry.gpu.top_processes = processes,
                 _ => {}
             }
@@ -8117,8 +8117,8 @@ mod tests {
 
         fn entries(&self, page: Page) -> &[ProcessReading] {
             match page {
-                Page::Overview | Page::Cpu => &self.telemetry.cpu.top_processes,
-                Page::Memory => &self.telemetry.memory.top_processes,
+                Page::Overview | Page::Memory => &self.telemetry.memory.top_processes,
+                Page::Cpu => &self.telemetry.cpu.top_processes,
                 Page::Gpu => &self.telemetry.gpu.top_processes,
                 _ => &[],
             }
@@ -9888,7 +9888,7 @@ mod tests {
     fn overview_process_actions_hit_unique_rows_and_ignore_grouped_rows() {
         let shell = layout_shell();
         let mut telemetry = layout_telemetry();
-        telemetry.cpu.top_processes = vec![
+        telemetry.memory.top_processes = vec![
             process_reading(Some(101), "sample.exe"),
             process_reading(None, "explorer.exe"),
             process_reading(Some(202), "explorer.exe"),

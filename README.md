@@ -97,7 +97,9 @@ until a stable release exists here.
   validation, commits on private readiness or restores the old pair and blocks the failed
   version; an installation lock prevents scheduled launches racing an update.
 - Overview leads with Memory available (used of total), then CPU, Disk activity, Network
-  download (with Upload), GPU, NPU and Battery; each card still opens its detail page.
+  download (with Upload), GPU, NPU and Battery; each card still opens its detail page. Its
+  top-process list shows the busiest memory users (with CPU secondary), and process
+  selection/protection looks up the entries on the current page.
   Two trend plots share the time controls, height strip, hover/zoom and inspected window:
   System activity (CPU and disk, 0-100%) and Network traffic (download and upload on one
   speed axis).
