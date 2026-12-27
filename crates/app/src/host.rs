@@ -265,10 +265,12 @@ struct UsageTracker {
 enum DialogEffect {
     None,
     Onboarding,
+    OnboardingSkipped,
     OnboardingRetention {
         open_settings: bool,
     },
     WhatsNew,
+    WhatsNewOpenSettings,
     StartCleanup,
     ClearActivity,
     ClearHistory,
@@ -4326,6 +4328,9 @@ impl App {
                     DialogAction::OnboardingRetention,
                 );
             }
+            DialogEffect::OnboardingSkipped => {
+                self.shell.complete_onboarding();
+            }
             DialogEffect::OnboardingRetention { open_settings } => {
                 self.shell.complete_onboarding();
                 if open_settings {
@@ -4335,6 +4340,11 @@ impl App {
             DialogEffect::WhatsNew => {
                 self.shell
                     .mark_whats_new_seen(crate::ui::dialogs::WHATS_NEW_ID);
+            }
+            DialogEffect::WhatsNewOpenSettings => {
+                self.shell
+                    .mark_whats_new_seen(crate::ui::dialogs::WHATS_NEW_ID);
+                self.open_settings_row(SettingsRow::ChartFill);
             }
             DialogEffect::StartCleanup => {
                 self.shell.navigate(Page::Overview);
@@ -5718,16 +5728,18 @@ fn dialog_effect(choice: DialogChoice, action: DialogAction, kind: DialogKind) -
             DialogAction::Process => confirmation_only(kind, DialogEffect::Process),
         },
         DialogChoice::Cancel => match action {
+            DialogAction::Onboarding => alert_only(kind, DialogEffect::OnboardingSkipped),
             DialogAction::OnboardingRetention => alert_only(
                 kind,
                 DialogEffect::OnboardingRetention {
                     open_settings: true,
                 },
             ),
-            DialogAction::WhatsNew => alert_only(kind, DialogEffect::WhatsNew),
+            DialogAction::WhatsNew => alert_only(kind, DialogEffect::WhatsNewOpenSettings),
             _ => DialogEffect::None,
         },
         DialogChoice::Dismiss => match action {
+            DialogAction::Onboarding => alert_only(kind, DialogEffect::OnboardingSkipped),
             DialogAction::OnboardingRetention => alert_only(
                 kind,
                 DialogEffect::OnboardingRetention {
@@ -8465,6 +8477,16 @@ mod tests {
             ),
             DialogEffect::None
         );
+        for choice in [DialogChoice::Cancel, DialogChoice::Dismiss] {
+            assert_eq!(
+                dialog_effect(choice, DialogAction::Onboarding, DialogKind::Alert),
+                DialogEffect::OnboardingSkipped
+            );
+            assert_eq!(
+                dialog_effect(choice, DialogAction::Onboarding, DialogKind::Confirmation),
+                DialogEffect::None
+            );
+        }
         assert_eq!(
             dialog_effect(
                 DialogChoice::Confirm,
@@ -8499,14 +8521,14 @@ mod tests {
 
     #[test]
     fn whats_new_effect_acknowledges_on_confirm_cancel_or_dismiss() {
-        for choice in [
-            DialogChoice::Confirm,
-            DialogChoice::Cancel,
-            DialogChoice::Dismiss,
+        for (choice, effect) in [
+            (DialogChoice::Confirm, DialogEffect::WhatsNew),
+            (DialogChoice::Cancel, DialogEffect::WhatsNewOpenSettings),
+            (DialogChoice::Dismiss, DialogEffect::WhatsNew),
         ] {
             assert_eq!(
                 dialog_effect(choice, DialogAction::WhatsNew, DialogKind::Alert),
-                DialogEffect::WhatsNew
+                effect
             );
             assert_eq!(
                 dialog_effect(choice, DialogAction::WhatsNew, DialogKind::Confirmation),

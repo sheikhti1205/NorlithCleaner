@@ -144,7 +144,7 @@ impl Dialog {
                 "Settings lets you change appearance, charts, the edge rail, alerts, schedules and stored history at any time.".to_string(),
             ],
             confirm_label: Some("Continue".to_string()),
-            cancel_label: None,
+            cancel_label: Some("Skip".to_string()),
             destructive: false,
         }
     }
@@ -165,7 +165,7 @@ impl Dialog {
                     .to_string(),
             ],
             confirm_label: Some("Got it".to_string()),
-            cancel_label: None,
+            cancel_label: Some("Open chart settings".to_string()),
             destructive: false,
         }
     }

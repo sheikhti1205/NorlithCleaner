@@ -499,7 +499,11 @@ existing profile when `whatsNewSeen` does not match the current notice identifie
 (`WHATS_NEW_ID`), and every close path (confirm, cancel, dismiss) records it so the notice
 never repeats uninvited. Settings → Data & maintenance offers "Show welcome again" and
 "Show what's new" buttons that reopen the same dialogs; replaying never resets the seen state
-and acknowledging an already-seen notice is a no-op.
+and acknowledging an already-seen notice is a no-op. The welcome dialog offers Skip (marks
+onboarding seen with default retention), the retention question's "Change in Settings"
+opens Settings at the retention control, and the what's-new notice's "Open chart settings"
+button marks it seen and opens Settings at the chart fill choice so the new controls can be
+tried directly.
 
 Displayed timeline buckets carry their explicit `[start, end)` interval and aggregate metadata
 (average, min, max, observations and source resolution) from the shared bucket plan through
