@@ -540,8 +540,17 @@ checked by size and SHA-256 (`core::sha256`). The download path restricts redire
 approved HTTPS GitHub release hosts, resolves redirects manually with WinHTTP redirects
 disabled, fetches bounded manifest/signature bytes, verifies them before use, and streams
 archives into a sibling temporary file that is flushed, hashed, verified against the
-manifest and moved into place with `MoveFileExW` only after verification. In-app
-download/replacement stays disabled until authenticated installation is implemented.
+manifest and moved into place with `MoveFileExW` only after verification. Update archive
+extraction (`core::archive`) is dependency-free and strict: exactly the three manifest
+root files, no directories/links/reparse entries/duplicates/paths/encryption/ZIP64 or
+unsupported methods, stored and bounded raw-DEFLATE (stored/fixed/dynamic) decoding, and
+length+SHA-256 verification against the signed manifest before bytes are returned.
+`platform::update_staging` rejects relative paths and junctions/reparse points, stages
+each verified file into the fixed `staging/v<version>` folder with flushed read-back
+atomic writes, hashes installed files for the journal, and writes the `Prepared` journal
+last so recovery can remove staging if the transaction never advances. In-app
+download/replacement stays disabled until protected swap and readiness integration is
+implemented.
 
 Damaged or newer local data files are protected from silent replacement: when
 `history.json`, `usage.json` or `activity.txt` cannot be read/parsed or reports an

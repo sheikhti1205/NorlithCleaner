@@ -40,6 +40,8 @@ pub mod storage;
 pub mod update;
 #[cfg(feature = "product")]
 pub mod update_journal;
+#[cfg(feature = "product")]
+pub mod update_staging;
 pub mod usage;
 #[cfg(feature = "product")]
 pub mod xml;

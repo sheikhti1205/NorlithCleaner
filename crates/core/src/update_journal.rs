@@ -6,7 +6,7 @@
 //! files, restore the previous program, finish a committed swap or stop for
 //! manual recovery.
 
-use crate::update::ReleaseVersion;
+use crate::update::{ReleaseVersion, UpdateManifest};
 
 /// Longest journal document accepted from disk.
 pub const MAX_JOURNAL_BYTES: usize = 32 * 1024;
@@ -178,6 +178,37 @@ impl UpdateJournal {
             profile_generation_after: None,
             phase: JournalPhase::Prepared,
         })
+    }
+
+    /// Builds a `Prepared` journal from a verified update manifest and the
+    /// hashes of the currently installed files.
+    pub fn from_manifest(
+        from_version: ReleaseVersion,
+        manifest: &UpdateManifest,
+        old: JournalFileHashes,
+        profile_generation_before: u64,
+    ) -> Result<Self, String> {
+        let digest = |name: &str| -> Result<String, String> {
+            manifest
+                .files
+                .iter()
+                .find(|file| file.name == name)
+                .map(|file| file.sha256.clone())
+                .ok_or_else(|| format!("The update manifest is missing {name}."))
+        };
+        let new = JournalFileHashes {
+            exe_sha256: digest("NorlithCleaner.exe")?,
+            license_sha256: digest("LICENSE")?,
+            notice_sha256: digest("NOTICE")?,
+        };
+        Self::prepared(
+            from_version,
+            manifest.version,
+            old,
+            new,
+            &manifest.archive.sha256,
+            profile_generation_before,
+        )
     }
 
     /// Moves the journal to a new allowed phase; repeating the current phase is
@@ -457,6 +488,56 @@ mod tests {
             RecoveryAction::CleanTemporary
         );
         assert!(rolled_back.set_phase(JournalPhase::Committed).is_err());
+    }
+
+    #[test]
+    fn journal_is_built_from_a_verified_manifest_and_old_hashes() {
+        let file_digest = |character: char| character.to_string().repeat(64);
+        let document = serde_json::json!({
+            "product": "norlith-cleaner",
+            "channel": "stable",
+            "version": "1.1.0",
+            "architecture": "x64",
+            "archive": {
+                "name": "NorlithCleaner-1.1.0-win-x64.zip",
+                "size": 4096,
+                "sha256": file_digest('1'),
+            },
+            "files": [
+                {"name": "NorlithCleaner.exe", "size": 2, "sha256": file_digest('d')},
+                {"name": "LICENSE", "size": 2, "sha256": file_digest('e')},
+                {"name": "NOTICE", "size": 2, "sha256": file_digest('f')},
+            ],
+        });
+        let manifest =
+            crate::update::parse_update_manifest(document.to_string().as_bytes()).unwrap();
+        let old = JournalFileHashes::new(&hash('a'), &hash('b'), &hash('c')).unwrap();
+        let journal = UpdateJournal::from_manifest(
+            ReleaseVersion::parse("1.0.0").unwrap(),
+            &manifest,
+            old.clone(),
+            7,
+        )
+        .unwrap();
+        assert_eq!(
+            journal.from_version,
+            ReleaseVersion::parse("1.0.0").unwrap()
+        );
+        assert_eq!(journal.to_version, ReleaseVersion::parse("1.1.0").unwrap());
+        assert_eq!(journal.old, old);
+        assert_eq!(journal.new.exe_sha256, file_digest('d'));
+        assert_eq!(journal.new.license_sha256, file_digest('e'));
+        assert_eq!(journal.new.notice_sha256, file_digest('f'));
+        assert_eq!(journal.archive_sha256, file_digest('1'));
+        assert_eq!(journal.profile_generation_before, 7);
+        assert_eq!(journal.phase, JournalPhase::Prepared);
+        assert!(UpdateJournal::from_manifest(
+            ReleaseVersion::parse("1.1.0").unwrap(),
+            &manifest,
+            old,
+            7,
+        )
+        .is_err());
     }
 
     #[test]

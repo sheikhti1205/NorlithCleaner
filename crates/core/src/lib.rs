@@ -4,6 +4,7 @@
 //! draws the interface, both reading the tables and rules defined in this crate.
 
 pub mod alerts;
+pub mod archive;
 pub mod chart;
 pub mod cleanup_plan;
 pub mod diagnostics;
