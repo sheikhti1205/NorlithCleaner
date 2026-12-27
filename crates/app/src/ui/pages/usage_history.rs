@@ -1115,9 +1115,22 @@ fn export_button_bounds(
     (csv, json)
 }
 
-fn selected_day_summary_items(date_label: &str, day: &CalendarDaySummary) -> Vec<String> {
+fn merged_day_record(days: &[(i64, usize, u64)], day: i64) -> Option<(usize, u64)> {
+    days.binary_search_by_key(&day, |entry| entry.0)
+        .ok()
+        .map(|index| (days[index].1, days[index].2))
+}
+
+fn selected_day_summary_items(
+    date_label: &str,
+    day: &CalendarDaySummary,
+    history: Option<(usize, u64)>,
+) -> Vec<String> {
     let mut items = vec![date_label.to_string()];
-    if day.has_data {
+    if day.has_data || history.is_some() {
+        let samples = day
+            .metric_samples
+            .max(history.map(|(_, count)| count).unwrap_or(0));
         items.push(format!(
             "{} foreground",
             format_duration_ms(day.foreground_ms)
@@ -1125,7 +1138,7 @@ fn selected_day_summary_items(date_label: &str, day: &CalendarDaySummary) -> Vec
         items.push(format!("{} opens", day.observed_activations));
         items.push(format!("{} apps", day.app_count));
         items.push(format!("{} battery", day.battery_sessions));
-        items.push(format!("{} samples", day.metric_samples));
+        items.push(format!("{samples} samples"));
     } else {
         items.push("No recorded data on this day.".to_string());
     }
@@ -1162,9 +1175,13 @@ pub fn layout(context: &PageContext<'_>) -> UsageHistoryLayout {
     let selector_h = data_chart::selector_height(inner_width);
     let calendar_state = context.shell.usage_calendar();
     let archive = context.shell.usage_archive();
+    let merged = merged_days(context);
     let selected_day = archive.calendar_day(calendar_state.selected_day);
-    let summary_items =
-        selected_day_summary_items(&calendar_state.selected_date_label(), &selected_day);
+    let summary_items = selected_day_summary_items(
+        &calendar_state.selected_date_label(),
+        &selected_day,
+        merged_day_record(&merged, calendar_state.selected_day),
+    );
     let summary_h = summary_layout_height(inner_width, summary_items.len());
     let calendar_top = y;
     let calendar_card_top = calendar_top;
@@ -1780,6 +1797,7 @@ fn draw_calendar_card(
     measured: &UsageHistoryLayout,
     archive: &UsageStore,
     calendar: &UsageCalendarState,
+    recorded_days: &[(i64, usize, u64)],
 ) {
     let card = screen_rect(
         context.viewport,
@@ -1870,8 +1888,8 @@ fn draw_calendar_card(
         if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
             continue;
         }
-        let summary = archive.calendar_day(day);
         let selected = day == calendar.selected_day;
+        let has_records = merged_day_record(recorded_days, day).is_some();
         let hovered = context.hover == Some(Action::Command(PageCommand::SelectUsageDate { day }));
         canvas.choice_tile(bounds, selected, hovered, false, RADIUS_SMALL, 1.0);
         let date = civil_date_from_day(day);
@@ -1888,13 +1906,13 @@ fn draw_calendar_card(
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
             TextAlign::Center,
             true,
-            brush_ref(if selected || summary.has_data {
+            brush_ref(if selected || has_records {
                 &canvas.brushes.ink
             } else {
                 &canvas.brushes.faint
             }),
         );
-        if summary.has_data {
+        if has_records {
             canvas.fill_round(
                 calendar_dot_bounds(bounds),
                 2.0,
@@ -1908,7 +1926,11 @@ fn draw_calendar_card(
         context.scroll_offset,
     );
     let day = archive.calendar_day(calendar.selected_day);
-    let items = selected_day_summary_items(&calendar.selected_date_label(), &day);
+    let items = selected_day_summary_items(
+        &calendar.selected_date_label(),
+        &day,
+        merged_day_record(recorded_days, calendar.selected_day),
+    );
     draw_summary_columns(canvas, day_bounds, &items);
 }
 
@@ -2075,6 +2097,7 @@ fn draw_timeline_card(
     measured: &UsageHistoryLayout,
     archive: &UsageStore,
     calendar: &UsageCalendarState,
+    recorded_days: &[(i64, usize, u64)],
     visuals: &UsageVisuals,
 ) {
     let card = screen_rect(
@@ -2103,7 +2126,11 @@ fn draw_timeline_card(
         context.scroll_offset,
     );
     let day = archive.calendar_day(calendar.selected_day);
-    let items = selected_day_summary_items(&calendar.selected_date_label(), &day);
+    let items = selected_day_summary_items(
+        &calendar.selected_date_label(),
+        &day,
+        merged_day_record(recorded_days, calendar.selected_day),
+    );
     draw_summary_columns(canvas, summary_bounds, &items);
     if visuals.day_apps.is_empty() && visuals.timeline_sessions.is_empty() {
         let empty_bounds = measured
@@ -2282,9 +2309,11 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     );
 
     let calendar = context.shell.usage_calendar();
-    draw_calendar_card(canvas, context, &measured, &archive, &calendar);
+    draw_calendar_card(canvas, context, &measured, &archive, &calendar, &days);
     draw_toolbar_card(canvas, context, &measured);
-    draw_timeline_card(canvas, context, &measured, &archive, &calendar, &visuals);
+    draw_timeline_card(
+        canvas, context, &measured, &archive, &calendar, &days, &visuals,
+    );
     draw_apps_chart_card(canvas, context, &measured, &visuals);
     let sessions_more_text = more_summary(visuals.sessions_more, "sessions").unwrap_or_default();
     draw_section_card(
@@ -2672,7 +2701,7 @@ mod tests {
     #[test]
     fn selected_day_summary_items_match_recorded_fields() {
         let summary = day_summary(20_000, 3_600_000);
-        let items = selected_day_summary_items("2026-12-21", &summary);
+        let items = selected_day_summary_items("2026-12-21", &summary, None);
         assert_eq!(items.len(), 6);
         assert_eq!(items[0], "2026-12-21");
         assert_eq!(items[1], "1.0 h foreground");
@@ -2680,15 +2709,23 @@ mod tests {
         assert_eq!(items[3], "2 apps");
         assert_eq!(items[4], "1 battery");
         assert_eq!(items[5], "6 samples");
-        let empty = selected_day_summary_items(
-            "2026-12-21",
-            &CalendarDaySummary {
-                has_data: false,
-                ..summary
-            },
-        );
+        let empty_day = CalendarDaySummary {
+            has_data: false,
+            foreground_ms: 0,
+            observed_activations: 0,
+            app_count: 0,
+            battery_sessions: 0,
+            metric_samples: 0,
+            ..summary
+        };
+        let empty = selected_day_summary_items("2026-12-21", &empty_day, None);
         assert_eq!(empty.len(), 2);
         assert!(empty[1].contains("No recorded"));
+        let history_only = selected_day_summary_items("2026-12-21", &empty_day, Some((2, 7)));
+        assert_eq!(history_only.len(), 6);
+        assert_eq!(history_only[1], "0 ms foreground");
+        assert_eq!(history_only[5], "7 samples");
+        assert!(!history_only.contains(&"No recorded data on this day.".to_string()));
     }
 
     #[test]
