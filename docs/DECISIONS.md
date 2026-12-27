@@ -554,6 +554,12 @@ and row scroll calculations account for the pinned height. Full-scroll Settings 
 stitch only the scrolling body strips below the pinned band so fixed chrome is not compared
 twice.
 
+Shared control primitives now define the group/row hierarchy: `RADIUS_ROW` (16 DIP) sits
+between control (12) and group-card (24) radii, `Canvas::nested_row` paints a row surface
+with hover tint and optional focus ring, and segmented controls draw true capsule tracks and
+pills derived from their height. Settings toggle/adjust/accent/custom-protected rows, Cleanup
+operation rows, and Schedule toggle/upcoming rows now use the shared nested row surface.
+
 Overview summary cards now lead with Memory available (with a "used of total" detail
 when both readings are available), followed by CPU, Disk activity, Network download
 (with an Upload detail when available), GPU, NPU and Battery (with the charging state

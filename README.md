@@ -80,6 +80,8 @@ until a stable release exists here.
   with the heading and alert banner while the section body scrolls (Appearance first);
   hidden sections are not drawn, hit-tested or in the tab order, and search jumps select
   the owning section before focusing the row.
+- Shared nested-row surfaces and capsule segmented controls are used across Settings,
+  Cleanup and Schedule for consistent group/row/control hierarchy.
 - Settings hides its alert banner while there are no active alerts and shows it with the
   active count and Acknowledge action when an issue is open.
 - The optional boot recorder uses a versioned, checksummed machine-only sample log under

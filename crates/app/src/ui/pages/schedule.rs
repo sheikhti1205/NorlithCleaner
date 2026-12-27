@@ -2703,6 +2703,7 @@ fn draw_selected_card(
 }
 
 fn draw_upcoming_row(canvas: &Canvas<'_>, entry: &UpcomingEntry, row_bounds: D2D_RECT_F) {
+    canvas.nested_row(row_bounds, false, false);
     let chip_width = charts::badge_width(&entry.status).min(width(row_bounds));
     let chip_bounds = rect(
         row_bounds.right - chip_width,
@@ -2819,13 +2820,7 @@ fn draw_toggle_row(
     enabled: bool,
 ) {
     let row_bounds = screen_rect(context.viewport, row.row, context.scroll_offset);
-    if enabled && context.hover == Some(action) {
-        canvas.fill_round(
-            row_bounds,
-            RADIUS_SMALL,
-            brush_ref(&canvas.brushes.card_hover),
-        );
-    }
+    canvas.nested_row(row_bounds, enabled && context.hover == Some(action), false);
     let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
     canvas.text_small(
         &charts::fit_text(label, width(label_bounds), TYPE_SMALL),

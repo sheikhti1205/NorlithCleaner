@@ -487,13 +487,7 @@ fn draw_operations(
         let focus = OPERATION_FOCUS.get(index).copied();
         let focused = focus.is_some_and(|id| Some(id) == context.focused);
         let row_bounds = screen_rect(context.viewport, row, context.scroll_offset);
-        if context.hover == Some(action) {
-            canvas.fill_round(
-                row_bounds,
-                RADIUS_SMALL,
-                brush_ref(&canvas.brushes.card_hover),
-            );
-        }
+        canvas.nested_row(row_bounds, context.hover == Some(action), false);
         if focused {
             canvas.focus_ring(inset(row_bounds, SPACE_1, 1.0), RADIUS_SMALL);
         }

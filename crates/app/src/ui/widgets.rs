@@ -24,9 +24,9 @@ use norlith_core::settings::IconPack;
 
 use crate::ui::icons::{self, Icon};
 use crate::ui::tokens::{
-    mix_color, Tokens, RADIUS_CARD, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_SMALL, SPACE_1, SPACE_2,
-    SPACE_3, TYPE_BODY, TYPE_CAPTION, TYPE_DISPLAY, TYPE_HEADING, TYPE_MICRO, TYPE_SECTION,
-    TYPE_SMALL,
+    mix_color, Tokens, RADIUS_CARD, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_ROW, RADIUS_SMALL, SPACE_1,
+    SPACE_2, SPACE_3, TYPE_BODY, TYPE_CAPTION, TYPE_DISPLAY, TYPE_HEADING, TYPE_MICRO,
+    TYPE_SECTION, TYPE_SMALL,
 };
 
 /// Corner radius of the pill inside a segmented control, inset from its slot.
@@ -494,6 +494,23 @@ impl<'a> Canvas<'a> {
         self.stroke_round(bounds, RADIUS_CARD, &self.brushes.border, 1.0);
     }
 
+    /// Shared nested row inside a group card: white/alternate row surface,
+    /// hover tint and an optional focus ring on the row bounds.
+    pub fn nested_row(&self, bounds: D2D_RECT_F, hovered: bool, focused: bool) {
+        if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+            return;
+        }
+        let fill = if hovered {
+            brush_ref(&self.brushes.card_hover)
+        } else {
+            brush_ref(&self.brushes.card_alt)
+        };
+        self.fill_round(bounds, RADIUS_ROW, fill);
+        if focused {
+            self.focus_ring(bounds, RADIUS_ROW);
+        }
+    }
+
     pub fn section_header(&self, bounds: D2D_RECT_F, title: &str, subtitle: Option<&str>) {
         let title_bounds = rect(bounds.left, bounds.top, bounds.right, bounds.top + 22.0);
         self.text_section(title, title_bounds, &self.brushes.ink);
@@ -883,11 +900,12 @@ impl<'a> Canvas<'a> {
         if labels.is_empty() {
             return;
         }
-        self.fill_round(bounds, RADIUS_CONTROL, &self.brushes.track);
+        self.fill_round(bounds, segment_track_radius(bounds), &self.brushes.track);
         let position = pill_position.unwrap_or(selected as f32);
         if let Some(pill) = segment_pill_at(bounds, labels.len(), position) {
-            self.fill_round(pill, RADIUS_SMALL, &self.brushes.card);
-            self.stroke_round(pill, RADIUS_SMALL, &self.brushes.border, 1.0);
+            let pill_radius = height(pill) * 0.5;
+            self.fill_round(pill, pill_radius, &self.brushes.card);
+            self.stroke_round(pill, pill_radius, &self.brushes.border, 1.0);
         }
         for (index, label) in labels.iter().enumerate() {
             let Some(slot) = segment_rect(bounds, index, labels.len()) else {
@@ -1336,6 +1354,11 @@ pub fn segment_pill_at(bounds: D2D_RECT_F, count: usize, position: f32) -> Optio
     Some(rect(left, top, right, bottom))
 }
 
+/// Capsule radius of a segmented track: half its height.
+pub fn segment_track_radius(bounds: D2D_RECT_F) -> f32 {
+    height(bounds) * 0.5
+}
+
 /// Which segment a pointer falls on.
 pub fn segment_hit(bounds: D2D_RECT_F, count: usize, x: f32, y: f32) -> Option<usize> {
     if count == 0 || !contains(bounds, x, y) {
@@ -1616,6 +1639,10 @@ mod tests {
         close(red.right, 200.0 - SEGMENT_INSET);
         assert!(segment_pill_at(bounds, 0, 0.0).is_none());
         assert!(segment_pill_at(bounds, 2, f32::NAN).is_none());
+        // Track and selected pill use capsule radii derived from their height.
+        close(segment_track_radius(bounds), 16.0);
+        let pill = segment_pill_at(bounds, 2, 0.0).unwrap();
+        close(height(pill) * 0.5, 14.0);
     }
 
     #[test]

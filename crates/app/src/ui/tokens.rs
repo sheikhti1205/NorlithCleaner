@@ -10,6 +10,8 @@ use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 pub const RADIUS_CARD: f32 = 24.0;
 pub const RADIUS_DIALOG: f32 = 24.0;
 pub const RADIUS_CONTROL: f32 = 12.0;
+/// Nested row surface inside a group card.
+pub const RADIUS_ROW: f32 = 16.0;
 pub const RADIUS_CHIP: f32 = 8.0;
 pub const RADIUS_SMALL: f32 = 8.0;
 

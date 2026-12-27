@@ -2900,20 +2900,7 @@ fn draw_toggle_row(
     enabled: bool,
 ) {
     let row_bounds = screen_rect(context.viewport, row.row, context.scroll_offset);
-    if width(row_bounds) > 0.0 && height(row_bounds) > 0.0 {
-        canvas.fill_round(
-            row_bounds,
-            RADIUS_SMALL,
-            brush_ref(&canvas.brushes.card_alt),
-        );
-    }
-    if enabled && context.hover == Some(action) {
-        canvas.fill_round(
-            row_bounds,
-            RADIUS_SMALL,
-            brush_ref(&canvas.brushes.card_hover),
-        );
-    }
+    canvas.nested_row(row_bounds, enabled && context.hover == Some(action), false);
     let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
     canvas.text_small(
         &charts::fit_text(label, width(label_bounds), TYPE_SMALL),
@@ -2953,13 +2940,7 @@ fn draw_adjust_row(
     plus_focus: FocusId,
 ) {
     let row_bounds = screen_rect(context.viewport, row.row, context.scroll_offset);
-    if width(row_bounds) > 0.0 && height(row_bounds) > 0.0 {
-        canvas.fill_round(
-            row_bounds,
-            RADIUS_SMALL,
-            brush_ref(&canvas.brushes.card_alt),
-        );
-    }
+    canvas.nested_row(row_bounds, false, false);
     let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
     canvas.text_small(
         &charts::fit_text(label, width(label_bounds), TYPE_SMALL),
@@ -3251,13 +3232,7 @@ fn draw_rail_accent_row(
 ) {
     let action = Action::Command(PageCommand::CycleRailAccent { slot, delta: 1 });
     let row_bounds = screen_rect(context.viewport, row.row, context.scroll_offset);
-    if context.hover == Some(action) {
-        canvas.fill_round(
-            row_bounds,
-            RADIUS_SMALL,
-            brush_ref(&canvas.brushes.card_hover),
-        );
-    }
+    canvas.nested_row(row_bounds, context.hover == Some(action), false);
     let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
     canvas.text_small(
         &charts::fit_text(slot.label(), width(label_bounds), TYPE_SMALL),
@@ -4644,13 +4619,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
                     break;
                 };
                 let row_bounds = screen_rect(context.viewport, row.row, context.scroll_offset);
-                if width(row_bounds) > 0.0 && height(row_bounds) > 0.0 {
-                    canvas.fill_round(
-                        row_bounds,
-                        RADIUS_SMALL,
-                        brush_ref(&canvas.brushes.card_alt),
-                    );
-                }
+                canvas.nested_row(row_bounds, false, false);
                 let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
                 if width(label_bounds) > 0.0 {
                     let _ = canvas.text(
