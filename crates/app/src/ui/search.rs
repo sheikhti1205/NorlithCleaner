@@ -62,10 +62,11 @@ pub enum SettingsRow {
     UpdateLatency,
     AlertClearance,
     QuietHours,
+    Retention,
 }
 
 impl SettingsRow {
-    pub const ALL: [SettingsRow; 23] = [
+    pub const ALL: [SettingsRow; 24] = [
         SettingsRow::Theme,
         SettingsRow::Icons,
         SettingsRow::StartWithWindows,
@@ -89,6 +90,7 @@ impl SettingsRow {
         SettingsRow::RailTiming,
         SettingsRow::AlertClearance,
         SettingsRow::QuietHours,
+        SettingsRow::Retention,
     ];
 
     pub fn label(self) -> &'static str {
@@ -116,6 +118,7 @@ impl SettingsRow {
             SettingsRow::UpdateLatency => "Update latency",
             SettingsRow::AlertClearance => "Alert clearance margins",
             SettingsRow::QuietHours => "Quiet hours",
+            SettingsRow::Retention => "Keep reading history",
         }
     }
 
@@ -144,6 +147,7 @@ impl SettingsRow {
             SettingsRow::UpdateLatency => "settings-update-latency",
             SettingsRow::AlertClearance => "settings-hysteresis-memory-minus",
             SettingsRow::QuietHours => "settings-quiet-window",
+            SettingsRow::Retention => "settings-retention",
         }
     }
 
@@ -185,6 +189,9 @@ impl SettingsRow {
             }
             SettingsRow::QuietHours => {
                 "quiet hours window schedule notifications start end time"
+            }
+            SettingsRow::Retention => {
+                "retention history keep reading data storage all year months delete prune"
             }
         }
     }

@@ -5603,6 +5603,7 @@ fn settings_row_bounds(layout: &pages::settings::SettingsLayout, row: SettingsRo
         SettingsRow::UpdateLatency => layout.update_latency_row.field,
         SettingsRow::AlertClearance => layout.hysteresis_title,
         SettingsRow::QuietHours => layout.quiet_hours_row.control,
+        SettingsRow::Retention => layout.retention_row.control,
     }
 }
 
