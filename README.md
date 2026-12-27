@@ -114,6 +114,9 @@ until a stable release exists here.
 - The NPU page leads with one Activity panel (Updated time, Activity now with model or
   honest no-NPU text, large current percentage with 0%/<1%/No reading handling), then the
   utilization chart, NPU memory rows and device details.
+- The GPU & devices page leads with a GPU now panel (activity percent and busiest task;
+  graphics memory used and budget with meters), then the activity chart, engines, adapters
+  and top processes.
 - Damaged or newer `settings.json`, `history.json`, `usage.json` or `activity.txt` files
   stay byte-for-byte intact in read-only recovery; saves, clears and new activity records
   are refused with a message instead of overwriting the original data with an empty file.

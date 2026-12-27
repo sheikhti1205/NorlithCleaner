@@ -674,6 +674,13 @@ current percentage showing exact 0%, <1% for positive sub-1% readings, or No rea
 the utilization chart, NPU memory rows, and device details last. Memory and device tests
 were updated for the new order and activity value formatting.
 
+The GPU & devices page now leads with one "GPU now" panel instead of four summary tiles:
+two equal inset panels (stacked below 460 DIP inner width) for GPU activity (large percent
+with 0%/<1%/No reading handling, mauve meter, busiest task note) and Graphics memory (large
+bytes used, "of budget available · percent" note or budget-unavailable note, blue meter
+clamped when over budget), with local Updated time; the activity chart, engines, adapters
+and top processes follow.
+
 Settings omits the alert banner entirely when there are no active health alerts, moving the
 section picker and cards up; the banner appears again with the live count and
 Acknowledge alerts action when an issue is active.
