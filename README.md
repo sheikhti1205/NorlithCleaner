@@ -102,6 +102,9 @@ until a stable release exists here.
   speed axis).
 - The CPU page puts the CPU activity chart first, then processes using CPU, and the
   individual-cores grid last.
+- The Memory page leads with a single Memory now capacity panel (In use/Available figures,
+  used/available strip only for a consistent split, Updated time and four nested detail
+  rows), followed by memory history and top processes by memory.
 - Damaged or newer `settings.json`, `history.json`, `usage.json` or `activity.txt` files
   stay byte-for-byte intact in read-only recovery; saves, clears and new activity records
   are refused with a message instead of overwriting the original data with an empty file.

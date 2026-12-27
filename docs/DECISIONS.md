@@ -647,6 +647,14 @@ then individual cores last, so the long per-core grid cannot push the process li
 scroll tail; the page height is measured from the core section and its layout tests assert
 the new order.
 
+The Memory page now leads with one "Memory now" capacity panel instead of four summary tiles
+and a separate composition card: In use and Available figures in equal columns (stacked on
+very narrow widths), a blue/teal used/available strip and ratio only when total/used/available
+form a consistent split, the local Updated time, and four nested detail rows (Cached,
+Committed / limit, System memory paged and nonpaged) with missing values reading "No reading"
+or one honest message when no details exist. Memory history follows, then top processes by
+memory.
+
 Settings omits the alert banner entirely when there are no active health alerts, moving the
 section picker and cards up; the banner appears again with the live count and
 Acknowledge alerts action when an issue is active.

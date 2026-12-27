@@ -8372,8 +8372,8 @@ mod tests {
                 (l.chart, l.resize, l.processes.card.top, l.content_height)
             }
             Page::Memory => {
-                let l = memory::layout_for(content_width, 4, 3, chart_height);
-                (l.chart, l.resize, l.composition.card.top, l.content_height)
+                let l = memory::layout_for(content_width, 3, chart_height, true);
+                (l.chart, l.resize, l.processes.card.top, l.content_height)
             }
             Page::Gpu => {
                 let l = gpu::layout_for(content_width, 2, 1, 3, chart_height);

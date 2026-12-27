@@ -1,174 +1,261 @@
-//! Memory page: summary cards, load history chart, composition bars and top
-//! processes by working set.
+//! Memory page: one capacity panel, load history chart and top processes by
+//! working set.
 
 use norlith_core::metrics::MetricUnit;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+};
 
 use crate::sampler::telemetry::{ids, MetricEntry};
 use crate::state::Page;
-use crate::ui::charts::{ChartInput, SeriesColor};
-use crate::ui::tokens::{SPACE_2, SPACE_3};
-use crate::ui::widgets::{rect, Canvas};
+use crate::ui::charts::{self, ChartInput, SeriesColor};
+use crate::ui::icons::Icon;
+use crate::ui::tokens::{
+    RADIUS_CONTROL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_HEADING, TYPE_SMALL,
+};
+use crate::ui::widgets::{brush_ref, height, rect, width, Canvas, TextAlign};
 
 use super::{
     chart_controls_layout, chart_resize_hits, chart_resize_layout, clamped_chart_height,
-    composition_layout, control_hits, draw_chart_card, draw_composition_card,
-    draw_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout, metric_entry,
-    page_header_layout, process_table_hits, process_table_layout_with_actions, screen_rect,
-    timeline_chart_for_metrics, timeline_metrics_for_page, tweened_entry_text,
-    tweened_ratio_fraction, visible_process_count, BarRowData, ChartControlsLayout,
-    ChartResizeLayout, CompositionLayout, GridLayout, HitRegion, PageContext, PageOutput,
-    ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING, SECTION_GAP, SUMMARY_CARD_HEIGHT,
-    SUMMARY_CARD_MIN_WIDTH,
+    control_hits, draw_card_title, draw_chart_card, draw_page_heading, draw_process_table,
+    metric_entry, page_header_layout, process_table_hits, process_table_layout_with_actions,
+    screen_rect, timeline_chart_for_metrics, timeline_metrics_for_page, tweened_entry_text,
+    visible_process_count, ChartControlsLayout, ChartResizeLayout, HitRegion, PageContext,
+    PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING, SECTION_GAP,
 };
 
-const SUMMARY_CARDS: usize = 4;
+const CARD_PADDING: f32 = SPACE_4;
+const TITLE_HEIGHT: f32 = 24.0;
+const SUMMARY_LABEL_HEIGHT: f32 = 16.0;
+const SUMMARY_VALUE_HEIGHT: f32 = 30.0;
+const SUMMARY_STRIP_HEIGHT: f32 = 12.0;
+const SUMMARY_RATIO_HEIGHT: f32 = 16.0;
+const SUMMARY_COLUMN_GAP: f32 = SPACE_3;
+const SUMMARY_STACK_WIDTH: f32 = 260.0;
+const DETAIL_ROW_HEIGHT: f32 = 40.0;
+const DETAIL_ROW_GAP: f32 = SPACE_1;
+const DETAIL_MESSAGE_HEIGHT: f32 = 44.0;
+const DETAIL_LABELS: [&str; 4] = [
+    "Cached",
+    "Committed / limit",
+    "System memory (paged)",
+    "System memory (nonpaged)",
+];
+
+/// Geometry of the single Memory now capacity panel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MemoryCapacityLayout {
+    pub card: D2D_RECT_F,
+    pub title: D2D_RECT_F,
+    pub updated: D2D_RECT_F,
+    pub summary: D2D_RECT_F,
+    pub in_use_label: D2D_RECT_F,
+    pub in_use_value: D2D_RECT_F,
+    pub available_label: D2D_RECT_F,
+    pub available_value: D2D_RECT_F,
+    pub strip: D2D_RECT_F,
+    pub ratio: D2D_RECT_F,
+    pub rows: Vec<D2D_RECT_F>,
+    pub message: Option<D2D_RECT_F>,
+    pub height: f32,
+}
 
 /// Measured content-space geometry of the Memory page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemoryLayout {
     pub header: D2D_RECT_F,
-    pub summary: GridLayout,
+    pub capacity: MemoryCapacityLayout,
     pub controls: ChartControlsLayout,
     pub chart: D2D_RECT_F,
     pub resize: ChartResizeLayout,
-    pub composition: CompositionLayout,
     pub processes: ProcessTableLayout,
     pub content_height: f32,
 }
 
-/// Lays out the Memory page for a content width, composition rows, process count and chart height.
+fn capacity_layout(width: f32, top: f32, details_available: bool) -> MemoryCapacityLayout {
+    let width = width.max(0.0);
+    let inner_left = CARD_PADDING.min(width * 0.5);
+    let inner_right = (width - CARD_PADDING).max(inner_left);
+    let inner_width = inner_right - inner_left;
+    let title = rect(
+        inner_left,
+        top + CARD_PADDING,
+        inner_right,
+        top + CARD_PADDING + TITLE_HEIGHT,
+    );
+    let updated = title;
+    let mut y = title.bottom + SPACE_3;
+
+    let summary_top = y;
+    let pad = SPACE_3;
+    let content_left = inner_left + pad;
+    let content_right = (inner_right - pad).max(content_left);
+    let content_width = content_right - content_left;
+    let mut cursor = summary_top + pad;
+    let stacked = content_width < SUMMARY_STACK_WIDTH;
+    let (in_use_label, in_use_value, available_label, available_value);
+    if stacked {
+        in_use_label = rect(
+            content_left,
+            cursor,
+            content_right,
+            cursor + SUMMARY_LABEL_HEIGHT,
+        );
+        cursor += SUMMARY_LABEL_HEIGHT + 2.0;
+        in_use_value = rect(
+            content_left,
+            cursor,
+            content_right,
+            cursor + SUMMARY_VALUE_HEIGHT,
+        );
+        cursor += SUMMARY_VALUE_HEIGHT + SPACE_2;
+        available_label = rect(
+            content_left,
+            cursor,
+            content_right,
+            cursor + SUMMARY_LABEL_HEIGHT,
+        );
+        cursor += SUMMARY_LABEL_HEIGHT + 2.0;
+        available_value = rect(
+            content_left,
+            cursor,
+            content_right,
+            cursor + SUMMARY_VALUE_HEIGHT,
+        );
+        cursor += SUMMARY_VALUE_HEIGHT;
+    } else {
+        let column_width = ((content_width - SUMMARY_COLUMN_GAP) * 0.5).max(0.0);
+        let left_right = content_left + column_width;
+        let right_left = left_right + SUMMARY_COLUMN_GAP;
+        in_use_label = rect(
+            content_left,
+            cursor,
+            left_right,
+            cursor + SUMMARY_LABEL_HEIGHT,
+        );
+        available_label = rect(
+            right_left,
+            cursor,
+            right_left + column_width,
+            cursor + SUMMARY_LABEL_HEIGHT,
+        );
+        cursor += SUMMARY_LABEL_HEIGHT + 2.0;
+        in_use_value = rect(
+            content_left,
+            cursor,
+            left_right,
+            cursor + SUMMARY_VALUE_HEIGHT,
+        );
+        available_value = rect(
+            right_left,
+            cursor,
+            right_left + column_width,
+            cursor + SUMMARY_VALUE_HEIGHT,
+        );
+        cursor += SUMMARY_VALUE_HEIGHT;
+    }
+    cursor += SPACE_2;
+    let strip = rect(
+        content_left,
+        cursor,
+        content_right,
+        cursor + SUMMARY_STRIP_HEIGHT,
+    );
+    cursor = strip.bottom + SPACE_2;
+    let ratio = rect(
+        content_left,
+        cursor,
+        content_right,
+        cursor + SUMMARY_RATIO_HEIGHT,
+    );
+    cursor = ratio.bottom + pad;
+    let summary = rect(inner_left, summary_top, inner_right, cursor);
+    y = summary.bottom + SPACE_3;
+
+    let mut rows = Vec::new();
+    let message;
+    if details_available {
+        message = None;
+        for index in 0..DETAIL_LABELS.len() {
+            let row_top = y + index as f32 * (DETAIL_ROW_HEIGHT + DETAIL_ROW_GAP);
+            rows.push(rect(
+                inner_left,
+                row_top,
+                inner_right,
+                row_top + DETAIL_ROW_HEIGHT,
+            ));
+        }
+        y += DETAIL_LABELS.len() as f32 * DETAIL_ROW_HEIGHT
+            + (DETAIL_LABELS.len() as f32 - 1.0) * DETAIL_ROW_GAP;
+    } else {
+        message = Some(rect(inner_left, y, inner_right, y + DETAIL_MESSAGE_HEIGHT));
+        y += DETAIL_MESSAGE_HEIGHT;
+    }
+    let bottom = y + CARD_PADDING;
+    MemoryCapacityLayout {
+        card: rect(0.0, top, width, bottom),
+        title,
+        updated,
+        summary,
+        in_use_label,
+        in_use_value,
+        available_label,
+        available_value,
+        strip,
+        ratio,
+        rows,
+        message,
+        height: bottom - top,
+    }
+}
+
+/// Lays out the Memory page for a content width, process count, chart height
+/// and whether extra memory detail rows are available.
 pub fn layout_for(
     width: f32,
-    composition_rows: usize,
     process_count: usize,
     chart_height: f32,
+    details_available: bool,
 ) -> MemoryLayout {
     let width = width.max(0.0);
     let chart_height = clamped_chart_height(chart_height);
     let header = page_header_layout(width);
-    let mut y = header.bottom + SECTION_GAP;
-    let summary = grid_layout(
-        width,
-        y,
-        SUMMARY_CARDS,
-        SUMMARY_CARD_HEIGHT,
-        SUMMARY_CARD_MIN_WIDTH,
-        SPACE_3,
-        4,
-    );
-    y += summary.height + SECTION_GAP;
+    let capacity = capacity_layout(width, header.bottom + SECTION_GAP, details_available);
+    let mut y = capacity.card.bottom + SECTION_GAP;
     let controls = chart_controls_layout(width, y);
     y += controls.height + SPACE_2;
     let chart = rect(0.0, y, width, y + chart_height);
     let resize = chart_resize_layout(width, chart.bottom);
     y = resize.bounds.bottom + SECTION_GAP;
-    let composition = composition_layout(width, y, composition_rows);
-    y = composition.card.bottom + SECTION_GAP;
     let processes = process_table_layout_with_actions(width, y, process_count);
     let content_height = processes.card.bottom + BOTTOM_PADDING;
     MemoryLayout {
         header,
-        summary,
+        capacity,
         controls,
         chart,
         resize,
-        composition,
         processes,
         content_height,
     }
 }
 
-/// Composition rows derived from the live memory entries.
-pub fn composition_rows(context: &PageContext<'_>) -> Vec<BarRowData> {
+fn details_available(context: &PageContext<'_>) -> bool {
     let memory = &context.telemetry.memory;
-    let previous_memory = context.previous_telemetry.map(|bundle| &bundle.memory);
-    let prev = |pick: fn(&crate::sampler::telemetry::MemorySection) -> &MetricEntry| {
-        previous_memory.map(pick)
-    };
-    let total = &memory.total;
-    let previous_total = prev(|m| &m.total);
-    vec![
-        BarRowData {
-            label: "In use",
-            value: tweened_entry_text(context, &memory.used, prev(|m| &m.used)),
-            fraction: tweened_ratio_fraction(
-                context,
-                &memory.used,
-                total,
-                prev(|m| &m.used),
-                previous_total,
-            ),
-        },
-        BarRowData {
-            label: "Available",
-            value: tweened_entry_text(context, &memory.available, prev(|m| &m.available)),
-            fraction: tweened_ratio_fraction(
-                context,
-                &memory.available,
-                total,
-                prev(|m| &m.available),
-                previous_total,
-            ),
-        },
-        BarRowData {
-            label: "Cached",
-            value: tweened_entry_text(context, &memory.cached, prev(|m| &m.cached)),
-            fraction: tweened_ratio_fraction(
-                context,
-                &memory.cached,
-                total,
-                prev(|m| &m.cached),
-                previous_total,
-            ),
-        },
-        BarRowData {
-            label: "Kernel paged",
-            value: tweened_entry_text(context, &memory.kernel_paged, prev(|m| &m.kernel_paged)),
-            fraction: tweened_ratio_fraction(
-                context,
-                &memory.kernel_paged,
-                total,
-                prev(|m| &m.kernel_paged),
-                previous_total,
-            ),
-        },
-        BarRowData {
-            label: "Kernel nonpaged",
-            value: tweened_entry_text(
-                context,
-                &memory.kernel_nonpaged,
-                prev(|m| &m.kernel_nonpaged),
-            ),
-            fraction: tweened_ratio_fraction(
-                context,
-                &memory.kernel_nonpaged,
-                total,
-                prev(|m| &m.kernel_nonpaged),
-                previous_total,
-            ),
-        },
-        BarRowData {
-            label: "Committed",
-            value: tweened_entry_text(context, &memory.committed, prev(|m| &m.committed)),
-            fraction: tweened_ratio_fraction(
-                context,
-                &memory.committed,
-                &memory.commit_limit,
-                prev(|m| &m.committed),
-                prev(|m| &m.commit_limit),
-            ),
-        },
-    ]
+    memory.cached.is_available()
+        || memory.committed.is_available()
+        || memory.kernel_paged.is_available()
+        || memory.kernel_nonpaged.is_available()
 }
 
 /// Measures the Memory page from the active telemetry bundle.
 pub fn layout(context: &PageContext<'_>) -> MemoryLayout {
     layout_for(
         context.content_width,
-        composition_rows(context).len(),
         visible_process_count(context, &context.telemetry.memory.top_processes),
         context.chart_height(),
+        details_available(context),
     )
 }
 
@@ -192,30 +279,310 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
     hits
 }
 
+fn memory_value_text(
+    context: &PageContext<'_>,
+    entry: &MetricEntry,
+    previous: Option<&MetricEntry>,
+) -> String {
+    if !entry.is_available() || !entry.value.value.is_finite() {
+        return "No reading".to_string();
+    }
+    tweened_entry_text(context, entry, previous)
+}
+
+fn previous_memory<'a>(
+    context: &'a PageContext<'_>,
+) -> Option<&'a crate::sampler::telemetry::MemorySection> {
+    context.previous_telemetry.map(|bundle| &bundle.memory)
+}
+
+fn memory_split(context: &PageContext<'_>) -> Option<(f64, f64, f64)> {
+    let memory = &context.telemetry.memory;
+    if !memory.total.is_available()
+        || !memory.used.is_available()
+        || !memory.available.is_available()
+    {
+        return None;
+    }
+    let total = memory.total.value.value;
+    let used = memory.used.value.value;
+    let available = memory.available.value.value;
+    if !total.is_finite() || !used.is_finite() || !available.is_finite() || total <= 0.0 {
+        return None;
+    }
+    let sum = used + available;
+    if (sum - total).abs() > total * 0.01 {
+        return None;
+    }
+    Some((used.clamp(0.0, total), available.clamp(0.0, total), total))
+}
+
+fn format_updated(context: &PageContext<'_>) -> String {
+    let captured = context.telemetry.captured_at.max(0) as u64;
+    let full = crate::clock::local_timestamp_ms(captured.saturating_mul(1_000));
+    let time = full.split_whitespace().nth(1).unwrap_or(full.as_str());
+    format!("Updated {time}")
+}
+
+fn draw_metric_value(
+    canvas: &Canvas<'_>,
+    bounds: D2D_RECT_F,
+    text: &str,
+    align: TextAlign,
+    muted: bool,
+) {
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let fitted = charts::fit_text(text, width(bounds), TYPE_HEADING);
+    let _ = canvas.text(
+        &fitted,
+        bounds,
+        TYPE_HEADING,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        align,
+        true,
+        brush_ref(if muted {
+            &canvas.brushes.muted
+        } else {
+            &canvas.brushes.ink
+        }),
+    );
+}
+
+fn draw_capacity_card(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    layout: &MemoryCapacityLayout,
+) {
+    let card = screen_rect(context.viewport, layout.card, context.scroll_offset);
+    if width(card) <= 0.0 || height(card) <= 0.0 {
+        return;
+    }
+    canvas.card(card);
+    let title = screen_rect(context.viewport, layout.title, context.scroll_offset);
+    let updated = screen_rect(context.viewport, layout.updated, context.scroll_offset);
+    draw_card_title(canvas, Icon::Memory, title, "Memory now");
+    let updated_text = format_updated(context);
+    let _ = canvas.text(
+        &charts::fit_text(&updated_text, width(updated) * 0.5, TYPE_CAPTION),
+        updated,
+        TYPE_CAPTION,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        TextAlign::Trailing,
+        true,
+        brush_ref(&canvas.brushes.muted),
+    );
+
+    let summary = screen_rect(context.viewport, layout.summary, context.scroll_offset);
+    canvas.inset_panel(summary, RADIUS_CONTROL);
+    let memory = &context.telemetry.memory;
+    let previous = previous_memory(context);
+    let used_text = memory_value_text(context, &memory.used, previous.map(|m| &m.used));
+    let available_text =
+        memory_value_text(context, &memory.available, previous.map(|m| &m.available));
+
+    let draw_label = |world: D2D_RECT_F, text: &str| {
+        let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+        if width(bounds) > 0.0 && height(bounds) > 0.0 {
+            let fitted = charts::fit_text(text, width(bounds), TYPE_SMALL);
+            let _ = canvas.text(
+                &fitted,
+                bounds,
+                TYPE_SMALL,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                TextAlign::Leading,
+                true,
+                brush_ref(&canvas.brushes.muted),
+            );
+        }
+    };
+    draw_label(layout.in_use_label, "In use");
+    draw_label(layout.available_label, "Available");
+    draw_metric_value(
+        canvas,
+        screen_rect(context.viewport, layout.in_use_value, context.scroll_offset),
+        &used_text,
+        TextAlign::Leading,
+        !memory.used.is_available(),
+    );
+    draw_metric_value(
+        canvas,
+        screen_rect(
+            context.viewport,
+            layout.available_value,
+            context.scroll_offset,
+        ),
+        &available_text,
+        TextAlign::Leading,
+        !memory.available.is_available(),
+    );
+
+    let strip = screen_rect(context.viewport, layout.strip, context.scroll_offset);
+    if width(strip) > 0.0 && height(strip) > 0.0 {
+        let radius = height(strip) * 0.5;
+        canvas.fill_round(strip, radius, brush_ref(&canvas.brushes.track));
+        if let Some((used, available, total)) = memory_split(context) {
+            let used_right =
+                (strip.left + width(strip) * (used / total) as f32).clamp(strip.left, strip.right);
+            let available_left = (strip.right - width(strip) * (available / total) as f32)
+                .clamp(strip.left, used_right);
+            if used_right > strip.left {
+                let used_rect = rect(strip.left, strip.top, used_right, strip.bottom);
+                canvas.fill_round(used_rect, radius, brush_ref(&canvas.brushes.chart_blue));
+            }
+            if available_left < strip.right {
+                let available_rect = rect(available_left, strip.top, strip.right, strip.bottom);
+                canvas.fill_round(
+                    available_rect,
+                    radius,
+                    brush_ref(&canvas.brushes.chart_teal),
+                );
+            }
+        }
+    }
+    if let Some((used, _, total)) = memory_split(context) {
+        let ratio = screen_rect(context.viewport, layout.ratio, context.scroll_offset);
+        if width(ratio) > 0.0 && height(ratio) > 0.0 {
+            let percent = (used / total * 100.0).round() as u64;
+            let text = format!(
+                "{percent}% in use · {} total",
+                memory.total.value.display_value()
+            );
+            let fitted = charts::fit_text(&text, width(ratio), TYPE_CAPTION);
+            let _ = canvas.text(
+                &fitted,
+                ratio,
+                TYPE_CAPTION,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                TextAlign::Leading,
+                true,
+                brush_ref(&canvas.brushes.muted),
+            );
+        }
+    }
+
+    if let Some(message) = layout.message {
+        let bounds = screen_rect(context.viewport, message, context.scroll_offset);
+        if width(bounds) > 0.0 && height(bounds) > 0.0 {
+            canvas.nested_row(bounds, false, false);
+            let inner = rect(
+                bounds.left + SPACE_3,
+                bounds.top,
+                (bounds.right - SPACE_3).max(bounds.left + SPACE_3),
+                bounds.bottom,
+            );
+            let text = "Windows didn't report extra memory details.";
+            let fitted = charts::fit_text(text, width(inner), TYPE_SMALL);
+            let _ = canvas.text(
+                &fitted,
+                inner,
+                TYPE_SMALL,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                TextAlign::Leading,
+                true,
+                brush_ref(&canvas.brushes.muted),
+            );
+        }
+    } else {
+        let values = [
+            memory_value_text(context, &memory.cached, previous.map(|m| &m.cached)),
+            if memory.committed.is_available() && memory.commit_limit.is_available() {
+                format!(
+                    "{} / {}",
+                    tweened_entry_text(context, &memory.committed, previous.map(|m| &m.committed)),
+                    tweened_entry_text(
+                        context,
+                        &memory.commit_limit,
+                        previous.map(|m| &m.commit_limit)
+                    )
+                )
+            } else {
+                memory_value_text(context, &memory.committed, previous.map(|m| &m.committed))
+            },
+            memory_value_text(
+                context,
+                &memory.kernel_paged,
+                previous.map(|m| &m.kernel_paged),
+            ),
+            memory_value_text(
+                context,
+                &memory.kernel_nonpaged,
+                previous.map(|m| &m.kernel_nonpaged),
+            ),
+        ];
+        for (index, row) in layout.rows.iter().enumerate() {
+            let bounds = screen_rect(context.viewport, *row, context.scroll_offset);
+            if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+                continue;
+            }
+            canvas.nested_row(bounds, false, false);
+            let inner = rect(
+                bounds.left + SPACE_3,
+                bounds.top,
+                (bounds.right - SPACE_3).max(bounds.left + SPACE_3),
+                bounds.bottom,
+            );
+            let label = DETAIL_LABELS.get(index).copied().unwrap_or_default();
+            let value = values
+                .get(index)
+                .map(String::as_str)
+                .unwrap_or("No reading");
+            let value_width = (width(inner) * 0.42).clamp(64.0, 200.0).min(width(inner));
+            let label_bounds = rect(
+                inner.left,
+                inner.top,
+                (inner.right - value_width - SPACE_2).max(inner.left),
+                inner.bottom,
+            );
+            let value_bounds = rect(
+                inner.right - value_width,
+                inner.top,
+                inner.right,
+                inner.bottom,
+            );
+            let text_top = inner.top + ((height(inner) - 16.0) * 0.5).max(0.0);
+            let label_line = rect(
+                label_bounds.left,
+                text_top,
+                label_bounds.right,
+                (text_top + 16.0).min(inner.bottom),
+            );
+            let value_line = rect(
+                value_bounds.left,
+                text_top,
+                value_bounds.right,
+                (text_top + 16.0).min(inner.bottom),
+            );
+            let fitted_label = charts::fit_text(label, width(label_line), TYPE_SMALL);
+            let _ = canvas.text(
+                &fitted_label,
+                label_line,
+                TYPE_SMALL,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                TextAlign::Leading,
+                true,
+                brush_ref(&canvas.brushes.muted),
+            );
+            let fitted_value = charts::fit_text(value, width(value_line), TYPE_SMALL);
+            let _ = canvas.text(
+                &fitted_value,
+                value_line,
+                TYPE_SMALL,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                TextAlign::Trailing,
+                true,
+                brush_ref(&canvas.brushes.ink),
+            );
+        }
+    }
+}
+
 /// Paints the Memory page and returns its content height and hit regions.
 pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let measured = layout(context);
     draw_page_heading(canvas, context);
-
-    let cards: [(&'static str, &MetricEntry); SUMMARY_CARDS] = [
-        ("Memory in use", &context.telemetry.memory.used),
-        ("Available", &context.telemetry.memory.available),
-        ("Committed", &context.telemetry.memory.committed),
-        ("Cached", &context.telemetry.memory.cached),
-    ];
-    let mut card_index = 0usize;
-    for ((title, entry), bounds) in cards.into_iter().zip(measured.summary.cards.iter()) {
-        draw_metric_card_entrance(
-            canvas,
-            context,
-            card_index,
-            screen_rect(context.viewport, *bounds, context.scroll_offset),
-            title,
-            entry,
-            None,
-        );
-        card_index += 1;
-    }
+    draw_capacity_card(canvas, context, &measured.capacity);
 
     let metrics = timeline_metrics_for_page(Page::Memory).unwrap_or(&[]);
     let timeline = timeline_chart_for_metrics(context, metrics);
@@ -245,26 +612,16 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_chart_card(
         canvas,
         context,
-        SUMMARY_CARDS,
+        1,
         &measured.controls,
         measured.chart,
         &input,
     );
 
-    let rows = composition_rows(context);
-    draw_composition_card(
-        canvas,
-        context,
-        SUMMARY_CARDS + 1,
-        &measured.composition,
-        &rows,
-        None,
-    );
-
     draw_process_table(
         canvas,
         context,
-        SUMMARY_CARDS + 2,
+        2,
         &measured.processes,
         "Top processes by memory",
         &context.telemetry.memory.top_processes,
@@ -287,14 +644,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn layout_reaches_process_rows_after_composition_card() {
-        let layout = layout_for(720.0, 6, 4, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
-        assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
-        assert_eq!(layout.composition.rows.len(), 6);
+    fn layout_keeps_capacity_panel_above_controls_and_processes() {
+        let layout = layout_for(720.0, 4, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT, true);
+        assert_eq!(layout.capacity.rows.len(), DETAIL_LABELS.len());
+        assert!(layout.capacity.message.is_none());
+        assert!(layout.capacity.rows[0].top >= layout.capacity.card.top);
+        assert!(layout.capacity.rows.last().unwrap().bottom <= layout.capacity.card.bottom);
+        assert!(layout.controls.range.top >= layout.capacity.card.bottom);
+        assert!(layout.chart.top >= layout.controls.presentation.bottom);
+        assert!(layout.processes.card.top >= layout.resize.bounds.bottom);
         assert_eq!(layout.processes.rows.len(), 4);
-        assert!(layout.composition.card.top >= layout.resize.bounds.bottom);
-        assert!(layout.composition.card.top > layout.chart.bottom);
-        assert!(layout.processes.card.top > layout.composition.card.bottom);
         assert!(layout.content_height > layout.processes.card.bottom);
         let last = layout.processes.rows.last().expect("process row");
         assert!(last.bottom <= layout.processes.card.bottom);
@@ -302,13 +661,26 @@ mod tests {
     }
 
     #[test]
-    fn narrow_layout_wraps_summary_cards_and_stacks_controls() {
-        let layout = layout_for(220.0, 6, 0, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
-        assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
-        for card in &layout.summary.cards {
-            assert!(card.left >= 0.0);
-            assert!(card.right <= 220.0 + 1e-3);
-        }
+    fn missing_details_use_one_honest_message_row() {
+        let layout = layout_for(720.0, 2, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT, false);
+        assert!(layout.capacity.rows.is_empty());
+        let message = layout.capacity.message.expect("detail message");
+        assert!(message.top >= layout.capacity.summary.bottom);
+        assert!(message.bottom <= layout.capacity.card.bottom);
+        let with_details = layout_for(720.0, 2, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT, true);
+        assert_eq!(with_details.capacity.rows.len(), 4);
+        assert!(with_details.capacity.card.bottom > layout.capacity.card.bottom);
+        assert!(layout.content_height > layout.processes.card.bottom);
+    }
+
+    #[test]
+    fn narrow_layout_stacks_summary_and_controls_without_overflow() {
+        let layout = layout_for(220.0, 0, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT, false);
+        assert!(layout.capacity.card.left >= 0.0);
+        assert!(layout.capacity.card.right <= 220.0 + 1e-3);
+        assert!(layout.capacity.in_use_label.bottom <= layout.capacity.in_use_value.top + 1e-3);
+        assert!(layout.capacity.available_label.top >= layout.capacity.in_use_value.bottom - 1e-3);
+        assert!(layout.capacity.ratio.bottom <= layout.capacity.summary.bottom);
         assert!(layout.controls.range.bottom < layout.controls.presentation.top);
         assert!(layout.chart.top > layout.controls.presentation.bottom);
         assert!(layout.processes.message.is_some());
