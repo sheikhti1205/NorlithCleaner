@@ -655,6 +655,12 @@ Committed / limit, System memory paged and nonpaged) with missing values reading
 or one honest message when no details exist. Memory history follows, then top processes by
 memory.
 
+The Network page now leads with one "Network now" panel instead of four summary tiles: Total,
+Download and Upload rates in three equal columns (stacked below 340 DIP inner width), Total
+shown only when both directions are available from the same sample (otherwise "No total"),
+and one nested Received / Sent transferred-bytes row; local Updated time; then the transfer
+chart and adapter list.
+
 Settings omits the alert banner entirely when there are no active health alerts, moving the
 section picker and cards up; the banner appears again with the live count and
 Acknowledge alerts action when an issue is active.

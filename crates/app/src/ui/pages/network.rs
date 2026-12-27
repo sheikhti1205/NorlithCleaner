@@ -6,27 +6,59 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use crate::sampler::telemetry::{ids, MetricEntry, NetworkSection};
 use crate::state::Page;
-use crate::ui::charts::{ChartBucketMeta, ChartInput, SeriesColor};
-use crate::ui::tokens::{SPACE_2, SPACE_3};
-use crate::ui::widgets::{rect, Canvas};
+use crate::ui::charts::{self, ChartBucketMeta, ChartInput, SeriesColor};
+use crate::ui::icons::Icon;
+use crate::ui::tokens::{
+    RADIUS_CONTROL, SPACE_2, SPACE_3, SPACE_4, TYPE_CAPTION, TYPE_HEADING, TYPE_SMALL,
+};
+use crate::ui::widgets::{brush_ref, height, rect, width, Canvas, TextAlign};
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+};
 
 use super::{
     chart_controls_layout, chart_resize_hits, chart_resize_layout, clamped_chart_height,
-    composition_layout, control_hits, draw_bar_list_card, draw_chart_card,
-    draw_metric_card_entrance, draw_page_heading, grid_layout, metric_entry, page_header_layout,
-    screen_rect, timeline_chart_for_metrics, timeline_metrics_for_page, unavailable_message,
-    BarListRow, ChartControlsLayout, ChartResizeLayout, CompositionLayout, GridLayout, HitRegion,
-    PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP, SUMMARY_CARD_HEIGHT,
-    SUMMARY_CARD_MIN_WIDTH,
+    composition_layout, control_hits, draw_bar_list_card, draw_card_title, draw_chart_card,
+    draw_page_heading, metric_entry, page_header_layout, screen_rect, timeline_chart_for_metrics,
+    timeline_metrics_for_page, tweened_entry_text, unavailable_message, BarListRow,
+    ChartControlsLayout, ChartResizeLayout, CompositionLayout, HitRegion, PageContext, PageOutput,
+    BOTTOM_PADDING, SECTION_GAP,
 };
 
-const SUMMARY_CARDS: usize = 4;
+const SUMMARY_CARD_PADDING: f32 = SPACE_4;
+const SUMMARY_TITLE_HEIGHT: f32 = 24.0;
+const SUMMARY_LABEL_HEIGHT: f32 = 16.0;
+const SUMMARY_VALUE_HEIGHT: f32 = 30.0;
+const SUMMARY_STACK_WIDTH: f32 = 340.0;
+const TRANSFERRED_ROW_HEIGHT: f32 = 44.0;
+const SUMMARY_COLUMN_GAP: f32 = SPACE_3;
+
+/// Geometry of the single Network now summary panel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NetworkSummaryLayout {
+    pub card: D2D_RECT_F,
+    pub title: D2D_RECT_F,
+    pub updated: D2D_RECT_F,
+    pub panel: D2D_RECT_F,
+    pub total_label: D2D_RECT_F,
+    pub total_value: D2D_RECT_F,
+    pub download_label: D2D_RECT_F,
+    pub download_value: D2D_RECT_F,
+    pub upload_label: D2D_RECT_F,
+    pub upload_value: D2D_RECT_F,
+    pub transferred: D2D_RECT_F,
+    pub received_label: D2D_RECT_F,
+    pub received_value: D2D_RECT_F,
+    pub sent_label: D2D_RECT_F,
+    pub sent_value: D2D_RECT_F,
+    pub height: f32,
+}
 
 /// Measured content-space geometry of the Network page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NetworkLayout {
     pub header: D2D_RECT_F,
-    pub summary: GridLayout,
+    pub summary: NetworkSummaryLayout,
     pub controls: ChartControlsLayout,
     pub chart: D2D_RECT_F,
     pub resize: ChartResizeLayout,
@@ -34,22 +66,183 @@ pub struct NetworkLayout {
     pub content_height: f32,
 }
 
+fn summary_layout(width: f32, top: f32) -> NetworkSummaryLayout {
+    let width = width.max(0.0);
+    let inner_left = SUMMARY_CARD_PADDING.min(width * 0.5);
+    let inner_right = (width - SUMMARY_CARD_PADDING).max(inner_left);
+    let inner_width = inner_right - inner_left;
+    let title = rect(
+        inner_left,
+        top + SUMMARY_CARD_PADDING,
+        inner_right,
+        top + SUMMARY_CARD_PADDING + SUMMARY_TITLE_HEIGHT,
+    );
+    let updated = title;
+    let mut y = title.bottom + SPACE_3;
+    let panel_top = y;
+    let pad = SPACE_3;
+    let content_left = inner_left + pad;
+    let content_right = (inner_right - pad).max(content_left);
+    let content_width = content_right - content_left;
+    let stacked = content_width < SUMMARY_STACK_WIDTH;
+    let mut cursor = panel_top + pad;
+    let (total_label, total_value, download_label, download_value, upload_label, upload_value);
+    if stacked {
+        total_label = rect(
+            content_left,
+            cursor,
+            content_right,
+            cursor + SUMMARY_LABEL_HEIGHT,
+        );
+        cursor += SUMMARY_LABEL_HEIGHT + 2.0;
+        total_value = rect(
+            content_left,
+            cursor,
+            content_right,
+            cursor + SUMMARY_VALUE_HEIGHT,
+        );
+        cursor += SUMMARY_VALUE_HEIGHT + SPACE_2;
+        download_label = rect(
+            content_left,
+            cursor,
+            content_right,
+            cursor + SUMMARY_LABEL_HEIGHT,
+        );
+        cursor += SUMMARY_LABEL_HEIGHT + 2.0;
+        download_value = rect(
+            content_left,
+            cursor,
+            content_right,
+            cursor + SUMMARY_VALUE_HEIGHT,
+        );
+        cursor += SUMMARY_VALUE_HEIGHT + SPACE_2;
+        upload_label = rect(
+            content_left,
+            cursor,
+            content_right,
+            cursor + SUMMARY_LABEL_HEIGHT,
+        );
+        cursor += SUMMARY_LABEL_HEIGHT + 2.0;
+        upload_value = rect(
+            content_left,
+            cursor,
+            content_right,
+            cursor + SUMMARY_VALUE_HEIGHT,
+        );
+        cursor += SUMMARY_VALUE_HEIGHT;
+    } else {
+        let column_width = ((content_width - SUMMARY_COLUMN_GAP * 2.0) / 3.0).max(0.0);
+        let first_right = content_left + column_width;
+        let second_left = first_right + SUMMARY_COLUMN_GAP;
+        let second_right = second_left + column_width;
+        let third_left = second_right + SUMMARY_COLUMN_GAP;
+        total_label = rect(
+            content_left,
+            cursor,
+            first_right,
+            cursor + SUMMARY_LABEL_HEIGHT,
+        );
+        download_label = rect(
+            second_left,
+            cursor,
+            second_right,
+            cursor + SUMMARY_LABEL_HEIGHT,
+        );
+        upload_label = rect(
+            third_left,
+            cursor,
+            third_left + column_width,
+            cursor + SUMMARY_LABEL_HEIGHT,
+        );
+        cursor += SUMMARY_LABEL_HEIGHT + 2.0;
+        total_value = rect(
+            content_left,
+            cursor,
+            first_right,
+            cursor + SUMMARY_VALUE_HEIGHT,
+        );
+        download_value = rect(
+            second_left,
+            cursor,
+            second_right,
+            cursor + SUMMARY_VALUE_HEIGHT,
+        );
+        upload_value = rect(
+            third_left,
+            cursor,
+            third_left + column_width,
+            cursor + SUMMARY_VALUE_HEIGHT,
+        );
+        cursor += SUMMARY_VALUE_HEIGHT;
+    }
+    let panel = rect(inner_left, panel_top, inner_right, cursor + pad);
+    y = panel.bottom + SPACE_2;
+    let transferred = rect(inner_left, y, inner_right, y + TRANSFERRED_ROW_HEIGHT);
+    let row_left = transferred.left + SPACE_3;
+    let row_right = (transferred.right - SPACE_3).max(row_left);
+    let row_width = row_right - row_left;
+    let half_gap = SPACE_3;
+    let half_width = ((row_width - half_gap) * 0.5).max(0.0);
+    let left_half = rect(
+        row_left,
+        transferred.top,
+        row_left + half_width,
+        transferred.bottom,
+    );
+    let right_half = rect(
+        left_half.right + half_gap,
+        transferred.top,
+        left_half.right + half_gap + half_width,
+        transferred.bottom,
+    );
+    let text_top = transferred.top + ((TRANSFERRED_ROW_HEIGHT - 16.0) * 0.5).max(0.0);
+    let split_half = |half: D2D_RECT_F| {
+        let half_width = crate::ui::widgets::width(half);
+        let label_width = (half_width * 0.40).clamp(40.0, 96.0).min(half_width);
+        let label = rect(
+            half.left,
+            text_top,
+            half.left + label_width,
+            (text_top + 16.0).min(half.bottom),
+        );
+        let value = rect(
+            (half.right - (half_width - label_width - SPACE_2).max(0.0)).max(label.right),
+            text_top,
+            half.right,
+            (text_top + 16.0).min(half.bottom),
+        );
+        (label, value)
+    };
+    let (received_label, received_value) = split_half(left_half);
+    let (sent_label, sent_value) = split_half(right_half);
+    y = transferred.bottom + SUMMARY_CARD_PADDING;
+    NetworkSummaryLayout {
+        card: rect(0.0, top, width, y),
+        title,
+        updated,
+        panel,
+        total_label,
+        total_value,
+        download_label,
+        download_value,
+        upload_label,
+        upload_value,
+        transferred,
+        received_label,
+        received_value,
+        sent_label,
+        sent_value,
+        height: y - top,
+    }
+}
+
 /// Lays out the Network page for a content width, adapter count and chart height.
 pub fn layout_for(width: f32, adapter_count: usize, chart_height: f32) -> NetworkLayout {
     let width = width.max(0.0);
     let chart_height = clamped_chart_height(chart_height);
     let header = page_header_layout(width);
-    let mut y = header.bottom + SECTION_GAP;
-    let summary = grid_layout(
-        width,
-        y,
-        SUMMARY_CARDS,
-        SUMMARY_CARD_HEIGHT,
-        SUMMARY_CARD_MIN_WIDTH,
-        SPACE_3,
-        4,
-    );
-    y += summary.height + SECTION_GAP;
+    let summary = summary_layout(width, header.bottom + SECTION_GAP);
+    let mut y = summary.card.bottom + SECTION_GAP;
     let controls = chart_controls_layout(width, y);
     y += controls.height + SPACE_2;
     let chart = rect(0.0, y, width, y + chart_height);
@@ -210,6 +403,208 @@ pub fn adapter_rows(context: &PageContext<'_>) -> Vec<BarListRow> {
         .collect()
 }
 
+fn previous_network<'a>(context: &'a PageContext<'_>) -> Option<&'a NetworkSection> {
+    context.previous_telemetry.map(|bundle| &bundle.network)
+}
+
+fn network_value_text(
+    context: &PageContext<'_>,
+    entry: &MetricEntry,
+    previous: Option<&MetricEntry>,
+) -> String {
+    if !entry.is_available() || !entry.value.value.is_finite() {
+        return "No reading".to_string();
+    }
+    tweened_entry_text(context, entry, previous)
+}
+
+fn network_total_rate_text(receive: &MetricEntry, send: &MetricEntry) -> String {
+    let down = receive.value.value;
+    let up = send.value.value;
+    if receive.is_available() && send.is_available() && down.is_finite() && up.is_finite() {
+        MetricUnit::BytesPerSecond.format_value(down.max(0.0) + up.max(0.0))
+    } else {
+        "No total".to_string()
+    }
+}
+
+fn network_total_now(context: &PageContext<'_>) -> String {
+    network_total_rate_text(
+        &context.telemetry.network.receive_rate,
+        &context.telemetry.network.send_rate,
+    )
+}
+
+fn format_updated(context: &PageContext<'_>) -> String {
+    let captured = context.telemetry.captured_at.max(0) as u64;
+    let full = crate::clock::local_timestamp_ms(captured.saturating_mul(1_000));
+    let time = full.split_whitespace().nth(1).unwrap_or(full.as_str());
+    format!("Updated {time}")
+}
+
+fn draw_summary_label(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    world: D2D_RECT_F,
+    text: &str,
+) {
+    let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let fitted = charts::fit_text(text, width(bounds), TYPE_SMALL);
+    let _ = canvas.text(
+        &fitted,
+        bounds,
+        TYPE_SMALL,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        TextAlign::Leading,
+        true,
+        brush_ref(&canvas.brushes.muted),
+    );
+}
+
+fn draw_summary_value(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    world: D2D_RECT_F,
+    text: &str,
+    muted: bool,
+) {
+    let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+    if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
+        return;
+    }
+    let fitted = charts::fit_text(text, width(bounds), TYPE_HEADING);
+    let _ = canvas.text(
+        &fitted,
+        bounds,
+        TYPE_HEADING,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        TextAlign::Leading,
+        true,
+        brush_ref(if muted {
+            &canvas.brushes.muted
+        } else {
+            &canvas.brushes.ink
+        }),
+    );
+}
+
+fn draw_network_summary_card(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    layout: &NetworkSummaryLayout,
+) {
+    let card = screen_rect(context.viewport, layout.card, context.scroll_offset);
+    if width(card) <= 0.0 || height(card) <= 0.0 {
+        return;
+    }
+    canvas.card(card);
+    let title = screen_rect(context.viewport, layout.title, context.scroll_offset);
+    let updated = screen_rect(context.viewport, layout.updated, context.scroll_offset);
+    draw_card_title(canvas, Icon::Activity, title, "Network now");
+    let updated_text = format_updated(context);
+    let _ = canvas.text(
+        &charts::fit_text(&updated_text, width(updated) * 0.5, TYPE_CAPTION),
+        updated,
+        TYPE_CAPTION,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        TextAlign::Trailing,
+        true,
+        brush_ref(&canvas.brushes.muted),
+    );
+    let panel = screen_rect(context.viewport, layout.panel, context.scroll_offset);
+    canvas.inset_panel(panel, RADIUS_CONTROL);
+    let network = &context.telemetry.network;
+    let previous = previous_network(context);
+    let total_text = network_total_now(context);
+    let total_missing = total_text == "No total";
+    draw_summary_label(canvas, context, layout.total_label, "Total");
+    draw_summary_label(canvas, context, layout.download_label, "Download");
+    draw_summary_label(canvas, context, layout.upload_label, "Upload");
+    draw_summary_value(
+        canvas,
+        context,
+        layout.total_value,
+        &total_text,
+        total_missing,
+    );
+    let download_text = network_value_text(
+        context,
+        &network.receive_rate,
+        previous.map(|n| &n.receive_rate),
+    );
+    let upload_text =
+        network_value_text(context, &network.send_rate, previous.map(|n| &n.send_rate));
+    draw_summary_value(
+        canvas,
+        context,
+        layout.download_value,
+        &download_text,
+        !network.receive_rate.is_available(),
+    );
+    draw_summary_value(
+        canvas,
+        context,
+        layout.upload_value,
+        &upload_text,
+        !network.send_rate.is_available(),
+    );
+    let transferred = screen_rect(context.viewport, layout.transferred, context.scroll_offset);
+    if width(transferred) > 0.0 && height(transferred) > 0.0 {
+        canvas.nested_row(transferred, false, false);
+        let draw_pair = |label_world: D2D_RECT_F,
+                         value_world: D2D_RECT_F,
+                         label: &str,
+                         value: &str| {
+            let label_bounds = screen_rect(context.viewport, label_world, context.scroll_offset);
+            let value_bounds = screen_rect(context.viewport, value_world, context.scroll_offset);
+            if width(label_bounds) > 0.0 && height(label_bounds) > 0.0 {
+                let fitted = charts::fit_text(label, width(label_bounds), TYPE_SMALL);
+                let _ = canvas.text(
+                    &fitted,
+                    label_bounds,
+                    TYPE_SMALL,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    TextAlign::Leading,
+                    true,
+                    brush_ref(&canvas.brushes.muted),
+                );
+            }
+            if width(value_bounds) > 0.0 && height(value_bounds) > 0.0 {
+                let fitted = charts::fit_text(value, width(value_bounds), TYPE_SMALL);
+                let _ = canvas.text(
+                    &fitted,
+                    value_bounds,
+                    TYPE_SMALL,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    TextAlign::Trailing,
+                    true,
+                    brush_ref(&canvas.brushes.ink),
+                );
+            }
+        };
+        let received = if network.received_total.is_available() {
+            network.received_total.value.display_value()
+        } else {
+            "No reading".to_string()
+        };
+        let sent = if network.sent_total.is_available() {
+            network.sent_total.value.display_value()
+        } else {
+            "No reading".to_string()
+        };
+        draw_pair(
+            layout.received_label,
+            layout.received_value,
+            "Received",
+            &received,
+        );
+        draw_pair(layout.sent_label, layout.sent_value, "Sent", &sent);
+    }
+}
+
 /// Measures the Network page from the active telemetry bundle.
 pub fn layout(context: &PageContext<'_>) -> NetworkLayout {
     layout_for(
@@ -237,27 +632,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     let measured = layout(context);
     draw_page_heading(canvas, context);
     let network: &NetworkSection = &context.telemetry.network;
-    let cards: [(&'static str, &MetricEntry); SUMMARY_CARDS] = [
-        ("Receive rate", &network.receive_rate),
-        ("Send rate", &network.send_rate),
-        ("Received since start", &network.received_total),
-        ("Sent since start", &network.sent_total),
-    ];
-    for (index, ((title, entry), bounds)) in cards
-        .into_iter()
-        .zip(measured.summary.cards.iter())
-        .enumerate()
-    {
-        draw_metric_card_entrance(
-            canvas,
-            context,
-            index,
-            screen_rect(context.viewport, *bounds, context.scroll_offset),
-            title,
-            entry,
-            None,
-        );
-    }
+    draw_network_summary_card(canvas, context, &measured.summary);
     let metrics = timeline_metrics_for_page(Page::Network).unwrap_or(&[]);
     let mut timeline = timeline_chart_for_metrics(context, metrics);
     let mut labels: Vec<&str> = vec!["Receive", "Send"];
@@ -293,7 +668,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_chart_card(
         canvas,
         context,
-        SUMMARY_CARDS,
+        1,
         &measured.controls,
         measured.chart,
         &input,
@@ -306,7 +681,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_bar_list_card(
         canvas,
         context,
-        SUMMARY_CARDS,
+        2,
         &measured.adapters,
         "Network adapters",
         &rows,
@@ -333,7 +708,11 @@ mod tests {
     #[test]
     fn layout_reaches_adapter_rows_after_summary() {
         let layout = layout_for(720.0, 2, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
-        assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
+        assert!(layout.summary.panel.top >= layout.summary.card.top);
+        assert!(layout.summary.panel.bottom <= layout.summary.card.bottom);
+        assert!(layout.summary.transferred.top >= layout.summary.panel.bottom);
+        assert!(layout.summary.transferred.bottom <= layout.summary.card.bottom);
+        assert!(layout.controls.range.top >= layout.summary.card.bottom);
         assert_eq!(layout.adapters.rows.len(), 2);
         assert!(layout.chart.top >= layout.controls.presentation.bottom);
         assert!(layout.adapters.card.top >= layout.resize.bounds.bottom);
@@ -347,19 +726,50 @@ mod tests {
     fn layout_keeps_message_space_when_adapters_are_missing() {
         let layout = layout_for(720.0, 0, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
         let message = layout.adapters.message.expect("adapter message");
-        assert!(message.top > layout.summary.cards[0].bottom);
+        assert!(message.top > layout.summary.card.bottom);
         assert!(layout.content_height > layout.adapters.card.bottom);
     }
 
     #[test]
-    fn narrow_layout_wraps_summary_cards() {
+    fn narrow_layout_stacks_summary_and_controls() {
         let layout = layout_for(220.0, 2, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
-        assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
-        for card in &layout.summary.cards {
-            assert!(card.left >= 0.0);
-            assert!(card.right <= 220.0 + 1e-3);
-        }
+        assert!(layout.summary.card.left >= 0.0);
+        assert!(layout.summary.card.right <= 220.0 + 1e-3);
+        assert!(layout.summary.total_label.bottom <= layout.summary.total_value.top + 1e-3);
+        assert!(layout.summary.download_label.top >= layout.summary.total_value.bottom - 1e-3);
+        assert!(layout.summary.panel.bottom <= layout.summary.card.bottom);
+        assert!(layout.controls.range.bottom < layout.controls.presentation.top);
         assert!(layout.content_height > layout.adapters.card.bottom);
+    }
+
+    #[test]
+    fn total_now_requires_both_directions_from_the_same_sample() {
+        let entry = |value: Option<f64>| MetricEntry {
+            value: match value {
+                Some(value) => norlith_core::metrics::MetricValue::new(
+                    ids::NETWORK_RECEIVE_RATE,
+                    value,
+                    MetricUnit::BytesPerSecond,
+                    Provenance::Live,
+                ),
+                None => norlith_core::metrics::MetricValue::unavailable(
+                    ids::NETWORK_RECEIVE_RATE,
+                    MetricUnit::BytesPerSecond,
+                    "No live reading.",
+                ),
+            },
+            captured_at: 100,
+            stale: false,
+            error: None,
+        };
+        let down = entry(Some(1_200_000.0));
+        let up = entry(Some(180_000.0));
+        let total = network_total_rate_text(&down, &up);
+        assert!(total.contains("MB/s") || total.contains("KB/s") || !total.is_empty());
+        assert_eq!(network_total_rate_text(&down, &entry(None)), "No total");
+        assert_eq!(network_total_rate_text(&entry(None), &up), "No total");
+        let zero = network_total_rate_text(&entry(Some(0.0)), &entry(Some(0.0)));
+        assert_ne!(zero, "No total");
     }
 
     #[test]

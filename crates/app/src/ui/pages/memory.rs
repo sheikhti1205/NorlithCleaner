@@ -77,7 +77,6 @@ fn capacity_layout(width: f32, top: f32, details_available: bool) -> MemoryCapac
     let width = width.max(0.0);
     let inner_left = CARD_PADDING.min(width * 0.5);
     let inner_right = (width - CARD_PADDING).max(inner_left);
-    let inner_width = inner_right - inner_left;
     let title = rect(
         inner_left,
         top + CARD_PADDING,

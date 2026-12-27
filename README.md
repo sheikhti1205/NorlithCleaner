@@ -105,6 +105,9 @@ until a stable release exists here.
 - The Memory page leads with a single Memory now capacity panel (In use/Available figures,
   used/available strip only for a consistent split, Updated time and four nested detail
   rows), followed by memory history and top processes by memory.
+- The Network page leads with a single Network now panel showing Total (only when both
+  directions exist in the same sample), Download and Upload rates, local Updated time and a
+  nested Received/Sent transferred row, followed by the transfer chart and adapter list.
 - Damaged or newer `settings.json`, `history.json`, `usage.json` or `activity.txt` files
   stay byte-for-byte intact in read-only recovery; saves, clears and new activity records
   are refused with a message instead of overwriting the original data with an empty file.
