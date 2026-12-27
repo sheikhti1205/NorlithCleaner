@@ -253,7 +253,29 @@ pub struct ComboSeriesSpec {
     pub color: SeriesColor,
 }
 
-const OVERVIEW_COMBO_SERIES: [ComboSeriesSpec; 3] = [
+const OVERVIEW_COMBO_SERIES: [ComboSeriesSpec; 4] = [
+    ComboSeriesSpec {
+        metric: ids::CPU_TOTAL,
+        label: "CPU",
+        color: SeriesColor::Blue,
+    },
+    ComboSeriesSpec {
+        metric: ids::DISK_ACTIVITY,
+        label: "Disk",
+        color: SeriesColor::Teal,
+    },
+    ComboSeriesSpec {
+        metric: ids::NETWORK_RECEIVE_RATE,
+        label: "Download",
+        color: SeriesColor::Blue,
+    },
+    ComboSeriesSpec {
+        metric: ids::NETWORK_SEND_RATE,
+        label: "Upload",
+        color: SeriesColor::Teal,
+    },
+];
+const CPU_COMBO_SERIES: [ComboSeriesSpec; 3] = [
     ComboSeriesSpec {
         metric: ids::CPU_TOTAL,
         label: "Total",
@@ -270,7 +292,6 @@ const OVERVIEW_COMBO_SERIES: [ComboSeriesSpec; 3] = [
         color: SeriesColor::Teal,
     },
 ];
-const CPU_COMBO_SERIES: [ComboSeriesSpec; 3] = OVERVIEW_COMBO_SERIES;
 const MEMORY_COMBO_SERIES: [ComboSeriesSpec; 2] = [
     ComboSeriesSpec {
         metric: ids::MEMORY_USED,
@@ -345,7 +366,20 @@ pub fn default_combo_styles_for_page(page: Page) -> Vec<ChartComboStyleSetting> 
         .iter()
         .enumerate()
         .map(|(index, spec)| {
-            let style = ComboSeriesStyle::default_for(index, specs.len());
+            // Overview carries two plots in one page style list: each plot
+            // leads with bars and overlays the second series as a line.
+            let style = if page == Page::Overview {
+                ComboSeriesStyle {
+                    style: if index % 2 == 0 {
+                        ComboLayerStyle::Bars
+                    } else {
+                        ComboLayerStyle::Line
+                    },
+                    overlay: None,
+                }
+            } else {
+                ComboSeriesStyle::default_for(index, specs.len())
+            };
             ChartComboStyleSetting {
                 metric: spec.metric.as_str().to_string(),
                 style: style.style,
@@ -4905,13 +4939,24 @@ pub fn draw_chart_card(
     let combo_styles = context.view.combo_layer_styles(context.page);
     let mut styled_input = *input;
     styled_input.combo_styles = &combo_styles;
-    let input = &styled_input;
     draw_chart_controls(canvas, context, controls);
     let resize = chart_resize_layout(
         (chart_world.right - chart_world.left).max(0.0),
         chart_world.bottom,
     );
     draw_chart_resize_controls(canvas, context, &resize);
+    draw_chart_plot(canvas, context, card_index, chart_world, &styled_input);
+}
+
+/// Paints one chart card with its own series, unit and Combo styles. Callers
+/// paint the shared controls and resize strip once for the page.
+pub fn draw_chart_plot(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    card_index: usize,
+    chart_world: D2D_RECT_F,
+    input: &ChartInput<'_>,
+) {
     let progress = card_entrance(context, card_index);
     if progress <= 0.001 {
         return;
@@ -4980,20 +5025,29 @@ pub fn has_timeline_chart(page: Page) -> bool {
     )
 }
 
+/// Content-space bounds of every timeline chart card on the active page.
+/// Overview stacks two plots; every other timeline page has one.
+pub fn timeline_chart_bounds(context: &PageContext<'_>) -> Vec<D2D_RECT_F> {
+    match context.page {
+        Page::Overview => {
+            let measured = overview::layout(context);
+            vec![measured.chart, measured.network_chart]
+        }
+        Page::Cpu => vec![cpu::layout(context).chart],
+        Page::Memory => vec![memory::layout(context).chart],
+        Page::Gpu => vec![gpu::layout(context).chart],
+        Page::Npu => vec![npu::layout(context).chart],
+        Page::Storage => vec![storage::layout(context).chart],
+        Page::Battery => vec![battery::layout(context).chart],
+        Page::Network => vec![network::layout(context).chart],
+        _ => Vec::new(),
+    }
+}
+
 /// Content-space bounds of the active page's main chart card, for host wheel,
 /// keyboard and double-click zoom gestures. Pages without a chart return `None`.
 pub fn main_chart_bounds(context: &PageContext<'_>) -> Option<D2D_RECT_F> {
-    match context.page {
-        Page::Overview => Some(overview::layout(context).chart),
-        Page::Cpu => Some(cpu::layout(context).chart),
-        Page::Memory => Some(memory::layout(context).chart),
-        Page::Gpu => Some(gpu::layout(context).chart),
-        Page::Npu => Some(npu::layout(context).chart),
-        Page::Storage => Some(storage::layout(context).chart),
-        Page::Battery => Some(battery::layout(context).chart),
-        Page::Network => Some(network::layout(context).chart),
-        _ => None,
-    }
+    timeline_chart_bounds(context).into_iter().next()
 }
 
 /// Content-space bounds of one timeline chart control, used to scroll a
@@ -5019,7 +5073,11 @@ pub fn chart_control_bounds(context: &PageContext<'_>, focus: FocusId) -> Option
             controls.presentation
         });
     }
-    let resize = chart_resize_layout(card_width, chart.bottom);
+    let resize = if page == Page::Overview {
+        overview::layout(context).resize
+    } else {
+        chart_resize_layout(card_width, chart.bottom)
+    };
     if chart_height_decrease_focus_id(page) == Some(focus) {
         Some(resize.decrease)
     } else if chart_height_handle_focus_id(page) == Some(focus) {
@@ -5043,9 +5101,65 @@ pub fn chart_bar_bucket_at(context: &PageContext<'_>, x: f32, y: f32) -> Option<
     if !presentation.uses_axes() {
         return None;
     }
+    let combo_styles = context.view.combo_layer_styles(context.page);
+    if context.page == Page::Overview {
+        let measured = overview::layout(context);
+        let card_of =
+            |world: D2D_RECT_F| screen_rect(context.viewport, world, context.scroll_offset);
+        let inside = |card: D2D_RECT_F| {
+            x >= card.left && x <= card.right && y >= card.top && y <= card.bottom
+        };
+        let system_card = card_of(measured.chart);
+        let network_card = card_of(measured.network_chart);
+        let (card, unit, series_range, style_range) = if inside(system_card) {
+            (
+                system_card,
+                MetricUnit::Percent,
+                0..2,
+                &combo_styles[..2.min(combo_styles.len())],
+            )
+        } else if inside(network_card) {
+            let split = 2.min(combo_styles.len());
+            (
+                network_card,
+                MetricUnit::BytesPerSecond,
+                2..4,
+                &combo_styles[split..],
+            )
+        } else {
+            return None;
+        };
+        let timeline = timeline_chart_for_metrics(context, &OVERVIEW_TIMELINE_METRICS);
+        let series_start = series_range.start.min(timeline.series.len());
+        let series_end = series_range.end.min(timeline.series.len());
+        let bucket_start = series_range.start.min(timeline.buckets.len());
+        let bucket_end = series_range.end.min(timeline.buckets.len());
+        let series = &timeline.series[series_start..series_end];
+        let buckets = &timeline.buckets[bucket_start..bucket_end];
+        let input = ChartInput {
+            title: "",
+            unit,
+            range: context.range(),
+            series,
+            labels: &[],
+            colors: &[],
+            presentation,
+            baseline: 0.0,
+            full_scale: None,
+            unavailable_reason: None,
+            composition: false,
+            time_window: context.chart_time_window(),
+            combo_styles: style_range,
+            buckets,
+            inspecting: context.is_inspecting(),
+            recorded_span: context.chart_recorded_span(),
+        };
+        let show_legend = series.len() > 1 && presentation.uses_legend();
+        let layout = charts::chart_layout(card, show_legend, presentation.uses_axes());
+        return charts::bar_bucket_at(&input, layout.plot, x, y);
+    }
     let metrics = timeline_metrics_for_page(context.page)?;
     let timeline = timeline_chart_for_metrics(context, metrics);
-    let combo_styles = context.view.combo_layer_styles(context.page);
     let unit = metrics
         .first()
         .map(|entry| entry.1)
@@ -7151,10 +7265,19 @@ pub fn preview_series(
     preview_series_in_window(metric, unit, range, window, seed)
 }
 
-const OVERVIEW_TIMELINE_METRICS: [(MetricId, MetricUnit, u64); 3] = [
+const OVERVIEW_SYSTEM_METRICS: [(MetricId, MetricUnit, u64); 2] = [
     (ids::CPU_TOTAL, MetricUnit::Percent, 11),
-    (ids::CPU_KERNEL, MetricUnit::Percent, 12),
-    (ids::CPU_USER, MetricUnit::Percent, 13),
+    (ids::DISK_ACTIVITY, MetricUnit::Percent, 14),
+];
+const OVERVIEW_NETWORK_METRICS: [(MetricId, MetricUnit, u64); 2] = [
+    (ids::NETWORK_RECEIVE_RATE, MetricUnit::BytesPerSecond, 41),
+    (ids::NETWORK_SEND_RATE, MetricUnit::BytesPerSecond, 42),
+];
+const OVERVIEW_TIMELINE_METRICS: [(MetricId, MetricUnit, u64); 4] = [
+    (ids::CPU_TOTAL, MetricUnit::Percent, 11),
+    (ids::DISK_ACTIVITY, MetricUnit::Percent, 14),
+    (ids::NETWORK_RECEIVE_RATE, MetricUnit::BytesPerSecond, 41),
+    (ids::NETWORK_SEND_RATE, MetricUnit::BytesPerSecond, 42),
 ];
 const CPU_TIMELINE_METRICS: [(MetricId, MetricUnit, u64); 3] = [
     (ids::CPU_TOTAL, MetricUnit::Percent, 17),
@@ -8618,11 +8741,15 @@ mod tests {
     fn combo_styles_default_validate_and_stay_independent_per_page_metric() {
         let defaults = PageViewState::default();
         let overview = defaults.combo_styles(Page::Overview);
-        assert_eq!(overview.len(), 3);
+        assert_eq!(overview.len(), 4);
         assert_eq!(overview[0].metric, "cpu.total");
         assert_eq!(overview[0].style, ComboLayerStyle::Bars);
-        assert_eq!(overview[1].style, ComboLayerStyle::Area);
-        assert_eq!(overview[2].style, ComboLayerStyle::Dotted);
+        assert_eq!(overview[1].metric, "disk.activity");
+        assert_eq!(overview[1].style, ComboLayerStyle::Line);
+        assert_eq!(overview[2].metric, "network.receive_rate");
+        assert_eq!(overview[2].style, ComboLayerStyle::Bars);
+        assert_eq!(overview[3].metric, "network.send_rate");
+        assert_eq!(overview[3].style, ComboLayerStyle::Line);
         let npu = defaults.combo_styles(Page::Npu);
         assert_eq!(npu.len(), 1);
         assert_eq!(npu[0].style, ComboLayerStyle::Bars);
@@ -10794,7 +10921,10 @@ mod tests {
             let context = context_for!(&history, &telemetry, &view);
             timeline_chart_for_metrics(&context, metrics)
         };
-        assert_eq!(timeline.series.len(), 3);
+        assert_eq!(timeline.series.len(), 4);
+        for item in &timeline.series {
+            assert_eq!(item.points.len(), timeline.buckets[0].len());
+        }
         let metas = &timeline.buckets[0];
         assert!(!metas.is_empty());
         assert!(metas.len() <= norlith_core::history::CHART_MAX_BUCKETS);

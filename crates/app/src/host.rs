@@ -3806,23 +3806,25 @@ impl App {
             viewport_height,
         );
         let context = self.page_context(page, &tokens, &self.layout, viewport, offset);
-        let world = pages::main_chart_bounds(&context)?;
-        let card = pages::screen_rect(viewport, world, offset);
-        if x < card.left || x > card.right || y < card.top || y > card.bottom {
-            return None;
-        }
         let presentation = self.page_view.presentation(page);
         let show_axes = presentation.uses_axes();
         let show_legend = pages::page_has_multi_series(page) && presentation.uses_legend();
-        let layout = crate::ui::charts::chart_layout(card, show_legend, show_axes);
-        if x < layout.plot.left
-            || x > layout.plot.right
-            || y < layout.plot.top
-            || y > layout.plot.bottom
-        {
-            return None;
+        let newest = context.newest_chart_time();
+        for world in pages::timeline_chart_bounds(&context) {
+            let card = pages::screen_rect(viewport, world, offset);
+            if x < card.left || x > card.right || y < card.top || y > card.bottom {
+                continue;
+            }
+            let layout = crate::ui::charts::chart_layout(card, show_legend, show_axes);
+            if x >= layout.plot.left
+                && x <= layout.plot.right
+                && y >= layout.plot.top
+                && y <= layout.plot.bottom
+            {
+                return Some((page, layout.plot, newest));
+            }
         }
-        Some((page, layout.plot, context.newest_chart_time()))
+        None
     }
 
     fn chart_bar_bucket_at(&self, x: f32, y: f32) -> Option<crate::ui::charts::ChartBucketMeta> {
@@ -9393,7 +9395,7 @@ mod tests {
             .node_by_id("page-combo-row-0")
             .expect("first combo row");
         assert_eq!(row.role, A11yRole::Button);
-        assert!(row.name.contains("Total"));
+        assert!(row.name.contains("CPU"));
         assert!(row.name.contains("drawing style"));
         assert!(row.name.contains("Bars"));
         assert_eq!(row.state.expanded, Some(true));

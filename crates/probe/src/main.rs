@@ -3565,6 +3565,7 @@ fn read_summary(folder: &std::path::Path) -> u32 {
         "overview-chart-expanded",
         "overview-inspecting",
         "cpu-bar-inspection",
+        "overview-trends",
         "overview-live-6h",
         "settings-latency-dropdown",
     ];

@@ -582,6 +582,14 @@ Overview summary cards now lead with Memory available (with a "used of total" de
 when both readings are available), followed by CPU, Disk activity, Network download
 (with an Upload detail when available), GPU, NPU and Battery (with the charging state
 when available). The seven destinations and navigation behaviour are unchanged.
+Overview trends now stack two plots over one shared range/presentation control row and one
+shared chart-height strip: System activity (CPU bars with disk activity line, 0-100%) and
+Network traffic (Download bars with Upload line, one speed axis). Both plots are built from
+one combined 180-bucket plan and the same inspected window, hover/keyboard inspection,
+pan/zoom and bucket drill-down; Combo defaults are keyed per plot metric (Bars/Line for
+both plots), and each plot keeps its own empty/unavailable state instead of borrowing the
+other's error. `chart_plot_at`, resize focus scrolling and bar-bucket lookup check both
+plots.
 
 Settings omits the alert banner entirely when there are no active health alerts, moving the
 section picker and cards up; the banner appears again with the live count and

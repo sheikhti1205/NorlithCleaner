@@ -2273,6 +2273,25 @@ fn run_self_check(
         );
     }
 
+    let overview_trends_shell = capture_shell(folder, CleanerSettings::default_settings());
+    overview_trends_shell.navigate(Page::Overview);
+    capture_with(
+        &overview_trends_shell,
+        folder,
+        "overview-trends",
+        SELF_CHECK_WIDTH,
+        1_000,
+        render::CaptureOptions {
+            telemetry: Some(bundle.clone()),
+            history: Some(chart_history.clone()),
+            view: Some(overview_chart_view.clone()),
+            scroll_offset: Some(520.0),
+            ..render::CaptureOptions::default()
+        },
+        &mut summary,
+        &mut failures,
+    );
+
     let overview_live_shell = capture_shell(folder, CleanerSettings::default_settings());
     overview_live_shell.navigate(Page::Overview);
     capture_with(

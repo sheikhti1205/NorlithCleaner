@@ -71,6 +71,9 @@ until a stable release exists here.
   are refused, and nothing is downloaded or installed automatically yet.
 - Overview leads with Memory available (used of total), then CPU, Disk activity, Network
   download (with Upload), GPU, NPU and Battery; each card still opens its detail page.
+  Two trend plots share the time controls, height strip, hover/zoom and inspected window:
+  System activity (CPU and disk, 0-100%) and Network traffic (download and upload on one
+  speed axis).
 - Damaged or newer `settings.json`, `history.json`, `usage.json` or `activity.txt` files
   stay byte-for-byte intact in read-only recovery; saves, clears and new activity records
   are refused with a message instead of overwriting the original data with an empty file.

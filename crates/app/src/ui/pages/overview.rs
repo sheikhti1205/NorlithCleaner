@@ -1,4 +1,4 @@
-//! Overview page: summary cards, one chart and the top CPU processes.
+//! Overview page: summary cards, two shared-time trend plots and top processes.
 
 use norlith_core::metrics::MetricUnit;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
@@ -12,13 +12,14 @@ use crate::ui::widgets::{brush_ref, height, inset, rect, width, Canvas};
 
 use super::{
     add_hit, alert_detail, alert_summary, chart_controls_layout, chart_resize_hits,
-    chart_resize_layout, clamped_chart_height, control_hits, draw_chart_card,
-    draw_nav_metric_card_entrance, draw_page_heading, draw_process_table, grid_layout,
-    metric_entry, page_header_layout, process_table_hits, process_table_layout_with_actions,
-    screen_rect, series_for_metric, timeline_chart_for_metrics, timeline_metrics_for_page,
-    visible_process_count, Action, ChartControlsLayout, ChartResizeLayout, GridLayout, HitRegion,
-    PageContext, PageOutput, ProcessEmphasis, ProcessTableLayout, BOTTOM_PADDING,
-    PAGE_HEADER_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT, SUMMARY_CARD_MIN_WIDTH,
+    chart_resize_layout, clamped_chart_height, control_hits, draw_chart_controls, draw_chart_plot,
+    draw_chart_resize_controls, draw_nav_metric_card_entrance, draw_page_heading,
+    draw_process_table, grid_layout, metric_entry, page_header_layout, process_table_hits,
+    process_table_layout_with_actions, screen_rect, series_for_metric, timeline_chart_for_metrics,
+    timeline_metrics_for_page, visible_process_count, Action, ChartControlsLayout,
+    ChartResizeLayout, GridLayout, HitRegion, PageContext, PageOutput, ProcessEmphasis,
+    ProcessTableLayout, BOTTOM_PADDING, PAGE_HEADER_HEIGHT, SECTION_GAP, SUMMARY_CARD_HEIGHT,
+    SUMMARY_CARD_MIN_WIDTH,
 };
 
 const SUMMARY_CARDS: usize = 7;
@@ -40,7 +41,11 @@ pub struct OverviewLayout {
     pub header: D2D_RECT_F,
     pub summary: GridLayout,
     pub controls: ChartControlsLayout,
+    /// System activity plot (CPU and disk activity, 0-100%).
     pub chart: D2D_RECT_F,
+    /// Network traffic plot (download and upload, shared time window).
+    pub network_chart: D2D_RECT_F,
+    /// Shared chart-height strip below both plots.
     pub resize: ChartResizeLayout,
     pub processes: ProcessTableLayout,
     pub content_height: f32,
@@ -70,7 +75,9 @@ pub fn layout_for(width: f32, process_count: usize, chart_height: f32) -> Overvi
     let controls = chart_controls_layout(width, y);
     y += controls.height + SPACE_2;
     let chart = rect(0.0, y, width, y + chart_height);
-    let resize = chart_resize_layout(width, chart.bottom);
+    y = chart.bottom + SPACE_3;
+    let network_chart = rect(0.0, y, width, y + chart_height);
+    let resize = chart_resize_layout(width, network_chart.bottom);
     y = resize.bounds.bottom + SECTION_GAP;
     let processes = process_table_layout_with_actions(width, y, process_count);
     let content_height = processes.card.bottom + BOTTOM_PADDING;
@@ -79,6 +86,7 @@ pub fn layout_for(width: f32, process_count: usize, chart_height: f32) -> Overvi
         summary,
         controls,
         chart,
+        network_chart,
         resize,
         processes,
         content_height,
@@ -328,44 +336,93 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         card_index += 1;
     }
 
+    // Both trend plots come from one combined bucket plan so their time
+    // window, gaps and inspected interval always agree.
     let metrics = timeline_metrics_for_page(Page::Overview).unwrap_or(&[]);
     let timeline = timeline_chart_for_metrics(context, metrics);
-    let labels = ["Total", "Kernel", "User"];
-    let colors = [SeriesColor::Blue, SeriesColor::Mauve, SeriesColor::Teal];
-    let reason = metric_entry(context.telemetry, ids::CPU_TOTAL)
+    let style_split = 2.min(timeline.series.len());
+    let (system_series, network_series) = timeline.series.split_at(style_split);
+    let bucket_split = 2.min(timeline.buckets.len());
+    let (system_buckets, network_buckets) = timeline.buckets.split_at(bucket_split);
+    let combo_styles = context.view.combo_layer_styles(Page::Overview);
+    let style_split = 2.min(combo_styles.len());
+    let (system_styles, network_styles) = combo_styles.split_at(style_split);
+    let presentation = context.presentation();
+    draw_chart_controls(canvas, context, &measured.controls);
+    draw_chart_resize_controls(canvas, context, &measured.resize);
+
+    let system_labels = ["CPU", "Disk"];
+    let system_colors = [SeriesColor::Blue, SeriesColor::Teal];
+    let system_reason = metric_entry(context.telemetry, ids::CPU_TOTAL)
         .and_then(|entry| entry.reason())
-        .unwrap_or("No live CPU reading is available.");
-    let input = ChartInput {
-        title: "CPU activity",
+        .or_else(|| {
+            metric_entry(context.telemetry, ids::DISK_ACTIVITY).and_then(|entry| entry.reason())
+        })
+        .unwrap_or("No live CPU or disk reading is available.");
+    let system_input = ChartInput {
+        title: "System activity",
         unit: MetricUnit::Percent,
         range: context.range(),
-        series: &timeline.series,
-        labels: &labels,
-        colors: &colors,
-        presentation: context.presentation(),
+        series: system_series,
+        labels: &system_labels,
+        colors: &system_colors,
+        presentation,
         baseline: 0.0,
         full_scale: Some(100.0),
-        unavailable_reason: Some(reason),
+        unavailable_reason: Some(system_reason),
         composition: false,
         time_window: context.chart_time_window(),
-        combo_styles: &[],
-        buckets: &timeline.buckets,
+        combo_styles: system_styles,
+        buckets: system_buckets,
         inspecting: context.is_inspecting(),
         recorded_span: context.chart_recorded_span(),
     };
-    draw_chart_card(
+    draw_chart_plot(
         canvas,
         context,
         SUMMARY_CARDS,
-        &measured.controls,
         measured.chart,
-        &input,
+        &system_input,
+    );
+
+    let network_labels = ["Download", "Upload"];
+    let network_colors = [SeriesColor::Blue, SeriesColor::Teal];
+    let network_reason = metric_entry(context.telemetry, ids::NETWORK_RECEIVE_RATE)
+        .and_then(|entry| entry.reason())
+        .or_else(|| {
+            metric_entry(context.telemetry, ids::NETWORK_SEND_RATE).and_then(|entry| entry.reason())
+        })
+        .unwrap_or("No live network transfer reading is available.");
+    let network_input = ChartInput {
+        title: "Network traffic",
+        unit: MetricUnit::BytesPerSecond,
+        range: context.range(),
+        series: network_series,
+        labels: &network_labels,
+        colors: &network_colors,
+        presentation,
+        baseline: 0.0,
+        full_scale: None,
+        unavailable_reason: Some(network_reason),
+        composition: false,
+        time_window: context.chart_time_window(),
+        combo_styles: network_styles,
+        buckets: network_buckets,
+        inspecting: context.is_inspecting(),
+        recorded_span: context.chart_recorded_span(),
+    };
+    draw_chart_plot(
+        canvas,
+        context,
+        SUMMARY_CARDS + 1,
+        measured.network_chart,
+        &network_input,
     );
 
     draw_process_table(
         canvas,
         context,
-        SUMMARY_CARDS + 1,
+        SUMMARY_CARDS + 2,
         &measured.processes,
         "Top processes",
         &context.telemetry.cpu.top_processes,
@@ -411,6 +468,7 @@ mod tests {
         assert_eq!(layout.summary.cards.len(), SUMMARY_CARDS);
         assert!(layout.content_height > layout.processes.card.bottom);
         assert!(layout.chart.top >= layout.controls.presentation.bottom);
+        assert!(layout.network_chart.top >= layout.chart.bottom);
         assert!(layout.processes.card.top >= layout.resize.bounds.bottom);
         assert_eq!(layout.processes.rows.len(), 4);
         let last = layout.processes.rows.last().expect("process row");
@@ -430,13 +488,56 @@ mod tests {
             for width in [720.0_f32, 680.0] {
                 let layout = layout_for(width, 2, height);
                 assert!((layout.chart.bottom - layout.chart.top - expected).abs() < 1e-3);
-                assert!(layout.resize.bounds.top >= layout.chart.bottom);
+                assert!(
+                    (layout.network_chart.bottom - layout.network_chart.top - expected).abs()
+                        < 1e-3
+                );
+                assert!(layout.network_chart.top >= layout.chart.bottom);
+                assert!(layout.resize.bounds.top >= layout.network_chart.bottom);
                 assert!(layout.resize.decrease.left >= 0.0);
                 assert!(layout.resize.increase.right <= width + 1e-3);
                 assert!(layout.processes.card.top >= layout.resize.bounds.bottom);
                 assert!(layout.content_height > layout.processes.card.bottom);
             }
         }
+    }
+
+    #[test]
+    fn two_trend_plots_share_controls_and_one_height_strip() {
+        let layout = layout_for(720.0, 3, crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT);
+        assert_eq!(layout.chart.left, layout.network_chart.left);
+        assert_eq!(layout.chart.right, layout.network_chart.right);
+        assert_eq!(width(layout.chart), width(layout.network_chart));
+        assert_eq!(height(layout.chart), height(layout.network_chart));
+        assert!(layout.chart.bottom <= layout.network_chart.top);
+        assert!(layout.controls.range.bottom <= layout.chart.top);
+        assert!(layout.controls.presentation.bottom <= layout.chart.top);
+        assert!(layout.controls.live.bottom <= layout.chart.top);
+        assert!(layout.controls.presentation.bottom < layout.chart.top);
+        assert!(layout.resize.bounds.top >= layout.network_chart.bottom);
+        assert!(layout.processes.card.top >= layout.resize.bounds.bottom);
+        assert_eq!(
+            crate::ui::pages::timeline_metrics_for_page(Page::Overview)
+                .map(|entries| entries.iter().map(|entry| entry.0).collect::<Vec<_>>()),
+            Some(vec![
+                ids::CPU_TOTAL,
+                ids::DISK_ACTIVITY,
+                ids::NETWORK_RECEIVE_RATE,
+                ids::NETWORK_SEND_RATE,
+            ])
+        );
+        assert_eq!(
+            crate::ui::pages::combo_series_for_page(Page::Overview)
+                .iter()
+                .map(|spec| spec.metric)
+                .collect::<Vec<_>>(),
+            vec![
+                ids::CPU_TOTAL,
+                ids::DISK_ACTIVITY,
+                ids::NETWORK_RECEIVE_RATE,
+                ids::NETWORK_SEND_RATE,
+            ]
+        );
     }
 
     #[test]
@@ -470,6 +571,7 @@ mod tests {
         }
         assert!(layout.controls.range.bottom < layout.controls.presentation.top);
         assert!(layout.chart.top > layout.controls.presentation.bottom);
+        assert!(layout.network_chart.top >= layout.chart.bottom);
         assert!(layout.processes.message.is_some());
         assert!(layout.content_height > layout.processes.card.bottom);
     }
