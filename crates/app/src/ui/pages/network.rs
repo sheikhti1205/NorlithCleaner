@@ -78,17 +78,25 @@ fn network_total_series(series: &[Series]) -> Option<Series> {
     if down.unit != MetricUnit::BytesPerSecond || up.unit != MetricUnit::BytesPerSecond {
         return None;
     }
+    let up_by_at: std::collections::BTreeMap<i64, f64> = up
+        .points
+        .iter()
+        .filter(|point| point.value.is_finite())
+        .map(|point| (point.at, point.value))
+        .collect();
     let mut points = Vec::with_capacity(down.points.len().min(up.points.len()));
-    for (a, b) in down.points.iter().zip(up.points.iter()) {
-        if a.at != b.at {
+    for a in &down.points {
+        if !a.value.is_finite() {
             continue;
         }
-        let value = if a.value.is_finite() && b.value.is_finite() {
-            a.value + b.value
-        } else {
-            f64::NAN
-        };
-        points.push(SeriesPoint { at: a.at, value });
+        if let Some(&b) = up_by_at.get(&a.at) {
+            if b.is_finite() {
+                points.push(SeriesPoint {
+                    at: a.at,
+                    value: a.value + b,
+                });
+            }
+        }
     }
     if points.iter().all(|point| !point.value.is_finite()) {
         return None;
@@ -361,9 +369,18 @@ mod tests {
             MetricUnit::BytesPerSecond,
             Provenance::History,
             vec![
-                SeriesPoint { at: 10, value: 100.0 },
-                SeriesPoint { at: 20, value: 200.0 },
-                SeriesPoint { at: 30, value: 300.0 },
+                SeriesPoint {
+                    at: 10,
+                    value: 100.0,
+                },
+                SeriesPoint {
+                    at: 20,
+                    value: 200.0,
+                },
+                SeriesPoint {
+                    at: 30,
+                    value: 300.0,
+                },
             ],
         );
         let up_series = Series::new(
@@ -371,16 +388,33 @@ mod tests {
             MetricUnit::BytesPerSecond,
             Provenance::History,
             vec![
-                SeriesPoint { at: 10, value: 50.0 },
-                SeriesPoint { at: 20, value: f64::NAN },
-                SeriesPoint { at: 30, value: 25.0 },
+                SeriesPoint {
+                    at: 10,
+                    value: 50.0,
+                },
+                SeriesPoint {
+                    at: 30,
+                    value: 25.0,
+                },
             ],
         );
         let total = network_total_series(&[down, up_series]).expect("total series");
         assert_eq!(total.metric, NETWORK_TOTAL_METRIC);
         assert_eq!(total.points.len(), 2);
-        assert_eq!(total.points[0], SeriesPoint { at: 10, value: 150.0 });
-        assert_eq!(total.points[1], SeriesPoint { at: 30, value: 325.0 });
+        assert_eq!(
+            total.points[0],
+            SeriesPoint {
+                at: 10,
+                value: 150.0
+            }
+        );
+        assert_eq!(
+            total.points[1],
+            SeriesPoint {
+                at: 30,
+                value: 325.0
+            }
+        );
     }
 
     #[test]

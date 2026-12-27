@@ -55,6 +55,8 @@ until a stable release exists here.
   Time range and presentation are dropdowns; Combo opens a Customize Combo popup that
   assigns Bars, Line, Area, Dots or Dotted to each series (and an optional overlay for a
   single series), saved per page and keyed by metric id.
+- The Network page chart plots Receive, Send and a combined Total series; a bucket missing
+  either direction stays a gap rather than under-reporting the total.
 - Settings groups its controls into six sections with a compact jump bar: Appearance & display,
   Charts, Edge rail, Alerts & quiet hours, Schedule, and Data & maintenance. The Charts card
   offers the three fill-direction tiles (Left, Center, Right) with small labelled diagrams of
