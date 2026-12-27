@@ -64,6 +64,8 @@ until a stable release exists here.
 - The self-check stitches one full-page PNG per page from overlapping native viewport
   strips, and layout tests sweep every page's scroll range for stable heights and valid
   hit regions.
+- Before a new program version opens local data, every existing profile file is copied
+  and verified under `backups/`; a failed backup stops startup instead of overwriting.
 - The Network page chart plots Receive, Send and a combined Total series; a bucket missing
   either direction stays a gap rather than under-reporting the total.
 - Settings groups its controls into six sections with a compact jump bar: Appearance & display,

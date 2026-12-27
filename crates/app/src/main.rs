@@ -14,6 +14,7 @@ mod host;
 mod media;
 mod paint;
 mod process_audit;
+mod profile_backup;
 mod rail;
 mod rail_paint;
 mod render;
@@ -52,7 +53,7 @@ use norlith_platform::power::PowerSnapshot;
 use norlith_platform::settings_location;
 use norlith_platform::single_instance::{SingleInstanceGuard, DEFAULT_NAME as INSTANCE_NAME};
 
-use windows::core::w;
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -103,6 +104,16 @@ fn folder_from(arguments: &[String]) -> Option<PathBuf> {
     named_folder(arguments, "--self-check")
 }
 
+/// Copies the local profile files into `backups/` before a new program version
+/// opens its stores. A failed copy stops startup rather than risking overwrites.
+fn ensure_profile_backup() -> Result<(), String> {
+    let settings = settings_location::default_path();
+    let Some(profile_dir) = settings.parent() else {
+        return Ok(());
+    };
+    profile_backup::prepare_profile_for_current_version(profile_dir).map(|_| ())
+}
+
 fn named_value(arguments: &[String], flag: &str) -> Option<String> {
     arguments
         .windows(2)
@@ -118,6 +129,10 @@ fn named_value(arguments: &[String], flag: &str) -> Option<String> {
 /// and the global protected names, records the real report in Activity and updates
 /// the schedule's last-run time before returning.
 fn run_schedule_launch(schedule_id: &str) -> u8 {
+    if let Err(error) = ensure_profile_backup() {
+        eprintln!("Norlith Cleaner schedule: {error}");
+        return 1;
+    }
     let shell = Shell::new(settings_location::default_path());
     let runtime = shell.schedule_runtime();
     let now_unix_ms = system_time_to_unix_ms(SystemTime::now());
@@ -597,6 +612,24 @@ fn run() -> u8 {
     if !instance.is_first_instance() {
         instance.signal_owner();
         return 0;
+    }
+
+    if let Err(error) = ensure_profile_backup() {
+        unsafe {
+            let message: Vec<u16> = format!(
+                "Norlith Cleaner could not back up the local profile before starting this version, so it stopped to protect your data.\n\n{error}"
+            )
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+            let _ = MessageBoxW(
+                None,
+                PCWSTR(message.as_ptr()),
+                w!("Norlith Cleaner"),
+                MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+            );
+        }
+        return 1;
     }
 
     let shell = Shell::new(settings_location::default_path());

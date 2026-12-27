@@ -505,6 +505,13 @@ of raw dotted ids, and the Settings/About/Activity copy uses "Copy diagnostic de
 "Import previous cleanup choices" and "temporary view" rather than "legacy" or
 "diagnostic build" jargon.
 
+Before a different program version opens the local stores, every existing profile file
+(settings.json, history.json, usage.json, activity.txt) is copied byte-for-byte into
+`backups/pre-<version>/` (or `from-<old>` when a previous marker exists) and verified, with
+a `.profile-version` marker written only after the copy succeeds. A failed backup stops
+startup with a message rather than letting a new version overwrite older data; no backup is
+deleted automatically.
+
 The first launch shows a welcome popup and then asks how long reading history should be kept;
 finishing either choice sets `onboardingSeen`. A short "What's new" notice is shown once to an
 existing profile when `whatsNewSeen` does not match the current notice identifier
