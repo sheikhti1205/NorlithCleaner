@@ -3398,6 +3398,15 @@ fn draw_text_fit(
     let _ = canvas.text(&fitted, bounds, size, weight, align, vertical_center, brush);
 }
 
+/// Header width available to an inspection status after reserving room for the
+/// chart title. The title keeps its width up to 60% of the header so a long
+/// status can never collapse it to nothing; the status truncates instead.
+fn status_width_budget(header_width: f32, title_width: f32) -> f32 {
+    let header_width = header_width.max(0.0);
+    let title_reserve = title_width.clamp(0.0, header_width * 0.6);
+    (header_width - title_reserve - SPACE_2).max(0.0)
+}
+
 fn draw_header(canvas: &Canvas<'_>, layout: &ChartLayout, input: &ChartInput<'_>) {
     if height(layout.header) <= 0.0 {
         return;
@@ -3423,7 +3432,11 @@ fn draw_header(canvas: &Canvas<'_>, layout: &ChartLayout, input: &ChartInput<'_>
     if let Some(status) = inspection_status_text(input) {
         let available = (right - layout.header.left).max(0.0);
         let width_text = estimated_text_width_at_scale(&status, TYPE_MICRO, text_scale_factor());
-        let status_width = width_text.min(available).max(0.0);
+        let title_width =
+            estimated_text_width_at_scale(input.title, TYPE_SECTION, text_scale_factor());
+        let status_width = width_text
+            .min(status_width_budget(available, title_width))
+            .max(0.0);
         if status_width > 0.0 {
             let status_bounds = rect(
                 (right - status_width).max(layout.header.left),
@@ -7442,5 +7455,16 @@ mod tests {
         let gap_domains = line_domains_with_time(&gap_series, Some(left_window));
         assert!(chart::scale_x(gap_domains.x, plot, start as f64) < 1e-9);
         assert!(gap_domains.y.contains(1.0) && gap_domains.y.contains(4.0));
+    }
+
+    #[test]
+    fn inspection_status_budget_reserves_room_for_the_title() {
+        // A short title leaves most of the header to the status, minus the gap.
+        assert_eq!(status_width_budget(300.0, 100.0), 300.0 - 100.0 - SPACE_2);
+        // A very long title only reserves 60% of the header, never all of it.
+        assert_eq!(status_width_budget(300.0, 1000.0), 120.0 - SPACE_2);
+        // Degenerate widths clamp to zero instead of negative space.
+        assert_eq!(status_width_budget(0.0, 100.0), 0.0);
+        assert_eq!(status_width_budget(10.0, 0.0), (10.0 - SPACE_2).max(0.0));
     }
 }
