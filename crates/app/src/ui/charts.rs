@@ -1335,12 +1335,7 @@ fn position_timeline_bars(
         .iter()
         .map(|category| bucket_duration_at(input, category.at))
         .collect();
-    let nominal = durations
-        .iter()
-        .flatten()
-        .copied()
-        .max()
-        .unwrap_or(0);
+    let nominal = durations.iter().flatten().copied().max().unwrap_or(0);
     for (category_index, category) in categories.iter().enumerate() {
         let Some(target_x) = timeline_x_for_at(input, category.at, plot) else {
             continue;

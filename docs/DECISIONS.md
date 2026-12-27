@@ -430,6 +430,10 @@ are drawn only within the recorded span, so no future time and no pre-recording 
 as data. Inspected windows ignore the fill direction, and preview data keeps its generated span. A timeline series with at least one finite point is Ready, so a
 single retained aggregate still renders honestly on every range instead of appearing empty.
 
+Timeline bars in a shorter partial bucket (for example the shorter final bucket at the window
+edge) narrow in proportion to the bucket's duration relative to a full bucket, instead of
+keeping a full-width slot while their centre is aligned to timeline time.
+
 The Network page chart adds a third "Total" series beside Receive and Send, summing both
 directions where both were measured in the same bucket; buckets missing either direction stay
 gaps instead of under-reporting. Its bucket metadata adds average, min and max the same way.
