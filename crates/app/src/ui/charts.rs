@@ -7517,6 +7517,30 @@ mod tests {
     }
 
     #[test]
+    fn single_percentage_aggregate_keeps_zero_floor_and_positive_ceiling() {
+        let one = [series(Provenance::History, &[(60, 42.0)])];
+        for presentation in [ChartPresentation::Line, ChartPresentation::Combo] {
+            let domains = if presentation == ChartPresentation::Combo {
+                input_combo_domains(&input(&one, presentation), ChartWindow::FULL)
+            } else {
+                input_line_domains(&input(&one, presentation), ChartWindow::FULL)
+            };
+            assert!(domains.y.min >= 0.0);
+            assert!(domains.y.max > 42.0);
+        }
+        let zero = [series(Provenance::History, &[(60, 0.0)])];
+        for presentation in [ChartPresentation::Line, ChartPresentation::Combo] {
+            let domains = if presentation == ChartPresentation::Combo {
+                input_combo_domains(&input(&zero, presentation), ChartWindow::FULL)
+            } else {
+                input_line_domains(&input(&zero, presentation), ChartWindow::FULL)
+            };
+            assert_eq!(domains.y.min, 0.0);
+            assert!(domains.y.max > 0.0);
+        }
+    }
+
+    #[test]
     fn partial_timeline_bucket_bars_are_narrower_than_full_buckets() {
         let data = [series(Provenance::History, &[(30, 2.0), (75, 4.0)])];
         let mut spec = input(&data, ChartPresentation::Bars);

@@ -3942,17 +3942,26 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
                 .take(10)
                 .collect::<String>()
         });
+        let bytes = context.history.storage_bytes();
+        let stored = crate::history_store::format_storage_size(bytes);
+        let pressure = if bytes >= crate::history_store::HISTORY_STORAGE_WARNING_BYTES {
+            " Above warning size."
+        } else {
+            ""
+        };
         let history_text = if metric_count == 0 {
             format!("Metric history is empty. Keep reading history: {kept}.")
         } else if context.history.is_persistent() {
             match oldest_date {
-                Some(date) => {
-                    format!("Metric history: {metric_count} metrics since {date}. Kept: {kept}.")
-                }
-                None => format!("Metric history: {metric_count} metrics stored locally."),
+                Some(date) => format!(
+                    "Metric history: {metric_count} metrics since {date}, {stored}. Kept: {kept}.{pressure}"
+                ),
+                None => format!(
+                    "Metric history: {metric_count} metrics stored locally, {stored}. Kept: {kept}.{pressure}"
+                ),
             }
         } else {
-            format!("Metric history: {metric_count} metrics in memory only (diagnostic).")
+            format!("Metric history: {metric_count} metrics in memory only ({stored}, diagnostic).")
         };
         canvas.text_caption(
             &charts::fit_text(&history_text, width(history_bounds), TYPE_CAPTION),

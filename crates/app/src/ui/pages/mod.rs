@@ -66,8 +66,8 @@ use crate::ui::tokens::{
 };
 use crate::ui::widgets::{
     brush_ref, clamp01, clamp_scroll_offset, contains, dropdown_hit, dropdown_layout, height,
-    inset, rect, width, ButtonKind, ButtonVisual, Canvas, ChipTone, DropdownLayout, TextAlign,
-    DROPDOWN_OPTION_HEIGHT,
+    inset, rect, scrollbar_geometry, scrollbar_offset_at, width, ButtonKind, ButtonVisual, Canvas,
+    ChipTone, DropdownLayout, ScrollbarGeometry, TextAlign, DROPDOWN_OPTION_HEIGHT,
 };
 use crate::ui::{self, ShellLayout};
 
@@ -2098,21 +2098,51 @@ pub fn paint_chart_menu(canvas: &Canvas<'_>, context: &PageContext<'_>, menu: &C
         .position(|(action, _)| context.hover == Some(*action));
     let highlighted = Some(menu.highlighted.min(entries.len().saturating_sub(1)));
     canvas.dropdown_options(&layout, &labels, selected, highlighted, hovered, &[]);
-    if layout.content_height > height(layout.list) + 0.001 && layout.max_scroll > 0.0 {
-        let track = rect(
-            (layout.list.right - 10.0).max(layout.list.left),
-            layout.list.top,
-            (layout.list.right - 4.0).max(layout.list.left),
-            layout.list.bottom,
-        );
+    if let Some(geometry) = chart_menu_scrollbar(&layout) {
         let _ = canvas.scrollbar(
-            track,
+            geometry.track,
             layout.content_height,
             height(layout.list),
             layout.scroll_offset,
             false,
         );
     }
+}
+
+/// Scrollbar thumb and track of an open chart selector list when its options
+/// overflow the available list height.
+pub fn chart_menu_scrollbar(layout: &DropdownLayout) -> Option<ScrollbarGeometry> {
+    if layout.content_height <= height(layout.list) + 0.001 || layout.max_scroll <= 0.0 {
+        return None;
+    }
+    let track = rect(
+        (layout.list.right - 10.0).max(layout.list.left),
+        layout.list.top,
+        (layout.list.right - 4.0).max(layout.list.left),
+        layout.list.bottom,
+    );
+    scrollbar_geometry(
+        track,
+        layout.content_height,
+        height(layout.list),
+        layout.scroll_offset,
+    )
+}
+
+/// First visible option index after dragging the open menu's scrollbar to `y`.
+pub fn chart_menu_scroll_start_at(layout: &DropdownLayout, y: f32) -> usize {
+    let Some(geometry) = chart_menu_scrollbar(layout) else {
+        return 0;
+    };
+    let offset = scrollbar_offset_at(
+        geometry.track,
+        layout.content_height,
+        height(layout.list),
+        y,
+    );
+    let max_start = ((layout.max_scroll / DROPDOWN_OPTION_HEIGHT).ceil().max(0.0) as usize)
+        .min(layout.options.len().saturating_sub(1));
+    ((offset / DROPDOWN_OPTION_HEIGHT).round().max(0.0) as usize).min(max_start)
 }
 
 /// Chart presentations the page selectors expose.
@@ -8387,6 +8417,26 @@ mod tests {
         }
         let hidden = control_hits(Page::Cpu, viewport, 1000.0, &controls);
         assert!(hidden.is_empty());
+    }
+
+    #[test]
+    fn chart_menu_scrollbar_geometry_maps_drag_positions() {
+        let field = rect(10.0, 200.0, 210.0, 234.0);
+        let viewport = rect(0.0, 0.0, 400.0, 300.0);
+        let short = dropdown_layout(field, 3, viewport, 0.0);
+        assert!(chart_menu_scrollbar(&short).is_none());
+        let tall = dropdown_layout(field, 14, viewport, 0.0);
+        let geometry = chart_menu_scrollbar(&tall).expect("overflowing menu scrollbar");
+        assert!(geometry.track.top >= viewport.top);
+        assert!(geometry.track.bottom <= viewport.bottom);
+        assert_eq!(chart_menu_scroll_start_at(&tall, tall.list.top), 0);
+        let bottom = chart_menu_scroll_start_at(&tall, tall.list.bottom);
+        let max_start = ((tall.max_scroll / DROPDOWN_OPTION_HEIGHT).ceil().max(0.0) as usize)
+            .min(tall.options.len().saturating_sub(1));
+        assert!(max_start > 1);
+        assert_eq!(bottom, max_start);
+        let middle = chart_menu_scroll_start_at(&tall, (tall.list.top + tall.list.bottom) * 0.5);
+        assert!(middle > 0 && middle < bottom);
     }
 
     #[test]

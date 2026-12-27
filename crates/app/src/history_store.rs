@@ -248,6 +248,14 @@ impl HistoryStore {
         self.history.to_json().map_err(HistoryStoreError::History)
     }
 
+    /// Current serialized size of the stored reading history in bytes, used for
+    /// storage reporting and pressure warnings.
+    pub fn storage_bytes(&self) -> u64 {
+        self.to_json_text()
+            .map(|text| text.len() as u64)
+            .unwrap_or(0)
+    }
+
     /// Clears samples, rollups and lifetime totals. When backed by a file, the
     /// empty document is saved atomically; a failed save leaves the store as it
     /// was and returns the error.
@@ -447,6 +455,24 @@ impl TempDir {
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Serialized history size at which the app warns that reading history is
+/// approaching a practical working size. Nothing is deleted automatically.
+pub const HISTORY_STORAGE_WARNING_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Compact human-readable storage size, e.g. `0.8 MB` or `512 B`.
+pub fn format_storage_size(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = 1024.0 * 1024.0;
+    let value = bytes as f64;
+    if value >= MIB {
+        format!("{:.1} MB", value / MIB)
+    } else if value >= KIB {
+        format!("{:.1} KB", value / KIB)
+    } else {
+        format!("{bytes} B")
     }
 }
 
@@ -848,5 +874,17 @@ mod tests {
             .chart_buckets("missing", Range::Live, window)
             .is_none());
         assert!(!store.has_chart_observations("missing", Range::Live, window));
+    }
+
+    #[test]
+    fn storage_size_counts_serialized_history_and_formats_units() {
+        let mut store = HistoryStore::new_in_memory();
+        let empty_bytes = store.storage_bytes();
+        assert!(empty_bytes > 0);
+        assert!(store.record_live(1_000, "cpu.total", "percent", 12.5));
+        assert!(store.storage_bytes() > empty_bytes);
+        assert_eq!(format_storage_size(512), "512 B");
+        assert_eq!(format_storage_size(1536), "1.5 KB");
+        assert_eq!(format_storage_size(64 * 1024 * 1024), "64.0 MB");
     }
 }

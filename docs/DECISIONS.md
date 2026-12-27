@@ -470,7 +470,11 @@ that window on startup and whenever settings change, then persists the result. U
 and cleanup receipts are separate archives with their own clear actions, so this control never
 removes them. The default remains "all" until the user changes it. The Data & maintenance
 storage note reports how many metrics are stored, the local date the oldest reading was
-recorded, and the active "Keep reading history" choice.
+recorded, the serialized size of the stored readings, and the active "Keep reading history"
+choice. When stored readings reach 64 MB the app shows a one-per-session warning dialog that
+deletes nothing and offers "Open storage settings"; confirming it opens Settings at the
+retention control. All chart selector lists with overflowing options draw a draggable
+scrollbar wired to the same option scrolling as the keyboard and wheel.
 
 The first launch shows a welcome popup and then asks how long reading history should be kept;
 finishing either choice sets `onboardingSeen`. A short "What's new" notice is shown once to an

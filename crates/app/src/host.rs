@@ -164,6 +164,8 @@ const CHART_DRILL_MOVE_TOLERANCE_DIP: f32 = 4.0;
 /// Number of telemetry ticks between periodic history flushes; five ticks
 /// keeps the worst case near fifty seconds at the slowest latency setting.
 const HISTORY_FLUSH_TICKS: u32 = 5;
+/// Ticks between storage-pressure checks of the serialized reading history.
+const STORAGE_WARNING_CHECK_TICKS: u32 = 60;
 /// Seconds without user input after which foreground sessions stop accruing.
 const IDLE_FOREGROUND_CUTOFF_SECONDS: u64 = 300;
 /// Longest single sample gap credited to a foreground app.
@@ -239,6 +241,7 @@ enum DialogAction {
         json: bool,
     },
     AcknowledgeAlerts,
+    StorageWarning,
     #[cfg(feature = "product")]
     Process,
 }
@@ -272,6 +275,7 @@ enum DialogEffect {
         json: bool,
     },
     AcknowledgeAlerts,
+    StorageWarning,
     #[cfg(feature = "product")]
     Process,
 }
@@ -610,6 +614,7 @@ struct App {
     layout: ShellLayout,
     exit_requested: bool,
     dragging_scrollbar: bool,
+    chart_menu_scroll_drag: bool,
     dragging_rail_size: bool,
     dragging_rail_position: bool,
     dragging_app_ui_scale: bool,
@@ -658,6 +663,7 @@ struct App {
     last_status_seen: String,
     toast_text: String,
     toast_exiting: bool,
+    storage_warning_shown: bool,
     paint_count: usize,
     telemetry_paint_count: usize,
     animation_paint_count: usize,
@@ -817,6 +823,52 @@ impl App {
     fn chart_menu_option_at(&self, menu: &pages::ChartMenuState, x: f32, y: f32) -> Option<usize> {
         let layout = self.chart_menu_layout_current(menu)?;
         dropdown_hit(&layout, x, y)
+    }
+
+    fn chart_menu_scrollbar_at(&self, menu: &pages::ChartMenuState, x: f32, y: f32) -> bool {
+        let Some(layout) = self.chart_menu_layout_current(menu) else {
+            return false;
+        };
+        let Some(geometry) = pages::chart_menu_scrollbar(&layout) else {
+            return false;
+        };
+        crate::ui::widgets::contains(geometry.track, x, y)
+    }
+
+    fn begin_chart_menu_scroll_drag(&mut self, y: f32) {
+        let Some(menu) = self.shell.chart_menu() else {
+            return;
+        };
+        let Some(layout) = self.chart_menu_layout_current(&menu) else {
+            return;
+        };
+        if pages::chart_menu_scrollbar(&layout).is_none() {
+            return;
+        }
+        self.chart_menu_scroll_drag = true;
+        unsafe {
+            let _ = SetCapture(self.window);
+        }
+        self.drag_chart_menu_scroll_to(y);
+    }
+
+    fn drag_chart_menu_scroll_to(&mut self, y: f32) {
+        if !self.chart_menu_scroll_drag {
+            return;
+        }
+        let Some(menu) = self.shell.chart_menu() else {
+            return;
+        };
+        let Some(layout) = self.chart_menu_layout_current(&menu) else {
+            return;
+        };
+        let start = pages::chart_menu_scroll_start_at(&layout, y);
+        if start != menu.scroll_start {
+            let mut next = menu;
+            next.scroll_start = start;
+            self.shell.set_chart_menu(Some(next));
+            invalidate(self.window);
+        }
     }
 
     fn ensure_chart_menu_highlight_visible(&mut self) {
@@ -1846,6 +1898,28 @@ impl App {
             }
             self.history_dirty = false;
         }
+    }
+
+    fn maybe_warn_storage_pressure(&mut self) {
+        if self.storage_warning_shown || self.dialog.is_some() || self.shell.preview_data() {
+            return;
+        }
+        let bytes = self.history.storage_bytes();
+        if bytes < crate::history_store::HISTORY_STORAGE_WARNING_BYTES {
+            return;
+        }
+        self.storage_warning_shown = true;
+        let size = crate::history_store::format_storage_size(bytes);
+        let mut dialog = Dialog::confirmation(
+            "Reading history is using more storage",
+            format!(
+                "Recorded readings use about {size} on this PC. Nothing was deleted. Change how long readings are kept, or clear them, in Settings."
+            ),
+            "Open storage settings",
+            false,
+        );
+        dialog.cancel_label = Some("Not now".to_string());
+        self.open_dialog(dialog, DialogAction::StorageWarning);
     }
 
     fn evaluate_live_alerts(&mut self) {
@@ -3241,6 +3315,9 @@ impl App {
         if self.telemetry_ticks % HISTORY_FLUSH_TICKS == 0 {
             self.flush_history_periodic();
         }
+        if self.telemetry_ticks % STORAGE_WARNING_CHECK_TICKS == 0 {
+            self.maybe_warn_storage_pressure();
+        }
         self.run_schedule_tick(false);
     }
 
@@ -3510,12 +3587,17 @@ impl App {
             || self.dragging_app_ui_scale
             || self.dragging_app_text_scale
             || self.dragging_rail_text_scale;
-        if self.dragging_scrollbar || rail_drag || chart_released.is_some() {
+        if self.dragging_scrollbar
+            || self.chart_menu_scroll_drag
+            || rail_drag
+            || chart_released.is_some()
+        {
             if rail_drag {
                 self.shell.finish_rail_preview(true);
                 self.flush_rail_edit();
             }
             self.dragging_scrollbar = false;
+            self.chart_menu_scroll_drag = false;
             self.dragging_rail_size = false;
             self.dragging_rail_position = false;
             self.dragging_app_ui_scale = false;
@@ -4167,8 +4249,7 @@ impl App {
             DialogEffect::OnboardingRetention { open_settings } => {
                 self.shell.complete_onboarding();
                 if open_settings {
-                    self.navigate(Page::Settings);
-                    self.jump_settings_section(pages::settings::SettingsSection::Data);
+                    self.open_settings_row(SettingsRow::Retention);
                 }
             }
             DialogEffect::WhatsNew => {
@@ -4214,6 +4295,9 @@ impl App {
             }
             DialogEffect::AcknowledgeAlerts => {
                 self.acknowledge_alerts();
+            }
+            DialogEffect::StorageWarning => {
+                self.open_settings_row(SettingsRow::Retention);
             }
             #[cfg(feature = "product")]
             DialogEffect::Process => {
@@ -5184,6 +5268,10 @@ impl App {
             }
         }
         if let Some(menu) = self.shell.chart_menu() {
+            if self.chart_menu_scrollbar_at(&menu, x, y) {
+                self.begin_chart_menu_scroll_drag(y);
+                return;
+            }
             let option = self.chart_menu_option_at(&menu, x, y);
             let field_region = self.page_hit_region(x, y).filter(|region| {
                 matches!(
@@ -5328,6 +5416,8 @@ impl App {
         self.mouse = Some((x, y));
         if self.dragging_scrollbar {
             self.drag_scrollbar_to(y);
+        } else if self.chart_menu_scroll_drag {
+            self.drag_chart_menu_scroll_to(y);
         } else if self.dragging_rail_size {
             self.drag_rail_size_to(x, y);
         } else if self.dragging_rail_position {
@@ -5396,7 +5486,14 @@ impl App {
             next.brand = ui::brand_hit(&self.layout, x, y);
             next.search = ui::search_button_hit(&self.layout, x, y);
             next.scrollbar = self.dragging_scrollbar || self.scrollbar_hit(x, y);
-            next.page_action = if self.dragging_scrollbar || self.chart_resize_drag.is_some() {
+            next.page_action = if self.chart_menu_scroll_drag
+                || self
+                    .shell
+                    .chart_menu()
+                    .is_some_and(|menu| self.chart_menu_scrollbar_at(&menu, x, y))
+            {
+                None
+            } else if self.dragging_scrollbar || self.chart_resize_drag.is_some() {
                 None
             } else if let Some(menu) = self.shell.chart_menu() {
                 if let Some(index) = self.chart_menu_option_at(&menu, x, y) {
@@ -5467,6 +5564,7 @@ fn dialog_effect(choice: DialogChoice, action: DialogAction, kind: DialogKind) -
                 export_only(kind, DialogEffect::Export { range, json })
             }
             DialogAction::AcknowledgeAlerts => alert_only(kind, DialogEffect::AcknowledgeAlerts),
+            DialogAction::StorageWarning => confirmation_only(kind, DialogEffect::StorageWarning),
             #[cfg(feature = "product")]
             DialogAction::Process => confirmation_only(kind, DialogEffect::Process),
         },
@@ -6647,6 +6745,7 @@ unsafe extern "system" fn window_proc(
                         app.flush_rail_edit();
                     }
                     app.dragging_scrollbar = false;
+                    app.chart_menu_scroll_drag = false;
                     app.dragging_rail_size = false;
                     app.dragging_rail_position = false;
                     app.dragging_app_ui_scale = false;
@@ -7218,6 +7317,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             layout,
             exit_requested: false,
             dragging_scrollbar: false,
+            chart_menu_scroll_drag: false,
             dragging_rail_size: false,
             dragging_rail_position: false,
             dragging_app_ui_scale: false,
@@ -7266,6 +7366,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             last_status_seen: String::new(),
             toast_text: String::new(),
             toast_exiting: false,
+            storage_warning_shown: false,
             paint_count: 0,
             telemetry_paint_count: 0,
             animation_paint_count: 0,
@@ -7282,6 +7383,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
         }
         app.apply_retention_policy();
         app.evaluate_live_alerts();
+        app.maybe_warn_storage_pressure();
         let initial_usage_bundle = app.telemetry.clone();
         if app.record_usage_samples(&initial_usage_bundle) {
             app.usage_dirty = true;
@@ -8257,6 +8359,40 @@ mod tests {
                 DialogEffect::None
             );
         }
+    }
+
+    #[test]
+    fn storage_warning_opens_settings_only_on_confirm() {
+        assert_eq!(
+            dialog_effect(
+                DialogChoice::Confirm,
+                DialogAction::StorageWarning,
+                DialogKind::Confirmation
+            ),
+            DialogEffect::StorageWarning
+        );
+        for kind in [DialogKind::Alert, DialogKind::Receipt, DialogKind::Export] {
+            assert_eq!(
+                dialog_effect(DialogChoice::Confirm, DialogAction::StorageWarning, kind),
+                DialogEffect::None
+            );
+        }
+        assert_eq!(
+            dialog_effect(
+                DialogChoice::Cancel,
+                DialogAction::StorageWarning,
+                DialogKind::Confirmation
+            ),
+            DialogEffect::None
+        );
+        assert_eq!(
+            dialog_effect(
+                DialogChoice::Dismiss,
+                DialogAction::StorageWarning,
+                DialogKind::Confirmation
+            ),
+            DialogEffect::None
+        );
     }
 
     #[test]

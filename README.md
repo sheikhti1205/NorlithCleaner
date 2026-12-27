@@ -63,7 +63,9 @@ until a stable release exists here.
   offers the three fill-direction tiles (Left, Center, Right) with small labelled diagrams of
   each fixed-scale mode and the shared chart height with minus, plus and Reset. Data &
   maintenance includes "Keep reading history" with All (default), 1 year, 6 months and
-  3 months; a shorter choice trims stored metric readings older than that window.
+  3 months; a shorter choice trims stored metric readings older than that window. The
+  storage note shows stored size and oldest date, and a warning at 64 MB offers to open
+  the retention control without deleting anything.
 - The first launch shows a short welcome popup, then asks how long reading history should be
   kept. Keeping everything is the default; choosing "Change in Settings" opens the control.
   The first step of the answer is remembered so the popup does not return every launch.
