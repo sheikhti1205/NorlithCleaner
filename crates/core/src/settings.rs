@@ -429,7 +429,7 @@ pub const DATA_CHART_SECTION_COUNT: usize = 11;
 /// Timeline chart card height bounds, default and button step, in DIPs.
 pub const CHART_HEIGHT_MIN_DIP: u32 = 278;
 pub const CHART_HEIGHT_MAX_DIP: u32 = 640;
-pub const CHART_HEIGHT_DEFAULT_DIP: u32 = 340;
+pub const CHART_HEIGHT_DEFAULT_DIP: u32 = 320;
 pub const CHART_HEIGHT_STEP_DIP: u32 = 20;
 
 /// Clamps a persisted or requested timeline chart height to the supported range.
@@ -440,7 +440,7 @@ pub fn clamp_chart_height_dip(value: u32) -> u32 {
 /// Live timeline window bounds and default, in seconds.
 pub const CHART_LIVE_WINDOW_MIN_SECONDS: u32 = 60;
 pub const CHART_LIVE_WINDOW_MAX_SECONDS: u32 = 86_400;
-pub const CHART_LIVE_WINDOW_DEFAULT_SECONDS: u32 = 21_600;
+pub const CHART_LIVE_WINDOW_DEFAULT_SECONDS: u32 = 60;
 
 /// Clamps a persisted or requested Live timeline window to the supported range.
 pub fn clamp_chart_live_window_seconds(value: u32) -> u32 {
@@ -453,32 +453,39 @@ pub enum ChartFillDirection {
     /// Recording starts at the left edge and the trace grows right; the future stays blank.
     #[default]
     FromLeft,
+    /// The elapsed span is centred in the fixed window; any odd spare slot sits on the right.
+    Center,
     /// Keeps the newest reading at the right edge; the past stays blank.
     FromRight,
 }
 
 impl ChartFillDirection {
-    pub const ALL: [Self; 2] = [Self::FromLeft, Self::FromRight];
+    pub const ALL: [Self; 3] = [Self::FromLeft, Self::Center, Self::FromRight];
 
     pub fn name(self) -> &'static str {
         match self {
-            ChartFillDirection::FromLeft => "From left",
-            ChartFillDirection::FromRight => "From right",
+            ChartFillDirection::FromLeft => "Left",
+            ChartFillDirection::Center => "Center",
+            ChartFillDirection::FromRight => "Right",
         }
     }
 
     pub fn key(self) -> &'static str {
         match self {
-            ChartFillDirection::FromLeft => "from-left",
-            ChartFillDirection::FromRight => "from-right",
+            ChartFillDirection::FromLeft => "left",
+            ChartFillDirection::Center => "center",
+            ChartFillDirection::FromRight => "right",
         }
     }
 
-    /// Reads a persisted or requested fill direction; unknown values fall back to FromLeft.
+    /// Reads a persisted or requested fill direction; unknown values fall back to Left.
     pub fn parse(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
-            "from-right" | "from right" | "right" | "right-to-left" | "rtl" => {
+            "right" | "from-right" | "from right" | "right-to-left" | "rtl" => {
                 ChartFillDirection::FromRight
+            }
+            "center" | "centre" | "middle" | "centered" | "centred" | "from-center" => {
+                ChartFillDirection::Center
             }
             _ => ChartFillDirection::FromLeft,
         }
@@ -735,6 +742,8 @@ pub struct CleanerSettings {
     /// Global telemetry interval, in milliseconds, shared by the main window
     /// and the rail.
     pub update_latency_ms: u32,
+    /// Whether the first-launch onboarding has been acknowledged.
+    pub onboarding_seen: bool,
     pub health_alerts: HealthAlertSettings,
     /// Cleanup schedules, persisted with their last run so cooldowns survive a restart.
     pub schedules: Vec<CleanupSchedule>,
@@ -791,6 +800,7 @@ impl CleanerSettings {
             rail_retract_ms: RAIL_RETRACT_DEFAULT_MS,
             toast_duration_ms: TOAST_DURATION_DEFAULT_MS,
             update_latency_ms: UPDATE_LATENCY_DEFAULT_MS,
+            onboarding_seen: false,
             health_alerts: HealthAlertSettings::default_settings(),
             schedules: Vec::new(),
             protected_process_names: Vec::new(),
@@ -1124,6 +1134,9 @@ impl SettingsStore for JsonSettingsStore {
             .and_then(Value::as_str)
             .map(ChartFillDirection::parse)
             .unwrap_or(ChartFillDirection::FromLeft);
+        let onboarding_seen = get_ci(&document, "onboardingSeen")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let data_chart_modes = parse_data_chart_modes(&document);
         let icon_pack = get_ci(&document, "iconPack")
             .and_then(Value::as_str)
@@ -1188,6 +1201,7 @@ impl SettingsStore for JsonSettingsStore {
                 chart_live_window_seconds,
                 chart_height_dip,
                 chart_fill_direction,
+                onboarding_seen,
                 data_chart_modes,
                 icon_pack,
                 app_ui_scale_percent,
@@ -1385,6 +1399,10 @@ impl SettingsStore for JsonSettingsStore {
         document.insert(
             "chartFillDirection".to_string(),
             json!(settings.chart_fill_direction.key()),
+        );
+        document.insert(
+            "onboardingSeen".to_string(),
+            json!(settings.onboarding_seen),
         );
         document.insert(
             "dataChartModes".to_string(),
@@ -2709,16 +2727,26 @@ mod tests {
             ChartFillDirection::FromRight
         );
         assert_eq!(
+            ChartFillDirection::parse("center"),
+            ChartFillDirection::Center
+        );
+        assert_eq!(
+            ChartFillDirection::parse("centre"),
+            ChartFillDirection::Center
+        );
+        assert_eq!(
             ChartFillDirection::parse("sideways"),
             ChartFillDirection::FromLeft
         );
 
         let defaults = CleanerSettings::default_settings();
         assert_eq!(defaults.chart_fill_direction, ChartFillDirection::FromLeft);
-        assert_eq!(ChartFillDirection::FromLeft.key(), "from-left");
-        assert_eq!(ChartFillDirection::FromRight.key(), "from-right");
-        assert_eq!(ChartFillDirection::FromLeft.name(), "From left");
-        assert_eq!(ChartFillDirection::FromRight.name(), "From right");
+        assert_eq!(ChartFillDirection::FromLeft.key(), "left");
+        assert_eq!(ChartFillDirection::Center.key(), "center");
+        assert_eq!(ChartFillDirection::FromRight.key(), "right");
+        assert_eq!(ChartFillDirection::FromLeft.name(), "Left");
+        assert_eq!(ChartFillDirection::Center.name(), "Center");
+        assert_eq!(ChartFillDirection::FromRight.name(), "Right");
 
         let dir = TempDir::new();
         let store = JsonSettingsStore::new(dir.file());
@@ -2729,7 +2757,7 @@ mod tests {
             })
             .unwrap();
         let json = fs::read_to_string(dir.file()).unwrap();
-        assert!(json.contains("\"chartFillDirection\": \"from-right\""));
+        assert!(json.contains("\"chartFillDirection\": \"right\""));
         let loaded = store.load();
         assert!(loaded.warning.is_none());
         assert_eq!(
@@ -2772,10 +2800,10 @@ mod tests {
     }
 
     #[test]
-    fn chart_height_defaults_to_340_and_round_trips() {
+    fn chart_height_defaults_to_320_and_round_trips() {
         let defaults = CleanerSettings::default_settings();
         assert_eq!(defaults.chart_height_dip, CHART_HEIGHT_DEFAULT_DIP);
-        assert_eq!(CHART_HEIGHT_DEFAULT_DIP, 340);
+        assert_eq!(CHART_HEIGHT_DEFAULT_DIP, 320);
         let dir = TempDir::new();
         let store = JsonSettingsStore::new(dir.file());
         store
@@ -2851,7 +2879,7 @@ mod tests {
             defaults.chart_live_window_seconds,
             [CHART_LIVE_WINDOW_DEFAULT_SECONDS; CHART_PAGE_COUNT]
         );
-        assert_eq!(CHART_LIVE_WINDOW_DEFAULT_SECONDS, 21_600);
+        assert_eq!(CHART_LIVE_WINDOW_DEFAULT_SECONDS, 60);
         assert_eq!(CHART_LIVE_WINDOW_MIN_SECONDS, 60);
         assert_eq!(CHART_LIVE_WINDOW_MAX_SECONDS, 86_400);
 
@@ -2863,7 +2891,7 @@ mod tests {
         saved.chart_live_window_seconds[7] = 60;
         store.save(&saved).unwrap();
         let json = fs::read_to_string(dir.file()).unwrap();
-        assert!(json.contains("\"chartLiveWindowSeconds\": [\n    3600,\n    21600,\n    86400"));
+        assert!(json.contains("\"chartLiveWindowSeconds\": [\n    3600,\n    60,\n    86400"));
         let loaded = store.load();
         assert!(loaded.warning.is_none());
         assert_eq!(

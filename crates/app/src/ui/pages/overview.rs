@@ -363,7 +363,7 @@ mod tests {
     fn layout_applies_height_bounds_without_overlap() {
         for (height, expected) in [
             (crate::ui::pages::CHART_CARD_MIN_HEIGHT, 278.0),
-            (crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT, 340.0),
+            (crate::ui::pages::CHART_CARD_DEFAULT_HEIGHT, 320.0),
             (crate::ui::pages::CHART_CARD_MAX_HEIGHT, 640.0),
             (9999.0, 640.0),
             (1.0, 278.0),

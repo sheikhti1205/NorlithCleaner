@@ -327,6 +327,30 @@ impl HistoryWindow {
         }
     }
 
+    /// The trailing one-calendar-month window ending at `end`. The start keeps
+    /// the same wall-clock day and time in the previous month, clamped to that
+    /// month's last day, so the span is 28-31 days instead of a fixed 30.
+    pub fn calendar_month_ending_at(end: i64) -> Self {
+        if end <= 0 {
+            return Self::new(0, end.max(0));
+        }
+        const DAY: i64 = 86_400;
+        let days = end.div_euclid(DAY);
+        let seconds_of_day = end.rem_euclid(DAY);
+        let (year, month, day) = civil_from_days(days);
+        let (prev_year, prev_month) = if month == 1 {
+            (year - 1, 12)
+        } else {
+            (year, month - 1)
+        };
+        let prev_day = day.min(days_in_month(prev_year, prev_month));
+        let start = days_from_civil(prev_year, prev_month, prev_day)
+            .saturating_mul(DAY)
+            .saturating_add(seconds_of_day)
+            .min(end);
+        Self::new(start, end)
+    }
+
     pub const fn is_empty(self) -> bool {
         self.end <= self.start
     }
@@ -465,6 +489,50 @@ impl ChartRangeSpec {
         let aligned_end = bucket_start(end, self.display_bucket_seconds);
         self.window_ending_at(aligned_end)
     }
+}
+
+fn is_leap_year(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap_year(year) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 30,
+    }
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = year - if month <= 2 { 1 } else { 0 };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = year - era * 400;
+    let month_index = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * month_index + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Gregorian year, month and day for days since 1970-01-01.
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    (year + if month <= 2 { 1 } else { 0 }, month, day)
 }
 
 /// One half-open interval `[start, end)` in a chart bucket plan.

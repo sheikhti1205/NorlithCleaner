@@ -45,19 +45,20 @@ until a stable release exists here.
   Clicking a painted timeline bar drills into that bucket's exact [start, end) interval at the
   finest retained resolution, keeps the inspected timestamps fixed while telemetry continues,
   and reports honestly when only the same aggregate resolution is retained.
-  Timeline charts use one fixed time scale with a persisted fill direction: From left (default)
+  Timeline charts use one fixed time scale with a persisted fill direction: Left (default)
   pins the recording start to the left edge so the trace grows right and the future stays blank;
-  From right pins the newest sample to the right edge so history grows left and the past stays
-  blank. Both switch to the rolling window once the selected duration fills, only real recorded
-  timestamps are labelled, and inspecting ignores the fill direction. A single retained aggregate
-  renders instead of being reported as empty.
+  Center keeps the elapsed span centred in the fixed window; Right pins the newest sample to the
+  right edge so history grows left and the past stays blank. All switch to the rolling window
+  once the selected duration fills, only real recorded timestamps are labelled, and inspecting
+  ignores the fill direction. A single retained aggregate renders instead of being reported as
+  empty.
   Time range and presentation are dropdowns; Combo opens a Customize Combo popup that
   assigns Bars, Line, Area, Dots or Dotted to each series (and an optional overlay for a
   single series), saved per page and keyed by metric id.
 - Settings groups its controls into six sections with a compact jump bar: Appearance & display,
   Charts, Edge rail, Alerts & quiet hours, Schedule, and Data & maintenance. The Charts card
-  offers the two fill-direction tiles with small labelled diagrams of each fixed-scale mode and
-  the shared chart height with minus, plus and Reset.
+  offers the three fill-direction tiles (Left, Center, Right) with small labelled diagrams of
+  each fixed-scale mode and the shared chart height with minus, plus and Reset.
 - Scales the app interface (App UI scale, 80-150%), app text (80-125%) and rail text
   (Rail text scale, 80-140%) independently from Settings, remembered separately from
   the rail size.

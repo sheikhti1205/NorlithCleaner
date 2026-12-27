@@ -173,8 +173,9 @@ const CLEAR_USAGE_FOCUS: FocusId = FocusId::new("settings-clear-usage");
 const IMPORT_FOCUS: FocusId = FocusId::new("settings-import-legacy");
 const COPY_FOCUS: FocusId = FocusId::new("settings-copy-diagnostics");
 const SCHEDULE_LINK_FOCUS: FocusId = FocusId::new("settings-open-schedule");
-pub(crate) const CHART_FILL_FOCUS: [FocusId; 2] = [
+pub(crate) const CHART_FILL_FOCUS: [FocusId; 3] = [
     FocusId::new("settings-chart-fill-from-left"),
+    FocusId::new("settings-chart-fill-center"),
     FocusId::new("settings-chart-fill-from-right"),
 ];
 pub(crate) const CHART_HEIGHT_MINUS_FOCUS: FocusId = FocusId::new("settings-chart-height-minus");
@@ -400,7 +401,7 @@ pub struct SettingsLayout {
     pub chart_title: D2D_RECT_F,
     pub chart_subtitle: D2D_RECT_F,
     pub chart_fill_label: D2D_RECT_F,
-    pub chart_fill_tiles: [D2D_RECT_F; 2],
+    pub chart_fill_tiles: [D2D_RECT_F; 3],
     pub chart_height_row: ChartHeightRowLayout,
     pub rail_card: D2D_RECT_F,
     pub rail_title: D2D_RECT_F,
@@ -744,19 +745,25 @@ fn chart_tile_height(scale: f32) -> f32 {
     10.0 + 24.0 * scale + SPACE_2 + CHART_TILE_DIAGRAM_HEIGHT + 10.0
 }
 
-/// Places the two fill-direction preview tiles side by side when the card is
+/// Places the three fill-direction preview tiles side by side when the card is
 /// wide enough, otherwise stacked at full card width.
-fn chart_fill_tiles(y: f32, left: f32, right: f32, text_scale: f32) -> ([D2D_RECT_F; 2], f32) {
+fn chart_fill_tiles(y: f32, left: f32, right: f32, text_scale: f32) -> ([D2D_RECT_F; 3], f32) {
     let scale = sanitize_text_scale(text_scale);
     let inner_width = (right - left).max(0.0);
     let tile_height = chart_tile_height(scale);
     let min_tile = CHART_TILE_MIN_WIDTH * scale;
-    if inner_width >= min_tile * 2.0 + SPACE_3 {
-        let tile_width = ((inner_width - SPACE_3) * 0.5).max(0.0);
+    if inner_width >= min_tile * 3.0 + SPACE_2 * 2.0 {
+        let tile_width = ((inner_width - SPACE_2 * 2.0) / 3.0).max(0.0);
         (
             [
                 rect(left, y, left + tile_width, y + tile_height),
-                rect(left + tile_width + SPACE_3, y, right, y + tile_height),
+                rect(
+                    left + tile_width + SPACE_2,
+                    y,
+                    left + 2.0 * tile_width + SPACE_2,
+                    y + tile_height,
+                ),
+                rect(right - tile_width, y, right, y + tile_height),
             ],
             tile_height,
         )
@@ -770,8 +777,14 @@ fn chart_fill_tiles(y: f32, left: f32, right: f32, text_scale: f32) -> ([D2D_REC
                     right,
                     y + 2.0 * tile_height + SPACE_2,
                 ),
+                rect(
+                    left,
+                    y + 2.0 * (tile_height + SPACE_2),
+                    right,
+                    y + 2.0 * (tile_height + SPACE_2) + tile_height,
+                ),
             ],
-            2.0 * tile_height + SPACE_2,
+            3.0 * tile_height + 2.0 * SPACE_2,
         )
     }
 }
@@ -809,7 +822,7 @@ fn chart_height_row(y: f32, left: f32, right: f32, text_scale: f32) -> (ChartHei
     let gap = SPACE_2;
     let control_height = (36.0 + 10.0 * (scale - 1.0).min(1.0)).clamp(36.0, 48.0);
     let label_width = estimate_text_width("Chart height", TYPE_SMALL, scale);
-    let value_width = (estimate_text_width("340 DIP", TYPE_SMALL, scale) + SPACE_2 * 2.0 + 4.0)
+    let value_width = (estimate_text_width("320 DIP", TYPE_SMALL, scale) + SPACE_2 * 2.0 + 4.0)
         .min(inner_width)
         .max(0.0);
     let reset_width = (estimate_text_width("Reset", TYPE_SMALL, scale) + SPACE_3 * 2.0)
@@ -2781,6 +2794,7 @@ fn draw_fill_preview(canvas: &Canvas<'_>, diagram: D2D_RECT_F, direction: ChartF
     let trace_width = plot_width * 0.42;
     let start_x = match direction {
         ChartFillDirection::FromLeft => plot_left,
+        ChartFillDirection::Center => plot_left + (plot_width - trace_width) * 0.5,
         ChartFillDirection::FromRight => plot_right - trace_width,
     };
     let points: Vec<(f32, f32)> = values
@@ -2809,6 +2823,7 @@ fn draw_fill_preview(canvas: &Canvas<'_>, diagram: D2D_RECT_F, direction: ChartF
     }
     let boundary_x = match direction {
         ChartFillDirection::FromLeft => start_x + trace_width,
+        ChartFillDirection::Center => start_x,
         ChartFillDirection::FromRight => start_x,
     };
     canvas.line(
@@ -2819,6 +2834,16 @@ fn draw_fill_preview(canvas: &Canvas<'_>, diagram: D2D_RECT_F, direction: ChartF
         1.0,
         brush_ref(&canvas.brushes.track),
     );
+    if direction == ChartFillDirection::Center {
+        canvas.line(
+            start_x + trace_width,
+            plot_top,
+            start_x + trace_width,
+            plot_bottom,
+            1.0,
+            brush_ref(&canvas.brushes.track),
+        );
+    }
 }
 
 fn draw_chart_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &SettingsLayout) {

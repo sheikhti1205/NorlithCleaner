@@ -410,7 +410,7 @@ pub fn range_selector_label(range: Range, live_seconds: u32) -> String {
         Range::Live => format!("Live · {}", live_window_label(live_seconds)),
         Range::Day => "1D · 24 hours".to_string(),
         Range::Week => "1W · 7 days".to_string(),
-        Range::Month => "1M · 30 days".to_string(),
+        Range::Month => "1M · Month".to_string(),
         Range::Lifetime => "All · 365 days".to_string(),
     }
 }
@@ -989,6 +989,8 @@ impl PageViewState {
         let range = self.range(page);
         if range == Range::Live {
             HistoryWindow::ending_at(newest_at, i64::from(self.live_window_seconds(page)))
+        } else if range == Range::Month {
+            HistoryWindow::calendar_month_ending_at(newest_at)
         } else {
             ChartRangeSpec::for_range(range).window_ending_at(newest_at)
         }
@@ -2833,7 +2835,7 @@ pub const ACTIVITY_FOCUS: [FocusEntry; 7] = [
     },
 ];
 
-pub const SETTINGS_FOCUS: [FocusEntry; 97] = [
+pub const SETTINGS_FOCUS: [FocusEntry; 98] = [
     FocusEntry {
         focus: FocusId::new("settings-theme"),
         page: Page::Settings,
@@ -2883,6 +2885,14 @@ pub const SETTINGS_FOCUS: [FocusEntry; 97] = [
             ChartFillDirection::FromLeft,
         )),
         label: "Chart fill from left",
+    },
+    FocusEntry {
+        focus: FocusId::new("settings-chart-fill-center"),
+        page: Page::Settings,
+        control: PageControl::Command(PageCommand::SetChartFillDirection(
+            ChartFillDirection::Center,
+        )),
+        label: "Chart fill centered",
     },
     FocusEntry {
         focus: FocusId::new("settings-chart-fill-from-right"),
@@ -7890,16 +7900,16 @@ mod tests {
     #[test]
     fn page_view_state_hydrates_and_manages_chart_height() {
         let mut settings = CleanerSettings::default_settings();
-        assert_eq!(settings.chart_height_dip, 340);
+        assert_eq!(settings.chart_height_dip, 320);
         settings.chart_height_dip = 9999;
         let mut state = PageViewState::from_settings(&settings);
         assert_eq!(state.chart_height_dip(), 640);
         assert_eq!(state.chart_height(), 640.0);
         assert!(state.reset_chart_height());
-        assert_eq!(state.chart_height_dip(), 340);
+        assert_eq!(state.chart_height_dip(), 320);
         assert!(!state.reset_chart_height());
         assert!(state.adjust_chart_height(20));
-        assert_eq!(state.chart_height_dip(), 360);
+        assert_eq!(state.chart_height_dip(), 340);
         for _ in 0..30 {
             state.adjust_chart_height(20);
         }
@@ -8237,7 +8247,7 @@ mod tests {
         assert_eq!(range_selector_label(Range::Live, 3_600), "Live · 1 hour");
         assert_eq!(range_selector_label(Range::Day, 21_600), "1D · 24 hours");
         assert_eq!(range_selector_label(Range::Week, 21_600), "1W · 7 days");
-        assert_eq!(range_selector_label(Range::Month, 21_600), "1M · 30 days");
+        assert_eq!(range_selector_label(Range::Month, 21_600), "1M · Month");
         assert_eq!(
             range_selector_label(Range::Lifetime, 21_600),
             "All · 365 days"
@@ -9926,16 +9936,15 @@ mod tests {
     fn chart_viewport_defaults_zoom_live_duration_pan_resume_and_reset() {
         let now = 1_000_000_i64;
         let mut state = PageViewState::default();
-        assert_eq!(state.live_window_seconds(Page::Overview), 21_600);
+        assert_eq!(state.live_window_seconds(Page::Overview), 60);
         assert_eq!(state.viewport(Page::Overview), ChartViewport::Following);
         assert_eq!(
             state.chart_window(Page::Overview, now),
-            HistoryWindow::new(now - 21_600, now)
+            HistoryWindow::new(now - 60, now)
         );
         for (range, duration) in [
             (Range::Day, 24 * 3_600_i64),
             (Range::Week, 7 * 24 * 3_600),
-            (Range::Month, 30 * 24 * 3_600),
             (Range::Lifetime, 365 * 24 * 3_600),
         ] {
             state.set_range(Page::Cpu, range);
@@ -9944,10 +9953,16 @@ mod tests {
                 HistoryWindow::new(now - duration, now)
             );
         }
+        state.set_range(Page::Cpu, Range::Month);
+        assert_eq!(
+            state.chart_window(Page::Cpu, now),
+            HistoryWindow::calendar_month_ending_at(now)
+        );
 
         // Following Live zoom changes and remembers the window duration,
         // keeping the newest time at the right edge.
         state.set_range(Page::Overview, Range::Live);
+        assert!(state.set_live_window_seconds(Page::Overview, 21_600));
         assert!(state.zoom_chart_time(Page::Overview, now, 0.5, true));
         assert_eq!(state.live_window_seconds(Page::Overview), 17_280);
         assert!(!state.is_inspecting(Page::Overview));
@@ -9962,7 +9977,7 @@ mod tests {
         assert_eq!(state.live_window_seconds(Page::Overview), 86_400);
 
         // Pan enters Inspecting; Resume returns to Following with the
-        // remembered Live duration; reset restores 6 hours.
+        // remembered Live duration; reset restores the 1-minute default.
         state.set_live_window_seconds(Page::Overview, 3_600);
         assert!(!state.pan_chart_time(Page::Overview, now, -1.0));
         assert!(!state.is_inspecting(Page::Overview));
@@ -9979,10 +9994,10 @@ mod tests {
         assert!(state.is_inspecting(Page::Overview));
         assert!(state.reset_chart_view(Page::Overview));
         assert!(!state.is_inspecting(Page::Overview));
-        assert_eq!(state.live_window_seconds(Page::Overview), 21_600);
+        assert_eq!(state.live_window_seconds(Page::Overview), 60);
         assert_eq!(
             state.chart_window(Page::Overview, now),
-            HistoryWindow::new(now - 21_600, now)
+            HistoryWindow::new(now - 60, now)
         );
     }
 
@@ -10051,7 +10066,7 @@ mod tests {
             state.chart_window(Page::Cpu, 1_000_000).duration_seconds(),
             60
         );
-        assert_eq!(state.live_window_seconds(Page::Memory), 21_600);
+        assert_eq!(state.live_window_seconds(Page::Memory), 60);
         assert!((state.zoom(Page::Cpu).start - 0.25).abs() < 1e-9);
         assert!((state.zoom(Page::Cpu).end - 0.75).abs() < 1e-9);
 
@@ -10059,7 +10074,7 @@ mod tests {
         state.set_live_window_seconds(Page::Gpu, 7_200);
         let saved = state.chart_live_windows();
         assert_eq!(saved[Page::Gpu.index()], 7_200);
-        assert_eq!(saved[Page::Cpu.index()], 21_600);
+        assert_eq!(saved[Page::Cpu.index()], 60);
         let mut settings = CleanerSettings::default_settings();
         settings.chart_live_window_seconds = saved;
         let hydrated = PageViewState::from_settings(&settings);

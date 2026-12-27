@@ -895,7 +895,7 @@ pub fn resolve_fill_window(
     inspecting: bool,
     recorded: Option<HistoryWindow>,
 ) -> HistoryWindow {
-    if inspecting || fill != ChartFillDirection::FromLeft {
+    if inspecting || fill == ChartFillDirection::FromRight {
         return base;
     }
     let (Some(recorded), duration) = (recorded, base.duration_seconds()) else {
@@ -911,7 +911,18 @@ pub fn resolve_fill_window(
     if recorded.start <= base.start || recorded.start >= base.end {
         return base;
     }
-    HistoryWindow::new(recorded.start, recorded.start.saturating_add(duration))
+    match fill {
+        ChartFillDirection::FromLeft => {
+            HistoryWindow::new(recorded.start, recorded.start.saturating_add(duration))
+        }
+        ChartFillDirection::Center => {
+            let spare = duration - elapsed;
+            let left_spare = spare / 2;
+            let start = recorded.start.saturating_sub(left_spare);
+            HistoryWindow::new(start, start.saturating_add(duration))
+        }
+        ChartFillDirection::FromRight => base,
+    }
 }
 
 /// Whether a timeline axis tick falls on real recorded time.

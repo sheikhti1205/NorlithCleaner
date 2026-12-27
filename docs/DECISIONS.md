@@ -397,12 +397,12 @@ normalized. Chart range, presentation and zoom state are stored per page (and pe
 and Activity section) in the same settings file so returning to a page or restarting the app
 keeps the view until it is changed or reset; invalid stored values fall back silently. The
 main timeline charts on the eight dashboard pages share a persisted `chartHeightDip` height
-(default 340 DIP, clamped to 278-640), resized from a bottom drag handle or 20 DIP minus/plus
+(default 320 DIP, clamped to 278-640), resized from a bottom drag handle or 20 DIP minus/plus
 buttons; drag changes preview live and save on release, button changes save immediately, and
 double-clicking the handle resets to the default. Their viewports are absolute Unix-second
 windows built from one shared 180-bucket plan per visible window: Following keeps the rolling
 range ending at the newest reading (`Live` uses persisted `chartLiveWindowSeconds`, default
-6 hours, clamped 60 seconds to 24 hours per page), while pan freezes `Inspecting` and Resume,
+1 minute, clamped 60 seconds to 24 hours per page), while pan freezes `Inspecting` and Resume,
 Ctrl+0 or double-click on the plot returns to Following. Missing buckets stay non-finite gap
 markers instead of zero, and axis labels follow the visible duration rather than the range
 name. Legacy fractional `chartZooms` still load without becoming a saved Live duration.
@@ -418,15 +418,16 @@ single-series default is Bars with a Line overlay. All Combo layers share the ti
 buckets, x and y domains, and a single-series overlay shares one legend and tooltip row.
 Legacy Grouped and Stacked saved presentations load as Bars.
 
-Timeline fill has one persisted `chartFillDirection` setting (`from-left`, the default, or
-`from-right`; absent or invalid values load as `from-left`). Both modes share the fixed selected
-duration width and never stretch the trace to fit. From left pins a partial recording's start to
-the left edge and leaves the unfilled future blank; from right keeps the rolling window ending at
-the newest sample so the newest stays on the right edge and the past stays blank. Once the
-recorded span covers the selected duration, both modes use the same rolling window and scroll
-together. Axis ticks are drawn only within the recorded span, so no future time and no
-pre-recording time is labelled as data. Inspected windows ignore the fill direction, and preview
-data keeps its generated span. A timeline series with at least one finite point is Ready, so a
+Timeline fill has one persisted `chartFillDirection` setting (`left`, the default; `center`; or
+`right`; legacy `from-left`/`from-right` values load as left/right). All modes share the fixed
+selected duration width and never stretch the trace to fit. Left pins a partial recording's
+start to the left edge and leaves the unfilled future blank; Center keeps the elapsed span
+centred with any odd spare slot on the right; Right keeps the rolling window ending at the
+newest sample so the newest stays on the right edge and the past stays blank. Once the recorded
+span covers the selected duration, all modes use the same rolling window and scroll together.
+`1M` follows the trailing calendar month (28-31 days) instead of a fixed 30-day count. Axis ticks
+are drawn only within the recorded span, so no future time and no pre-recording time is labelled
+as data. Inspected windows ignore the fill direction, and preview data keeps its generated span. A timeline series with at least one finite point is Ready, so a
 single retained aggregate still renders honestly on every range instead of appearing empty.
 
 Settings is organised into six sections in this order: Appearance & display, Charts, Edge rail,
@@ -435,8 +436,8 @@ cards scrolls to a section's card top, clamped to the page's maximum scroll, and
 when that section top is already on screen; chips wrap onto another row when the width or app
 text scale needs it. The Charts card holds the fill-direction tiles for `chartFillDirection`
 and the same shared `chartHeightDip` control as the chart strips: minus and plus step by 20 DIP
-and are disabled at the 278 and 640 DIP bounds, and Reset returns to 340 DIP and is disabled
-at the default. Each fill tile shows a labelled diagram of the trace on its recording edge with
+and are disabled at the 278 and 640 DIP bounds, and Reset returns to 320 DIP and is disabled
+at the default. Each fill tile shows a labelled diagram of the trace in its fixed region with
 blank unfilled space on the other side; these are diagrams, not recorded readings. Tile state is
 exposed as selected to accessibility tools, and every new control is in the Settings focus order.
 

@@ -7,11 +7,11 @@ use norlith_core::settings::AppTheme;
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 /// Card, dialog, control and chip corner radii in DIPs.
-pub const RADIUS_CARD: f32 = 14.0;
-pub const RADIUS_DIALOG: f32 = 18.0;
-pub const RADIUS_CONTROL: f32 = 10.0;
+pub const RADIUS_CARD: f32 = 24.0;
+pub const RADIUS_DIALOG: f32 = 24.0;
+pub const RADIUS_CONTROL: f32 = 12.0;
 pub const RADIUS_CHIP: f32 = 8.0;
-pub const RADIUS_SMALL: f32 = 6.0;
+pub const RADIUS_SMALL: f32 = 8.0;
 
 /// Shared spacing steps in DIPs.
 pub const SPACE_1: f32 = 4.0;

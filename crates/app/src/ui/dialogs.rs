@@ -129,6 +129,24 @@ impl Dialog {
         }
     }
 
+    /// The first-launch onboarding popup. It explains the main surfaces and
+    /// starts with real controls on Overview; it changes no machine state.
+    pub fn onboarding() -> Self {
+        Self {
+            kind: DialogKind::Alert,
+            title: "Welcome to Norlith Cleaner".to_string(),
+            body: "See memory, CPU, storage, battery and network in one place, review a cleanup before it runs, and check what changed in Activity. Nothing runs until you choose it.".to_string(),
+            detail_lines: vec![
+                "Overview shows current readings and the apps using the most memory.".to_string(),
+                "Cleanup always shows a preview first; Run cleanup is a separate step.".to_string(),
+                "Settings lets you change appearance, charts, the edge rail, alerts, schedules and stored history at any time.".to_string(),
+            ],
+            confirm_label: Some("Explore Overview".to_string()),
+            cancel_label: None,
+            destructive: false,
+        }
+    }
+
     pub fn has_confirm(&self) -> bool {
         self.confirm_label.is_some()
     }

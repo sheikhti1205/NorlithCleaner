@@ -227,6 +227,7 @@ impl Default for HostOptions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DialogAction {
     None,
+    Onboarding,
     StartCleanup,
     ClearActivity,
     ClearHistory,
@@ -255,6 +256,7 @@ struct UsageTracker {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DialogEffect {
     None,
+    Onboarding,
     StartCleanup,
     ClearActivity,
     ClearHistory,
@@ -4106,6 +4108,9 @@ impl App {
         );
         match effect {
             DialogEffect::None => {}
+            DialogEffect::Onboarding => {
+                self.shell.complete_onboarding();
+            }
             DialogEffect::StartCleanup => {
                 self.shell.navigate(Page::Overview);
                 let inspecting = self.page_view.is_inspecting(Page::Overview);
@@ -5382,6 +5387,7 @@ fn dialog_effect(choice: DialogChoice, action: DialogAction, kind: DialogKind) -
     match choice {
         DialogChoice::Confirm => match action {
             DialogAction::None => DialogEffect::None,
+            DialogAction::Onboarding => alert_only(kind, DialogEffect::Onboarding),
             DialogAction::StartCleanup => confirmation_only(kind, DialogEffect::StartCleanup),
             DialogAction::ClearActivity => confirmation_only(kind, DialogEffect::ClearActivity),
             DialogAction::ClearHistory => confirmation_only(kind, DialogEffect::ClearHistory),
@@ -5908,6 +5914,12 @@ fn build_a11y_tree_scaled(
                 "Recording starts at the left edge; unfilled future time stays blank.".to_string(),
             );
         } else if id == pages::settings::CHART_FILL_FOCUS[1].as_str() {
+            node.state.selected = Some(frame.chart_fill_direction == ChartFillDirection::Center);
+            node.help_text = Some(
+                "The elapsed span is centred in the fixed window; spare time is split evenly."
+                    .to_string(),
+            );
+        } else if id == pages::settings::CHART_FILL_FOCUS[2].as_str() {
             node.state.selected = Some(frame.chart_fill_direction == ChartFillDirection::FromRight);
             node.help_text = Some(
                 "Newest reading stays at the right edge; unfilled past time stays blank."
@@ -7095,6 +7107,7 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
     let page_view = PageViewState::from_settings(&shell.current_settings());
     crate::ui::charts::set_text_scale_percent(shell.current_settings().app_text_scale_percent);
     let run_schedules_at_startup = options.self_check.is_none();
+    let show_onboarding = options.self_check.is_none() && !shell.current_settings().onboarding_seen;
     #[cfg(feature = "product")]
     let process_audit = AuditLog::open_default();
     APP.with(|state| {
@@ -7167,6 +7180,9 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
             #[cfg(feature = "product")]
             pending_process_action: None,
         };
+        if show_onboarding {
+            app.open_dialog(Dialog::onboarding(), DialogAction::Onboarding);
+        }
         app.evaluate_live_alerts();
         let initial_usage_bundle = app.telemetry.clone();
         if app.record_usage_samples(&initial_usage_bundle) {
@@ -7273,28 +7289,28 @@ mod tests {
         let mut view = pages::PageViewState::default();
         let start_height = view.chart_height_dip();
         let mut drag = Some(ChartResizeDrag::begin(Page::Overview, 100.0, start_height));
-        assert_eq!(drag.as_ref().expect("drag").current_height_dip, 340);
+        assert_eq!(drag.as_ref().expect("drag").current_height_dip, 320);
         assert!(drag.as_mut().unwrap().advance(160.0, &mut view));
-        assert_eq!(drag.as_ref().expect("drag").current_height_dip, 400);
-        assert_eq!(view.chart_height_dip(), 400);
+        assert_eq!(drag.as_ref().expect("drag").current_height_dip, 380);
+        assert_eq!(view.chart_height_dip(), 380);
         assert_eq!(
-            finish_chart_resize(&mut drag, &mut view, 340),
+            finish_chart_resize(&mut drag, &mut view, 320),
             Some((Page::Overview, true))
         );
         assert!(drag.is_none());
-        assert_eq!(view.chart_height_dip(), 400);
+        assert_eq!(view.chart_height_dip(), 380);
 
-        let mut unchanged = Some(ChartResizeDrag::begin(Page::Overview, 100.0, 400));
+        let mut unchanged = Some(ChartResizeDrag::begin(Page::Overview, 100.0, 380));
         assert_eq!(
-            finish_chart_resize(&mut unchanged, &mut view, 400),
+            finish_chart_resize(&mut unchanged, &mut view, 380),
             Some((Page::Overview, false))
         );
-        assert_eq!(view.chart_height_dip(), 400);
+        assert_eq!(view.chart_height_dip(), 380);
 
-        let mut high = ChartResizeDrag::begin(Page::Overview, 100.0, 340);
+        let mut high = ChartResizeDrag::begin(Page::Overview, 100.0, 320);
         assert!(high.advance(1000.0, &mut view));
         assert_eq!(high.current_height_dip, 640);
-        let mut low = ChartResizeDrag::begin(Page::Overview, 100.0, 340);
+        let mut low = ChartResizeDrag::begin(Page::Overview, 100.0, 320);
         assert!(low.advance(-1000.0, &mut view));
         assert_eq!(low.current_height_dip, 278);
     }
@@ -7302,17 +7318,17 @@ mod tests {
     #[test]
     fn chart_resize_capture_cancel_clears_drag_and_reverts_preview() {
         let mut view = pages::PageViewState::default();
-        let mut drag = Some(ChartResizeDrag::begin(Page::Overview, 100.0, 340));
+        let mut drag = Some(ChartResizeDrag::begin(Page::Overview, 100.0, 320));
         assert!(drag.as_mut().unwrap().advance(180.0, &mut view));
-        assert_eq!(view.chart_height_dip(), 420);
+        assert_eq!(view.chart_height_dip(), 400);
         assert_eq!(
-            cancel_chart_resize(&mut drag, &mut view, 340),
+            cancel_chart_resize(&mut drag, &mut view, 320),
             Some(Page::Overview)
         );
         assert!(drag.is_none());
-        assert_eq!(view.chart_height_dip(), 340);
-        assert_eq!(cancel_chart_resize(&mut drag, &mut view, 340), None);
-        assert_eq!(view.chart_height_dip(), 340);
+        assert_eq!(view.chart_height_dip(), 320);
+        assert_eq!(cancel_chart_resize(&mut drag, &mut view, 320), None);
+        assert_eq!(view.chart_height_dip(), 320);
     }
 
     #[test]

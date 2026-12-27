@@ -3209,6 +3209,20 @@ impl Shell {
         }
     }
 
+    /// Records that the first-launch onboarding popup was acknowledged.
+    pub fn complete_onboarding(&self) {
+        if self.settings.current().onboarding_seen {
+            return;
+        }
+        match self.settings.change(|settings| CleanerSettings {
+            onboarding_seen: true,
+            ..settings.clone()
+        }) {
+            Ok(()) => self.post(WM_APP_SETTINGS_CHANGED),
+            Err(error) => self.set_status(format!("The change could not be saved: {error}")),
+        }
+    }
+
     pub fn set_app_ui_scale(&self, percent: u32) {
         let percent = norlith_core::settings::clamp_app_ui_scale_percent(percent);
         match self.settings.change(|settings| CleanerSettings {
@@ -4471,10 +4485,10 @@ mod tests {
     #[test]
     fn chart_height_commands_step_clamp_persist_and_reset() {
         let (shell, state) = draft_shell(Vec::new());
-        assert_eq!(shell.current_settings().chart_height_dip, 340);
+        assert_eq!(shell.current_settings().chart_height_dip, 320);
         shell.apply_page_command(PageCommand::AdjustChartHeight(20));
-        assert_eq!(shell.current_settings().chart_height_dip, 360);
-        assert_eq!(state.current.lock().unwrap().chart_height_dip, 360);
+        assert_eq!(shell.current_settings().chart_height_dip, 340);
+        assert_eq!(state.current.lock().unwrap().chart_height_dip, 340);
         for _ in 0..40 {
             shell.apply_page_command(PageCommand::AdjustChartHeight(20));
         }
@@ -4490,8 +4504,8 @@ mod tests {
         }
         assert_eq!(shell.current_settings().chart_height_dip, 278);
         shell.apply_page_command(PageCommand::ResetChartHeight);
-        assert_eq!(shell.current_settings().chart_height_dip, 340);
-        assert_eq!(state.current.lock().unwrap().chart_height_dip, 340);
+        assert_eq!(shell.current_settings().chart_height_dip, 320);
+        assert_eq!(state.current.lock().unwrap().chart_height_dip, 320);
         assert!(shell.set_chart_height_dip(9999));
         assert_eq!(shell.current_settings().chart_height_dip, 640);
         assert_eq!(state.current.lock().unwrap().chart_height_dip, 640);
