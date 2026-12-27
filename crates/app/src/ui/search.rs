@@ -300,7 +300,7 @@ impl SearchIndex {
             action: SearchAction::RefreshMemory,
         });
         items.push(SearchItem {
-            title: "Copy diagnostics",
+            title: "Copy diagnostic details",
             subtitle: "Action",
             group: "Actions",
             keywords: "report clipboard support diagnostics",
@@ -367,7 +367,7 @@ impl SearchIndex {
             });
             if can_import {
                 items.push(SearchItem {
-                    title: "Import legacy selection",
+                    title: "Import previous cleanup choices",
                     subtitle: "Action",
                     group: "Actions",
                     keywords: "import previous old program migration selection",

@@ -895,10 +895,10 @@ fn metric_visual_rows_from(mut metrics: Vec<MetricSnapshot>) -> (Vec<VisualRow>,
                 0.0
             };
             VisualRow {
-                label: metric.metric,
+                label: norlith_core::metrics::metric_display_label(&metric.metric),
                 value,
                 detail: format!(
-                    "{:.0}% of top avg · {} raw · {} buckets · {:.1}..{:.1}",
+                    "{:.0}% of top average · {} recent readings · {} daily summaries · {:.1}..{:.1}",
                     share * 100.0,
                     metric.raw.len(),
                     metric.days.len(),
@@ -3200,7 +3200,7 @@ mod tests {
         ];
         let (rows, hidden) = metric_visual_rows_from(metrics);
         assert_eq!(hidden, 0);
-        assert_eq!(rows[0].label, "cpu.total");
+        assert_eq!(rows[0].label, "CPU total");
         assert_eq!(rows[0].value, "avg 50.0 %");
         assert_eq!(rows[1].value, "avg 8000000000.0 bytes");
         assert_eq!(rows[2].value, "avg 2000000000.0 Hz");
@@ -3213,7 +3213,7 @@ mod tests {
         assert!(rows.iter().all(|row| row.amount.unwrap() <= 100.0));
         assert!(rows.iter().any(|row| row.amount.unwrap() < 0.001));
         assert_ne!(rows[1].amount, Some(8_000_000_000.0));
-        assert!(rows[0].detail.contains("of top avg"));
+        assert!(rows[0].detail.contains("of top average"));
         for row in &rows {
             assert!(row.fraction.unwrap() <= 1.0);
         }

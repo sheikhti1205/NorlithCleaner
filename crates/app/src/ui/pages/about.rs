@@ -323,7 +323,7 @@ static SECTIONS: [SectionSpec; 10] = [
             },
             EntrySpec::Described {
                 label: "Maintenance",
-                detail: "Copy diagnostics to the clipboard, import legacy settings, and clear metric history.",
+                detail: "Copy diagnostic details to the clipboard, import previous cleanup choices, and clear reading history.",
             },
             EntrySpec::Note("Search finds these controls directly by name."),
         ],
@@ -366,7 +366,7 @@ static SECTIONS: [SectionSpec; 10] = [
                 "Sampling is read-only: the app reads system counters, processes and media session metadata to draw its pages; it does not read documents, passwords or browsing history.",
             ),
             EntrySpec::Bullet(
-                "Copy diagnostics puts a local summary of app state on the clipboard only when you press the button.",
+                "Copy diagnostic details puts a local summary of app state on the clipboard only when you press the button.",
             ),
             EntrySpec::Note(
                 "Preview data is opt-in for chart demonstration, is clearly marked as Preview, and never replaces live readings in normal use.",

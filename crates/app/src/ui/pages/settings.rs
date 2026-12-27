@@ -4129,7 +4129,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             context,
             measured.data_buttons[1],
             Icon::Upload,
-            "Import legacy selection",
+            "Import previous cleanup choices",
             ButtonKind::Secondary,
             Action::Command(PageCommand::ImportLegacy),
             Some(IMPORT_FOCUS),
@@ -4140,7 +4140,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             context,
             measured.data_buttons[2],
             Icon::Copy,
-            "Copy diagnostics",
+            "Copy diagnostic details",
             ButtonKind::Secondary,
             Action::Command(PageCommand::CopyDiagnostics),
             Some(COPY_FOCUS),
@@ -4213,7 +4213,9 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
                 ),
             }
         } else {
-            format!("Metric history: {metric_count} metrics in memory only ({stored}, diagnostic).")
+            format!(
+                "Metric history: {metric_count} metrics in memory only ({stored}, not saved to disk)."
+            )
         };
         canvas.text_caption(
             &charts::fit_text(&history_text, width(history_bounds), TYPE_CAPTION),

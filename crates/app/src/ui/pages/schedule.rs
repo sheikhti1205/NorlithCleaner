@@ -2300,7 +2300,7 @@ fn activity_notice_text(context: &PageContext<'_>) -> Option<String> {
             "Memory-only activity ({warning}); runs are not saved."
         )),
         (None, false) => {
-            Some("Memory-only activity: the diagnostic build does not save runs.".to_string())
+            Some("Memory-only activity: runs are not saved in this temporary view.".to_string())
         }
         (None, true) => None,
     }

@@ -500,6 +500,11 @@ stable and overlap pixels must agree; a mismatch fails the self-check. A full-sc
 test sweeps every page at four offsets and checks hit regions stay finite and inside the
 viewport while content height stays constant.
 
+Visible history rows use plain metric names such as "CPU total" and "Download rate" instead
+of raw dotted ids, and the Settings/About/Activity copy uses "Copy diagnostic details",
+"Import previous cleanup choices" and "temporary view" rather than "legacy" or
+"diagnostic build" jargon.
+
 The first launch shows a welcome popup and then asks how long reading history should be kept;
 finishing either choice sets `onboardingSeen`. A short "What's new" notice is shown once to an
 existing profile when `whatsNewSeen` does not match the current notice identifier

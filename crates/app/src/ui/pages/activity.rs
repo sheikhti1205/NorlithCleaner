@@ -577,7 +577,7 @@ fn history_note_text(context: &PageContext<'_>) -> Option<String> {
             "Memory-only activity ({warning}); runs are not saved."
         )),
         (None, false) => {
-            Some("Memory-only activity: the diagnostic build does not save runs.".to_string())
+            Some("Memory-only activity: runs are not saved in this temporary view.".to_string())
         }
         (None, true) => None,
     }
@@ -1122,7 +1122,7 @@ fn draw_export(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activity
         draw_message(
             canvas,
             screen_rect(context.viewport, note, context.scroll_offset),
-            "Export is unavailable in the diagnostic build; no file is written.",
+            "Export is unavailable in this temporary view; no file is written.",
             true,
         );
     }

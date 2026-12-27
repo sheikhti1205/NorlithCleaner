@@ -30,6 +30,48 @@ impl MetricId {
     }
 }
 
+/// Friendly visible label for a stored metric id. Known metrics use plain
+/// names; unknown ids fall back to capitalised words instead of raw dotted ids.
+pub fn metric_display_label(id: &str) -> String {
+    match id.trim() {
+        "cpu.total" => "CPU total".to_string(),
+        "cpu.kernel" => "CPU system".to_string(),
+        "cpu.user" => "CPU apps".to_string(),
+        "memory.used" => "Memory used".to_string(),
+        "memory.available" => "Memory available".to_string(),
+        "memory.utilization" => "Memory load".to_string(),
+        "gpu.engine.max" => "GPU busiest engine".to_string(),
+        "gpu.engine" => "GPU engine".to_string(),
+        "gpu.vram.used" => "GPU memory used".to_string(),
+        "npu.utilization" => "NPU activity".to_string(),
+        "disk.activity" => "Disk activity".to_string(),
+        "disk.read" => "Disk read".to_string(),
+        "disk.write" => "Disk write".to_string(),
+        "battery.percent" => "Battery charge".to_string(),
+        "battery.rate" => "Battery power".to_string(),
+        "network.receive_rate" => "Download rate".to_string(),
+        "network.send_rate" => "Upload rate".to_string(),
+        other => {
+            let words: Vec<String> = other
+                .split(|c: char| matches!(c, '.' | '_' | '-'))
+                .filter(|part| !part.is_empty())
+                .map(|part| {
+                    let mut chars = part.chars();
+                    match chars.next() {
+                        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                        None => String::new(),
+                    }
+                })
+                .collect();
+            if words.is_empty() {
+                "Reading".to_string()
+            } else {
+                words.join(" ")
+            }
+        }
+    }
+}
+
 impl fmt::Display for MetricId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.0)

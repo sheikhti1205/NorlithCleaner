@@ -3421,13 +3421,13 @@ pub const SETTINGS_FOCUS: [FocusEntry; 106] = [
         focus: FocusId::new("settings-import-legacy"),
         page: Page::Settings,
         control: PageControl::Command(PageCommand::ImportLegacy),
-        label: "Import legacy selection",
+        label: "Import previous cleanup choices",
     },
     FocusEntry {
         focus: FocusId::new("settings-copy-diagnostics"),
         page: Page::Settings,
         control: PageControl::Command(PageCommand::CopyDiagnostics),
-        label: "Copy diagnostics",
+        label: "Copy diagnostic details",
     },
     FocusEntry {
         focus: FocusId::new("settings-replay-welcome"),
