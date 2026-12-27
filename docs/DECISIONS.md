@@ -778,7 +778,9 @@ Settings and applies live while dragged or changed.
 Usage history opens on the latest recorded archive day, falling back to today only when the
 archive has no recorded days. Browsing calendar months changes the visible month without
 selecting day one, so an older month is never mistaken for the selected date until a day is
-picked.
+picked. Recent comparison compares the selected day with the day before, prints both dates
+with formatted durations/counts, omits the unrelated Metric samples row, and hides the rows
+when neither day has recorded data.
 
 ## Known upstream failure modes
 

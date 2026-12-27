@@ -507,13 +507,23 @@ fn format_clock(ms: i64) -> String {
     }
 }
 
-fn format_delta(delta: &MetricDelta) -> String {
+fn format_delta(delta: &MetricDelta, format_amount: fn(u64) -> String) -> String {
     let sign = if delta.absolute_delta >= 0 { "+" } else { "-" };
-    let value = delta.absolute_delta.unsigned_abs();
+    let value = u64::try_from(delta.absolute_delta.unsigned_abs()).unwrap_or(u64::MAX);
+    let amount = format_amount(value);
     match delta.percent_change {
-        Some(percent) => format!("{sign}{value} ({percent:+.1}%)"),
-        None => format!("{sign}{value} (baseline n/a)"),
+        Some(percent) => format!("{sign}{amount} ({percent:+.1}%)"),
+        None => format!("{sign}{amount} (baseline n/a)"),
     }
+}
+
+fn format_count(value: u64) -> String {
+    value.to_string()
+}
+
+fn day_date_label(day: i64) -> String {
+    let date = civil_date_from_day(day);
+    format!("{:04}-{:02}-{:02}", date.year, date.month, date.day)
 }
 
 fn bar_fraction_u64(value: u64, max: u64) -> f32 {
@@ -768,28 +778,35 @@ fn battery_visual_rows(archive: &UsageStore, query: &str) -> (Vec<VisualRow>, us
     battery_visual_rows_from(&archive.battery_sessions, query, TOP_ITEMS)
 }
 
-fn comparison_visual_rows(archive: &UsageStore) -> Vec<VisualRow> {
-    let recorded = archive.recorded_calendar_days();
-    let Some(latest) = recorded.last() else {
+fn comparison_visual_rows(archive: &UsageStore, selected_day: i64) -> Vec<VisualRow> {
+    let previous_day = selected_day.saturating_sub(1);
+    let compare =
+        archive.compare_ranges(UsageRange::Day(selected_day), UsageRange::Day(previous_day));
+    if compare.current.recorded_days == 0 && compare.baseline.recorded_days == 0 {
         return Vec::new();
-    };
-    let compare = archive.compare_ranges(
-        UsageRange::Day(latest.day),
-        UsageRange::Day(latest.day.saturating_sub(1)),
-    );
-    let entries: [(&str, &MetricDelta); 5] = [
-        ("Foreground", &compare.foreground),
-        ("Opens", &compare.observed_activations),
-        ("CPU time", &compare.cpu_time),
-        ("Battery discharging", &compare.battery_discharging_duration),
-        ("Metric samples", &compare.recorded_duration),
+    }
+    let selected_label = day_date_label(selected_day);
+    let previous_label = day_date_label(previous_day);
+    let entries: [(&str, &MetricDelta, fn(u64) -> String); 4] = [
+        ("Foreground", &compare.foreground, format_duration_ms),
+        ("Opens", &compare.observed_activations, format_count),
+        ("CPU time", &compare.cpu_time, format_duration_ms),
+        (
+            "Battery discharging",
+            &compare.battery_discharging_duration,
+            format_duration_ms,
+        ),
     ];
     entries
         .into_iter()
-        .map(|(label, delta)| VisualRow {
+        .map(|(label, delta, format_amount)| VisualRow {
             label: label.to_string(),
-            value: format_delta(delta),
-            detail: format!("now {} · before {}", delta.current, delta.baseline),
+            value: format_delta(delta, format_amount),
+            detail: format!(
+                "{selected_label} {} · {previous_label} {}",
+                format_amount(delta.current),
+                format_amount(delta.baseline)
+            ),
             fraction: comparison_fraction(delta),
             amount: delta
                 .percent_change
@@ -963,7 +980,7 @@ fn usage_visuals(context: &PageContext<'_>) -> UsageVisuals {
     let (timeline_sessions, timeline_sessions_more) =
         session_visual_rows(&selected_sessions, TOP_ITEMS);
     let (battery, battery_more) = battery_visual_rows(&archive, &query);
-    let comparison = comparison_visual_rows(&archive);
+    let comparison = comparison_visual_rows(&archive, calendar.selected_day);
     let (days, days_more) = day_visual_rows(context, &archive);
     let (metrics, metrics_more) = metric_visual_rows(context);
     let (activity, activity_more) = activity_visual_rows(&context.shell.activity_records());
@@ -2318,8 +2335,12 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         measured.comparison_body,
         &measured.comparison_rows,
         "Recent comparison",
-        "Latest recorded day against the previous day, using only recorded data.",
-        "No recorded days to compare yet.",
+        "Selected day against the previous day, using only recorded data.",
+        &format!(
+            "No recorded data for {} or {}.",
+            calendar.selected_date_label(),
+            day_date_label(calendar.selected_day.saturating_sub(1))
+        ),
         &visuals.comparison,
         None,
         "",
@@ -3171,7 +3192,41 @@ mod tests {
         assert_eq!(cleanup_rows[0].amount, Some(7.0 * 1024.0 * 1024.0));
         assert_eq!(cleanup_rows[0].fraction, Some(1.0));
         assert!(cleanup_rows[0].detail.contains("1 ops"));
-        assert!(comparison_visual_rows(&UsageStore::new(1)).is_empty());
+        assert!(comparison_visual_rows(&UsageStore::new(1), 20_000).is_empty());
+    }
+
+    #[test]
+    fn comparison_follows_the_selected_day_and_formats_durations() {
+        let day = 20_000;
+        let mut archive = UsageStore::new(0);
+        let start = day * 86_400_000 + 1_000;
+        assert!(archive.record_foreground_sample(
+            "C:\\Apps\\a.exe",
+            "A",
+            start,
+            30 * 60 * 1_000,
+            true,
+        ));
+        assert!(archive.record_foreground_sample(
+            "C:\\Apps\\a.exe",
+            "A",
+            (day - 1) * 86_400_000 + 1_000,
+            45 * 60 * 1_000,
+            true,
+        ));
+        assert!(archive.record_foreground_sample(
+            "C:\\Apps\\a.exe",
+            "A",
+            (day - 20) * 86_400_000 + 1_000,
+            90 * 60 * 1_000,
+            true,
+        ));
+        let rows = comparison_visual_rows(&archive, day);
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].label, "Foreground");
+        assert_eq!(rows[0].value, "-15.0 min (-33.3%)");
+        assert_eq!(rows[0].detail, "2024-10-04 30.0 min · 2024-10-03 45.0 min");
+        assert!(rows.iter().all(|row| row.label != "Metric samples"));
     }
 
     #[test]
