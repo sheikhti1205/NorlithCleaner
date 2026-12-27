@@ -3790,7 +3790,9 @@ impl App {
                                 .zoom_chart_time(page, newest, fraction, delta > 0)
                         }
                     } else {
-                        self.page_view.pan_chart_time(page, newest, notches as f64)
+                        let earliest = self.history.tracking_started_at();
+                        self.page_view
+                            .pan_chart_time(page, newest, earliest, notches as f64)
                     };
                     if changed {
                         self.persist_chart_view();

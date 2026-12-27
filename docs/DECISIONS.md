@@ -430,6 +430,11 @@ are drawn only within the recorded span, so no future time and no pre-recording 
 as data. Inspected windows ignore the fill direction, and preview data keeps its generated span. A timeline series with at least one finite point is Ready, so a
 single retained aggregate still renders honestly on every range instead of appearing empty.
 
+Shift+scroll (and horizontal wheel panning) moves a timeline chart backward through every
+retained reading even when the selected range fills the window, keeping the visible duration
+constant and clamped to the oldest retained point. A Live chart that reaches the newest edge
+again resumes following; other ranges clamp at the right edge without shrinking.
+
 Chart axis labels and tooltips format every timestamp in the PC's local time zone (falling
 back to UTC arithmetic only if the platform conversion fails). Preview data is generated
 inside the selected timeline window instead of its own span, so preview charts, axis ticks

@@ -1,4 +1,4 @@
-//! Shared page framework for the dashboard.
+﻿//! Shared page framework for the dashboard.
 //!
 //! Pages receive one [`PageContext`], paint through the shared widget and chart
 //! modules, and return a [`PageOutput`] whose content height and hit regions use
@@ -407,18 +407,18 @@ pub fn live_window_label(seconds: u32) -> String {
 /// Selector label for one range, including the saved Live duration.
 pub fn range_selector_label(range: Range, live_seconds: u32) -> String {
     match range {
-        Range::Live => format!("Live · {}", live_window_label(live_seconds)),
-        Range::Day => "1D · 24 hours".to_string(),
-        Range::Week => "1W · 7 days".to_string(),
-        Range::Month => "1M · Month".to_string(),
-        Range::Lifetime => "All · 365 days".to_string(),
+        Range::Live => format!("Live Â· {}", live_window_label(live_seconds)),
+        Range::Day => "1D Â· 24 hours".to_string(),
+        Range::Week => "1W Â· 7 days".to_string(),
+        Range::Month => "1M Â· Month".to_string(),
+        Range::Lifetime => "All Â· 365 days".to_string(),
     }
 }
 
 /// Label shown in the presentation selector; Combo advertises its editor.
 pub fn presentation_selector_label(presentation: ChartPresentation) -> &'static str {
     if presentation == ChartPresentation::Combo {
-        "Combo · Edit"
+        "Combo Â· Edit"
     } else {
         presentation.label()
     }
@@ -1087,27 +1087,43 @@ impl PageViewState {
         }
     }
 
-    /// Pans by wheel notches in absolute time, entering `Inspecting` and
-    /// keeping the visible duration, clamped inside the selected range window.
-    pub fn pan_chart_time(&mut self, page: Page, newest_at: i64, notches: f64) -> bool {
+    /// Pans by wheel notches in absolute time, keeping the visible duration.
+    /// Panning can move back through every retained reading (`earliest_at`)
+    /// even when no zoom was applied first. Reaching the newest edge resumes
+    /// Following; otherwise the page enters or stays in `Inspecting`.
+    pub fn pan_chart_time(
+        &mut self,
+        page: Page,
+        newest_at: i64,
+        earliest_at: Option<i64>,
+        notches: f64,
+    ) -> bool {
         if !notches.is_finite() || notches == 0.0 {
             return false;
         }
-        let bounds = self.range_window(page, newest_at);
+        let mut bounds = self.range_window(page, newest_at);
+        if let Some(earliest) = earliest_at {
+            bounds.start = bounds.start.min(earliest);
+        }
         let max_duration = bounds.duration_seconds();
         if max_duration <= 0 {
             return false;
         }
         let base = self.chart_window(page, newest_at);
         let duration = base.duration_seconds().clamp(1, max_duration);
-        if duration >= max_duration {
-            return false;
-        }
         let delta = (notches * duration as f64 * 0.12).round() as i64;
         if delta == 0 {
             return false;
         }
         let start = clamp_inspection_start(base.start.saturating_add(delta), duration, bounds);
+        if self.range(page) == Range::Live && start + duration >= newest_at {
+            // Reaching the right edge on the Live range returns to following.
+            return self.resume_chart_view(page);
+        }
+        if start == base.start && !self.is_inspecting(page) {
+            // No earlier history exists to pan into.
+            return false;
+        }
         let next = ChartViewport::Inspecting {
             start,
             end: start + duration,
@@ -8206,7 +8222,7 @@ mod tests {
         }
         assert_eq!(
             presentation_selector_label(ChartPresentation::Combo),
-            "Combo · Edit"
+            "Combo Â· Edit"
         );
         assert_eq!(
             presentation_selector_label(ChartPresentation::Bars),
@@ -8286,16 +8302,16 @@ mod tests {
 
     #[test]
     fn range_labels_reflect_live_duration_and_fixed_ranges() {
-        assert_eq!(range_selector_label(Range::Live, 21_600), "Live · 6 hours");
-        assert_eq!(range_selector_label(Range::Live, 5_400), "Live · 90 min");
-        assert_eq!(range_selector_label(Range::Live, 60), "Live · 1 min");
-        assert_eq!(range_selector_label(Range::Live, 3_600), "Live · 1 hour");
-        assert_eq!(range_selector_label(Range::Day, 21_600), "1D · 24 hours");
-        assert_eq!(range_selector_label(Range::Week, 21_600), "1W · 7 days");
-        assert_eq!(range_selector_label(Range::Month, 21_600), "1M · Month");
+        assert_eq!(range_selector_label(Range::Live, 21_600), "Live Â· 6 hours");
+        assert_eq!(range_selector_label(Range::Live, 5_400), "Live Â· 90 min");
+        assert_eq!(range_selector_label(Range::Live, 60), "Live Â· 1 min");
+        assert_eq!(range_selector_label(Range::Live, 3_600), "Live Â· 1 hour");
+        assert_eq!(range_selector_label(Range::Day, 21_600), "1D Â· 24 hours");
+        assert_eq!(range_selector_label(Range::Week, 21_600), "1W Â· 7 days");
+        assert_eq!(range_selector_label(Range::Month, 21_600), "1M Â· Month");
         assert_eq!(
             range_selector_label(Range::Lifetime, 21_600),
-            "All · 365 days"
+            "All Â· 365 days"
         );
         assert_eq!(live_window_label(90), "90 s");
         assert_eq!(live_window_label(45), "1 min");
@@ -8437,7 +8453,7 @@ mod tests {
         view.set_live_window_seconds(Page::Cpu, 5_400);
         view.set_chart_height_dip(480);
         view.set_range(Page::Cpu, Range::Day);
-        assert!(!view.pan_chart_time(Page::Cpu, 100_000, 1.0));
+        assert!(!view.pan_chart_time(Page::Cpu, 100_000, None, 1.0));
         assert!(view.zoom_chart_time(Page::Cpu, 100_000, 0.5, true));
         assert!(view.is_inspecting(Page::Cpu));
         let selection = view.selection(Page::Cpu);
@@ -10055,7 +10071,7 @@ mod tests {
         // Pan enters Inspecting; Resume returns to Following with the
         // remembered Live duration; reset restores the 1-minute default.
         state.set_live_window_seconds(Page::Overview, 3_600);
-        assert!(!state.pan_chart_time(Page::Overview, now, -1.0));
+        assert!(!state.pan_chart_time(Page::Overview, now, None, -1.0));
         assert!(!state.is_inspecting(Page::Overview));
         assert!(state.inspect_chart_bucket(Page::Overview, now - 1_800, now - 1_200, now, None));
         assert!(state.is_inspecting(Page::Overview));
@@ -10083,7 +10099,7 @@ mod tests {
         let mut state = PageViewState::default();
         state.set_range(Page::Cpu, Range::Day);
         let range = state.chart_window(Page::Cpu, now);
-        assert!(!state.pan_chart_time(Page::Cpu, now, 1.0));
+        assert!(!state.pan_chart_time(Page::Cpu, now, None, 1.0));
         assert!(!state.is_inspecting(Page::Cpu));
         assert_eq!(state.chart_window(Page::Cpu, now), range);
 
@@ -10093,11 +10109,11 @@ mod tests {
         assert!(zoomed.duration_seconds() < range.duration_seconds());
         assert!(zoomed.start >= range.start && zoomed.end <= range.end);
         assert_eq!(zoomed.duration_seconds(), 69_120);
-        assert!(state.pan_chart_time(Page::Cpu, now, -100.0));
+        assert!(state.pan_chart_time(Page::Cpu, now, None, -100.0));
         let panned = state.chart_window(Page::Cpu, now);
         assert_eq!(panned.start, range.start);
         assert_eq!(panned.end, range.start + zoomed.duration_seconds());
-        assert!(state.pan_chart_time(Page::Cpu, now, 100.0));
+        assert!(state.pan_chart_time(Page::Cpu, now, None, 100.0));
         let right = state.chart_window(Page::Cpu, now);
         assert_eq!(right.end, range.end);
         assert_eq!(right.start, range.end - zoomed.duration_seconds());
@@ -10593,5 +10609,35 @@ mod tests {
         assert!(state.is_inspecting(Page::Cpu));
         state.set_range(Page::Cpu, Range::Week);
         assert!(!state.is_inspecting(Page::Cpu));
+    }
+
+    #[test]
+    fn full_width_range_pans_into_retained_history_and_live_resumes_at_newest() {
+        let now = 10 * 86_400_i64;
+        let earliest = now - 3 * 86_400;
+        let mut state = PageViewState::default();
+        state.set_range(Page::Cpu, Range::Day);
+        // Without earlier history there is nowhere to pan.
+        assert!(!state.pan_chart_time(Page::Cpu, now, None, -1.0));
+        assert!(!state.is_inspecting(Page::Cpu));
+        // With retained history a full-width Day window pans back without zooming.
+        assert!(state.pan_chart_time(Page::Cpu, now, Some(earliest), -1.0));
+        let panned = state.chart_window(Page::Cpu, now);
+        assert_eq!(panned.duration_seconds(), 86_400);
+        assert!(panned.start < now - 86_400);
+        assert!(panned.start >= earliest);
+
+        // On Live, panning back leaves following; panning forward to the newest
+        // edge resumes following again with the remembered window.
+        state.set_range(Page::Cpu, Range::Live);
+        state.set_live_window_seconds(Page::Cpu, 3_600);
+        assert!(state.pan_chart_time(Page::Cpu, now, Some(earliest), -5.0));
+        assert!(state.is_inspecting(Page::Cpu));
+        assert!(state.pan_chart_time(Page::Cpu, now, Some(earliest), 100.0));
+        assert!(!state.is_inspecting(Page::Cpu));
+        assert_eq!(
+            state.chart_window(Page::Cpu, now),
+            HistoryWindow::new(now - 3_600, now)
+        );
     }
 }
