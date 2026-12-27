@@ -34,10 +34,9 @@ use norlith_core::settings::{
     clamp_update_latency_ms, normalize_data_chart_mode_name, AppTheme, ChartFillDirection,
     CleanerSettings, HealthAlertSettings, IconPack, RailAccentSlot, RailEdge, RailTheme,
     SettingsSession, SettingsStore, CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP,
-    CHART_HEIGHT_MIN_DIP,
-    RAIL_CLOSE_GRACE_MAX_MS, RAIL_CLOSE_GRACE_MIN_MS, RAIL_DWELL_MAX_MS, RAIL_DWELL_MIN_MS,
-    RAIL_RETRACT_MAX_MS, RAIL_RETRACT_MIN_MS, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP,
-    TOAST_DURATION_MAX_MS, TOAST_DURATION_MIN_MS,
+    CHART_HEIGHT_MIN_DIP, RAIL_CLOSE_GRACE_MAX_MS, RAIL_CLOSE_GRACE_MIN_MS, RAIL_DWELL_MAX_MS,
+    RAIL_DWELL_MIN_MS, RAIL_RETRACT_MAX_MS, RAIL_RETRACT_MIN_MS, RAIL_SIZE_MAX_DIP,
+    RAIL_SIZE_MIN_DIP, TOAST_DURATION_MAX_MS, TOAST_DURATION_MIN_MS,
 };
 use norlith_core::startup::{
     capture_sign_in, reconcile_sign_in, AutoStartRegistration, AutoStartState,

@@ -163,10 +163,6 @@ impl HistoryStore {
         self.history.metric_names()
     }
 
-    pub fn tracking_started_at(&self) -> Option<i64> {
-        self.history.tracking_started_at()
-    }
-
     /// Loads persisted history into this store.
     ///
     /// A missing file starts empty with no warning. A corrupt, unsupported or

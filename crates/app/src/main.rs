@@ -1367,7 +1367,7 @@ fn run_self_check(
         &large_text_shell,
         folder,
         "settings-charts-narrow-large-text",
-        MIN_CLIENT_WIDTH_DIP,
+        MIN_CLIENT_WIDTH_DIP as u32,
         900,
         render::CaptureOptions {
             telemetry: Some(bundle.clone()),
@@ -2165,8 +2165,14 @@ fn run_self_check(
     }
 
     for (name, direction) in [
-        ("overview-1d-inspected-fill-left", ChartFillDirection::FromLeft),
-        ("overview-1d-inspected-fill-right", ChartFillDirection::FromRight),
+        (
+            "overview-1d-inspected-fill-left",
+            ChartFillDirection::FromLeft,
+        ),
+        (
+            "overview-1d-inspected-fill-right",
+            ChartFillDirection::FromRight,
+        ),
     ] {
         let mut fill_settings = CleanerSettings::default_settings();
         fill_settings.chart_fill_direction = direction;

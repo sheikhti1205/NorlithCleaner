@@ -5903,14 +5903,12 @@ fn build_a11y_tree_scaled(
         };
         node.state.focused = focused(id);
         if id == pages::settings::CHART_FILL_FOCUS[0].as_str() {
-            node.state.selected =
-                Some(frame.chart_fill_direction == ChartFillDirection::FromLeft);
+            node.state.selected = Some(frame.chart_fill_direction == ChartFillDirection::FromLeft);
             node.help_text = Some(
                 "Recording starts at the left edge; unfilled future time stays blank.".to_string(),
             );
         } else if id == pages::settings::CHART_FILL_FOCUS[1].as_str() {
-            node.state.selected =
-                Some(frame.chart_fill_direction == ChartFillDirection::FromRight);
+            node.state.selected = Some(frame.chart_fill_direction == ChartFillDirection::FromRight);
             node.help_text = Some(
                 "Newest reading stays at the right edge; unfilled past time stays blank."
                     .to_string(),

@@ -2903,9 +2903,7 @@ pub const SETTINGS_FOCUS: [FocusEntry; 97] = [
     FocusEntry {
         focus: FocusId::new("settings-chart-height-plus"),
         page: Page::Settings,
-        control: PageControl::Command(PageCommand::AdjustChartHeight(
-            CHART_HEIGHT_STEP_DIP as i32,
-        )),
+        control: PageControl::Command(PageCommand::AdjustChartHeight(CHART_HEIGHT_STEP_DIP as i32)),
         label: "Increase chart height",
     },
     FocusEntry {
@@ -8565,7 +8563,7 @@ mod tests {
             (Page::Cleanup, 10),
             (Page::Schedule, 4),
             (Page::Activity, 7),
-            (Page::Settings, 86),
+            (Page::Settings, SETTINGS_FOCUS.len()),
             (Page::About, 0),
             (Page::DiscreteGpu, 0),
         ] {
@@ -8853,7 +8851,10 @@ mod tests {
         );
         assert!(inspected);
         let (_, inspected_window, inspected_base) = window_for(&shell, &view, &history);
-        assert_eq!(inspected_base, HistoryWindow::new(base + 1_800, base + 3_600));
+        assert_eq!(
+            inspected_base,
+            HistoryWindow::new(base + 1_800, base + 3_600)
+        );
         assert_eq!(inspected_window, Some(inspected_base));
 
         let preview_shell = layout_shell();
@@ -9879,8 +9880,9 @@ mod tests {
             );
             assert_eq!(hit.bounds, layout.chart_fill_tiles[index]);
         }
-        let minus_action =
-            Action::Command(PageCommand::AdjustChartHeight(-(CHART_HEIGHT_STEP_DIP as i32)));
+        let minus_action = Action::Command(PageCommand::AdjustChartHeight(
+            -(CHART_HEIGHT_STEP_DIP as i32),
+        ));
         let plus_action =
             Action::Command(PageCommand::AdjustChartHeight(CHART_HEIGHT_STEP_DIP as i32));
         let reset_action = Action::Command(PageCommand::ResetChartHeight);
@@ -9898,8 +9900,10 @@ mod tests {
         assert!(shell.set_chart_height_dip(CHART_HEIGHT_MIN_DIP));
         let min_hits = settings::hit_regions(&context);
         assert!(!min_hits.iter().any(|hit| hit.action == minus_action));
-        assert!(min_hits.iter().any(|hit| hit.action == plus_action
-            && hit.focus == Some(settings::CHART_HEIGHT_PLUS_FOCUS)));
+        assert!(min_hits
+            .iter()
+            .any(|hit| hit.action == plus_action
+                && hit.focus == Some(settings::CHART_HEIGHT_PLUS_FOCUS)));
         assert!(min_hits.iter().any(|hit| hit.action == reset_action
             && hit.focus == Some(settings::CHART_HEIGHT_RESET_FOCUS)
             && hit.bounds == layout.chart_height_row.reset));

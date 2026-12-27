@@ -2684,13 +2684,34 @@ mod tests {
 
     #[test]
     fn chart_fill_direction_parse_round_trip_and_legacy_default() {
-        assert_eq!(ChartFillDirection::parse("from-left"), ChartFillDirection::FromLeft);
-        assert_eq!(ChartFillDirection::parse(" From Left "), ChartFillDirection::FromLeft);
-        assert_eq!(ChartFillDirection::parse("left"), ChartFillDirection::FromLeft);
-        assert_eq!(ChartFillDirection::parse("from-right"), ChartFillDirection::FromRight);
-        assert_eq!(ChartFillDirection::parse("FROM RIGHT"), ChartFillDirection::FromRight);
-        assert_eq!(ChartFillDirection::parse("right"), ChartFillDirection::FromRight);
-        assert_eq!(ChartFillDirection::parse("sideways"), ChartFillDirection::FromLeft);
+        assert_eq!(
+            ChartFillDirection::parse("from-left"),
+            ChartFillDirection::FromLeft
+        );
+        assert_eq!(
+            ChartFillDirection::parse(" From Left "),
+            ChartFillDirection::FromLeft
+        );
+        assert_eq!(
+            ChartFillDirection::parse("left"),
+            ChartFillDirection::FromLeft
+        );
+        assert_eq!(
+            ChartFillDirection::parse("from-right"),
+            ChartFillDirection::FromRight
+        );
+        assert_eq!(
+            ChartFillDirection::parse("FROM RIGHT"),
+            ChartFillDirection::FromRight
+        );
+        assert_eq!(
+            ChartFillDirection::parse("right"),
+            ChartFillDirection::FromRight
+        );
+        assert_eq!(
+            ChartFillDirection::parse("sideways"),
+            ChartFillDirection::FromLeft
+        );
 
         let defaults = CleanerSettings::default_settings();
         assert_eq!(defaults.chart_fill_direction, ChartFillDirection::FromLeft);
@@ -2711,7 +2732,10 @@ mod tests {
         assert!(json.contains("\"chartFillDirection\": \"from-right\""));
         let loaded = store.load();
         assert!(loaded.warning.is_none());
-        assert_eq!(loaded.settings.chart_fill_direction, ChartFillDirection::FromRight);
+        assert_eq!(
+            loaded.settings.chart_fill_direction,
+            ChartFillDirection::FromRight
+        );
 
         fs::write(
             dir.file(),
@@ -2720,7 +2744,10 @@ mod tests {
         .unwrap();
         let legacy = store.load();
         assert!(legacy.warning.is_none());
-        assert_eq!(legacy.settings.chart_fill_direction, ChartFillDirection::FromLeft);
+        assert_eq!(
+            legacy.settings.chart_fill_direction,
+            ChartFillDirection::FromLeft
+        );
         assert_eq!(legacy.settings.chart_height_dip, 420);
 
         fs::write(
@@ -2728,14 +2755,20 @@ mod tests {
             r#"{ "operations": ["LowPriorityStandbyList"], "chartFillDirection": "diagonal" }"#,
         )
         .unwrap();
-        assert_eq!(store.load().settings.chart_fill_direction, ChartFillDirection::FromLeft);
+        assert_eq!(
+            store.load().settings.chart_fill_direction,
+            ChartFillDirection::FromLeft
+        );
 
         fs::write(
             dir.file(),
             r#"{ "operations": ["LowPriorityStandbyList"], "chartFillDirection": 12 }"#,
         )
         .unwrap();
-        assert_eq!(store.load().settings.chart_fill_direction, ChartFillDirection::FromLeft);
+        assert_eq!(
+            store.load().settings.chart_fill_direction,
+            ChartFillDirection::FromLeft
+        );
     }
 
     #[test]

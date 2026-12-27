@@ -303,7 +303,7 @@ static SECTIONS: [SectionSpec; 10] = [
             },
             EntrySpec::Described {
                 label: "Charts",
-                detail: "Timeline fill direction, From left or From right, shown with small labelled diagrams of each mode, plus the shared chart height with minus, plus and Reset.",
+                detail: "Timeline fill direction, From left or From right, each shown as a small labelled diagram, plus the shared chart height with minus, plus and Reset.",
             },
             EntrySpec::Described {
                 label: "Visual family",

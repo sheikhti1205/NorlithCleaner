@@ -7393,13 +7393,25 @@ mod tests {
         let actual_right = (first_right - plot.x) / plot.width;
         assert!((actual_right - expected_right).abs() < 1e-9);
         close(last_right, plot.width);
-        assert!(last_left < first_right);
+        // From left grows right from the left edge; From right grows left from
+        // the right edge. Each leaves the same blank width on its opposite side.
+        close(plot.width - last_left, first_right - plot.x);
+        assert!(last_left > first_left);
+        assert!(first_right < last_right);
 
         let full_recorded = HistoryWindow::new(base.start - 500, newest);
-        let full_left =
-            resolve_fill_window(base, ChartFillDirection::FromLeft, false, Some(full_recorded));
-        let full_right =
-            resolve_fill_window(base, ChartFillDirection::FromRight, false, Some(full_recorded));
+        let full_left = resolve_fill_window(
+            base,
+            ChartFillDirection::FromLeft,
+            false,
+            Some(full_recorded),
+        );
+        let full_right = resolve_fill_window(
+            base,
+            ChartFillDirection::FromRight,
+            false,
+            Some(full_recorded),
+        );
         assert_eq!(full_left, full_right);
         assert_eq!(full_left, base);
 

@@ -8,11 +8,10 @@ use norlith_core::rail::{
 };
 use norlith_core::settings::{
     clamp_chart_height_dip, clamp_rail_position_percent, AppTheme, ChartFillDirection,
-    CleanerSettings, IconPack,
-    RailAccent, RailAccentSlot, RailEdge, RailTheme, APP_TEXT_SCALE_MAX_PERCENT,
-    APP_TEXT_SCALE_MIN_PERCENT, APP_UI_SCALE_MAX_PERCENT, APP_UI_SCALE_MIN_PERCENT,
-    CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP, CHART_HEIGHT_MIN_DIP, CHART_HEIGHT_STEP_DIP,
-    RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP, RAIL_TEXT_SCALE_MAX_PERCENT,
+    CleanerSettings, IconPack, RailAccent, RailAccentSlot, RailEdge, RailTheme,
+    APP_TEXT_SCALE_MAX_PERCENT, APP_TEXT_SCALE_MIN_PERCENT, APP_UI_SCALE_MAX_PERCENT,
+    APP_UI_SCALE_MIN_PERCENT, CHART_HEIGHT_DEFAULT_DIP, CHART_HEIGHT_MAX_DIP, CHART_HEIGHT_MIN_DIP,
+    CHART_HEIGHT_STEP_DIP, RAIL_SIZE_MAX_DIP, RAIL_SIZE_MIN_DIP, RAIL_TEXT_SCALE_MAX_PERCENT,
     RAIL_TEXT_SCALE_MIN_PERCENT, UPDATE_LATENCY_OPTIONS_MS,
 };
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
@@ -721,16 +720,20 @@ fn jump_bar_layout(
     let mut cursor_x = left;
     let mut row_top = y;
     for (index, section) in SettingsSection::ALL.iter().copied().enumerate() {
-        let desired = (estimate_text_width(section.short_label(), TYPE_CAPTION, scale)
-            + SPACE_3 * 2.0
-            + 4.0)
-            .ceil();
+        let desired =
+            (estimate_text_width(section.short_label(), TYPE_CAPTION, scale) + SPACE_3 * 2.0 + 4.0)
+                .ceil();
         let chip_width = desired.min(inner_width).max(0.0);
         if cursor_x > left && cursor_x + chip_width > right + 0.001 {
             row_top += chip_height + JUMP_CHIP_GAP;
             cursor_x = left;
         }
-        chips[index] = rect(cursor_x, row_top, cursor_x + chip_width, row_top + chip_height);
+        chips[index] = rect(
+            cursor_x,
+            row_top,
+            cursor_x + chip_width,
+            row_top + chip_height,
+        );
         cursor_x += chip_width + JUMP_CHIP_GAP;
     }
     let bottom = row_top + chip_height;
@@ -743,12 +746,7 @@ fn chart_tile_height(scale: f32) -> f32 {
 
 /// Places the two fill-direction preview tiles side by side when the card is
 /// wide enough, otherwise stacked at full card width.
-fn chart_fill_tiles(
-    y: f32,
-    left: f32,
-    right: f32,
-    text_scale: f32,
-) -> ([D2D_RECT_F; 2], f32) {
+fn chart_fill_tiles(y: f32, left: f32, right: f32, text_scale: f32) -> ([D2D_RECT_F; 2], f32) {
     let scale = sanitize_text_scale(text_scale);
     let inner_width = (right - left).max(0.0);
     let tile_height = chart_tile_height(scale);
@@ -758,12 +756,7 @@ fn chart_fill_tiles(
         (
             [
                 rect(left, y, left + tile_width, y + tile_height),
-                rect(
-                    left + tile_width + SPACE_3,
-                    y,
-                    right,
-                    y + tile_height,
-                ),
+                rect(left + tile_width + SPACE_3, y, right, y + tile_height),
             ],
             tile_height,
         )
@@ -810,12 +803,7 @@ fn chart_height_buttons(
 
 /// Lays out the shared chart-height label, value and controls, stacking when
 /// a single row would not fit at the active text scale.
-fn chart_height_row(
-    y: f32,
-    left: f32,
-    right: f32,
-    text_scale: f32,
-) -> (ChartHeightRowLayout, f32) {
+fn chart_height_row(y: f32, left: f32, right: f32, text_scale: f32) -> (ChartHeightRowLayout, f32) {
     let scale = sanitize_text_scale(text_scale);
     let inner_width = (right - left).max(0.0);
     let gap = SPACE_2;
@@ -857,7 +845,12 @@ fn chart_height_row(
     let value_beside_label = label_width + gap + value_width <= inner_width;
     let label = if value_beside_label {
         let value_left = (right - value_width).max(left);
-        rect(left, cursor_y, (value_left - gap).max(left), cursor_y + control_height)
+        rect(
+            left,
+            cursor_y,
+            (value_left - gap).max(left),
+            cursor_y + control_height,
+        )
     } else {
         rect(left, cursor_y, right, cursor_y + control_height)
     };
@@ -1485,11 +1478,7 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
             );
         }
     }
-    for (index, direction) in ChartFillDirection::ALL
-        .iter()
-        .copied()
-        .enumerate()
-    {
+    for (index, direction) in ChartFillDirection::ALL.iter().copied().enumerate() {
         if let Some(tile) = measured.chart_fill_tiles.get(index).copied() {
             add_hit(
                 &mut hits,
@@ -2770,11 +2759,7 @@ fn draw_jump_bar(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &Sett
 
 /// Draws the honest fill diagram for one preview tile: a trace confined to
 /// the recording side of the fixed-scale plot and blank space on the other.
-fn draw_fill_preview(
-    canvas: &Canvas<'_>,
-    diagram: D2D_RECT_F,
-    direction: ChartFillDirection,
-) {
+fn draw_fill_preview(canvas: &Canvas<'_>, diagram: D2D_RECT_F, direction: ChartFillDirection) {
     let plot_left = diagram.left + SPACE_2;
     let plot_right = diagram.right - SPACE_2;
     let plot_top = diagram.top + 8.0;
@@ -2838,11 +2823,7 @@ fn draw_fill_preview(
 
 fn draw_chart_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &SettingsLayout) {
     let settings = context.shell.current_settings();
-    let card = screen_rect(
-        context.viewport,
-        measured.chart_card,
-        context.scroll_offset,
-    );
+    let card = screen_rect(context.viewport, measured.chart_card, context.scroll_offset);
     canvas.card(card);
     let title = screen_rect(
         context.viewport,
@@ -2988,9 +2969,7 @@ fn draw_chart_card(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &Se
     let minus_action = Action::Command(PageCommand::AdjustChartHeight(
         -(CHART_HEIGHT_STEP_DIP as i32),
     ));
-    let plus_action = Action::Command(PageCommand::AdjustChartHeight(
-        CHART_HEIGHT_STEP_DIP as i32,
-    ));
+    let plus_action = Action::Command(PageCommand::AdjustChartHeight(CHART_HEIGHT_STEP_DIP as i32));
     let reset_action = Action::Command(PageCommand::ResetChartHeight);
     paint_icon_button_feedback(
         canvas,
@@ -3265,9 +3244,15 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
         },
     );
 
-    with_card_entrance(canvas, context, 1, measured.chart_card, |canvas, context| {
-        draw_chart_card(canvas, context, &measured);
-    });
+    with_card_entrance(
+        canvas,
+        context,
+        1,
+        measured.chart_card,
+        |canvas, context| {
+            draw_chart_card(canvas, context, &measured);
+        },
+    );
 
     with_card_entrance(canvas, context, 2, measured.rail_card, |canvas, context| {
         let card = screen_rect(context.viewport, measured.rail_card, context.scroll_offset);
@@ -4261,9 +4246,7 @@ mod tests {
             let focus = section.focus_id().as_str();
             let index = position(focus);
             assert!(
-                entries[index]
-                    .label
-                    .contains(section.short_label()),
+                entries[index].label.contains(section.short_label()),
                 "jump label names its destination: {}",
                 entries[index].label
             );
@@ -4400,15 +4383,22 @@ mod tests {
 
     #[test]
     fn settings_jump_bar_wraps_without_clipping_at_large_text() {
-        for (page_width, scale) in [(720.0_f32, 1.0_f32), (720.0, 2.0), (300.0, 2.0), (200.0, 2.0)]
-        {
+        for (page_width, scale) in [
+            (720.0_f32, 1.0_f32),
+            (720.0, 2.0),
+            (300.0, 2.0),
+            (200.0, 2.0),
+        ] {
             let layout = layout_with_scale(page_width, scale);
             let bar = layout.jump_bar;
             assert!(bar.top < bar.bottom);
             assert!(bar.left >= 0.0 && bar.right <= page_width + 1e-3);
             assert!(bar.bottom <= layout.appearance_card.top);
             for (index, chip) in layout.jump_chips.iter().enumerate() {
-                assert!(chip.left >= bar.left - 1e-3, "chip {index} at {page_width}/{scale}");
+                assert!(
+                    chip.left >= bar.left - 1e-3,
+                    "chip {index} at {page_width}/{scale}"
+                );
                 assert!(chip.right <= bar.right + 1e-3);
                 assert!(chip.top >= bar.top - 1e-3 && chip.bottom <= bar.bottom + 1e-3);
                 assert!(width(*chip) > 10.0 && height(*chip) >= JUMP_CHIP_HEIGHT - 1e-3);
