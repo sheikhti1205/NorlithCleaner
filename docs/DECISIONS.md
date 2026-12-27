@@ -493,6 +493,13 @@ No battery sort column is offered because Windows does not expose a trustworthy
 per-process battery attribution through the app's power and process APIs; battery readings
 remain device-wide and nothing is fabricated to fill that column.
 
+The self-check writes a stitched full-page capture (`full-<page>.png`) for each of the 14
+pages at the fixed self-check viewport: overlapping native strips are captured at clamped
+scroll offsets, the sidebar/topbar/scrollbar gutter are excluded, layout height must stay
+stable and overlap pixels must agree; a mismatch fails the self-check. A full-scroll layout
+test sweeps every page at four offsets and checks hit regions stay finite and inside the
+viewport while content height stays constant.
+
 The first launch shows a welcome popup and then asks how long reading history should be kept;
 finishing either choice sets `onboardingSeen`. A short "What's new" notice is shown once to an
 existing profile when `whatsNewSeen` does not match the current notice identifier

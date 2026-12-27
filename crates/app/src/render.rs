@@ -217,15 +217,25 @@ pub fn capture_page_with_theme(
     capture_page_with_options(shell, path, width, height, options)
 }
 
-/// Draws one dashboard page with capture-only state overrides. Nothing is
-/// written to the shell's settings or activity files.
-pub fn capture_page_with_options(
+/// One fully rendered dashboard frame with its measured layout.
+struct RenderedPage {
+    rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+    layout: ui::ShellLayout,
+    viewport: windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F,
+    content_height: f32,
+    ui_scale: f32,
+}
+
+/// Draws one dashboard page with capture-only state overrides and returns
+/// its raw RGBA pixels, layout and scroll measurements.
+fn render_page_rgba(
     shell: &Shell,
-    path: &std::path::Path,
     width: u32,
     height: u32,
     options: CaptureOptions,
-) -> Result<(u32, u64), String> {
+) -> Result<RenderedPage, String> {
     let CaptureOptions {
         theme,
         theme_from,
@@ -440,8 +450,24 @@ pub fn capture_page_with_options(
         end_result.map_err(|error| format!("The page could not be drawn: {error}"))?;
     }
 
-    let rgba = dib.rgba();
+    Ok(RenderedPage {
+        rgba: dib.rgba(),
+        width,
+        height,
+        layout,
+        viewport,
+        content_height: scroll.content_height,
+        ui_scale,
+    })
+}
 
+/// Distinct sample colour count and PNG bytes for one rendered image.
+fn png_summary_and_write(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    path: &std::path::Path,
+) -> Result<(u32, u64), String> {
     let mut seen: HashSet<u32> = HashSet::new();
     let total = rgba.len() / 4;
     let step = (total / 4096).max(1);
@@ -467,12 +493,143 @@ pub fn capture_page_with_options(
         .write_header()
         .map_err(|error| format!("The picture could not be encoded: {error}"))?;
     writer
-        .write_image_data(&rgba)
+        .write_image_data(rgba)
         .map_err(|error| format!("The picture could not be encoded: {error}"))?;
     drop(writer);
 
     let bytes = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
     Ok((seen.len() as u32, bytes))
+}
+
+/// Draws one dashboard page with capture-only state overrides. Nothing is
+/// written to the shell's settings or activity files.
+pub fn capture_page_with_options(
+    shell: &Shell,
+    path: &std::path::Path,
+    width: u32,
+    height: u32,
+    options: CaptureOptions,
+) -> Result<(u32, u64), String> {
+    let rendered = render_page_rgba(shell, width, height, options)?;
+    png_summary_and_write(&rendered.rgba, rendered.width, rendered.height, path)
+}
+
+fn scroll_options_at(base: &CaptureOptions, scroll: f32) -> CaptureOptions {
+    CaptureOptions {
+        theme: base.theme,
+        theme_from: base.theme_from,
+        telemetry: base.telemetry.clone(),
+        scroll_offset: Some(scroll),
+        dialog: base.dialog.clone(),
+        focused: base.focused,
+        view: base.view.clone(),
+        history: base.history.clone(),
+        motion: None,
+        now_ms: 0,
+    }
+}
+
+/// Captures a whole scrolling page at one fixed viewport size and stitches
+/// overlapping native strips into a single content-height PNG. The sidebar,
+/// topbar and scrollbar gutter are excluded; content layout must remain
+/// identical across strips and overlap pixels must match.
+pub fn capture_full_scroll_page(
+    shell: &Shell,
+    path: &std::path::Path,
+    width: u32,
+    height: u32,
+    base: &CaptureOptions,
+) -> Result<(u32, u64), String> {
+    let first = render_page_rgba(shell, width, height, scroll_options_at(base, 0.0))?;
+    let ui_scale = first.ui_scale;
+    let viewport = first.viewport;
+    let content_height = first.content_height;
+    let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+    let content_width = pages::page_content_width(viewport);
+    let x0 = ((viewport.left * ui_scale).floor() as i32).clamp(0, width as i32 - 1);
+    let x1 =
+        (((viewport.left + content_width) * ui_scale).ceil() as i32).clamp(x0 + 1, width as i32);
+    let crop_width = (x1 - x0) as usize;
+    let viewport_top_px = viewport.top * ui_scale;
+    let content_px = (content_height * ui_scale).ceil().max(1.0) as usize;
+    let mut stitched = vec![0u8; crop_width * content_px * 4];
+    let mut filled_rows = 0usize;
+    let overlap_dip = 8.0_f32;
+    let step_dip = (viewport_height - overlap_dip).max(16.0);
+    let max_scroll = (content_height - viewport_height).max(0.0);
+    let mut scroll = 0.0_f32;
+    let mut strips = 0usize;
+    loop {
+        let rendered = if strips == 0 {
+            first_rgba_from(first.rgba.clone(), &first, width, height)
+        } else {
+            render_page_rgba(shell, width, height, scroll_options_at(base, scroll))?
+        };
+        if (rendered.content_height - content_height).abs() > 0.5
+            || (rendered.viewport.top - viewport.top).abs() > 0.01
+            || (rendered.viewport.bottom - viewport.bottom).abs() > 0.01
+        {
+            return Err(
+                "The page layout changed while scrolling; full-page capture stopped.".to_string(),
+            );
+        }
+        let out_start = (scroll * ui_scale).ceil() as usize;
+        let out_end = (((scroll + viewport_height) * ui_scale).ceil() as usize).min(content_px);
+        let mut mismatched = 0usize;
+        let mut compared = 0usize;
+        for out_row in out_start..out_end {
+            let content_y_dip = (out_row as f32 + 0.5) / ui_scale;
+            let src_y_dip = viewport_top_px / ui_scale + content_y_dip - scroll;
+            let src_row = (src_y_dip * ui_scale).floor() as i32;
+            if src_row < 0 || src_row >= rendered.height as i32 {
+                continue;
+            }
+            let src_start = (src_row as usize * rendered.width as usize + x0 as usize) * 4;
+            let dst_start = (out_row * crop_width) * 4;
+            let src = &rendered.rgba[src_start..src_start + crop_width * 4];
+            let dst = &mut stitched[dst_start..dst_start + crop_width * 4];
+            if out_row < filled_rows {
+                for (a, b) in dst.iter().zip(src.iter()) {
+                    compared += 1;
+                    if a != b {
+                        mismatched += 1;
+                    }
+                }
+            }
+            dst.copy_from_slice(src);
+        }
+        if compared > 0 && mismatched * 100 > compared * 2 {
+            return Err(format!(
+                "Overlapping scroll strips disagreed on {} of {} bytes.",
+                mismatched, compared
+            ));
+        }
+        filled_rows = filled_rows.max(out_end);
+        strips += 1;
+        if out_end >= content_px || scroll >= max_scroll - 0.01 {
+            break;
+        }
+        scroll = (scroll + step_dip).min(max_scroll);
+        if strips > 256 {
+            return Err("The page needed too many strips to capture.".to_string());
+        }
+    }
+    if filled_rows < content_px {
+        return Err("The stitched page did not reach its full content height.".to_string());
+    }
+    png_summary_and_write(&stitched, crop_width as u32, content_px as u32, path)
+}
+
+fn first_rgba_from(rgba: Vec<u8>, first: &RenderedPage, width: u32, height: u32) -> RenderedPage {
+    RenderedPage {
+        rgba,
+        width,
+        height,
+        layout: first.layout,
+        viewport: first.viewport,
+        content_height: first.content_height,
+        ui_scale: first.ui_scale,
+    }
 }
 
 /// Draws the rail scene into a DIB and writes it as a PNG for the CI artifact.

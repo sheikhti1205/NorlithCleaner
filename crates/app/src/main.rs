@@ -2244,6 +2244,51 @@ fn run_self_check(
         &mut failures,
     );
 
+    // Full-page captures at the fixed self-check viewport, stitched from
+    // overlapping native strips so every section is visible without scrolling.
+    let scroll_shell = capture_shell(folder, CleanerSettings::default_settings());
+    scroll_shell.set_preview_data(true);
+    let scroll_options = render::CaptureOptions {
+        telemetry: Some(bundle.clone()),
+        ..render::CaptureOptions::default()
+    };
+    for (name, page) in [
+        ("overview", Page::Overview),
+        ("cpu", Page::Cpu),
+        ("memory", Page::Memory),
+        ("gpu", Page::Gpu),
+        ("npu", Page::Npu),
+        ("storage", Page::Storage),
+        ("battery", Page::Battery),
+        ("network", Page::Network),
+        ("usage", Page::Usage),
+        ("cleanup", Page::Cleanup),
+        ("schedule", Page::Schedule),
+        ("activity", Page::Activity),
+        ("settings", Page::Settings),
+        ("about", Page::About),
+    ] {
+        scroll_shell.navigate(page);
+        let path = folder.join(format!("full-{name}.png"));
+        match render::capture_full_scroll_page(
+            &scroll_shell,
+            &path,
+            SELF_CHECK_WIDTH,
+            SELF_CHECK_HEIGHT,
+            &scroll_options,
+        ) {
+            Ok((colours, bytes)) => {
+                summary.push_str(&format!(
+                    "full-{name}.png colours={colours} bytes={bytes}\n"
+                ));
+            }
+            Err(error) => {
+                failures += 1;
+                summary.push_str(&format!("full-{name}.png FAILED: {error}\n"));
+            }
+        }
+    }
+
     if failures == 0 {
         summary.push_str("result=ok\n");
     } else {
@@ -2608,6 +2653,38 @@ mod motion_frame_tests {
             &rail_options,
         );
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn full_scroll_capture_stitches_a_tall_page_at_fixed_viewport() {
+        let root = std::env::temp_dir().join(format!("norlith-full-scroll-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("the capture folder should be created");
+        let shell = capture_shell(&root, CleanerSettings::default_settings());
+        shell.navigate(Page::Settings);
+        let options = render::CaptureOptions {
+            telemetry: Some(capture_bundle()),
+            ..render::CaptureOptions::default()
+        };
+        let path = root.join("settings-full.png");
+        render::capture_full_scroll_page(
+            &shell,
+            &path,
+            SELF_CHECK_WIDTH,
+            SELF_CHECK_HEIGHT,
+            &options,
+        )
+        .expect("the full page should capture and stitch");
+        let bytes = std::fs::read(&path).expect("the stitched PNG should exist");
+        assert_eq!(&bytes[1..4], b"PNG");
+        let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        assert!(width > 0 && width <= SELF_CHECK_WIDTH);
+        assert!(
+            height > SELF_CHECK_HEIGHT,
+            "the stitched page should be taller than one viewport, got {height}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

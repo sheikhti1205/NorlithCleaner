@@ -10927,4 +10927,64 @@ mod tests {
             HistoryWindow::new(now - 3_600, now)
         );
     }
+
+    #[test]
+    fn full_scroll_pages_keep_hits_inside_viewport_and_layout_height_stable() {
+        let shell = layout_shell();
+        let telemetry = layout_telemetry();
+        let history = crate::history_store::HistoryStore::new_in_memory();
+        let tokens = crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
+        let window = crate::ui::shell_layout(760.0, 620.0, false);
+        let viewport = crate::ui::content_viewport(&window);
+        let viewport_height = (viewport.bottom - viewport.top).max(0.0);
+        let mut motion = MotionState::new(true);
+        motion.snap_all(0);
+        let view = PageViewState::default();
+        for page in Page::ALL {
+            shell.navigate(page);
+            let measure = |offset: f32| PageContext {
+                page,
+                shell: &shell,
+                telemetry: &telemetry,
+                previous_telemetry: None,
+                value_tween: 1.0,
+                history: &history,
+                tokens: &tokens,
+                layout: &window,
+                viewport,
+                viewport_width: (viewport.right - viewport.left).max(0.0),
+                viewport_height,
+                content_width: page_content_width(viewport),
+                scroll_offset: offset,
+                motion: &motion,
+                now_ms: 0,
+                hover: None,
+                mouse: None,
+                pressed_action: None,
+                focused: None,
+                view: &view,
+            };
+            let content = content_height(&measure(0.0));
+            assert!(content.is_finite() && content >= 0.0, "{page:?}");
+            let max_scroll = (content - viewport_height).max(0.0);
+            let steps = if max_scroll > 0.0 { 4 } else { 1 };
+            for step in 0..=steps {
+                let offset = max_scroll * step as f32 / steps as f32;
+                let context = measure(offset);
+                assert!(
+                    (content_height(&context) - content).abs() < 0.01,
+                    "{page:?} layout height changed while scrolling"
+                );
+                for hit in hit_regions(&context) {
+                    assert!(hit.bounds.left.is_finite() && hit.bounds.top.is_finite());
+                    assert!(hit.bounds.right > hit.bounds.left, "{page:?}");
+                    assert!(hit.bounds.bottom > hit.bounds.top, "{page:?}");
+                    assert!(hit.bounds.left >= viewport.left - 1.0, "{page:?}");
+                    assert!(hit.bounds.right <= viewport.right + 1.0, "{page:?}");
+                    assert!(hit.bounds.top >= viewport.top - 1.0, "{page:?}");
+                    assert!(hit.bounds.bottom <= viewport.bottom + 1.0, "{page:?}");
+                }
+            }
+        }
+    }
 }
