@@ -637,7 +637,10 @@ shared process-table search field uses `field_surface`.
 Overview summary cards now lead with Memory available (with a "used of total" detail
 when both readings are available), followed by CPU, Disk activity, Network download
 (with an Upload detail when available), GPU, NPU and Battery (with the charging state
-when available). The seven destinations and navigation behaviour are unchanged.
+when available). The seven destinations and navigation behaviour are unchanged. Its top
+process list is sorted by memory with CPU as the secondary column; process selection,
+protection lookup and frozen ordering use the current page's process list rather than
+always the CPU leaders.
 Overview trends now stack two plots over one shared range/presentation control row and one
 shared chart-height strip: System activity (CPU bars with disk activity line, 0-100%) and
 Network traffic (Download bars with Upload line, one speed axis). Both plots are built from
