@@ -486,6 +486,8 @@ pub enum PageCommand {
     CheckForUpdates,
     OpenLatestReleasePage,
     JumpSettingsSection(SettingsSection),
+    SelectSettingsSection(SettingsSection),
+    ToggleSettingsSectionMenu,
     ResumeChartView,
     SetTheme(AppTheme),
     SetIconPack(IconPack),
@@ -640,6 +642,8 @@ pub struct UiSessionState {
     pub activity_expanded: bool,
     pub activity_page: usize,
     pub update_latency_open: bool,
+    pub settings_section: SettingsSection,
+    pub settings_section_menu_open: bool,
     pub chart_menu: Option<ChartMenuState>,
     pub combo_customize: Option<ComboCustomizeDraft>,
     pub selected_process: Option<SelectedProcess>,
@@ -680,6 +684,8 @@ impl Default for UiSessionState {
             activity_expanded: false,
             activity_page: 0,
             update_latency_open: false,
+            settings_section: SettingsSection::default(),
+            settings_section_menu_open: false,
             chart_menu: None,
             combo_customize: None,
             selected_process: None,
@@ -2982,7 +2988,9 @@ impl Shell {
             | PageCommand::RefreshRecorderStatus
             | PageCommand::CheckForUpdates
             | PageCommand::OpenLatestReleasePage => {}
-            PageCommand::JumpSettingsSection(_) => {}
+            PageCommand::JumpSettingsSection(section)
+            | PageCommand::SelectSettingsSection(section) => self.select_settings_section(section),
+            PageCommand::ToggleSettingsSectionMenu => self.toggle_settings_section_menu(),
             PageCommand::ResumeChartView => {}
             PageCommand::Export { range, json } => {
                 let _ = (range, json);
@@ -3694,6 +3702,34 @@ impl Shell {
         self.ui.lock().unwrap().update_latency_open
     }
 
+    /// Section currently shown on Settings; only this section is drawn and hit-tested.
+    pub fn settings_section(&self) -> SettingsSection {
+        self.ui.lock().unwrap().settings_section
+    }
+
+    pub fn select_settings_section(&self, section: SettingsSection) {
+        let mut ui = self.ui.lock().unwrap();
+        ui.settings_section = section;
+        ui.settings_section_menu_open = false;
+        ui.update_latency_open = false;
+    }
+
+    pub fn settings_section_menu_open(&self) -> bool {
+        self.ui.lock().unwrap().settings_section_menu_open
+    }
+
+    pub fn set_settings_section_menu_open(&self, open: bool) {
+        self.ui.lock().unwrap().settings_section_menu_open = open;
+    }
+
+    pub fn toggle_settings_section_menu(&self) {
+        let mut ui = self.ui.lock().unwrap();
+        ui.settings_section_menu_open = !ui.settings_section_menu_open;
+        if ui.settings_section_menu_open {
+            ui.update_latency_open = false;
+        }
+    }
+
     pub fn chart_menu(&self) -> Option<ChartMenuState> {
         self.ui.lock().unwrap().chart_menu
     }
@@ -3802,6 +3838,9 @@ impl Shell {
     pub fn toggle_update_latency_open(&self) {
         let mut ui = self.ui.lock().unwrap();
         ui.update_latency_open = !ui.update_latency_open;
+        if ui.update_latency_open {
+            ui.settings_section_menu_open = false;
+        }
     }
 
     pub fn set_rail_music_autohide(&self, enabled: bool) {

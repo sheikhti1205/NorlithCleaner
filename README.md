@@ -76,6 +76,9 @@ until a stable release exists here.
   are refused with a message instead of overwriting the original data with an empty file.
 - In the Light theme outer group cards are softly tinted and nested rows, fields and
   secondary buttons are white, matching the Dark and AMOLED group/row separation.
+- Settings shows one selected section at a time through a pinned section picker (Appearance
+  first); hidden sections are not drawn, hit-tested or in the tab order, and search jumps
+  select the owning section before focusing the row.
 - Settings hides its alert banner while there are no active alerts and shows it with the
   active count and Acknowledge action when an issue is open.
 - The optional boot recorder uses a versioned, checksummed machine-only sample log under

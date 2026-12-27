@@ -2958,7 +2958,7 @@ pub const ACTIVITY_FOCUS: [FocusEntry; 11] = [
     },
 ];
 
-pub const SETTINGS_FOCUS: [FocusEntry; 111] = [
+pub const SETTINGS_FOCUS: [FocusEntry; 106] = [
     FocusEntry {
         focus: FocusId::new("settings-theme"),
         page: Page::Settings,
@@ -3754,54 +3754,27 @@ pub const SETTINGS_FOCUS: [FocusEntry; 111] = [
         label: "Move quiet end later",
     },
     FocusEntry {
-        focus: settings::SettingsSection::Appearance.focus_id(),
+        focus: settings::SETTINGS_SECTION_PICKER_FOCUS,
         page: Page::Settings,
-        control: PageControl::Command(PageCommand::JumpSettingsSection(
-            settings::SettingsSection::Appearance,
-        )),
-        label: "Jump to Appearance & display",
-    },
-    FocusEntry {
-        focus: settings::SettingsSection::Charts.focus_id(),
-        page: Page::Settings,
-        control: PageControl::Command(PageCommand::JumpSettingsSection(
-            settings::SettingsSection::Charts,
-        )),
-        label: "Jump to Charts",
-    },
-    FocusEntry {
-        focus: settings::SettingsSection::Rail.focus_id(),
-        page: Page::Settings,
-        control: PageControl::Command(PageCommand::JumpSettingsSection(
-            settings::SettingsSection::Rail,
-        )),
-        label: "Jump to Edge rail",
-    },
-    FocusEntry {
-        focus: settings::SettingsSection::Alerts.focus_id(),
-        page: Page::Settings,
-        control: PageControl::Command(PageCommand::JumpSettingsSection(
-            settings::SettingsSection::Alerts,
-        )),
-        label: "Jump to Alerts & quiet hours",
-    },
-    FocusEntry {
-        focus: settings::SettingsSection::Schedule.focus_id(),
-        page: Page::Settings,
-        control: PageControl::Command(PageCommand::JumpSettingsSection(
-            settings::SettingsSection::Schedule,
-        )),
-        label: "Jump to Schedule",
-    },
-    FocusEntry {
-        focus: settings::SettingsSection::Data.focus_id(),
-        page: Page::Settings,
-        control: PageControl::Command(PageCommand::JumpSettingsSection(
-            settings::SettingsSection::Data,
-        )),
-        label: "Jump to Data & maintenance",
+        control: PageControl::Command(PageCommand::ToggleSettingsSectionMenu),
+        label: "Settings section picker",
     },
 ];
+
+/// Focus entries visible for one Settings section: picker and shared alert
+/// acknowledgement always, plus only controls owned by the selected section.
+pub fn settings_focus_entries_for(section: settings::SettingsSection) -> Vec<&'static FocusEntry> {
+    SETTINGS_FOCUS
+        .iter()
+        .filter(|entry| match entry.control {
+            PageControl::Command(PageCommand::AcknowledgeAlerts) => true,
+            PageControl::Command(command) => {
+                settings::command_section(command).map_or(true, |owner| owner == section)
+            }
+            _ => true,
+        })
+        .collect()
+}
 
 pub const ABOUT_FOCUS: [FocusEntry; 2] = [
     FocusEntry {
@@ -4024,6 +3997,14 @@ pub fn focus_entries(page: Page) -> &'static [FocusEntry] {
         Page::Settings => &SETTINGS_FOCUS[..],
         Page::About => &ABOUT_FOCUS[..],
     }
+}
+
+/// Focus order for one Settings section's visible controls.
+pub fn settings_focus_order_for(section: settings::SettingsSection) -> Vec<FocusId> {
+    settings_focus_entries_for(section)
+        .into_iter()
+        .map(|entry| entry.focus)
+        .collect()
 }
 
 /// Focus order for one route's controls.
@@ -10177,8 +10158,14 @@ mod tests {
                 focused: None,
                 view: &view,
             };
-            let hits = settings::hit_regions(&context);
-            let check = |focus_id: &'static str, steps: &[u32], make: fn(u32) -> PageCommand| {
+            shell.select_settings_section(settings::SettingsSection::Appearance);
+            let appearance_hits = settings::hit_regions(&context);
+            shell.select_settings_section(settings::SettingsSection::Rail);
+            let rail_hits = settings::hit_regions(&context);
+            let check = |hits: &[HitRegion],
+                         focus_id: &'static str,
+                         steps: &[u32],
+                         make: fn(u32) -> PageCommand| {
                 let focus = FocusId::new(focus_id);
                 let regions: Vec<&HitRegion> =
                     hits.iter().filter(|hit| hit.focus == Some(focus)).collect();
@@ -10228,16 +10215,19 @@ mod tests {
                 );
             };
             check(
+                &appearance_hits,
                 "settings-app-ui-scale",
                 &crate::state::APP_UI_SCALE_STEPS,
                 PageCommand::SetAppUiScale,
             );
             check(
+                &appearance_hits,
                 "settings-app-text-scale",
                 &crate::state::APP_TEXT_SCALE_STEPS,
                 PageCommand::SetAppTextScale,
             );
             check(
+                &rail_hits,
                 "settings-rail-text-scale",
                 &crate::state::RAIL_TEXT_SCALE_STEPS,
                 PageCommand::SetRailTextScale,
@@ -10246,8 +10236,9 @@ mod tests {
     }
 
     #[test]
-    fn settings_chart_controls_and_jump_bar_expose_actions_at_bounds() {
+    fn settings_section_picker_and_chart_controls_expose_actions_at_bounds() {
         let shell = layout_shell();
+        shell.select_settings_section(settings::SettingsSection::Charts);
         let telemetry = layout_telemetry();
         let history = crate::history_store::HistoryStore::new_in_memory();
         let tokens = crate::ui::tokens::for_theme(norlith_core::settings::AppTheme::Light, true);
@@ -10280,28 +10271,43 @@ mod tests {
             view: &view,
         };
         let layout = settings::layout(&context);
+        assert_eq!(layout.selected_section, settings::SettingsSection::Charts);
         let hits = settings::hit_regions(&context);
-        for (index, section) in settings::SettingsSection::ALL.iter().copied().enumerate() {
-            let focus = section.focus_id();
-            let hit = hits
-                .iter()
-                .find(|hit| hit.focus == Some(focus))
-                .unwrap_or_else(|| panic!("missing jump chip hit for {section:?}"));
-            assert_eq!(
-                hit.action,
-                Action::Command(PageCommand::JumpSettingsSection(section))
+        let picker_hit = hits
+            .iter()
+            .find(|hit| hit.focus == Some(settings::SETTINGS_SECTION_PICKER_FOCUS))
+            .expect("picker hit");
+        assert_eq!(
+            picker_hit.action,
+            Action::Command(PageCommand::ToggleSettingsSectionMenu)
+        );
+        assert_eq!(picker_hit.bounds, layout.section_picker);
+        assert!(
+            !hits.iter().any(|hit| {
+                hit.action
+                    == Action::Command(PageCommand::SetTheme(
+                        norlith_core::settings::AppTheme::Dark,
+                    ))
+            }),
+            "controls from a hidden section are not hit-tested"
+        );
+        assert!(
+            (layout.chart_card.top - (layout.section_picker.bottom + 16.0)).abs() < 1e-3,
+            "the selected Charts card starts below the pinned picker"
+        );
+        shell.toggle_settings_section_menu();
+        let menu_hits = settings::hit_regions(&context);
+        for section in settings::SettingsSection::ALL {
+            assert!(
+                menu_hits.iter().any(|hit| {
+                    hit.action == Action::Command(PageCommand::SelectSettingsSection(section))
+                        && hit.focus == Some(settings::SETTINGS_SECTION_PICKER_FOCUS)
+                }),
+                "open picker menu exposes {section:?}"
             );
-            assert_eq!(hit.bounds, layout.jump_chips[index]);
-            let expected_top = match section {
-                settings::SettingsSection::Appearance => layout.appearance_card.top,
-                settings::SettingsSection::Charts => layout.chart_card.top,
-                settings::SettingsSection::Rail => layout.rail_card.top,
-                settings::SettingsSection::Alerts => layout.alerts_card.top,
-                settings::SettingsSection::Schedule => layout.schedule_card.top,
-                settings::SettingsSection::Data => layout.data_card.top,
-            };
-            assert_eq!(settings::section_top(&layout, section), expected_top);
         }
+        shell.set_settings_section_menu_open(false);
+        let hits = settings::hit_regions(&context);
         for (index, direction) in ChartFillDirection::ALL.iter().copied().enumerate() {
             let focus = settings::CHART_FILL_FOCUS[index];
             let hit = hits

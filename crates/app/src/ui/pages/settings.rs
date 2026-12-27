@@ -170,6 +170,8 @@ const PROTECTED_FOCUS: [FocusId; 3] = [
 ];
 pub const PROTECTED_NAME_FOCUS: FocusId = FocusId::new("settings-protected-name");
 pub const PROTECTED_NAME_ADD_FOCUS: FocusId = FocusId::new("settings-protected-name-add");
+/// Focus id of the pinned Settings section picker field.
+pub const SETTINGS_SECTION_PICKER_FOCUS: FocusId = FocusId::new("settings-section-picker");
 const CUSTOM_PROTECTED_FOCUS: [FocusId; 3] = [
     FocusId::new("settings-protected-custom-0"),
     FocusId::new("settings-protected-custom-1"),
@@ -209,6 +211,12 @@ pub enum SettingsSection {
     Alerts,
     Schedule,
     Data,
+}
+
+impl Default for SettingsSection {
+    fn default() -> Self {
+        Self::Appearance
+    }
 }
 
 impl SettingsSection {
@@ -402,8 +410,9 @@ pub struct SettingsLayout {
     pub alert_chip: D2D_RECT_F,
     pub alert_detail: D2D_RECT_F,
     pub alert_ack: D2D_RECT_F,
-    pub jump_bar: D2D_RECT_F,
-    pub jump_chips: [D2D_RECT_F; 6],
+    pub selected_section: SettingsSection,
+    pub section_picker_caption: D2D_RECT_F,
+    pub section_picker: D2D_RECT_F,
     pub appearance_card: D2D_RECT_F,
     pub appearance_title: D2D_RECT_F,
     pub appearance_subtitle: D2D_RECT_F,
@@ -748,39 +757,27 @@ fn estimate_text_width(value: &str, font_size: f32, scale: f32) -> f32 {
     value.chars().count() as f32 * font_size * 0.62 * sanitize_text_scale(scale)
 }
 
-/// Lays out the compact section jump bar chips, wrapping to new rows when the
-/// available width cannot fit the next chip.
-fn jump_bar_layout(
+/// Lays out the pinned section picker caption and dropdown field. The field
+/// sizes to a readable maximum width so labels stay whole at large text.
+fn section_picker_layout(
     y: f32,
     left: f32,
     right: f32,
     text_scale: f32,
-) -> (D2D_RECT_F, [D2D_RECT_F; 6]) {
+) -> (D2D_RECT_F, D2D_RECT_F) {
     let scale = sanitize_text_scale(text_scale);
     let inner_width = (right - left).max(0.0);
-    let chip_height = (22.0 * scale + 10.0).max(JUMP_CHIP_HEIGHT);
-    let mut chips = [rect(left, y, left, y); 6];
-    let mut cursor_x = left;
-    let mut row_top = y;
-    for (index, section) in SettingsSection::ALL.iter().copied().enumerate() {
-        let desired =
-            (estimate_text_width(section.short_label(), TYPE_CAPTION, scale) + SPACE_3 * 2.0 + 4.0)
-                .ceil();
-        let chip_width = desired.min(inner_width).max(0.0);
-        if cursor_x > left && cursor_x + chip_width > right + 0.001 {
-            row_top += chip_height + JUMP_CHIP_GAP;
-            cursor_x = left;
-        }
-        chips[index] = rect(
-            cursor_x,
-            row_top,
-            cursor_x + chip_width,
-            row_top + chip_height,
-        );
-        cursor_x += chip_width + JUMP_CHIP_GAP;
-    }
-    let bottom = row_top + chip_height;
-    (rect(left, y, right, bottom), chips)
+    let caption_height = (16.0 * scale).clamp(16.0, 22.0);
+    let caption = rect(left, y, right, y + caption_height);
+    let field_height = (40.0 * scale).clamp(40.0, 52.0);
+    let field_width = inner_width.min(360.0_f32.max(180.0 * scale));
+    let field = rect(
+        left,
+        caption.bottom + SPACE_1,
+        left + field_width,
+        caption.bottom + SPACE_1 + field_height,
+    );
+    (caption, field)
 }
 
 fn chart_tile_height(scale: f32) -> f32 {
@@ -942,7 +939,7 @@ fn chart_height_row(y: f32, left: f32, right: f32, text_scale: f32) -> (ChartHei
     )
 }
 
-/// Content-space top of one Settings section card.
+/// Content-space top of one Settings section card in the full stacked layout.
 pub fn section_top(layout: &SettingsLayout, section: SettingsSection) -> f32 {
     match section {
         SettingsSection::Appearance => layout.appearance_card.top,
@@ -954,57 +951,277 @@ pub fn section_top(layout: &SettingsLayout, section: SettingsSection) -> f32 {
     }
 }
 
-/// Scroll offset for jumping to a Settings section, or `None` when the
-/// section top is already comfortably on screen or no move is needed.
-pub fn section_jump_scroll_offset(
-    current: f32,
-    section_top: f32,
-    viewport_height: f32,
-    content_height: f32,
-) -> Option<f32> {
-    let current = if current.is_finite() {
-        current.max(0.0)
-    } else {
-        0.0
-    };
-    let viewport_height = if viewport_height.is_finite() {
-        viewport_height.max(0.0)
-    } else {
-        0.0
-    };
-    let content_height = if content_height.is_finite() {
-        content_height.max(0.0)
-    } else {
-        0.0
-    };
-    let max_scroll = (content_height - viewport_height).max(0.0);
-    let current = current.min(max_scroll);
-    let section_top = if section_top.is_finite() {
-        section_top
-    } else {
-        0.0
-    };
-    let visible_margin = SPACE_2;
-    let bottom_room = 64.0;
-    let already_visible = section_top >= current + visible_margin
-        && section_top <= current + viewport_height - bottom_room;
-    if already_visible {
-        return None;
-    }
-    let target = clamp_scroll_offset(
-        (section_top - SPACE_5).max(0.0),
-        content_height,
-        viewport_height,
-    );
-    if (target - current).abs() <= 0.5 {
-        None
-    } else {
-        Some(target)
+/// Settings section that owns a command emitted by this page. Picker
+/// commands are visible in every section and return `None`.
+pub fn command_section(command: PageCommand) -> Option<SettingsSection> {
+    match command {
+        PageCommand::JumpSettingsSection(_)
+        | PageCommand::SelectSettingsSection(_)
+        | PageCommand::ToggleSettingsSectionMenu => None,
+        PageCommand::SetTheme(_)
+        | PageCommand::CycleTheme
+        | PageCommand::SetIconPack(_)
+        | PageCommand::CycleIconPack
+        | PageCommand::SetSystemDarkAmoled(_)
+        | PageCommand::CycleSystemDarkAmoled
+        | PageCommand::ToggleAutoStart
+        | PageCommand::ToggleCloseToTray
+        | PageCommand::SetAppUiScale(_)
+        | PageCommand::CycleAppUiScale
+        | PageCommand::SetAppTextScale(_)
+        | PageCommand::CycleAppTextScale => Some(SettingsSection::Appearance),
+        PageCommand::SetChartFillDirection(_)
+        | PageCommand::AdjustChartHeight(_)
+        | PageCommand::ResetChartHeight => Some(SettingsSection::Charts),
+        PageCommand::ToggleRailEnabled
+        | PageCommand::SetRailEdge(_)
+        | PageCommand::CycleRailEdge
+        | PageCommand::SetRailSize(_)
+        | PageCommand::CycleRailSize
+        | PageCommand::SetRailTextScale(_)
+        | PageCommand::CycleRailTextScale
+        | PageCommand::SetRailPosition(_)
+        | PageCommand::SetRailVariant(_)
+        | PageCommand::CycleRailVariant
+        | PageCommand::SetRailTheme(_)
+        | PageCommand::CycleRailTheme
+        | PageCommand::ToggleRailGradientRings
+        | PageCommand::CycleRailAccent { .. }
+        | PageCommand::AdjustRailTiming { .. }
+        | PageCommand::SetRailVisualStyle(_)
+        | PageCommand::CycleRailVisualStyle
+        | PageCommand::ToggleRailMusicAutohide
+        | PageCommand::ToggleRailItem(_)
+        | PageCommand::MoveRailMetric { .. }
+        | PageCommand::SetUpdateLatency(_)
+        | PageCommand::ToggleUpdateLatencyMenu => Some(SettingsSection::Rail),
+        PageCommand::ToggleAlertsEnabled
+        | PageCommand::AdjustAlertThreshold { .. }
+        | PageCommand::AdjustAlertHysteresis { .. }
+        | PageCommand::AdjustAlertCooldown(_)
+        | PageCommand::ToggleTrayNotifications
+        | PageCommand::ToggleQuietMode
+        | PageCommand::SetQuietWindowPreset(_)
+        | PageCommand::CycleQuietWindowPreset
+        | PageCommand::AdjustQuietWindow { .. }
+        | PageCommand::AcknowledgeAlerts => Some(SettingsSection::Alerts),
+        PageCommand::OpenSchedule => Some(SettingsSection::Schedule),
+        PageCommand::SetRetentionMode(_)
+        | PageCommand::ToggleProtectedProcess(_)
+        | PageCommand::ToggleBootRecorder
+        | PageCommand::StartRecorderService
+        | PageCommand::StopRecorderService
+        | PageCommand::RemoveRecorderRegistration
+        | PageCommand::DeleteRecorderData
+        | PageCommand::RefreshRecorderStatus
+        | PageCommand::BeginProtectedNameEdit
+        | PageCommand::CommitProtectedName
+        | PageCommand::RemoveProtectedProcess(_)
+        | PageCommand::ClearHistory
+        | PageCommand::ImportLegacy
+        | PageCommand::CopyDiagnostics
+        | PageCommand::ClearUsage
+        | PageCommand::ReplayOnboarding
+        | PageCommand::ReplayWhatsNew => Some(SettingsSection::Data),
+        _ => None,
     }
 }
 
+fn lift_rect(bounds: D2D_RECT_F, dy: f32) -> D2D_RECT_F {
+    rect(
+        bounds.left,
+        bounds.top - dy,
+        bounds.right,
+        bounds.bottom - dy,
+    )
+}
+
+fn lift_toggle(row: &mut ToggleRowLayout, dy: f32) {
+    row.row = lift_rect(row.row, dy);
+    row.label = lift_rect(row.label, dy);
+    row.detail = lift_rect(row.detail, dy);
+    row.toggle = lift_rect(row.toggle, dy);
+}
+
+fn lift_segment(row: &mut SegmentRowLayout, dy: f32) {
+    row.label = lift_rect(row.label, dy);
+    row.control = lift_rect(row.control, dy);
+}
+
+fn lift_adjust(row: &mut AdjustRowLayout, dy: f32) {
+    row.row = lift_rect(row.row, dy);
+    row.label = lift_rect(row.label, dy);
+    row.value = lift_rect(row.value, dy);
+    row.minus = lift_rect(row.minus, dy);
+    row.plus = lift_rect(row.plus, dy);
+    row.slider = lift_rect(row.slider, dy);
+}
+
+fn lift_chart_height(row: &mut ChartHeightRowLayout, dy: f32) {
+    row.row = lift_rect(row.row, dy);
+    row.label = lift_rect(row.label, dy);
+    row.value = lift_rect(row.value, dy);
+    row.minus = lift_rect(row.minus, dy);
+    row.plus = lift_rect(row.plus, dy);
+    row.reset = lift_rect(row.reset, dy);
+}
+
+fn lift_rail_accent(row: &mut RailAccentRowLayout, dy: f32) {
+    row.row = lift_rect(row.row, dy);
+    row.label = lift_rect(row.label, dy);
+    row.value = lift_rect(row.value, dy);
+}
+
+fn lift_update_latency(row: &mut UpdateLatencyRowLayout, dy: f32) {
+    row.row = lift_rect(row.row, dy);
+    row.label = lift_rect(row.label, dy);
+    row.field = lift_rect(row.field, dy);
+}
+
+/// Moves only the selected section up under the pinned picker and sizes the
+/// scrollable content to that section; other section fields stay untouched
+/// and are never drawn or hit-tested.
+fn focus_selected_section(layout: &mut SettingsLayout, section: SettingsSection, target_top: f32) {
+    let (top, bottom) = match section {
+        SettingsSection::Appearance => (layout.appearance_card.top, layout.appearance_card.bottom),
+        SettingsSection::Charts => (layout.chart_card.top, layout.chart_card.bottom),
+        SettingsSection::Rail => (layout.rail_card.top, layout.rail_card.bottom),
+        SettingsSection::Alerts => (layout.alerts_card.top, layout.alerts_card.bottom),
+        SettingsSection::Schedule => (layout.schedule_card.top, layout.schedule_card.bottom),
+        SettingsSection::Data => (layout.data_card.top, layout.recorder_card.bottom),
+    };
+    let dy = top - target_top;
+    match section {
+        SettingsSection::Appearance => {
+            layout.appearance_card = lift_rect(layout.appearance_card, dy);
+            layout.appearance_title = lift_rect(layout.appearance_title, dy);
+            layout.appearance_subtitle = lift_rect(layout.appearance_subtitle, dy);
+            lift_segment(&mut layout.theme_row, dy);
+            lift_segment(&mut layout.icon_pack_row, dy);
+            layout.icon_pack_caption = lift_rect(layout.icon_pack_caption, dy);
+            lift_segment(&mut layout.dark_style_row, dy);
+            lift_toggle(&mut layout.start_row, dy);
+            lift_toggle(&mut layout.tray_row, dy);
+            lift_adjust(&mut layout.app_ui_scale_row, dy);
+            lift_adjust(&mut layout.app_text_scale_row, dy);
+        }
+        SettingsSection::Charts => {
+            layout.chart_card = lift_rect(layout.chart_card, dy);
+            layout.chart_title = lift_rect(layout.chart_title, dy);
+            layout.chart_subtitle = lift_rect(layout.chart_subtitle, dy);
+            layout.chart_fill_label = lift_rect(layout.chart_fill_label, dy);
+            for tile in &mut layout.chart_fill_tiles {
+                *tile = lift_rect(*tile, dy);
+            }
+            lift_chart_height(&mut layout.chart_height_row, dy);
+        }
+        SettingsSection::Rail => {
+            layout.rail_card = lift_rect(layout.rail_card, dy);
+            layout.rail_title = lift_rect(layout.rail_title, dy);
+            layout.rail_subtitle = lift_rect(layout.rail_subtitle, dy);
+            lift_toggle(&mut layout.rail_enabled_row, dy);
+            lift_toggle(&mut layout.rail_music_autohide_row, dy);
+            lift_segment(&mut layout.rail_edge_row, dy);
+            lift_segment(&mut layout.rail_style_row, dy);
+            lift_segment(&mut layout.rail_variant_row, dy);
+            lift_segment(&mut layout.rail_theme_row, dy);
+            for chip in &mut layout.rail_theme_chips {
+                *chip = lift_rect(*chip, dy);
+            }
+            lift_toggle(&mut layout.rail_gradient_row, dy);
+            layout.rail_items_title = lift_rect(layout.rail_items_title, dy);
+            for row in &mut layout.rail_item_rows {
+                row.row = lift_rect(row.row, dy);
+                row.label = lift_rect(row.label, dy);
+                row.up = lift_rect(row.up, dy);
+                row.down = lift_rect(row.down, dy);
+                row.toggle = lift_rect(row.toggle, dy);
+            }
+            lift_adjust(&mut layout.rail_size_row, dy);
+            lift_adjust(&mut layout.rail_text_scale_row, dy);
+            lift_update_latency(&mut layout.update_latency_row, dy);
+            layout.rail_accents_title = lift_rect(layout.rail_accents_title, dy);
+            for row in &mut layout.rail_accent_rows {
+                lift_rail_accent(row, dy);
+            }
+            layout.rail_timing_title = lift_rect(layout.rail_timing_title, dy);
+            for row in &mut layout.rail_timing_rows {
+                lift_adjust(row, dy);
+            }
+            layout.rail_preview_heading = lift_rect(layout.rail_preview_heading, dy);
+            layout.rail_preview = lift_rect(layout.rail_preview, dy);
+            layout.rail_preview_note = lift_rect(layout.rail_preview_note, dy);
+        }
+        SettingsSection::Alerts => {
+            layout.alerts_card = lift_rect(layout.alerts_card, dy);
+            layout.alerts_title = lift_rect(layout.alerts_title, dy);
+            layout.alerts_subtitle = lift_rect(layout.alerts_subtitle, dy);
+            lift_toggle(&mut layout.alerts_enabled_row, dy);
+            for row in &mut layout.threshold_rows {
+                lift_adjust(row, dy);
+            }
+            lift_adjust(&mut layout.cooldown_row, dy);
+            layout.hysteresis_title = lift_rect(layout.hysteresis_title, dy);
+            for row in &mut layout.hysteresis_rows {
+                lift_adjust(row, dy);
+            }
+            lift_toggle(&mut layout.tray_notify_row, dy);
+            lift_toggle(&mut layout.quiet_mode_row, dy);
+            lift_segment(&mut layout.quiet_hours_row, dy);
+            lift_adjust(&mut layout.quiet_start_row, dy);
+            lift_adjust(&mut layout.quiet_end_row, dy);
+        }
+        SettingsSection::Schedule => {
+            layout.schedule_card = lift_rect(layout.schedule_card, dy);
+            layout.schedule_title = lift_rect(layout.schedule_title, dy);
+            layout.schedule_subtitle = lift_rect(layout.schedule_subtitle, dy);
+            layout.schedule_link = lift_rect(layout.schedule_link, dy);
+        }
+        SettingsSection::Data => {
+            layout.data_card = lift_rect(layout.data_card, dy);
+            layout.data_title = lift_rect(layout.data_title, dy);
+            layout.data_subtitle = lift_rect(layout.data_subtitle, dy);
+            lift_segment(&mut layout.retention_row, dy);
+            for row in &mut layout.protected_rows {
+                lift_toggle(row, dy);
+            }
+            layout.protected_name_label = lift_rect(layout.protected_name_label, dy);
+            layout.protected_name_hint = lift_rect(layout.protected_name_hint, dy);
+            layout.protected_name_field = lift_rect(layout.protected_name_field, dy);
+            layout.protected_name_add = lift_rect(layout.protected_name_add, dy);
+            for row in &mut layout.custom_protected_rows {
+                row.row = lift_rect(row.row, dy);
+                row.label = lift_rect(row.label, dy);
+                row.remove = lift_rect(row.remove, dy);
+            }
+            if let Some(empty) = layout.custom_protected_empty.as_mut() {
+                *empty = lift_rect(*empty, dy);
+            }
+            for button in &mut layout.data_buttons {
+                *button = lift_rect(*button, dy);
+            }
+            for button in &mut layout.replay_buttons {
+                *button = lift_rect(*button, dy);
+            }
+            layout.history_note = lift_rect(layout.history_note, dy);
+            layout.import_note = lift_rect(layout.import_note, dy);
+            layout.recorder_card = lift_rect(layout.recorder_card, dy);
+            layout.recorder_title = lift_rect(layout.recorder_title, dy);
+            layout.recorder_subtitle = lift_rect(layout.recorder_subtitle, dy);
+            lift_toggle(&mut layout.recorder_toggle, dy);
+            layout.recorder_status = lift_rect(layout.recorder_status, dy);
+            layout.recorder_summary = lift_rect(layout.recorder_summary, dy);
+            layout.recorder_message = lift_rect(layout.recorder_message, dy);
+            for button in &mut layout.recorder_buttons {
+                *button = lift_rect(*button, dy);
+            }
+        }
+    }
+    layout.content_height = bottom - dy + BOTTOM_PADDING;
+}
+
 fn layout_with(width: f32) -> SettingsLayout {
-    layout_with_scale(width, charts::text_scale_factor(), 0, true)
+    layout_with_scale(width, charts::text_scale_factor(), 0, true, None)
 }
 
 fn layout_with_scale(
@@ -1012,6 +1229,7 @@ fn layout_with_scale(
     text_scale: f32,
     custom_protected: usize,
     alert_visible: bool,
+    selected_section: Option<SettingsSection>,
 ) -> SettingsLayout {
     let width = width.max(0.0);
     let scale = sanitize_text_scale(text_scale);
@@ -1058,8 +1276,10 @@ fn layout_with_scale(
         (rect(0.0, y, width, y), empty, empty, empty)
     };
 
-    let (jump_bar, jump_chips) = jump_bar_layout(y, inner_left, inner_right, scale);
-    y = jump_bar.bottom + SPACE_4;
+    let (section_picker_caption, section_picker) =
+        section_picker_layout(y, inner_left, inner_right, scale);
+    let section_target_top = section_picker.bottom + SPACE_4;
+    y = section_target_top;
 
     let appearance_title = rect(inner_left, y + 16.0, inner_right, y + 38.0);
     let appearance_subtitle = rect(inner_left, y + 38.0, inner_right, y + 54.0);
@@ -1445,16 +1665,16 @@ fn layout_with_scale(
         [first, second, third, fourth]
     };
     let recorder_card = rect(0.0, y, width, recorder_y + SPACE_4);
-    let content_height = recorder_card.bottom + BOTTOM_PADDING;
 
-    SettingsLayout {
+    let mut layout = SettingsLayout {
         header,
         alert_card,
         alert_chip,
         alert_detail,
         alert_ack,
-        jump_bar,
-        jump_chips,
+        selected_section: selected_section.unwrap_or(SettingsSection::Appearance),
+        section_picker_caption,
+        section_picker,
         appearance_card,
         appearance_title,
         appearance_subtitle,
@@ -1535,8 +1755,12 @@ fn layout_with_scale(
         recorder_summary,
         recorder_message,
         recorder_buttons,
-        content_height,
+        content_height: recorder_card.bottom + BOTTOM_PADDING,
+    };
+    if let Some(section) = selected_section {
+        focus_selected_section(&mut layout, section, section_target_top);
     }
+    layout
 }
 
 /// Lays out the Settings page for a content width. Schedules live on their
@@ -1547,11 +1771,17 @@ pub fn layout_for(width: f32) -> SettingsLayout {
 
 /// Lays out Settings with a known number of saved custom protected names.
 pub fn layout_for_custom(width: f32, custom_protected: usize) -> SettingsLayout {
-    layout_with_scale(width, charts::text_scale_factor(), custom_protected, true)
+    layout_with_scale(
+        width,
+        charts::text_scale_factor(),
+        custom_protected,
+        true,
+        None,
+    )
 }
 
-/// Lays out Settings for the real page state: custom protected names and
-/// whether any active alert banner is shown.
+/// Lays out the full Settings page for the real page state: custom protected
+/// names and whether any active alert banner is shown.
 pub fn layout_for_state(
     width: f32,
     custom_protected: usize,
@@ -1562,6 +1792,24 @@ pub fn layout_for_state(
         charts::text_scale_factor(),
         custom_protected,
         alert_visible,
+        None,
+    )
+}
+
+/// Lays out Settings with one selected section shown directly below the
+/// pinned section picker.
+pub fn layout_for_state_selected(
+    width: f32,
+    custom_protected: usize,
+    alert_visible: bool,
+    selected_section: SettingsSection,
+) -> SettingsLayout {
+    layout_with_scale(
+        width,
+        charts::text_scale_factor(),
+        custom_protected,
+        alert_visible,
+        Some(selected_section),
     )
 }
 
@@ -1574,6 +1822,7 @@ pub fn layout(context: &PageContext<'_>) -> SettingsLayout {
         charts::text_scale_factor(),
         custom,
         alert_visible,
+        Some(context.shell.settings_section()),
     )
 }
 
@@ -1730,15 +1979,31 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
     let settings = context.shell.current_settings();
     let status = context.shell.alert_status();
     let mut hits = Vec::new();
-    for (index, section) in SettingsSection::ALL.iter().copied().enumerate() {
-        if let Some(chip) = measured.jump_chips.get(index).copied() {
-            add_hit(
-                &mut hits,
-                context,
-                chip,
-                Action::Command(PageCommand::JumpSettingsSection(section)),
-                Some(section.focus_id()),
-            );
+    let selected_section = context.shell.settings_section();
+    add_hit(
+        &mut hits,
+        context,
+        measured.section_picker,
+        Action::Command(PageCommand::ToggleSettingsSectionMenu),
+        Some(SETTINGS_SECTION_PICKER_FOCUS),
+    );
+    if context.shell.settings_section_menu_open() {
+        let field = screen_rect(
+            context.viewport,
+            measured.section_picker,
+            context.scroll_offset,
+        );
+        let layout = dropdown_layout(field, SettingsSection::ALL.len(), context.viewport, 0.0);
+        for (index, section) in SettingsSection::ALL.iter().copied().enumerate() {
+            if let Some(bounds) = layout.options.get(index).copied() {
+                if let Some(clipped) = clip_rect(bounds, context.viewport) {
+                    hits.push(HitRegion {
+                        bounds: clipped,
+                        action: Action::Command(PageCommand::SelectSettingsSection(section)),
+                        focus: Some(SETTINGS_SECTION_PICKER_FOCUS),
+                    });
+                }
+            }
         }
     }
     for (index, direction) in ChartFillDirection::ALL.iter().copied().enumerate() {
@@ -2397,6 +2662,14 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
             );
         }
     }
+    hits.retain(|hit| match hit.action {
+        Action::Command(PageCommand::AcknowledgeAlerts) => true,
+        Action::Command(command) => match command_section(command) {
+            Some(section) => section == selected_section,
+            None => true,
+        },
+        _ => true,
+    });
     hits
 }
 
@@ -3072,54 +3345,71 @@ fn draw_rail_preview(
     );
 }
 
-fn draw_jump_bar(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &SettingsLayout) {
-    for (index, section) in SettingsSection::ALL.iter().copied().enumerate() {
-        let Some(chip) = measured.jump_chips.get(index).copied() else {
-            continue;
-        };
-        let bounds = screen_rect(context.viewport, chip, context.scroll_offset);
-        if width(bounds) <= 0.0 || height(bounds) <= 0.0 {
-            continue;
-        }
-        let action = Action::Command(PageCommand::JumpSettingsSection(section));
-        let hovered = context.hover == Some(action);
-        let focused = context.focused == Some(section.focus_id());
-        let fill = if hovered {
-            &canvas.brushes.card_hover
-        } else {
-            &canvas.brushes.card_alt
-        };
-        canvas.fill_round(bounds, RADIUS_CONTROL, brush_ref(fill));
-        canvas.stroke_round(
-            bounds,
-            RADIUS_CONTROL,
-            brush_ref(if hovered {
-                &canvas.brushes.border_strong
-            } else {
-                &canvas.brushes.border
-            }),
-            1.0,
+fn draw_section_picker(canvas: &Canvas<'_>, context: &PageContext<'_>, measured: &SettingsLayout) {
+    let caption_bounds = screen_rect(
+        context.viewport,
+        measured.section_picker_caption,
+        context.scroll_offset,
+    );
+    if width(caption_bounds) > 0.0 {
+        canvas.text_caption(
+            &charts::fit_text("Settings section", width(caption_bounds), TYPE_CAPTION),
+            caption_bounds,
+            brush_ref(&canvas.brushes.muted),
         );
-        let text_bounds = rect(
-            bounds.left + SPACE_2,
-            bounds.top,
-            bounds.right - SPACE_2,
-            bounds.bottom,
-        );
-        let label = charts::fit_text(section.short_label(), width(text_bounds), TYPE_CAPTION);
-        let _ = canvas.text(
-            &label,
-            text_bounds,
-            TYPE_CAPTION,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            TextAlign::Leading,
-            true,
-            brush_ref(&canvas.brushes.ink),
-        );
-        if focused {
-            canvas.focus_ring(bounds, RADIUS_CONTROL);
-        }
     }
+    let field_bounds = screen_rect(
+        context.viewport,
+        measured.section_picker,
+        context.scroll_offset,
+    );
+    if width(field_bounds) <= 0.0 || height(field_bounds) <= 0.0 {
+        return;
+    }
+    let open = context.shell.settings_section_menu_open();
+    let hovered = context.hover == Some(Action::Command(PageCommand::ToggleSettingsSectionMenu));
+    let focused = context.focused == Some(SETTINGS_SECTION_PICKER_FOCUS);
+    canvas.dropdown_field(
+        field_bounds,
+        context.shell.settings_section().label(),
+        open,
+        hovered,
+        focused,
+    );
+}
+
+fn draw_section_picker_menu(
+    canvas: &Canvas<'_>,
+    context: &PageContext<'_>,
+    measured: &SettingsLayout,
+) {
+    if !context.shell.settings_section_menu_open() {
+        return;
+    }
+    let field = screen_rect(
+        context.viewport,
+        measured.section_picker,
+        context.scroll_offset,
+    );
+    if width(field) <= 0.0 || height(field) <= 0.0 {
+        return;
+    }
+    let layout = dropdown_layout(field, SettingsSection::ALL.len(), context.viewport, 0.0);
+    let labels: Vec<&str> = SettingsSection::ALL
+        .iter()
+        .copied()
+        .map(SettingsSection::label)
+        .collect();
+    let selected = SettingsSection::ALL
+        .iter()
+        .position(|section| *section == context.shell.settings_section());
+    let hovered = SettingsSection::ALL.iter().position(|section| {
+        context.hover
+            == Some(Action::Command(PageCommand::SelectSettingsSection(
+                *section,
+            )))
+    });
+    canvas.dropdown_options(&layout, &labels, selected, None, hovered, &[]);
 }
 
 /// Draws the honest fill diagram for one preview tile: a trace confined to
@@ -3480,922 +3770,934 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     draw_page_heading(canvas, context);
 
     draw_alert_card(canvas, context, &measured);
-    draw_jump_bar(canvas, context, &measured);
+    draw_section_picker(canvas, context, &measured);
+    let selected = measured.selected_section;
 
-    with_card_entrance(
-        canvas,
-        context,
-        0,
-        measured.appearance_card,
-        |canvas, context| {
-            let card = screen_rect(
-                context.viewport,
-                measured.appearance_card,
-                context.scroll_offset,
-            );
-            canvas.card(card);
-            let title = screen_rect(
-                context.viewport,
-                measured.appearance_title,
-                context.scroll_offset,
-            );
-            draw_card_title(canvas, Icon::Palette, title, "Appearance & display");
-            let subtitle = screen_rect(
-                context.viewport,
-                measured.appearance_subtitle,
-                context.scroll_offset,
-            );
-            canvas.text_caption(
-                "Theme, icons, scaling and startup apply to the whole app.",
-                subtitle,
-                brush_ref(&canvas.brushes.muted),
-            );
-            let hovered_theme = THEMES.iter().position(|theme| {
-                context.hover == Some(Action::Command(PageCommand::SetTheme(*theme)))
-            });
-            draw_segmented_row(
-                canvas,
-                context,
-                &measured.theme_row,
-                "Theme",
-                &THEME_LABELS,
-                theme_index(settings.theme),
-                hovered_theme,
-                THEME_FOCUS,
-            );
-            let hovered_icon_pack = IconPack::ALL.iter().position(|pack| {
-                context.hover == Some(Action::Command(PageCommand::SetIconPack(*pack)))
-            });
-            draw_icon_pack_row(
-                canvas,
-                context,
-                &measured.icon_pack_row,
-                measured.icon_pack_caption,
-                &ICON_PACK_LABELS,
-                &ICON_PACK_PREVIEWS,
-                icon_pack_index(settings.icon_pack),
-                hovered_icon_pack,
-                ICON_PACK_FOCUS,
-            );
-            let hovered_dark_style = (0..2).find(|index| {
-                context.hover
-                    == Some(Action::Command(PageCommand::SetSystemDarkAmoled(
-                        *index == 1,
-                    )))
-            });
-            draw_segmented_row(
-                canvas,
-                context,
-                &measured.dark_style_row,
-                "Windows dark style",
-                &["Dark", "AMOLED"],
-                usize::from(settings.system_dark_amoled),
-                hovered_dark_style,
-                DARK_STYLE_FOCUS,
-            );
-            let start_enabled = start_with_windows_enabled(context);
-            let start_detail = if let Some(message) = context.shell.sign_in_message() {
-                message
-            } else if context.shell.sign_in_registered() {
-                "Registered to start when you sign in.".to_string()
-            } else {
-                "Not registered to start when you sign in.".to_string()
-            };
-            draw_toggle_row(
-                canvas,
-                context,
-                &measured.start_row,
-                "Start with Windows",
-                &start_detail,
-                context.shell.sign_in_registered(),
-                Action::Command(PageCommand::ToggleAutoStart),
-                START_FOCUS,
-                start_enabled,
-            );
-            draw_toggle_row(
-                canvas,
-                context,
-                &measured.tray_row,
-                "Close to tray",
-                "Closing the main window keeps the rail and tray running.",
-                settings.close_to_tray,
-                Action::Command(PageCommand::ToggleCloseToTray),
-                TRAY_FOCUS,
-                true,
-            );
-            let ui_percent = context.shell.app_ui_scale_slider_value();
-            draw_scale_slider(
-                canvas,
-                context,
-                &measured.app_ui_scale_row,
-                "App UI scale",
-                ui_percent,
-                APP_UI_SCALE_MIN_PERCENT,
-                APP_UI_SCALE_MAX_PERCENT,
-                Action::Command(PageCommand::SetAppUiScale(previous_scale(
-                    ui_percent,
-                    &APP_UI_SCALE_STEPS,
-                ))),
-                Action::Command(PageCommand::SetAppUiScale(next_scale_step(
-                    ui_percent,
-                    &APP_UI_SCALE_STEPS,
-                ))),
-                APP_UI_SCALE_FOCUS,
-            );
-            let text_percent = context.shell.app_text_scale_slider_value();
-            draw_scale_slider(
-                canvas,
-                context,
-                &measured.app_text_scale_row,
-                "App text scale",
-                text_percent,
-                APP_TEXT_SCALE_MIN_PERCENT,
-                APP_TEXT_SCALE_MAX_PERCENT,
-                Action::Command(PageCommand::SetAppTextScale(previous_scale(
-                    text_percent,
-                    &APP_TEXT_SCALE_STEPS,
-                ))),
-                Action::Command(PageCommand::SetAppTextScale(next_scale_step(
-                    text_percent,
-                    &APP_TEXT_SCALE_STEPS,
-                ))),
-                APP_TEXT_SCALE_FOCUS,
-            );
-        },
-    );
-
-    with_card_entrance(
-        canvas,
-        context,
-        1,
-        measured.chart_card,
-        |canvas, context| {
-            draw_chart_card(canvas, context, &measured);
-        },
-    );
-
-    with_card_entrance(canvas, context, 2, measured.rail_card, |canvas, context| {
-        let card = screen_rect(context.viewport, measured.rail_card, context.scroll_offset);
-        canvas.card(card);
-        let title = screen_rect(context.viewport, measured.rail_title, context.scroll_offset);
-        draw_card_title(canvas, Icon::Rail, title, "Edge rail");
-        let subtitle = screen_rect(
-            context.viewport,
-            measured.rail_subtitle,
-            context.scroll_offset,
-        );
-        canvas.text_caption(
-            "Placement and size for the floating rail.",
-            subtitle,
-            brush_ref(&canvas.brushes.muted),
-        );
-        draw_toggle_row(
+    if selected == SettingsSection::Appearance {
+        with_card_entrance(
             canvas,
             context,
-            &measured.rail_enabled_row,
-            "Edge rail",
-            "Show the floating rail at the selected screen edge.",
-            settings.rail_enabled,
-            Action::Command(PageCommand::ToggleRailEnabled),
-            RAIL_FOCUS,
-            true,
-        );
-        draw_toggle_row(
-            canvas,
-            context,
-            &measured.rail_music_autohide_row,
-            "Auto-hide music",
-            "Hide the music disc until a media session is playing.",
-            settings.rail_music_autohide,
-            Action::Command(PageCommand::ToggleRailMusicAutohide),
-            RAIL_MUSIC_AUTOHIDE_FOCUS,
-            true,
-        );
-        let hovered_edge = (0..2).find(|index| {
-            let edge = if *index == 0 {
-                RailEdge::Left
-            } else {
-                RailEdge::Right
-            };
-            context.hover == Some(Action::Command(PageCommand::SetRailEdge(edge)))
-        });
-        draw_segmented_row(
-            canvas,
-            context,
-            &measured.rail_edge_row,
-            "Rail side",
-            &EDGE_LABELS,
-            edge_index(settings.rail_edge),
-            hovered_edge,
-            RAIL_EDGE_FOCUS,
-        );
-        let hovered_style = RailVisualStyle::ALL.iter().position(|style| {
-            context.hover == Some(Action::Command(PageCommand::SetRailVisualStyle(*style)))
-        });
-        draw_segmented_row(
-            canvas,
-            context,
-            &measured.rail_style_row,
-            "Usage style",
-            &["Ring", "Bar", "Graph"],
-            rail_style_index(settings.rail_visual_style),
-            hovered_style,
-            RAIL_STYLE_FOCUS,
-        );
-        let hovered_variant = RailVariant::ALL.iter().position(|variant| {
-            context.hover == Some(Action::Command(PageCommand::SetRailVariant(*variant)))
-        });
-        draw_segmented_row(
-            canvas,
-            context,
-            &measured.rail_variant_row,
-            "Rail motion",
-            &["Balloon", "Slide", "Fade", "Glow only"],
-            rail_variant_index(settings.rail_variant),
-            hovered_variant,
-            RAIL_VARIANT_FOCUS,
-        );
-        draw_rail_theme_picker(
-            canvas,
-            context,
-            &measured.rail_theme_row,
-            &measured.rail_theme_chips,
-            settings.rail_theme,
-        );
-        draw_toggle_row(
-            canvas,
-            context,
-            &measured.rail_gradient_row,
-            "Gradient rings",
-            "Paint rail ring arcs and progress with the theme gradient.",
-            settings.rail_gradient_rings,
-            Action::Command(PageCommand::ToggleRailGradientRings),
-            RAIL_GRADIENT_FOCUS,
-            true,
-        );
-        draw_rail_items(canvas, context, &measured, &settings.rail_items);
-        draw_rail_size_slider(
-            canvas,
-            context,
-            &measured.rail_size_row,
-            context.shell.slider_value(),
-            RAIL_SIZE_FOCUS,
-        );
-        let rail_text_percent = context.shell.rail_text_scale_slider_value();
-        draw_scale_slider(
-            canvas,
-            context,
-            &measured.rail_text_scale_row,
-            "Rail text scale",
-            rail_text_percent,
-            RAIL_TEXT_SCALE_MIN_PERCENT,
-            RAIL_TEXT_SCALE_MAX_PERCENT,
-            Action::Command(PageCommand::SetRailTextScale(previous_scale(
-                rail_text_percent,
-                &RAIL_TEXT_SCALE_STEPS,
-            ))),
-            Action::Command(PageCommand::SetRailTextScale(next_scale_step(
-                rail_text_percent,
-                &RAIL_TEXT_SCALE_STEPS,
-            ))),
-            RAIL_TEXT_SCALE_FOCUS,
-        );
-        draw_update_latency_row(
-            canvas,
-            context,
-            &measured.update_latency_row,
-            settings.update_latency_ms,
-        );
-        let accents_title = screen_rect(
-            context.viewport,
-            measured.rail_accents_title,
-            context.scroll_offset,
-        );
-        canvas.text_small(
-            &charts::fit_text(
-                "Ring and disc colors (click a row to cycle)",
-                width(accents_title),
-                TYPE_SMALL,
-            ),
-            accents_title,
-            brush_ref(&canvas.brushes.muted),
-        );
-        for (index, slot) in RailAccentSlot::ALL.iter().copied().enumerate() {
-            if let (Some(row), Some(focus)) = (
-                measured.rail_accent_rows.get(index),
-                RAIL_ACCENT_FOCUS.get(index).copied(),
-            ) {
-                let accent = accent_for_slot(&settings, slot);
-                draw_rail_accent_row(canvas, context, row, slot, accent, focus);
-            }
-        }
-        let timing_title = screen_rect(
-            context.viewport,
-            measured.rail_timing_title,
-            context.scroll_offset,
-        );
-        canvas.text_small(
-            &charts::fit_text("Rail and toast timing", width(timing_title), TYPE_SMALL),
-            timing_title,
-            brush_ref(&canvas.brushes.muted),
-        );
-        for (index, (field, label, step)) in timing_specs().into_iter().enumerate() {
-            if let (Some(row), Some(minus_focus), Some(plus_focus)) = (
-                measured.rail_timing_rows.get(index),
-                RAIL_TIMING_MINUS_FOCUS.get(index).copied(),
-                RAIL_TIMING_PLUS_FOCUS.get(index).copied(),
-            ) {
-                draw_adjust_row(
+            0,
+            measured.appearance_card,
+            |canvas, context| {
+                let card = screen_rect(
+                    context.viewport,
+                    measured.appearance_card,
+                    context.scroll_offset,
+                );
+                canvas.card(card);
+                let title = screen_rect(
+                    context.viewport,
+                    measured.appearance_title,
+                    context.scroll_offset,
+                );
+                draw_card_title(canvas, Icon::Palette, title, "Appearance & display");
+                let subtitle = screen_rect(
+                    context.viewport,
+                    measured.appearance_subtitle,
+                    context.scroll_offset,
+                );
+                canvas.text_caption(
+                    "Theme, icons, scaling and startup apply to the whole app.",
+                    subtitle,
+                    brush_ref(&canvas.brushes.muted),
+                );
+                let hovered_theme = THEMES.iter().position(|theme| {
+                    context.hover == Some(Action::Command(PageCommand::SetTheme(*theme)))
+                });
+                draw_segmented_row(
                     canvas,
                     context,
-                    row,
-                    label,
-                    &format_timing_ms(timing_value(&settings, field)),
-                    Action::Command(PageCommand::AdjustRailTiming {
-                        field,
-                        delta_ms: -step,
-                    }),
-                    Action::Command(PageCommand::AdjustRailTiming {
-                        field,
-                        delta_ms: step,
-                    }),
-                    minus_focus,
-                    plus_focus,
+                    &measured.theme_row,
+                    "Theme",
+                    &THEME_LABELS,
+                    theme_index(settings.theme),
+                    hovered_theme,
+                    THEME_FOCUS,
                 );
-            }
-        }
-        let music_visible = !settings.rail_music_autohide || context.shell.music_playing();
-        draw_rail_preview(
-            canvas,
-            context,
-            &measured,
-            settings.rail_enabled,
-            settings.rail_edge,
-            context.shell.slider_value(),
-            music_visible,
+                let hovered_icon_pack = IconPack::ALL.iter().position(|pack| {
+                    context.hover == Some(Action::Command(PageCommand::SetIconPack(*pack)))
+                });
+                draw_icon_pack_row(
+                    canvas,
+                    context,
+                    &measured.icon_pack_row,
+                    measured.icon_pack_caption,
+                    &ICON_PACK_LABELS,
+                    &ICON_PACK_PREVIEWS,
+                    icon_pack_index(settings.icon_pack),
+                    hovered_icon_pack,
+                    ICON_PACK_FOCUS,
+                );
+                let hovered_dark_style = (0..2).find(|index| {
+                    context.hover
+                        == Some(Action::Command(PageCommand::SetSystemDarkAmoled(
+                            *index == 1,
+                        )))
+                });
+                draw_segmented_row(
+                    canvas,
+                    context,
+                    &measured.dark_style_row,
+                    "Windows dark style",
+                    &["Dark", "AMOLED"],
+                    usize::from(settings.system_dark_amoled),
+                    hovered_dark_style,
+                    DARK_STYLE_FOCUS,
+                );
+                let start_enabled = start_with_windows_enabled(context);
+                let start_detail = if let Some(message) = context.shell.sign_in_message() {
+                    message
+                } else if context.shell.sign_in_registered() {
+                    "Registered to start when you sign in.".to_string()
+                } else {
+                    "Not registered to start when you sign in.".to_string()
+                };
+                draw_toggle_row(
+                    canvas,
+                    context,
+                    &measured.start_row,
+                    "Start with Windows",
+                    &start_detail,
+                    context.shell.sign_in_registered(),
+                    Action::Command(PageCommand::ToggleAutoStart),
+                    START_FOCUS,
+                    start_enabled,
+                );
+                draw_toggle_row(
+                    canvas,
+                    context,
+                    &measured.tray_row,
+                    "Close to tray",
+                    "Closing the main window keeps the rail and tray running.",
+                    settings.close_to_tray,
+                    Action::Command(PageCommand::ToggleCloseToTray),
+                    TRAY_FOCUS,
+                    true,
+                );
+                let ui_percent = context.shell.app_ui_scale_slider_value();
+                draw_scale_slider(
+                    canvas,
+                    context,
+                    &measured.app_ui_scale_row,
+                    "App UI scale",
+                    ui_percent,
+                    APP_UI_SCALE_MIN_PERCENT,
+                    APP_UI_SCALE_MAX_PERCENT,
+                    Action::Command(PageCommand::SetAppUiScale(previous_scale(
+                        ui_percent,
+                        &APP_UI_SCALE_STEPS,
+                    ))),
+                    Action::Command(PageCommand::SetAppUiScale(next_scale_step(
+                        ui_percent,
+                        &APP_UI_SCALE_STEPS,
+                    ))),
+                    APP_UI_SCALE_FOCUS,
+                );
+                let text_percent = context.shell.app_text_scale_slider_value();
+                draw_scale_slider(
+                    canvas,
+                    context,
+                    &measured.app_text_scale_row,
+                    "App text scale",
+                    text_percent,
+                    APP_TEXT_SCALE_MIN_PERCENT,
+                    APP_TEXT_SCALE_MAX_PERCENT,
+                    Action::Command(PageCommand::SetAppTextScale(previous_scale(
+                        text_percent,
+                        &APP_TEXT_SCALE_STEPS,
+                    ))),
+                    Action::Command(PageCommand::SetAppTextScale(next_scale_step(
+                        text_percent,
+                        &APP_TEXT_SCALE_STEPS,
+                    ))),
+                    APP_TEXT_SCALE_FOCUS,
+                );
+            },
         );
-        draw_update_latency_menu(
-            canvas,
-            context,
-            &measured.update_latency_row,
-            settings.update_latency_ms,
-        );
-    });
+    }
 
-    with_card_entrance(
-        canvas,
-        context,
-        3,
-        measured.alerts_card,
-        |canvas, context| {
-            let card = screen_rect(
-                context.viewport,
-                measured.alerts_card,
-                context.scroll_offset,
-            );
+    if selected == SettingsSection::Charts {
+        with_card_entrance(
+            canvas,
+            context,
+            0,
+            measured.chart_card,
+            |canvas, context| {
+                draw_chart_card(canvas, context, &measured);
+            },
+        );
+    }
+
+    if selected == SettingsSection::Rail {
+        with_card_entrance(canvas, context, 0, measured.rail_card, |canvas, context| {
+            let card = screen_rect(context.viewport, measured.rail_card, context.scroll_offset);
             canvas.card(card);
-            let title = screen_rect(
-                context.viewport,
-                measured.alerts_title,
-                context.scroll_offset,
-            );
-            draw_card_title(canvas, Icon::Bell, title, "Alerts & quiet hours");
+            let title = screen_rect(context.viewport, measured.rail_title, context.scroll_offset);
+            draw_card_title(canvas, Icon::Rail, title, "Edge rail");
             let subtitle = screen_rect(
                 context.viewport,
-                measured.alerts_subtitle,
+                measured.rail_subtitle,
                 context.scroll_offset,
             );
             canvas.text_caption(
-                "Only real live readings trigger alerts; settings save immediately.",
+                "Placement and size for the floating rail.",
                 subtitle,
                 brush_ref(&canvas.brushes.muted),
             );
             draw_toggle_row(
                 canvas,
                 context,
-                &measured.alerts_enabled_row,
-                "Health alerts",
-                "Evaluate live readings against the thresholds below.",
-                health.enabled,
-                Action::Command(PageCommand::ToggleAlertsEnabled),
-                ALERTS_FOCUS,
+                &measured.rail_enabled_row,
+                "Edge rail",
+                "Show the floating rail at the selected screen edge.",
+                settings.rail_enabled,
+                Action::Command(PageCommand::ToggleRailEnabled),
+                RAIL_FOCUS,
                 true,
             );
-            let threshold_specs: [(&str, f32, AlertField, FocusId, FocusId); 4] = [
-                (
-                    "Memory used alert at",
-                    health.memory_used_threshold_percent,
-                    AlertField::MemoryUsed,
-                    MEMORY_MINUS_FOCUS,
-                    MEMORY_PLUS_FOCUS,
-                ),
-                (
-                    "Disk free alert below",
-                    health.disk_free_threshold_percent,
-                    AlertField::DiskFree,
-                    DISK_MINUS_FOCUS,
-                    DISK_PLUS_FOCUS,
-                ),
-                (
-                    "Battery low alert at",
-                    health.battery_low_threshold_percent,
-                    AlertField::BatteryLow,
-                    BATTERY_LOW_MINUS_FOCUS,
-                    BATTERY_LOW_PLUS_FOCUS,
-                ),
-                (
-                    "Battery health alert below",
-                    health.battery_health_threshold_percent,
-                    AlertField::BatteryHealth,
-                    BATTERY_HEALTH_MINUS_FOCUS,
-                    BATTERY_HEALTH_PLUS_FOCUS,
-                ),
-            ];
-            for (row, (label, value, field, minus_focus, plus_focus)) in measured
-                .threshold_rows
-                .iter()
-                .zip(threshold_specs.into_iter())
-            {
-                draw_adjust_row(
-                    canvas,
-                    context,
-                    row,
-                    label,
-                    &format!("{value:.0}%"),
-                    Action::Command(PageCommand::AdjustAlertThreshold {
-                        field,
-                        delta_percent: -5,
-                    }),
-                    Action::Command(PageCommand::AdjustAlertThreshold {
-                        field,
-                        delta_percent: 5,
-                    }),
-                    minus_focus,
-                    plus_focus,
-                );
-            }
-            let hysteresis_title = screen_rect(
+            draw_toggle_row(
+                canvas,
+                context,
+                &measured.rail_music_autohide_row,
+                "Auto-hide music",
+                "Hide the music disc until a media session is playing.",
+                settings.rail_music_autohide,
+                Action::Command(PageCommand::ToggleRailMusicAutohide),
+                RAIL_MUSIC_AUTOHIDE_FOCUS,
+                true,
+            );
+            let hovered_edge = (0..2).find(|index| {
+                let edge = if *index == 0 {
+                    RailEdge::Left
+                } else {
+                    RailEdge::Right
+                };
+                context.hover == Some(Action::Command(PageCommand::SetRailEdge(edge)))
+            });
+            draw_segmented_row(
+                canvas,
+                context,
+                &measured.rail_edge_row,
+                "Rail side",
+                &EDGE_LABELS,
+                edge_index(settings.rail_edge),
+                hovered_edge,
+                RAIL_EDGE_FOCUS,
+            );
+            let hovered_style = RailVisualStyle::ALL.iter().position(|style| {
+                context.hover == Some(Action::Command(PageCommand::SetRailVisualStyle(*style)))
+            });
+            draw_segmented_row(
+                canvas,
+                context,
+                &measured.rail_style_row,
+                "Usage style",
+                &["Ring", "Bar", "Graph"],
+                rail_style_index(settings.rail_visual_style),
+                hovered_style,
+                RAIL_STYLE_FOCUS,
+            );
+            let hovered_variant = RailVariant::ALL.iter().position(|variant| {
+                context.hover == Some(Action::Command(PageCommand::SetRailVariant(*variant)))
+            });
+            draw_segmented_row(
+                canvas,
+                context,
+                &measured.rail_variant_row,
+                "Rail motion",
+                &["Balloon", "Slide", "Fade", "Glow only"],
+                rail_variant_index(settings.rail_variant),
+                hovered_variant,
+                RAIL_VARIANT_FOCUS,
+            );
+            draw_rail_theme_picker(
+                canvas,
+                context,
+                &measured.rail_theme_row,
+                &measured.rail_theme_chips,
+                settings.rail_theme,
+            );
+            draw_toggle_row(
+                canvas,
+                context,
+                &measured.rail_gradient_row,
+                "Gradient rings",
+                "Paint rail ring arcs and progress with the theme gradient.",
+                settings.rail_gradient_rings,
+                Action::Command(PageCommand::ToggleRailGradientRings),
+                RAIL_GRADIENT_FOCUS,
+                true,
+            );
+            draw_rail_items(canvas, context, &measured, &settings.rail_items);
+            draw_rail_size_slider(
+                canvas,
+                context,
+                &measured.rail_size_row,
+                context.shell.slider_value(),
+                RAIL_SIZE_FOCUS,
+            );
+            let rail_text_percent = context.shell.rail_text_scale_slider_value();
+            draw_scale_slider(
+                canvas,
+                context,
+                &measured.rail_text_scale_row,
+                "Rail text scale",
+                rail_text_percent,
+                RAIL_TEXT_SCALE_MIN_PERCENT,
+                RAIL_TEXT_SCALE_MAX_PERCENT,
+                Action::Command(PageCommand::SetRailTextScale(previous_scale(
+                    rail_text_percent,
+                    &RAIL_TEXT_SCALE_STEPS,
+                ))),
+                Action::Command(PageCommand::SetRailTextScale(next_scale_step(
+                    rail_text_percent,
+                    &RAIL_TEXT_SCALE_STEPS,
+                ))),
+                RAIL_TEXT_SCALE_FOCUS,
+            );
+            draw_update_latency_row(
+                canvas,
+                context,
+                &measured.update_latency_row,
+                settings.update_latency_ms,
+            );
+            let accents_title = screen_rect(
                 context.viewport,
-                measured.hysteresis_title,
+                measured.rail_accents_title,
                 context.scroll_offset,
             );
             canvas.text_small(
                 &charts::fit_text(
-                    "Alert clearance margins (hysteresis)",
-                    width(hysteresis_title),
+                    "Ring and disc colors (click a row to cycle)",
+                    width(accents_title),
                     TYPE_SMALL,
                 ),
-                hysteresis_title,
+                accents_title,
                 brush_ref(&canvas.brushes.muted),
             );
-            let hysteresis_specs: [(&str, f32, AlertField); 4] = [
-                (
-                    "Memory clearance",
-                    health.memory_used_hysteresis,
-                    AlertField::MemoryUsed,
-                ),
-                (
-                    "Disk clearance",
-                    health.disk_free_hysteresis,
-                    AlertField::DiskFree,
-                ),
-                (
-                    "Battery low clearance",
-                    health.battery_low_hysteresis,
-                    AlertField::BatteryLow,
-                ),
-                (
-                    "Battery health clearance",
-                    health.battery_health_hysteresis,
-                    AlertField::BatteryHealth,
-                ),
-            ];
-            for (index, (row, (label, value, field))) in measured
-                .hysteresis_rows
-                .iter()
-                .zip(hysteresis_specs.into_iter())
-                .enumerate()
-            {
-                if let (Some(minus_focus), Some(plus_focus)) = (
-                    HYSTERESIS_MINUS_FOCUS.get(index).copied(),
-                    HYSTERESIS_PLUS_FOCUS.get(index).copied(),
+            for (index, slot) in RailAccentSlot::ALL.iter().copied().enumerate() {
+                if let (Some(row), Some(focus)) = (
+                    measured.rail_accent_rows.get(index),
+                    RAIL_ACCENT_FOCUS.get(index).copied(),
+                ) {
+                    let accent = accent_for_slot(&settings, slot);
+                    draw_rail_accent_row(canvas, context, row, slot, accent, focus);
+                }
+            }
+            let timing_title = screen_rect(
+                context.viewport,
+                measured.rail_timing_title,
+                context.scroll_offset,
+            );
+            canvas.text_small(
+                &charts::fit_text("Rail and toast timing", width(timing_title), TYPE_SMALL),
+                timing_title,
+                brush_ref(&canvas.brushes.muted),
+            );
+            for (index, (field, label, step)) in timing_specs().into_iter().enumerate() {
+                if let (Some(row), Some(minus_focus), Some(plus_focus)) = (
+                    measured.rail_timing_rows.get(index),
+                    RAIL_TIMING_MINUS_FOCUS.get(index).copied(),
+                    RAIL_TIMING_PLUS_FOCUS.get(index).copied(),
                 ) {
                     draw_adjust_row(
                         canvas,
                         context,
                         row,
                         label,
-                        &format!("{value:.0}%"),
-                        Action::Command(PageCommand::AdjustAlertHysteresis {
+                        &format_timing_ms(timing_value(&settings, field)),
+                        Action::Command(PageCommand::AdjustRailTiming {
                             field,
-                            delta_percent: -1,
+                            delta_ms: -step,
                         }),
-                        Action::Command(PageCommand::AdjustAlertHysteresis {
+                        Action::Command(PageCommand::AdjustRailTiming {
                             field,
-                            delta_percent: 1,
+                            delta_ms: step,
                         }),
                         minus_focus,
                         plus_focus,
                     );
                 }
             }
-            draw_adjust_row(
+            let music_visible = !settings.rail_music_autohide || context.shell.music_playing();
+            draw_rail_preview(
                 canvas,
                 context,
-                &measured.cooldown_row,
-                "Alert cooldown",
-                &format!("{} min", health.cooldown_minutes),
-                Action::Command(PageCommand::AdjustAlertCooldown(-5)),
-                Action::Command(PageCommand::AdjustAlertCooldown(5)),
-                COOLDOWN_MINUS_FOCUS,
-                COOLDOWN_PLUS_FOCUS,
+                &measured,
+                settings.rail_enabled,
+                settings.rail_edge,
+                context.shell.slider_value(),
+                music_visible,
             );
-            draw_toggle_row(
+            draw_update_latency_menu(
                 canvas,
                 context,
-                &measured.tray_notify_row,
-                "Tray notifications",
-                "Show a tray balloon when a live alert fires.",
-                health.tray_notifications,
-                Action::Command(PageCommand::ToggleTrayNotifications),
-                TRAY_NOTIFY_FOCUS,
-                true,
+                &measured.update_latency_row,
+                settings.update_latency_ms,
             );
-            draw_toggle_row(
-                canvas,
-                context,
-                &measured.quiet_mode_row,
-                "Quiet mode",
-                "Suppress tray notifications while quiet.",
-                health.quiet_mode_manual,
-                Action::Command(PageCommand::ToggleQuietMode),
-                QUIET_MODE_FOCUS,
-                true,
+        });
+    }
+
+    if selected == SettingsSection::Alerts {
+        with_card_entrance(
+            canvas,
+            context,
+            0,
+            measured.alerts_card,
+            |canvas, context| {
+                let card = screen_rect(
+                    context.viewport,
+                    measured.alerts_card,
+                    context.scroll_offset,
+                );
+                canvas.card(card);
+                let title = screen_rect(
+                    context.viewport,
+                    measured.alerts_title,
+                    context.scroll_offset,
+                );
+                draw_card_title(canvas, Icon::Bell, title, "Alerts & quiet hours");
+                let subtitle = screen_rect(
+                    context.viewport,
+                    measured.alerts_subtitle,
+                    context.scroll_offset,
+                );
+                canvas.text_caption(
+                    "Only real live readings trigger alerts; settings save immediately.",
+                    subtitle,
+                    brush_ref(&canvas.brushes.muted),
+                );
+                draw_toggle_row(
+                    canvas,
+                    context,
+                    &measured.alerts_enabled_row,
+                    "Health alerts",
+                    "Evaluate live readings against the thresholds below.",
+                    health.enabled,
+                    Action::Command(PageCommand::ToggleAlertsEnabled),
+                    ALERTS_FOCUS,
+                    true,
+                );
+                let threshold_specs: [(&str, f32, AlertField, FocusId, FocusId); 4] = [
+                    (
+                        "Memory used alert at",
+                        health.memory_used_threshold_percent,
+                        AlertField::MemoryUsed,
+                        MEMORY_MINUS_FOCUS,
+                        MEMORY_PLUS_FOCUS,
+                    ),
+                    (
+                        "Disk free alert below",
+                        health.disk_free_threshold_percent,
+                        AlertField::DiskFree,
+                        DISK_MINUS_FOCUS,
+                        DISK_PLUS_FOCUS,
+                    ),
+                    (
+                        "Battery low alert at",
+                        health.battery_low_threshold_percent,
+                        AlertField::BatteryLow,
+                        BATTERY_LOW_MINUS_FOCUS,
+                        BATTERY_LOW_PLUS_FOCUS,
+                    ),
+                    (
+                        "Battery health alert below",
+                        health.battery_health_threshold_percent,
+                        AlertField::BatteryHealth,
+                        BATTERY_HEALTH_MINUS_FOCUS,
+                        BATTERY_HEALTH_PLUS_FOCUS,
+                    ),
+                ];
+                for (row, (label, value, field, minus_focus, plus_focus)) in measured
+                    .threshold_rows
+                    .iter()
+                    .zip(threshold_specs.into_iter())
+                {
+                    draw_adjust_row(
+                        canvas,
+                        context,
+                        row,
+                        label,
+                        &format!("{value:.0}%"),
+                        Action::Command(PageCommand::AdjustAlertThreshold {
+                            field,
+                            delta_percent: -5,
+                        }),
+                        Action::Command(PageCommand::AdjustAlertThreshold {
+                            field,
+                            delta_percent: 5,
+                        }),
+                        minus_focus,
+                        plus_focus,
+                    );
+                }
+                let hysteresis_title = screen_rect(
+                    context.viewport,
+                    measured.hysteresis_title,
+                    context.scroll_offset,
+                );
+                canvas.text_small(
+                    &charts::fit_text(
+                        "Alert clearance margins (hysteresis)",
+                        width(hysteresis_title),
+                        TYPE_SMALL,
+                    ),
+                    hysteresis_title,
+                    brush_ref(&canvas.brushes.muted),
+                );
+                let hysteresis_specs: [(&str, f32, AlertField); 4] = [
+                    (
+                        "Memory clearance",
+                        health.memory_used_hysteresis,
+                        AlertField::MemoryUsed,
+                    ),
+                    (
+                        "Disk clearance",
+                        health.disk_free_hysteresis,
+                        AlertField::DiskFree,
+                    ),
+                    (
+                        "Battery low clearance",
+                        health.battery_low_hysteresis,
+                        AlertField::BatteryLow,
+                    ),
+                    (
+                        "Battery health clearance",
+                        health.battery_health_hysteresis,
+                        AlertField::BatteryHealth,
+                    ),
+                ];
+                for (index, (row, (label, value, field))) in measured
+                    .hysteresis_rows
+                    .iter()
+                    .zip(hysteresis_specs.into_iter())
+                    .enumerate()
+                {
+                    if let (Some(minus_focus), Some(plus_focus)) = (
+                        HYSTERESIS_MINUS_FOCUS.get(index).copied(),
+                        HYSTERESIS_PLUS_FOCUS.get(index).copied(),
+                    ) {
+                        draw_adjust_row(
+                            canvas,
+                            context,
+                            row,
+                            label,
+                            &format!("{value:.0}%"),
+                            Action::Command(PageCommand::AdjustAlertHysteresis {
+                                field,
+                                delta_percent: -1,
+                            }),
+                            Action::Command(PageCommand::AdjustAlertHysteresis {
+                                field,
+                                delta_percent: 1,
+                            }),
+                            minus_focus,
+                            plus_focus,
+                        );
+                    }
+                }
+                draw_adjust_row(
+                    canvas,
+                    context,
+                    &measured.cooldown_row,
+                    "Alert cooldown",
+                    &format!("{} min", health.cooldown_minutes),
+                    Action::Command(PageCommand::AdjustAlertCooldown(-5)),
+                    Action::Command(PageCommand::AdjustAlertCooldown(5)),
+                    COOLDOWN_MINUS_FOCUS,
+                    COOLDOWN_PLUS_FOCUS,
+                );
+                draw_toggle_row(
+                    canvas,
+                    context,
+                    &measured.tray_notify_row,
+                    "Tray notifications",
+                    "Show a tray balloon when a live alert fires.",
+                    health.tray_notifications,
+                    Action::Command(PageCommand::ToggleTrayNotifications),
+                    TRAY_NOTIFY_FOCUS,
+                    true,
+                );
+                draw_toggle_row(
+                    canvas,
+                    context,
+                    &measured.quiet_mode_row,
+                    "Quiet mode",
+                    "Suppress tray notifications while quiet.",
+                    health.quiet_mode_manual,
+                    Action::Command(PageCommand::ToggleQuietMode),
+                    QUIET_MODE_FOCUS,
+                    true,
+                );
+                let hovered_quiet = (0..QUIET_WINDOW_PRESET_LABELS.len()).find(|index| {
+                    context.hover
+                        == Some(Action::Command(PageCommand::SetQuietWindowPreset(
+                            *index as u8,
+                        )))
+                });
+                draw_segmented_row(
+                    canvas,
+                    context,
+                    &measured.quiet_hours_row,
+                    "Quiet hours",
+                    &QUIET_WINDOW_PRESET_LABELS,
+                    quiet_window_index(health.quiet_window),
+                    hovered_quiet,
+                    QUIET_WINDOW_FOCUS,
+                );
+                let (quiet_start, quiet_end) = quiet_window_values(health);
+                draw_adjust_row(
+                    canvas,
+                    context,
+                    &measured.quiet_start_row,
+                    "Quiet starts",
+                    &format_quiet_minute(quiet_start),
+                    Action::Command(PageCommand::AdjustQuietWindow {
+                        start: true,
+                        delta_minutes: -30,
+                    }),
+                    Action::Command(PageCommand::AdjustQuietWindow {
+                        start: true,
+                        delta_minutes: 30,
+                    }),
+                    QUIET_START_MINUS_FOCUS,
+                    QUIET_START_PLUS_FOCUS,
+                );
+                draw_adjust_row(
+                    canvas,
+                    context,
+                    &measured.quiet_end_row,
+                    "Quiet ends",
+                    &format_quiet_minute(quiet_end),
+                    Action::Command(PageCommand::AdjustQuietWindow {
+                        start: false,
+                        delta_minutes: -30,
+                    }),
+                    Action::Command(PageCommand::AdjustQuietWindow {
+                        start: false,
+                        delta_minutes: 30,
+                    }),
+                    QUIET_END_MINUS_FOCUS,
+                    QUIET_END_PLUS_FOCUS,
+                );
+            },
+        );
+    }
+
+    if selected == SettingsSection::Schedule {
+        with_card_entrance(
+            canvas,
+            context,
+            0,
+            measured.schedule_card,
+            |canvas, context| {
+                draw_schedule_card(canvas, context, &measured);
+            },
+        );
+    }
+
+    if selected == SettingsSection::Data {
+        with_card_entrance(canvas, context, 0, measured.data_card, |canvas, context| {
+            let card = screen_rect(context.viewport, measured.data_card, context.scroll_offset);
+            canvas.card(card);
+            let title = screen_rect(context.viewport, measured.data_title, context.scroll_offset);
+            draw_card_title(canvas, Icon::Shield, title, "Data & maintenance");
+            let subtitle = screen_rect(
+                context.viewport,
+                measured.data_subtitle,
+                context.scroll_offset,
             );
-            let hovered_quiet = (0..QUIET_WINDOW_PRESET_LABELS.len()).find(|index| {
-                context.hover
-                    == Some(Action::Command(PageCommand::SetQuietWindowPreset(
-                        *index as u8,
-                    )))
+            canvas.text_caption(
+                "Protect processes from scheduled cleanup and manage local data.",
+                subtitle,
+                brush_ref(&canvas.brushes.muted),
+            );
+            let hovered_retention = RetentionMode::ALL.iter().position(|mode| {
+                context.hover == Some(Action::Command(PageCommand::SetRetentionMode(*mode)))
             });
+            let selected_retention = RetentionMode::ALL
+                .iter()
+                .position(|mode| *mode == settings.retention_mode)
+                .unwrap_or(0);
             draw_segmented_row(
                 canvas,
                 context,
-                &measured.quiet_hours_row,
-                "Quiet hours",
-                &QUIET_WINDOW_PRESET_LABELS,
-                quiet_window_index(health.quiet_window),
-                hovered_quiet,
-                QUIET_WINDOW_FOCUS,
+                &measured.retention_row,
+                "Keep reading history",
+                &RETENTION_LABELS,
+                selected_retention,
+                hovered_retention,
+                RETENTION_FOCUS,
             );
-            let (quiet_start, quiet_end) = quiet_window_values(health);
-            draw_adjust_row(
-                canvas,
-                context,
-                &measured.quiet_start_row,
-                "Quiet starts",
-                &format_quiet_minute(quiet_start),
-                Action::Command(PageCommand::AdjustQuietWindow {
-                    start: true,
-                    delta_minutes: -30,
-                }),
-                Action::Command(PageCommand::AdjustQuietWindow {
-                    start: true,
-                    delta_minutes: 30,
-                }),
-                QUIET_START_MINUS_FOCUS,
-                QUIET_START_PLUS_FOCUS,
-            );
-            draw_adjust_row(
-                canvas,
-                context,
-                &measured.quiet_end_row,
-                "Quiet ends",
-                &format_quiet_minute(quiet_end),
-                Action::Command(PageCommand::AdjustQuietWindow {
-                    start: false,
-                    delta_minutes: -30,
-                }),
-                Action::Command(PageCommand::AdjustQuietWindow {
-                    start: false,
-                    delta_minutes: 30,
-                }),
-                QUIET_END_MINUS_FOCUS,
-                QUIET_END_PLUS_FOCUS,
-            );
-        },
-    );
-
-    with_card_entrance(
-        canvas,
-        context,
-        4,
-        measured.schedule_card,
-        |canvas, context| {
-            draw_schedule_card(canvas, context, &measured);
-        },
-    );
-
-    with_card_entrance(canvas, context, 5, measured.data_card, |canvas, context| {
-        let card = screen_rect(context.viewport, measured.data_card, context.scroll_offset);
-        canvas.card(card);
-        let title = screen_rect(context.viewport, measured.data_title, context.scroll_offset);
-        draw_card_title(canvas, Icon::Shield, title, "Data & maintenance");
-        let subtitle = screen_rect(
-            context.viewport,
-            measured.data_subtitle,
-            context.scroll_offset,
-        );
-        canvas.text_caption(
-            "Protect processes from scheduled cleanup and manage local data.",
-            subtitle,
-            brush_ref(&canvas.brushes.muted),
-        );
-        let hovered_retention = RetentionMode::ALL.iter().position(|mode| {
-            context.hover == Some(Action::Command(PageCommand::SetRetentionMode(*mode)))
-        });
-        let selected_retention = RetentionMode::ALL
-            .iter()
-            .position(|mode| *mode == settings.retention_mode)
-            .unwrap_or(0);
-        draw_segmented_row(
-            canvas,
-            context,
-            &measured.retention_row,
-            "Keep reading history",
-            &RETENTION_LABELS,
-            selected_retention,
-            hovered_retention,
-            RETENTION_FOCUS,
-        );
-        for (index, row) in measured.protected_rows.iter().enumerate() {
-            let candidate = PROTECTED_PROCESS_CANDIDATES[index];
-            let protected = settings
-                .protected_process_names
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case(candidate));
-            let focus = PROTECTED_FOCUS[index];
-            draw_toggle_row(
-                canvas,
-                context,
-                row,
-                PROTECTED_LABELS[index],
-                "Never trimmed by scheduled runs.",
-                protected,
-                Action::Command(PageCommand::ToggleProtectedProcess(index)),
-                focus,
-                true,
-            );
-        }
-        let name_label_bounds = screen_rect(
-            context.viewport,
-            measured.protected_name_label,
-            context.scroll_offset,
-        );
-        if width(name_label_bounds) > 0.0 {
-            let _ = canvas.text(
-                &charts::fit_text(
-                    "Protect a process by name",
-                    width(name_label_bounds),
-                    TYPE_SMALL,
-                ),
-                name_label_bounds,
-                TYPE_SMALL,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                TextAlign::Leading,
-                true,
-                brush_ref(&canvas.brushes.ink),
-            );
-        }
-        let hint_bounds = screen_rect(
-            context.viewport,
-            measured.protected_name_hint,
-            context.scroll_offset,
-        );
-        if width(hint_bounds) > 0.0 {
-            canvas.text_caption(
-                &charts::fit_text(
-                    "Type an executable name such as notepad.exe.",
-                    width(hint_bounds),
-                    TYPE_CAPTION,
-                ),
-                hint_bounds,
-                brush_ref(&canvas.brushes.muted),
-            );
-        }
-        let field_bounds = screen_rect(
-            context.viewport,
-            measured.protected_name_field,
-            context.scroll_offset,
-        );
-        if width(field_bounds) > 0.0 && height(field_bounds) > 0.0 {
-            let editing = context.shell.protected_name_editing();
-            let draft = context.shell.protected_name_draft();
-            canvas.fill_round(
-                field_bounds,
-                RADIUS_CONTROL,
-                brush_ref(if editing {
-                    &canvas.brushes.card_hover
-                } else {
-                    &canvas.brushes.card_alt
-                }),
-            );
-            canvas.stroke_round(
-                field_bounds,
-                RADIUS_CONTROL,
-                brush_ref(if editing {
-                    &canvas.brushes.accent
-                } else {
-                    &canvas.brushes.border
-                }),
-                1.0,
-            );
-            if editing || Some(PROTECTED_NAME_FOCUS) == context.focused {
-                canvas.focus_ring(field_bounds, RADIUS_CONTROL);
-            }
-            let text_bounds = rect(
-                field_bounds.left + SPACE_2,
-                field_bounds.top,
-                (field_bounds.right - SPACE_2).max(field_bounds.left + SPACE_2),
-                field_bounds.bottom,
-            );
-            let (text, brush) = if draft.is_empty() && !editing {
-                (
-                    charts::fit_text("e.g. notepad.exe", width(text_bounds), TYPE_SMALL),
-                    brush_ref(&canvas.brushes.muted),
-                )
-            } else {
-                (
-                    charts::fit_text(&draft, width(text_bounds), TYPE_SMALL),
-                    brush_ref(&canvas.brushes.ink),
-                )
-            };
-            let _ = canvas.text(
-                &text,
-                text_bounds,
-                TYPE_SMALL,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                TextAlign::Leading,
-                true,
-                brush,
-            );
-        }
-        draw_command_button_icon(
-            canvas,
-            context,
-            measured.protected_name_add,
-            Icon::Shield,
-            "Protect",
-            ButtonKind::Secondary,
-            Action::Command(PageCommand::CommitProtectedName),
-            Some(PROTECTED_NAME_ADD_FOCUS),
-            true,
-        );
-        let custom_names = context.shell.custom_protected_process_names();
-        if let Some(empty_bounds) = measured.custom_protected_empty {
-            let bounds = screen_rect(context.viewport, empty_bounds, context.scroll_offset);
-            if width(bounds) > 0.0 {
-                canvas.text_caption(
-                    &charts::fit_text(
-                        "No custom protected processes.",
-                        width(bounds),
-                        TYPE_CAPTION,
-                    ),
-                    bounds,
-                    brush_ref(&canvas.brushes.muted),
+            for (index, row) in measured.protected_rows.iter().enumerate() {
+                let candidate = PROTECTED_PROCESS_CANDIDATES[index];
+                let protected = settings
+                    .protected_process_names
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(candidate));
+                let focus = PROTECTED_FOCUS[index];
+                draw_toggle_row(
+                    canvas,
+                    context,
+                    row,
+                    PROTECTED_LABELS[index],
+                    "Never trimmed by scheduled runs.",
+                    protected,
+                    Action::Command(PageCommand::ToggleProtectedProcess(index)),
+                    focus,
+                    true,
                 );
             }
-        }
-        for (index, row) in measured.custom_protected_rows.iter().enumerate() {
-            let Some(name) = custom_names.get(index) else {
-                break;
-            };
-            let row_bounds = screen_rect(context.viewport, row.row, context.scroll_offset);
-            if width(row_bounds) > 0.0 && height(row_bounds) > 0.0 {
-                canvas.fill_round(
-                    row_bounds,
-                    RADIUS_SMALL,
-                    brush_ref(&canvas.brushes.card_alt),
-                );
-            }
-            let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
-            if width(label_bounds) > 0.0 {
+            let name_label_bounds = screen_rect(
+                context.viewport,
+                measured.protected_name_label,
+                context.scroll_offset,
+            );
+            if width(name_label_bounds) > 0.0 {
                 let _ = canvas.text(
-                    &charts::fit_text(name, width(label_bounds), TYPE_SMALL),
-                    label_bounds,
+                    &charts::fit_text(
+                        "Protect a process by name",
+                        width(name_label_bounds),
+                        TYPE_SMALL,
+                    ),
+                    name_label_bounds,
                     TYPE_SMALL,
-                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
                     TextAlign::Leading,
                     true,
                     brush_ref(&canvas.brushes.ink),
                 );
             }
+            let hint_bounds = screen_rect(
+                context.viewport,
+                measured.protected_name_hint,
+                context.scroll_offset,
+            );
+            if width(hint_bounds) > 0.0 {
+                canvas.text_caption(
+                    &charts::fit_text(
+                        "Type an executable name such as notepad.exe.",
+                        width(hint_bounds),
+                        TYPE_CAPTION,
+                    ),
+                    hint_bounds,
+                    brush_ref(&canvas.brushes.muted),
+                );
+            }
+            let field_bounds = screen_rect(
+                context.viewport,
+                measured.protected_name_field,
+                context.scroll_offset,
+            );
+            if width(field_bounds) > 0.0 && height(field_bounds) > 0.0 {
+                let editing = context.shell.protected_name_editing();
+                let draft = context.shell.protected_name_draft();
+                canvas.fill_round(
+                    field_bounds,
+                    RADIUS_CONTROL,
+                    brush_ref(if editing {
+                        &canvas.brushes.card_hover
+                    } else {
+                        &canvas.brushes.card_alt
+                    }),
+                );
+                canvas.stroke_round(
+                    field_bounds,
+                    RADIUS_CONTROL,
+                    brush_ref(if editing {
+                        &canvas.brushes.accent
+                    } else {
+                        &canvas.brushes.border
+                    }),
+                    1.0,
+                );
+                if editing || Some(PROTECTED_NAME_FOCUS) == context.focused {
+                    canvas.focus_ring(field_bounds, RADIUS_CONTROL);
+                }
+                let text_bounds = rect(
+                    field_bounds.left + SPACE_2,
+                    field_bounds.top,
+                    (field_bounds.right - SPACE_2).max(field_bounds.left + SPACE_2),
+                    field_bounds.bottom,
+                );
+                let (text, brush) = if draft.is_empty() && !editing {
+                    (
+                        charts::fit_text("e.g. notepad.exe", width(text_bounds), TYPE_SMALL),
+                        brush_ref(&canvas.brushes.muted),
+                    )
+                } else {
+                    (
+                        charts::fit_text(&draft, width(text_bounds), TYPE_SMALL),
+                        brush_ref(&canvas.brushes.ink),
+                    )
+                };
+                let _ = canvas.text(
+                    &text,
+                    text_bounds,
+                    TYPE_SMALL,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    TextAlign::Leading,
+                    true,
+                    brush,
+                );
+            }
             draw_command_button_icon(
                 canvas,
                 context,
-                row.remove,
-                Icon::Trash,
-                "Remove",
-                ButtonKind::Ghost,
-                Action::Command(PageCommand::RemoveProtectedProcess(index)),
-                CUSTOM_PROTECTED_FOCUS.get(index).copied(),
+                measured.protected_name_add,
+                Icon::Shield,
+                "Protect",
+                ButtonKind::Secondary,
+                Action::Command(PageCommand::CommitProtectedName),
+                Some(PROTECTED_NAME_ADD_FOCUS),
                 true,
             );
-        }
-        let clear_history_enabled = !context.history.is_empty();
-        draw_command_button_icon(
-            canvas,
-            context,
-            measured.data_buttons[0],
-            Icon::Trash,
-            "Clear metric history",
-            ButtonKind::Danger,
-            Action::Command(PageCommand::ClearHistory),
-            Some(CLEAR_HISTORY_FOCUS),
-            clear_history_enabled,
-        );
-        let import_ready = import_enabled(context);
-        draw_command_button_icon(
-            canvas,
-            context,
-            measured.data_buttons[1],
-            Icon::Upload,
-            "Import previous cleanup choices",
-            ButtonKind::Secondary,
-            Action::Command(PageCommand::ImportLegacy),
-            Some(IMPORT_FOCUS),
-            import_ready,
-        );
-        draw_command_button_icon(
-            canvas,
-            context,
-            measured.data_buttons[2],
-            Icon::Copy,
-            "Copy diagnostic details",
-            ButtonKind::Secondary,
-            Action::Command(PageCommand::CopyDiagnostics),
-            Some(COPY_FOCUS),
-            true,
-        );
-        let clear_usage_enabled = !context.shell.usage_archive().is_empty();
-        draw_command_button_icon(
-            canvas,
-            context,
-            measured.data_buttons[3],
-            Icon::Trash,
-            "Clear usage history",
-            ButtonKind::Danger,
-            Action::Command(PageCommand::ClearUsage),
-            Some(CLEAR_USAGE_FOCUS),
-            clear_usage_enabled,
-        );
-        draw_command_button_icon(
-            canvas,
-            context,
-            measured.replay_buttons[0],
-            Icon::Info,
-            "Show welcome again",
-            ButtonKind::Secondary,
-            Action::Command(PageCommand::ReplayOnboarding),
-            Some(REPLAY_WELCOME_FOCUS),
-            true,
-        );
-        draw_command_button_icon(
-            canvas,
-            context,
-            measured.replay_buttons[1],
-            Icon::Bell,
-            "Show what's new",
-            ButtonKind::Secondary,
-            Action::Command(PageCommand::ReplayWhatsNew),
-            Some(REPLAY_WHATS_NEW_FOCUS),
-            true,
-        );
-        let history_bounds = screen_rect(
-            context.viewport,
-            measured.history_note,
-            context.scroll_offset,
-        );
-        let metric_count = context.history.metric_names().len();
-        let kept = settings.retention_mode.label();
-        let oldest_date = context.history.tracking_started_at().map(|started| {
-            let millis = (started.max(0) as u64).saturating_mul(1_000);
-            crate::clock::local_timestamp_ms(millis)
-                .chars()
-                .take(10)
-                .collect::<String>()
-        });
-        let bytes = context.history.storage_bytes();
-        let stored = crate::history_store::format_storage_size(bytes);
-        let pressure = if bytes >= crate::history_store::HISTORY_STORAGE_WARNING_BYTES {
-            " Above warning size."
-        } else {
-            ""
-        };
-        let history_text = if metric_count == 0 {
-            format!("Metric history is empty. Keep reading history: {kept}.")
-        } else if context.history.is_persistent() {
-            match oldest_date {
+            let custom_names = context.shell.custom_protected_process_names();
+            if let Some(empty_bounds) = measured.custom_protected_empty {
+                let bounds = screen_rect(context.viewport, empty_bounds, context.scroll_offset);
+                if width(bounds) > 0.0 {
+                    canvas.text_caption(
+                        &charts::fit_text(
+                            "No custom protected processes.",
+                            width(bounds),
+                            TYPE_CAPTION,
+                        ),
+                        bounds,
+                        brush_ref(&canvas.brushes.muted),
+                    );
+                }
+            }
+            for (index, row) in measured.custom_protected_rows.iter().enumerate() {
+                let Some(name) = custom_names.get(index) else {
+                    break;
+                };
+                let row_bounds = screen_rect(context.viewport, row.row, context.scroll_offset);
+                if width(row_bounds) > 0.0 && height(row_bounds) > 0.0 {
+                    canvas.fill_round(
+                        row_bounds,
+                        RADIUS_SMALL,
+                        brush_ref(&canvas.brushes.card_alt),
+                    );
+                }
+                let label_bounds = screen_rect(context.viewport, row.label, context.scroll_offset);
+                if width(label_bounds) > 0.0 {
+                    let _ = canvas.text(
+                        &charts::fit_text(name, width(label_bounds), TYPE_SMALL),
+                        label_bounds,
+                        TYPE_SMALL,
+                        DWRITE_FONT_WEIGHT_NORMAL,
+                        TextAlign::Leading,
+                        true,
+                        brush_ref(&canvas.brushes.ink),
+                    );
+                }
+                draw_command_button_icon(
+                    canvas,
+                    context,
+                    row.remove,
+                    Icon::Trash,
+                    "Remove",
+                    ButtonKind::Ghost,
+                    Action::Command(PageCommand::RemoveProtectedProcess(index)),
+                    CUSTOM_PROTECTED_FOCUS.get(index).copied(),
+                    true,
+                );
+            }
+            let clear_history_enabled = !context.history.is_empty();
+            draw_command_button_icon(
+                canvas,
+                context,
+                measured.data_buttons[0],
+                Icon::Trash,
+                "Clear metric history",
+                ButtonKind::Danger,
+                Action::Command(PageCommand::ClearHistory),
+                Some(CLEAR_HISTORY_FOCUS),
+                clear_history_enabled,
+            );
+            let import_ready = import_enabled(context);
+            draw_command_button_icon(
+                canvas,
+                context,
+                measured.data_buttons[1],
+                Icon::Upload,
+                "Import previous cleanup choices",
+                ButtonKind::Secondary,
+                Action::Command(PageCommand::ImportLegacy),
+                Some(IMPORT_FOCUS),
+                import_ready,
+            );
+            draw_command_button_icon(
+                canvas,
+                context,
+                measured.data_buttons[2],
+                Icon::Copy,
+                "Copy diagnostic details",
+                ButtonKind::Secondary,
+                Action::Command(PageCommand::CopyDiagnostics),
+                Some(COPY_FOCUS),
+                true,
+            );
+            let clear_usage_enabled = !context.shell.usage_archive().is_empty();
+            draw_command_button_icon(
+                canvas,
+                context,
+                measured.data_buttons[3],
+                Icon::Trash,
+                "Clear usage history",
+                ButtonKind::Danger,
+                Action::Command(PageCommand::ClearUsage),
+                Some(CLEAR_USAGE_FOCUS),
+                clear_usage_enabled,
+            );
+            draw_command_button_icon(
+                canvas,
+                context,
+                measured.replay_buttons[0],
+                Icon::Info,
+                "Show welcome again",
+                ButtonKind::Secondary,
+                Action::Command(PageCommand::ReplayOnboarding),
+                Some(REPLAY_WELCOME_FOCUS),
+                true,
+            );
+            draw_command_button_icon(
+                canvas,
+                context,
+                measured.replay_buttons[1],
+                Icon::Bell,
+                "Show what's new",
+                ButtonKind::Secondary,
+                Action::Command(PageCommand::ReplayWhatsNew),
+                Some(REPLAY_WHATS_NEW_FOCUS),
+                true,
+            );
+            let history_bounds = screen_rect(
+                context.viewport,
+                measured.history_note,
+                context.scroll_offset,
+            );
+            let metric_count = context.history.metric_names().len();
+            let kept = settings.retention_mode.label();
+            let oldest_date = context.history.tracking_started_at().map(|started| {
+                let millis = (started.max(0) as u64).saturating_mul(1_000);
+                crate::clock::local_timestamp_ms(millis)
+                    .chars()
+                    .take(10)
+                    .collect::<String>()
+            });
+            let bytes = context.history.storage_bytes();
+            let stored = crate::history_store::format_storage_size(bytes);
+            let pressure = if bytes >= crate::history_store::HISTORY_STORAGE_WARNING_BYTES {
+                " Above warning size."
+            } else {
+                ""
+            };
+            let history_text = if metric_count == 0 {
+                format!("Metric history is empty. Keep reading history: {kept}.")
+            } else if context.history.is_persistent() {
+                match oldest_date {
                 Some(date) => format!(
                     "Metric history: {metric_count} metrics since {date}, {stored}. Kept: {kept}.{pressure}"
                 ),
@@ -4403,49 +4705,52 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
                     "Metric history: {metric_count} metrics stored locally, {stored}. Kept: {kept}.{pressure}"
                 ),
             }
-        } else {
-            format!(
+            } else {
+                format!(
                 "Metric history: {metric_count} metrics in memory only ({stored}, not saved to disk)."
             )
-        };
-        canvas.text_caption(
-            &charts::fit_text(&history_text, width(history_bounds), TYPE_CAPTION),
-            history_bounds,
-            brush_ref(&canvas.brushes.muted),
-        );
-        let import_bounds = screen_rect(
-            context.viewport,
-            measured.import_note,
-            context.scroll_offset,
-        );
-        let (import_text, import_warning) =
-            if let Some(reason) = context.shell.import_refusal.as_deref() {
-                (format!("Import unavailable: {reason}"), true)
-            } else if context.shell.import_preview.is_some() {
-                ("Legacy selection is ready to import.".to_string(), false)
-            } else {
-                ("No legacy selection was found.".to_string(), false)
             };
-        canvas.text_caption(
-            &charts::fit_text(&import_text, width(import_bounds), TYPE_CAPTION),
-            import_bounds,
-            brush_ref(if import_warning {
-                &canvas.brushes.amber
-            } else {
-                &canvas.brushes.muted
-            }),
-        );
-    });
+            canvas.text_caption(
+                &charts::fit_text(&history_text, width(history_bounds), TYPE_CAPTION),
+                history_bounds,
+                brush_ref(&canvas.brushes.muted),
+            );
+            let import_bounds = screen_rect(
+                context.viewport,
+                measured.import_note,
+                context.scroll_offset,
+            );
+            let (import_text, import_warning) =
+                if let Some(reason) = context.shell.import_refusal.as_deref() {
+                    (format!("Import unavailable: {reason}"), true)
+                } else if context.shell.import_preview.is_some() {
+                    ("Legacy selection is ready to import.".to_string(), false)
+                } else {
+                    ("No legacy selection was found.".to_string(), false)
+                };
+            canvas.text_caption(
+                &charts::fit_text(&import_text, width(import_bounds), TYPE_CAPTION),
+                import_bounds,
+                brush_ref(if import_warning {
+                    &canvas.brushes.amber
+                } else {
+                    &canvas.brushes.muted
+                }),
+            );
+        });
 
-    with_card_entrance(
-        canvas,
-        context,
-        6,
-        measured.recorder_card,
-        |canvas, context| {
-            draw_recorder_card(canvas, context, &measured);
-        },
-    );
+        with_card_entrance(
+            canvas,
+            context,
+            1,
+            measured.recorder_card,
+            |canvas, context| {
+                draw_recorder_card(canvas, context, &measured);
+            },
+        );
+    }
+
+    draw_section_picker_menu(canvas, context, &measured);
 
     PageOutput {
         content_height: measured.content_height,
@@ -4613,8 +4918,9 @@ mod tests {
     fn settings_layout_stacks_cards_and_keeps_rows_inside() {
         let layout = layout_for(720.0);
         assert!(layout.header.bottom <= layout.alert_card.top);
-        assert!(layout.alert_card.bottom <= layout.jump_bar.top);
-        assert!(layout.jump_bar.bottom <= layout.appearance_card.top);
+        assert!(layout.alert_card.bottom <= layout.section_picker_caption.top);
+        assert!(layout.section_picker_caption.bottom <= layout.section_picker.top);
+        assert!(layout.section_picker.bottom <= layout.appearance_card.top);
         assert!(layout.appearance_card.bottom <= layout.chart_card.top);
         assert!(layout.chart_card.bottom <= layout.rail_card.top);
         assert!(layout.rail_card.bottom <= layout.alerts_card.top);
@@ -5010,21 +5316,14 @@ mod tests {
                 )
             )
         ));
-        for section in SettingsSection::ALL {
-            let focus = section.focus_id().as_str();
-            let index = position(focus);
-            assert!(
-                entries[index].label.contains(section.short_label()),
-                "jump label names its destination: {}",
-                entries[index].label
-            );
-            assert!(matches!(
-                entries[index].control,
-                crate::ui::pages::PageControl::Command(
-                    crate::state::PageCommand::JumpSettingsSection(destination)
-                ) if destination == section
-            ));
-        }
+        let picker = position(SETTINGS_SECTION_PICKER_FOCUS.as_str());
+        assert_eq!(entries[picker].label, "Settings section picker");
+        assert!(matches!(
+            entries[picker].control,
+            crate::ui::pages::PageControl::Command(
+                crate::state::PageCommand::ToggleSettingsSectionMenu
+            )
+        ));
     }
 
     #[test]
@@ -5045,17 +5344,6 @@ mod tests {
             SettingsSection::ALL.map(|section| section.key()),
             ["appearance", "charts", "rail", "alerts", "schedule", "data"]
         );
-        assert_eq!(
-            SettingsSection::ALL.map(|section| section.focus_id().as_str()),
-            [
-                "settings-jump-appearance",
-                "settings-jump-charts",
-                "settings-jump-rail",
-                "settings-jump-alerts",
-                "settings-jump-schedule",
-                "settings-jump-data",
-            ]
-        );
         let tops = SettingsSection::ALL.map(|section| section_top(&layout, section));
         for pair in tops.windows(2) {
             assert!(pair[0] < pair[1], "sections are ordered top to bottom");
@@ -5069,32 +5357,30 @@ mod tests {
     }
 
     #[test]
-    fn settings_section_jump_scrolls_to_card_top_and_skips_when_visible() {
-        let layout = layout_for(720.0);
-        let viewport_height = 600.0;
-        let content_height = layout.content_height;
-        let max_scroll = (content_height - viewport_height).max(0.0);
-        let appearance_top = section_top(&layout, SettingsSection::Appearance);
-        assert_eq!(
-            section_jump_scroll_offset(0.0, appearance_top, viewport_height, content_height),
-            None,
-            "an already visible section top does not jump"
-        );
-        let charts_top = section_top(&layout, SettingsSection::Charts);
-        let jump = section_jump_scroll_offset(0.0, charts_top, viewport_height, content_height)
-            .expect("charts below the fold jumps");
-        assert!((jump - ((charts_top - SPACE_5).max(0.0))).abs() < 0.001);
-        let data_top = section_top(&layout, SettingsSection::Data);
-        let last = section_jump_scroll_offset(0.0, data_top, viewport_height, content_height)
-            .expect("last section jumps");
-        assert!(last <= max_scroll + 0.001);
-        let expected_last = ((data_top - SPACE_5).max(0.0)).min(max_scroll);
-        assert!((last - expected_last).abs() < 0.001);
-        assert_eq!(
-            section_jump_scroll_offset(last, data_top, viewport_height, content_height),
-            None,
-            "being at the destination is not a new jump"
-        );
+    fn selected_section_starts_below_picker_and_sizes_to_its_card() {
+        let full = layout_for(720.0);
+        for section in SettingsSection::ALL {
+            let layout = layout_for_state_selected(720.0, 0, true, section);
+            assert_eq!(layout.selected_section, section);
+            let top = section_top(&layout, section);
+            assert!(
+                (top - (layout.section_picker.bottom + SPACE_4)).abs() < 1e-3,
+                "{section:?} starts directly below the picker"
+            );
+            let bottom = match section {
+                SettingsSection::Appearance => layout.appearance_card.bottom,
+                SettingsSection::Charts => layout.chart_card.bottom,
+                SettingsSection::Rail => layout.rail_card.bottom,
+                SettingsSection::Alerts => layout.alerts_card.bottom,
+                SettingsSection::Schedule => layout.schedule_card.bottom,
+                SettingsSection::Data => layout.recorder_card.bottom,
+            };
+            assert!((layout.content_height - (bottom + BOTTOM_PADDING)).abs() < 1e-3);
+            assert!(layout.content_height <= full.content_height + 1e-3);
+        }
+        let data = layout_for_state_selected(720.0, 0, true, SettingsSection::Data);
+        assert!(data.content_height < full.content_height);
+        assert!((data.data_card.top - (data.section_picker.bottom + SPACE_4)).abs() < 1e-3);
     }
 
     #[test]
@@ -5103,9 +5389,9 @@ mod tests {
         let hidden = layout_for_state(720.0, 0, false);
         assert!(height(visible.alert_card) > 0.0);
         assert_eq!(height(hidden.alert_card), 0.0);
-        assert!(hidden.jump_bar.top < visible.jump_bar.top);
-        assert!(hidden.jump_bar.top >= hidden.header.bottom);
-        assert!(hidden.jump_bar.bottom <= hidden.appearance_card.top);
+        assert!(hidden.section_picker_caption.top < visible.section_picker_caption.top);
+        assert!(hidden.section_picker_caption.top >= hidden.header.bottom);
+        assert!(hidden.section_picker.bottom <= hidden.appearance_card.top);
         assert!(hidden.alert_ack.bottom <= hidden.alert_ack.top);
     }
 
@@ -5173,7 +5459,7 @@ mod tests {
         assert!((wide.chart_fill_tiles[0].top - wide.chart_fill_tiles[1].top).abs() < 1e-3);
         let narrow = layout_for(300.0);
         assert!(narrow.chart_fill_tiles[0].bottom < narrow.chart_fill_tiles[1].top);
-        let large_text_narrow = layout_with_scale(480.0, 2.0, 0, true);
+        let large_text_narrow = layout_with_scale(480.0, 2.0, 0, true, None);
         assert!(
             large_text_narrow.chart_fill_tiles[0].bottom
                 < large_text_narrow.chart_fill_tiles[1].top
@@ -5182,47 +5468,24 @@ mod tests {
     }
 
     #[test]
-    fn settings_jump_bar_wraps_without_clipping_at_large_text() {
+    fn section_picker_fits_without_clipping_at_large_text() {
         for (page_width, scale) in [
             (720.0_f32, 1.0_f32),
             (720.0, 2.0),
             (300.0, 2.0),
             (200.0, 2.0),
         ] {
-            let layout = layout_with_scale(page_width, scale, 0, true);
-            let bar = layout.jump_bar;
-            assert!(bar.top < bar.bottom);
-            assert!(bar.left >= 0.0 && bar.right <= page_width + 1e-3);
-            assert!(bar.bottom <= layout.appearance_card.top);
-            for (index, chip) in layout.jump_chips.iter().enumerate() {
-                assert!(
-                    chip.left >= bar.left - 1e-3,
-                    "chip {index} at {page_width}/{scale}"
-                );
-                assert!(chip.right <= bar.right + 1e-3);
-                assert!(chip.top >= bar.top - 1e-3 && chip.bottom <= bar.bottom + 1e-3);
-                assert!(width(*chip) > 10.0 && height(*chip) >= JUMP_CHIP_HEIGHT - 1e-3);
-                for other in layout.jump_chips.iter().skip(index + 1) {
-                    let overlap_x =
-                        chip.left < other.right - 1e-3 && other.left < chip.right - 1e-3;
-                    let overlap_y =
-                        chip.top < other.bottom - 1e-3 && other.top < chip.bottom - 1e-3;
-                    assert!(
-                        !(overlap_x && overlap_y),
-                        "jump chips overlap at {page_width}/{scale}"
-                    );
-                }
-            }
+            let layout = layout_with_scale(page_width, scale, 0, true, None);
+            let caption = layout.section_picker_caption;
+            let field = layout.section_picker;
+            assert!(caption.top < caption.bottom);
+            assert!(field.top < field.bottom);
+            assert!(caption.left >= 0.0 && caption.right <= page_width + 1e-3);
+            assert!(field.left >= 0.0 && field.right <= page_width + 1e-3);
+            assert!(caption.bottom <= field.top);
+            assert!(field.bottom <= layout.appearance_card.top);
+            assert!(height(field) >= 40.0);
+            assert!(width(field) >= 40.0);
         }
-        let wide = layout_with_scale(720.0, 1.0, 0, true);
-        assert!(wide
-            .jump_chips
-            .iter()
-            .all(|chip| (chip.top - wide.jump_chips[0].top).abs() < 1e-3));
-        let narrow_large = layout_with_scale(300.0, 2.0, 0, true);
-        assert!(narrow_large
-            .jump_chips
-            .iter()
-            .any(|chip| chip.top > narrow_large.jump_chips[0].top + 1.0));
     }
 }

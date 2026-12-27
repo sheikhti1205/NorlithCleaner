@@ -1264,10 +1264,11 @@ impl App {
         if self.focus.overlay_depth() == 0 {
             let page = self.shell.current_page();
             let sidebar_pages = self.sidebar_pages();
-            self.focus.set_order(base_focus_order_for(
+            self.focus.set_order(base_focus_order_for_section(
                 page,
                 &sidebar_pages,
                 self.page_view.is_inspecting(page),
+                self.shell.settings_section(),
             ));
         }
     }
@@ -2130,7 +2131,8 @@ impl App {
     /// then to the shell for the remaining state changes.
     fn apply_page_command(&mut self, command: PageCommand) {
         match command {
-            PageCommand::JumpSettingsSection(section) => self.jump_settings_section(section),
+            PageCommand::JumpSettingsSection(section)
+            | PageCommand::SelectSettingsSection(section) => self.select_settings_section(section),
             PageCommand::ToggleBootRecorder => {
                 self.toggle_boot_recorder();
                 return;
@@ -2538,7 +2540,12 @@ impl App {
             let sidebar_pages = self.sidebar_pages();
             let _ = dialogs::restore_focus(
                 &mut self.focus,
-                base_focus_order_for(page, &sidebar_pages, self.page_view.is_inspecting(page)),
+                base_focus_order_for_section(
+                    page,
+                    &sidebar_pages,
+                    self.page_view.is_inspecting(page),
+                    self.shell.settings_section(),
+                ),
             );
         }
         self.hover = HoverState::default();
@@ -2562,7 +2569,12 @@ impl App {
                     let inspecting = self.page_view.is_inspecting(page);
                     let _ = dialogs::restore_focus(
                         &mut self.focus,
-                        base_focus_order_for(page, &sidebar_pages, inspecting),
+                        base_focus_order_for_section(
+                            page,
+                            &sidebar_pages,
+                            inspecting,
+                            self.shell.settings_section(),
+                        ),
                     );
                 }
                 self.hover = HoverState::default();
@@ -3532,10 +3544,11 @@ impl App {
         }
         let viewport = ui::content_viewport(&self.layout);
         let content_width = pages::page_content_width(viewport);
-        let measured = pages::settings::layout_for_state(
+        let measured = pages::settings::layout_for_state_selected(
             content_width,
             self.shell.custom_protected_process_names().len(),
             !self.shell.alert_status().active.is_empty(),
+            self.shell.settings_section(),
         );
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let scroll = ui::widgets::clamp_scroll_offset(
@@ -3552,10 +3565,11 @@ impl App {
             return None;
         }
         let viewport = ui::content_viewport(&self.layout);
-        let measured = pages::settings::layout_for_state(
+        let measured = pages::settings::layout_for_state_selected(
             pages::page_content_width(viewport),
             self.shell.custom_protected_process_names().len(),
             !self.shell.alert_status().active.is_empty(),
+            self.shell.settings_section(),
         );
         let slider = pages::screen_rect(viewport, measured.rail_size_row.slider, 0.0);
         let steps = crate::state::RAIL_SIZE_STEPS;
@@ -3569,10 +3583,11 @@ impl App {
         }
         let viewport = ui::content_viewport(&self.layout);
         let content_width = pages::page_content_width(viewport);
-        let measured = pages::settings::layout_for_state(
+        let measured = pages::settings::layout_for_state_selected(
             content_width,
             self.shell.custom_protected_process_names().len(),
             !self.shell.alert_status().active.is_empty(),
+            self.shell.settings_section(),
         );
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let scroll = ui::widgets::clamp_scroll_offset(
@@ -3630,10 +3645,11 @@ impl App {
         }
         let viewport = ui::content_viewport(&self.layout);
         let content_width = pages::page_content_width(viewport);
-        let measured = pages::settings::layout_for_state(
+        let measured = pages::settings::layout_for_state_selected(
             content_width,
             self.shell.custom_protected_process_names().len(),
             !self.shell.alert_status().active.is_empty(),
+            self.shell.settings_section(),
         );
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
         let scroll = ui::widgets::clamp_scroll_offset(
@@ -4432,8 +4448,12 @@ impl App {
         if self.focus.overlay_depth() == 0 {
             let pages = self.sidebar_pages();
             let inspecting = self.page_view.is_inspecting(page);
-            self.focus
-                .set_order(base_focus_order_for(page, &pages, inspecting));
+            self.focus.set_order(base_focus_order_for_section(
+                page,
+                &pages,
+                inspecting,
+                self.shell.settings_section(),
+            ));
         }
         self.focus.focus(ui::page_entry(page).focus);
         self.sync_focus();
@@ -4547,8 +4567,12 @@ impl App {
         let sidebar_pages = self.sidebar_pages();
         let page = self.shell.current_page();
         let inspecting = self.page_view.is_inspecting(page);
-        self.focus
-            .set_order(base_focus_order_for(page, &sidebar_pages, inspecting));
+        self.focus.set_order(base_focus_order_for_section(
+            page,
+            &sidebar_pages,
+            inspecting,
+            self.shell.settings_section(),
+        ));
         self.sync_focus();
         self.hover = HoverState::default();
         self.start_motion(
@@ -4631,7 +4655,12 @@ impl App {
         let inspecting = self.page_view.is_inspecting(page);
         let _ = dialogs::restore_focus(
             &mut self.focus,
-            base_focus_order_for(page, &sidebar_pages, inspecting),
+            base_focus_order_for_section(
+                page,
+                &sidebar_pages,
+                inspecting,
+                self.shell.settings_section(),
+            ),
         );
         self.sync_focus();
         self.closing_dialog = Some(open.dialog);
@@ -4967,29 +4996,30 @@ impl App {
         }
     }
 
-    fn jump_settings_section(&mut self, section: pages::settings::SettingsSection) {
+    fn select_settings_section(&mut self, section: pages::settings::SettingsSection) {
         if self.shell.current_page() != Page::Settings {
             return;
         }
-        let viewport = ui::content_viewport(&self.layout);
-        let content_width = pages::page_content_width(viewport);
-        let measured = pages::settings::layout_for_state(
-            content_width,
-            self.shell.custom_protected_process_names().len(),
-            !self.shell.alert_status().active.is_empty(),
-        );
-        let viewport_height = (viewport.bottom - viewport.top).max(0.0);
-        let current = self.shell.scroll_offset(Page::Settings);
-        let top = pages::settings::section_top(&measured, section);
-        if let Some(offset) = pages::settings::section_jump_scroll_offset(
-            current,
-            top,
-            viewport_height,
-            measured.content_height,
-        ) {
-            self.shell.set_scroll_offset(Page::Settings, offset);
-            self.hover.page_action = None;
+        self.shell.select_settings_section(section);
+        self.shell.set_scroll_offset(Page::Settings, 0.0);
+        self.hover.page_action = None;
+        if self.focus.overlay_depth() == 0 {
+            let page = Page::Settings;
+            let sidebar_pages = self.sidebar_pages();
+            let inspecting = self.page_view.is_inspecting(page);
+            self.focus.set_order(base_focus_order_for_section(
+                page,
+                &sidebar_pages,
+                inspecting,
+                section,
+            ));
+            self.focus
+                .focus(pages::settings::SETTINGS_SECTION_PICKER_FOCUS);
+            self.sync_focus();
         }
+        self.restart_card_motion();
+        self.sync_a11y();
+        invalidate(self.window);
     }
 
     fn open_acknowledge_alerts_dialog(&mut self) {
@@ -5012,12 +5042,17 @@ impl App {
 
     fn open_settings_row(&mut self, row: SettingsRow) {
         self.navigate(Page::Settings);
+        let section = settings_row_section(row);
+        self.shell.select_settings_section(section);
+        self.shell.set_scroll_offset(Page::Settings, 0.0);
+        self.refresh_chart_focus_order();
         let viewport = ui::content_viewport(&self.layout);
         let content_width = pages::page_content_width(viewport);
-        let measured = pages::settings::layout_for_state(
+        let measured = pages::settings::layout_for_state_selected(
             content_width,
             self.shell.custom_protected_process_names().len(),
             !self.shell.alert_status().active.is_empty(),
+            section,
         );
         let bounds = settings_row_bounds(&measured, row);
         let viewport_height = (viewport.bottom - viewport.top).max(0.0);
@@ -6215,6 +6250,35 @@ fn refused_audit_record(
     }
 }
 
+/// Settings section that contains a searchable row.
+fn settings_row_section(row: SettingsRow) -> pages::settings::SettingsSection {
+    use pages::settings::SettingsSection as Section;
+    match row {
+        SettingsRow::Theme
+        | SettingsRow::Icons
+        | SettingsRow::StartWithWindows
+        | SettingsRow::CloseToTray
+        | SettingsRow::AppUiScale
+        | SettingsRow::AppTextScale => Section::Appearance,
+        SettingsRow::ChartFill | SettingsRow::ChartHeight => Section::Charts,
+        SettingsRow::Rail
+        | SettingsRow::MusicAutohide
+        | SettingsRow::RailEdge
+        | SettingsRow::RailStyle
+        | SettingsRow::RailVariant
+        | SettingsRow::RailTheme
+        | SettingsRow::RailGradient
+        | SettingsRow::RailColors
+        | SettingsRow::RailTiming
+        | SettingsRow::RailItems
+        | SettingsRow::RailSize
+        | SettingsRow::RailTextScale
+        | SettingsRow::UpdateLatency => Section::Rail,
+        SettingsRow::AlertClearance | SettingsRow::QuietHours => Section::Alerts,
+        SettingsRow::Retention => Section::Data,
+    }
+}
+
 /// Content-space rectangle of one Settings row targeted by search.
 fn settings_row_bounds(layout: &pages::settings::SettingsLayout, row: SettingsRow) -> D2D_RECT_F {
     match row {
@@ -6919,8 +6983,26 @@ fn base_focus_order_for(
     sidebar_pages: &ui::SidebarPages,
     inspecting: bool,
 ) -> Vec<FocusId> {
+    base_focus_order_for_section(
+        page,
+        sidebar_pages,
+        inspecting,
+        pages::settings::SettingsSection::Appearance,
+    )
+}
+
+fn base_focus_order_for_section(
+    page: Page,
+    sidebar_pages: &ui::SidebarPages,
+    inspecting: bool,
+    settings_section: pages::settings::SettingsSection,
+) -> Vec<FocusId> {
     let mut order = ui::shell_focus_order_for(sidebar_pages);
-    let mut page_order = pages::focus_order(page);
+    let mut page_order = if page == Page::Settings {
+        pages::settings_focus_order_for(settings_section)
+    } else {
+        pages::focus_order(page)
+    };
     if !inspecting {
         if let Some(resume) = pages::chart_resume_focus_id(page) {
             page_order.retain(|focus| *focus != resume);
@@ -7769,10 +7851,11 @@ pub fn run(shell: Arc<Shell>, identity: HostIdentity, options: HostOptions) -> u
     let initial_sidebar_pages =
         ui::SidebarPages::from_discrete_name(telemetry.discrete_gpu.primary_name());
     let mut focus = FocusState::new();
-    focus.set_order(base_focus_order_for(
+    focus.set_order(base_focus_order_for_section(
         shell.current_page(),
         &initial_sidebar_pages,
         false,
+        shell.settings_section(),
     ));
     let initial_focus = focus.active().map(|id| id.as_str().to_string());
     shell.set_focused_control(initial_focus);
@@ -9004,6 +9087,50 @@ mod tests {
                 assert!(bounds.top >= previous_top);
                 assert!(bounds.bottom <= layout.content_height);
                 previous_top = bounds.top;
+            }
+        }
+    }
+
+    #[test]
+    fn settings_search_rows_open_their_own_section_with_row_inside_bounds() {
+        for row in SettingsRow::ALL {
+            let section = settings_row_section(row);
+            let layout = pages::settings::layout_for_state_selected(720.0, 0, true, section);
+            assert_eq!(layout.selected_section, section);
+            let bounds = settings_row_bounds(&layout, row);
+            assert!(bounds.bottom > bounds.top);
+            assert!(bounds.top >= layout.section_picker.bottom);
+            assert!(bounds.bottom <= layout.content_height);
+            let card_bottom = match section {
+                pages::settings::SettingsSection::Appearance => layout.appearance_card.bottom,
+                pages::settings::SettingsSection::Charts => layout.chart_card.bottom,
+                pages::settings::SettingsSection::Rail => layout.rail_card.bottom,
+                pages::settings::SettingsSection::Alerts => layout.alerts_card.bottom,
+                pages::settings::SettingsSection::Schedule => layout.schedule_card.bottom,
+                pages::settings::SettingsSection::Data => layout.recorder_card.bottom,
+            };
+            assert!(
+                bounds.bottom <= card_bottom + 1e-3,
+                "{row:?} must sit inside its {section:?} card"
+            );
+        }
+    }
+
+    #[test]
+    fn settings_focus_order_only_exposes_the_selected_section() {
+        for section in pages::settings::SettingsSection::ALL {
+            let order = pages::settings_focus_order_for(section);
+            assert!(order.contains(&pages::settings::SETTINGS_SECTION_PICKER_FOCUS));
+            for entry in pages::settings_focus_entries_for(section) {
+                match entry.control {
+                    pages::PageControl::Command(PageCommand::AcknowledgeAlerts) => {}
+                    pages::PageControl::Command(command) => {
+                        if let Some(owner) = pages::settings::command_section(command) {
+                            assert_eq!(owner, section, "hidden control {} escaped", entry.label);
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
     }

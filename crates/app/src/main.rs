@@ -1355,12 +1355,23 @@ fn run_self_check(
         false,
     ));
     let settings_content_width = pages::page_content_width(settings_viewport);
-    let settings_layout = pages::settings::layout_for(settings_content_width);
-    let alerts_scroll = (settings_layout.alerts_card.top - 30.0).max(0.0);
-    let schedule_scroll = (settings_layout.schedule_card.top - 24.0).max(0.0);
-    let rail_scroll = (settings_layout.rail_preview.top - 70.0).max(0.0);
+    let appearance_layout = pages::settings::layout_for_state_selected(
+        settings_content_width,
+        0,
+        true,
+        pages::settings::SettingsSection::Appearance,
+    );
+    let rail_layout = pages::settings::layout_for_state_selected(
+        settings_content_width,
+        0,
+        true,
+        pages::settings::SettingsSection::Rail,
+    );
+    let alerts_scroll = 0.0;
+    let schedule_scroll = 0.0;
+    let rail_scroll = (rail_layout.rail_preview.top - 70.0).max(0.0);
     let bundle = capture_bundle();
-    let charts_scroll = (settings_layout.chart_card.top - 24.0).max(0.0);
+    let charts_scroll = 0.0;
     for (name, theme) in [
         ("settings-charts", None),
         ("settings-charts-dark", Some(AppTheme::Dark)),
@@ -1368,6 +1379,7 @@ fn run_self_check(
     ] {
         let chart_shell = capture_shell(folder, CleanerSettings::default_settings());
         chart_shell.navigate(Page::Settings);
+        chart_shell.select_settings_section(pages::settings::SettingsSection::Charts);
         capture_with(
             &chart_shell,
             folder,
@@ -1386,6 +1398,7 @@ fn run_self_check(
     }
     let fill_right_shell = capture_shell(folder, CleanerSettings::default_settings());
     fill_right_shell.navigate(Page::Settings);
+    fill_right_shell.select_settings_section(pages::settings::SettingsSection::Charts);
     fill_right_shell.set_chart_fill_direction(ChartFillDirection::FromRight);
     capture_with(
         &fill_right_shell,
@@ -1406,6 +1419,7 @@ fn run_self_check(
     large_text_settings.app_text_scale_percent = 125;
     let large_text_shell = capture_shell(folder, large_text_settings);
     large_text_shell.navigate(Page::Settings);
+    large_text_shell.select_settings_section(pages::settings::SettingsSection::Charts);
     capture_with(
         &large_text_shell,
         folder,
@@ -1494,6 +1508,7 @@ fn run_self_check(
     alert_settings.health_alerts.tray_notifications = true;
     let alerts_shell = capture_shell(folder, alert_settings.clone());
     alerts_shell.navigate(Page::Settings);
+    alerts_shell.select_settings_section(pages::settings::SettingsSection::Alerts);
     alerts_shell.evaluate_alerts(&bundle, 0, 12 * 60);
     capture_with(
         &alerts_shell,
@@ -1513,6 +1528,7 @@ fn run_self_check(
     quiet_settings.health_alerts.quiet_mode_manual = true;
     let quiet_shell = capture_shell(folder, quiet_settings);
     quiet_shell.navigate(Page::Settings);
+    quiet_shell.select_settings_section(pages::settings::SettingsSection::Alerts);
     quiet_shell.evaluate_alerts(&bundle, 0, 12 * 60);
     capture_with(
         &quiet_shell,
@@ -1541,6 +1557,7 @@ fn run_self_check(
     schedule_settings.schedules.push(schedule);
     let schedule_shell = capture_shell(folder, schedule_settings);
     schedule_shell.navigate(Page::Settings);
+    schedule_shell.select_settings_section(pages::settings::SettingsSection::Schedule);
     schedule_shell.set_schedule_selection(0);
     capture_with(
         &schedule_shell,
@@ -1586,6 +1603,7 @@ fn run_self_check(
     themed_settings.rail_settings_accent = RailAccent::Mono;
     let themed_shell = capture_shell(folder, themed_settings);
     themed_shell.navigate(Page::Settings);
+    themed_shell.select_settings_section(pages::settings::SettingsSection::Rail);
     capture_with(
         &themed_shell,
         folder,
@@ -1594,7 +1612,7 @@ fn run_self_check(
         SELF_CHECK_HEIGHT,
         render::CaptureOptions {
             telemetry: Some(bundle.clone()),
-            scroll_offset: Some((settings_layout.rail_accent_rows[0].label.top - 150.0).max(0.0)),
+            scroll_offset: Some((rail_layout.rail_accent_rows[0].label.top - 150.0).max(0.0)),
             ..render::CaptureOptions::default()
         },
         &mut summary,
@@ -1614,6 +1632,7 @@ fn run_self_check(
         &mut summary,
         &mut failures,
     );
+    schedule_shell.select_settings_section(pages::settings::SettingsSection::Rail);
     capture_with(
         &schedule_shell,
         folder,
@@ -1622,7 +1641,7 @@ fn run_self_check(
         SELF_CHECK_HEIGHT,
         render::CaptureOptions {
             telemetry: Some(bundle.clone()),
-            scroll_offset: Some((settings_layout.rail_theme_row.label.top - 130.0).max(0.0)),
+            scroll_offset: Some((rail_layout.rail_theme_row.label.top - 130.0).max(0.0)),
             ..render::CaptureOptions::default()
         },
         &mut summary,
@@ -1633,6 +1652,7 @@ fn run_self_check(
     gradient_settings.rail_gradient_rings = true;
     let gradient_shell = capture_shell(folder, gradient_settings);
     gradient_shell.navigate(Page::Settings);
+    gradient_shell.select_settings_section(pages::settings::SettingsSection::Rail);
     capture_with(
         &gradient_shell,
         folder,
@@ -1683,7 +1703,7 @@ fn run_self_check(
     );
     schedule_shell.cancel_schedule_draft();
 
-    let icon_pack_scroll = (settings_layout.appearance_card.top - 24.0).max(0.0);
+    let icon_pack_scroll = 0.0;
     for (name, pack) in [
         ("settings-icons-lucide", IconPack::Lucide),
         ("settings-icons-tabler", IconPack::Tabler),
@@ -1693,6 +1713,7 @@ fn run_self_check(
         icon_settings.icon_pack = pack;
         let icon_shell = capture_shell(folder, icon_settings);
         icon_shell.navigate(Page::Settings);
+        icon_shell.select_settings_section(pages::settings::SettingsSection::Appearance);
         capture_with(
             &icon_shell,
             folder,
@@ -1709,9 +1730,12 @@ fn run_self_check(
         );
     }
 
-    let scales_scroll = (settings_layout.app_ui_scale_row.row.top - 180.0).max(0.0);
+    let scales_scroll = (appearance_layout.app_ui_scale_row.row.top
+        - appearance_layout.appearance_card.top)
+        .max(0.0);
     let scales_shell = capture_shell(folder, CleanerSettings::default_settings());
     scales_shell.navigate(Page::Settings);
+    scales_shell.select_settings_section(pages::settings::SettingsSection::Appearance);
     capture_with(
         &scales_shell,
         folder,
@@ -1750,6 +1774,7 @@ fn run_self_check(
     rail_text_settings.rail_text_scale_percent = 140;
     let rail_text_shell = capture_shell(folder, rail_text_settings);
     rail_text_shell.navigate(Page::Settings);
+    rail_text_shell.select_settings_section(pages::settings::SettingsSection::Rail);
     capture_with(
         &rail_text_shell,
         folder,
@@ -2267,9 +2292,10 @@ fn run_self_check(
         &mut failures,
     );
 
-    let latency_scroll = (settings_layout.update_latency_row.row.top - 140.0).max(0.0);
+    let latency_scroll = (rail_layout.update_latency_row.row.top - 140.0).max(0.0);
     let latency_shell = capture_shell(folder, CleanerSettings::default_settings());
     latency_shell.navigate(Page::Settings);
+    latency_shell.select_settings_section(pages::settings::SettingsSection::Rail);
     latency_shell.set_update_latency_open(true);
     capture_with(
         &latency_shell,
@@ -2673,12 +2699,18 @@ mod motion_frame_tests {
         rail_settings.rail_enabled = true;
         let rail_shell = capture_shell(&root, rail_settings);
         rail_shell.navigate(Page::Settings);
+        rail_shell.select_settings_section(pages::settings::SettingsSection::Rail);
         let viewport = crate::ui::content_viewport(&crate::ui::shell_layout(
             SELF_CHECK_WIDTH as f32,
             SELF_CHECK_HEIGHT as f32,
             false,
         ));
-        let settings_layout = pages::settings::layout_for(pages::page_content_width(viewport));
+        let settings_layout = pages::settings::layout_for_state_selected(
+            pages::page_content_width(viewport),
+            0,
+            true,
+            pages::settings::SettingsSection::Rail,
+        );
         let rail_scroll = (settings_layout.rail_preview.top - 70.0).max(0.0);
         let rail_options = render::CaptureOptions {
             telemetry: Some(bundle.clone()),

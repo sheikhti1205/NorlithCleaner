@@ -539,6 +539,16 @@ and secondary buttons, `card_hover` is a light hover tint, and borders are adjus
 the contrast checks passing. The secondary palette mirrors these roles so shell, widgets and
 pages agree.
 
+Settings replaces the wrapping jump-chip bar with a pinned dropdown section picker that
+shows one selected section at a time (Appearance by default). Layout moves only the selected
+section directly below the picker and sizes the scrollable content to that card; unselected
+sections are neither drawn nor hit-tested, and their controls are excluded from focus order
+and accessibility nodes. The picker menu lists all six full section names with the current
+selection; choosing one resets the scroll offset, closes menus and restores focus to the
+picker. Search results that target a Settings row select the owning section before
+calculating the row's scroll offset and focus, and Settings captures prepare the relevant
+section explicitly.
+
 Overview summary cards now lead with Memory available (with a "used of total" detail
 when both readings are available), followed by CPU, Disk activity, Network download
 (with an Upload detail when available), GPU, NPU and Battery (with the charging state
