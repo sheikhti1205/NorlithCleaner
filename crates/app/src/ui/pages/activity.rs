@@ -5,8 +5,8 @@ use norlith_core::metrics::{MetricUnit, Range};
 use norlith_core::schedule::{CleanupSchedule, ScheduleTrigger};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
-use crate::activity_store::ActivityRecord;
-use crate::state::PageCommand;
+use crate::activity_store::{ActivityFilter, ActivityRecord};
+use crate::state::{activity_page_count, PageCommand, ACTIVITY_HISTORY_PAGE_SIZE};
 use crate::ui::charts;
 use crate::ui::focus::FocusId;
 use crate::ui::icons::{self, Icon};
@@ -18,11 +18,16 @@ use crate::ui::widgets::{
 use super::data_chart::{self, ChartValueFormat, DataChartMode, DataChartSection, VisualRow};
 use super::{
     add_hit, clip_rect, command_hit, draw_card_title, draw_command_button_icon, draw_message,
-    draw_page_heading, page_header_layout, paint_button_feedback_icon, screen_rect,
-    with_card_entrance, Action, HitRegion, PageContext, PageOutput, BOTTOM_PADDING, SECTION_GAP,
+    draw_page_heading, page_header_layout, paint_button_feedback, paint_button_feedback_icon,
+    screen_rect, with_card_entrance, Action, HitRegion, PageContext, PageOutput, BOTTOM_PADDING,
+    SECTION_GAP,
 };
 
 const RANGE_FOCUS: FocusId = FocusId::new("page-activity-range");
+const FILTER_FOCUS: FocusId = FocusId::new("page-activity-filter");
+const TOGGLE_FOCUS: FocusId = FocusId::new("activity-toggle-expanded");
+const PREV_PAGE_FOCUS: FocusId = FocusId::new("activity-page-previous");
+const NEXT_PAGE_FOCUS: FocusId = FocusId::new("activity-page-next");
 const ADD_SCHEDULE_FOCUS: FocusId = FocusId::new("activity-add-schedule");
 const EXPORT_CSV_FOCUS: FocusId = FocusId::new("activity-export-csv");
 const EXPORT_JSON_FOCUS: FocusId = FocusId::new("activity-export-json");
@@ -32,6 +37,7 @@ const NOTE_HEIGHT: f32 = 36.0;
 const EXPORT_BUTTON_HEIGHT: f32 = 36.0;
 const SCHEDULE_ROW_HEIGHT: f32 = 112.0;
 const SCHEDULE_MESSAGE_HEIGHT: f32 = 48.0;
+const FILTER_ROW_HEIGHT: f32 = 34.0;
 const TOP_ITEMS: usize = data_chart::TOP_ITEMS;
 const MORE_LINE_HEIGHT: f32 = data_chart::MORE_LINE_HEIGHT;
 
@@ -43,11 +49,22 @@ pub struct ActivityLayout {
     pub history_title: D2D_RECT_F,
     pub history_subtitle: D2D_RECT_F,
     pub history_note: Option<D2D_RECT_F>,
+    pub history_filter: Option<D2D_RECT_F>,
+    pub history_toggle: Option<D2D_RECT_F>,
     pub history_selector: D2D_RECT_F,
     pub history_body: D2D_RECT_F,
     pub record_rows: Vec<D2D_RECT_F>,
     pub history_more: Option<D2D_RECT_F>,
     pub history_message: Option<D2D_RECT_F>,
+    pub browser_card: Option<D2D_RECT_F>,
+    pub browser_title: Option<D2D_RECT_F>,
+    pub browser_subtitle: Option<D2D_RECT_F>,
+    pub browser_body: Option<D2D_RECT_F>,
+    pub browser_rows: Vec<D2D_RECT_F>,
+    pub browser_message: Option<D2D_RECT_F>,
+    pub browser_prev: Option<D2D_RECT_F>,
+    pub browser_next: Option<D2D_RECT_F>,
+    pub browser_page_label: Option<D2D_RECT_F>,
     pub export_card: D2D_RECT_F,
     pub export_title: D2D_RECT_F,
     pub export_subtitle: D2D_RECT_F,
@@ -92,14 +109,13 @@ fn bar_fraction_u64(value: u64, max: u64) -> f32 {
     }
 }
 
-fn activity_record_rows(records: &[ActivityRecord]) -> (Vec<VisualRow>, usize) {
-    let ordered: Vec<&ActivityRecord> = records.iter().rev().collect();
-    let max_delta = ordered
+fn activity_visual_rows(records: &[ActivityRecord]) -> Vec<VisualRow> {
+    let max_delta = records
         .iter()
         .map(|record| (record.available_change_bytes() as i128).unsigned_abs() as f64)
         .fold(0.0_f64, f64::max);
-    let rows: Vec<VisualRow> = ordered
-        .into_iter()
+    records
+        .iter()
         .map(|record| {
             let (status, _) = record_status(record);
             let change = record.available_change_bytes();
@@ -116,8 +132,24 @@ fn activity_record_rows(records: &[ActivityRecord]) -> (Vec<VisualRow>, usize) {
                 Some(magnitude),
             )
         })
-        .collect();
-    capped_rows(rows, TOP_ITEMS)
+        .collect()
+}
+
+fn activity_record_rows(records: &[ActivityRecord]) -> (Vec<VisualRow>, usize) {
+    let mut rows = activity_visual_rows(records);
+    let hidden = rows.len().saturating_sub(TOP_ITEMS);
+    rows.truncate(TOP_ITEMS);
+    (rows, hidden)
+}
+
+fn filtered_activity_records(context: &PageContext<'_>) -> Vec<ActivityRecord> {
+    let filter = context.shell.activity_filter();
+    context
+        .shell
+        .activity_records()
+        .into_iter()
+        .filter(|record| filter.matches(record))
+        .collect()
 }
 
 fn schedule_visual_rows(schedules: &[CleanupSchedule]) -> (Vec<VisualRow>, usize) {
@@ -153,6 +185,33 @@ pub fn layout_for_modes(
     record_mode: DataChartMode,
     schedule_mode: DataChartMode,
 ) -> ActivityLayout {
+    layout_for_browser(
+        width,
+        record_count,
+        record_count,
+        schedule_count,
+        notice,
+        export_blocked,
+        record_mode,
+        schedule_mode,
+        false,
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn layout_for_browser(
+    width: f32,
+    record_count: usize,
+    total_records: usize,
+    schedule_count: usize,
+    notice: bool,
+    export_blocked: bool,
+    record_mode: DataChartMode,
+    schedule_mode: DataChartMode,
+    expanded: bool,
+    page: usize,
+) -> ActivityLayout {
     let width = width.max(0.0);
     let header = page_header_layout(width);
     let mut y = header.bottom + SECTION_GAP;
@@ -170,6 +229,42 @@ pub fn layout_for_modes(
         Some(bounds)
     } else {
         None
+    };
+    let (history_filter, history_toggle) = if total_records > 0 {
+        let toggle_width = 148.0_f32.min(inner_width);
+        if inner_width >= 480.0 {
+            let toggle = rect(
+                inner_right - toggle_width,
+                body_top,
+                inner_right,
+                body_top + FILTER_ROW_HEIGHT,
+            );
+            let filter = rect(
+                inner_left,
+                body_top,
+                (toggle.left - SPACE_2).max(inner_left),
+                body_top + FILTER_ROW_HEIGHT,
+            );
+            body_top += FILTER_ROW_HEIGHT + SPACE_2;
+            (Some(filter), Some(toggle))
+        } else {
+            let filter = rect(
+                inner_left,
+                body_top,
+                inner_right,
+                body_top + FILTER_ROW_HEIGHT,
+            );
+            let toggle = rect(
+                inner_left,
+                filter.bottom + SPACE_2,
+                (inner_left + toggle_width).min(inner_right),
+                filter.bottom + SPACE_2 + FILTER_ROW_HEIGHT,
+            );
+            body_top = toggle.bottom + SPACE_2;
+            (Some(filter), Some(toggle))
+        }
+    } else {
+        (None, None)
     };
     let shown_records = record_count.min(TOP_ITEMS);
     let hidden_records = record_count.saturating_sub(shown_records);
@@ -208,6 +303,70 @@ pub fn layout_for_modes(
         .unwrap_or(history_body.bottom);
     let history_card = rect(0.0, y, width, history_body_bottom + SPACE_4);
     y = history_card.bottom + SECTION_GAP;
+
+    let mut browser_card = None;
+    let mut browser_title = None;
+    let mut browser_subtitle = None;
+    let mut browser_body = None;
+    let mut browser_rows = Vec::new();
+    let mut browser_message = None;
+    let mut browser_prev = None;
+    let mut browser_next = None;
+    let mut browser_page_label = None;
+    if expanded {
+        let page_count = activity_page_count(record_count);
+        let page = page.min(page_count.saturating_sub(1));
+        let start = page.saturating_mul(ACTIVITY_HISTORY_PAGE_SIZE);
+        let shown_page = record_count
+            .saturating_sub(start)
+            .min(ACTIVITY_HISTORY_PAGE_SIZE);
+        let title = rect(inner_left, y + 16.0, inner_right, y + 38.0);
+        let subtitle = rect(inner_left, y + 38.0, inner_right, y + 54.0);
+        let body_top_browser = y + 62.0;
+        let body = rect(
+            inner_left,
+            body_top_browser,
+            inner_right,
+            body_top_browser + data_chart::body_height(DataChartMode::List, shown_page),
+        );
+        let rows = if shown_page == 0 {
+            Vec::new()
+        } else {
+            data_chart::body_rows(body, shown_page)
+        };
+        let message = (shown_page == 0).then_some(body);
+        let pager_top = body.bottom + SPACE_2;
+        let pager_button = 104.0_f32.min(inner_width * 0.32);
+        let prev = rect(
+            inner_left,
+            pager_top,
+            (inner_left + pager_button).min(inner_right),
+            pager_top + FILTER_ROW_HEIGHT,
+        );
+        let next = rect(
+            (inner_right - pager_button).max(inner_left),
+            pager_top,
+            inner_right,
+            pager_top + FILTER_ROW_HEIGHT,
+        );
+        let page_label = rect(
+            (prev.right + SPACE_2).min(inner_right),
+            pager_top,
+            (next.left - SPACE_2).max(prev.right).min(inner_right),
+            pager_top + FILTER_ROW_HEIGHT,
+        );
+        let card = rect(0.0, y, width, pager_top + FILTER_ROW_HEIGHT + SPACE_4);
+        y = card.bottom + SECTION_GAP;
+        browser_card = Some(card);
+        browser_title = Some(title);
+        browser_subtitle = Some(subtitle);
+        browser_body = Some(body);
+        browser_rows = rows;
+        browser_message = message;
+        browser_prev = Some(prev);
+        browser_next = Some(next);
+        browser_page_label = Some(page_label);
+    }
 
     let export_title = rect(inner_left, y + 16.0, inner_right, y + 38.0);
     let export_subtitle = rect(inner_left, y + 38.0, inner_right, y + 54.0);
@@ -353,11 +512,22 @@ pub fn layout_for_modes(
         history_title,
         history_subtitle,
         history_note,
+        history_filter,
+        history_toggle,
         history_selector,
         history_body,
         record_rows,
         history_more,
         history_message,
+        browser_card,
+        browser_title,
+        browser_subtitle,
+        browser_body,
+        browser_rows,
+        browser_message,
+        browser_prev,
+        browser_next,
+        browser_page_label,
         export_card,
         export_title,
         export_subtitle,
@@ -415,11 +585,17 @@ fn history_note_text(context: &PageContext<'_>) -> Option<String> {
 
 /// Measures the Activity page from the shell's current state.
 pub fn layout(context: &PageContext<'_>) -> ActivityLayout {
-    let record_count = context.shell.activity_records().len();
+    let records = context.shell.activity_records();
+    let filter = context.shell.activity_filter();
+    let filtered = records
+        .iter()
+        .filter(|record| filter.matches(record))
+        .count();
     let schedule_count = context.shell.current_settings().schedules.len();
-    layout_for_modes(
+    layout_for_browser(
         context.content_width,
-        record_count,
+        filtered,
+        records.len(),
         schedule_count,
         history_note_text(context).is_some(),
         false,
@@ -429,6 +605,8 @@ pub fn layout(context: &PageContext<'_>) -> ActivityLayout {
         context
             .shell
             .data_chart_mode(DataChartSection::ActivitySchedules),
+        context.shell.activity_expanded(),
+        context.shell.activity_page(),
     )
 }
 
@@ -547,6 +725,58 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         DataChartSection::ActivitySchedules,
         measured.schedules_selector,
     );
+    if let Some(world) = measured.history_filter {
+        let filter_bounds = screen_rect(context.viewport, world, context.scroll_offset);
+        for (index, filter) in ActivityFilter::ALL.iter().copied().enumerate() {
+            if let Some(segment) = segment_rect(filter_bounds, index, ActivityFilter::ALL.len()) {
+                if let Some(bounds) = clip_rect(segment, context.viewport) {
+                    hits.push(HitRegion {
+                        bounds,
+                        action: Action::Command(PageCommand::SetActivityFilter(filter)),
+                        focus: Some(FILTER_FOCUS),
+                    });
+                }
+            }
+        }
+    }
+    if let Some(world) = measured.history_toggle {
+        command_hit(
+            &mut hits,
+            context,
+            world,
+            Action::Command(PageCommand::ToggleActivityExpanded),
+            Some(TOGGLE_FOCUS),
+            true,
+        );
+    }
+    let records = context.shell.activity_records();
+    let filter = context.shell.activity_filter();
+    let filtered = records
+        .iter()
+        .filter(|record| filter.matches(record))
+        .count();
+    let page_count = activity_page_count(filtered);
+    let page = context.shell.activity_page().min(page_count - 1);
+    if let Some(world) = measured.browser_prev {
+        command_hit(
+            &mut hits,
+            context,
+            world,
+            Action::Command(PageCommand::ActivityPagePrevious),
+            Some(PREV_PAGE_FOCUS),
+            page > 0,
+        );
+    }
+    if let Some(world) = measured.browser_next {
+        command_hit(
+            &mut hits,
+            context,
+            world,
+            Action::Command(PageCommand::ActivityPageNext),
+            Some(NEXT_PAGE_FOCUS),
+            page + 1 < page_count,
+        );
+    }
     if measured.schedule_mode == DataChartMode::List {
         let schedule_count = measured.schedule_rows.len();
         for index in 0..schedule_count {
@@ -654,6 +884,47 @@ fn draw_history(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activit
         let text = history_note_text(context).unwrap_or_default();
         draw_message(canvas, note_bounds, &text, true);
     }
+    if let Some(world) = layout.history_filter {
+        let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+        let current = context.shell.activity_filter();
+        for (index, filter) in ActivityFilter::ALL.iter().copied().enumerate() {
+            if let Some(segment) = segment_rect(bounds, index, ActivityFilter::ALL.len()) {
+                let kind = if filter == current {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Secondary
+                };
+                paint_button_feedback(
+                    canvas,
+                    context,
+                    segment,
+                    filter.label(),
+                    kind,
+                    Action::Command(PageCommand::SetActivityFilter(filter)),
+                    Some(FILTER_FOCUS),
+                    true,
+                );
+            }
+        }
+    }
+    if let Some(world) = layout.history_toggle {
+        let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+        let expanded = context.shell.activity_expanded();
+        paint_button_feedback(
+            canvas,
+            context,
+            bounds,
+            if expanded {
+                "Show summary"
+            } else {
+                "Show all runs"
+            },
+            ButtonKind::Secondary,
+            Action::Command(PageCommand::ToggleActivityExpanded),
+            Some(TOGGLE_FOCUS),
+            true,
+        );
+    }
     let selector = screen_rect(
         context.viewport,
         layout.history_selector,
@@ -665,11 +936,17 @@ fn draw_history(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activit
         DataChartSection::ActivityCleanupRuns,
         selector,
     );
-    let records = context.shell.activity_records();
+    let records = filtered_activity_records(context);
+    let total_records = context.shell.activity_records().len();
     let (rows, hidden) = activity_record_rows(&records);
     let mode = context
         .shell
         .data_chart_mode(DataChartSection::ActivityCleanupRuns);
+    let empty_message = if total_records == 0 {
+        "No cleanup runs recorded yet. Run a cleanup or enable a schedule."
+    } else {
+        "No runs match this filter."
+    };
     data_chart::draw_section_body(
         canvas,
         context,
@@ -679,7 +956,7 @@ fn draw_history(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activit
         &rows,
         mode,
         ChartValueFormat::BinaryBytes,
-        "No cleanup runs recorded yet. Run a cleanup or enable a schedule.",
+        empty_message,
     );
     data_chart::draw_mode_tooltip(
         canvas,
@@ -699,6 +976,105 @@ fn draw_history(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Activit
                 );
             }
         }
+    }
+}
+
+fn draw_browser(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &ActivityLayout) {
+    let Some(card_world) = layout.browser_card else {
+        return;
+    };
+    let card = screen_rect(context.viewport, card_world, context.scroll_offset);
+    canvas.card(card);
+    if let Some(world) = layout.browser_title {
+        let title = screen_rect(context.viewport, world, context.scroll_offset);
+        draw_card_title(canvas, Icon::Clock, title, "All cleanup runs");
+    }
+    let records = filtered_activity_records(context);
+    let filter = context.shell.activity_filter();
+    let page_count = activity_page_count(records.len());
+    let page = context.shell.activity_page().min(page_count - 1);
+    if let Some(world) = layout.browser_subtitle {
+        let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+        let text = format!(
+            "Filter: {} \u{00b7} {} matching runs \u{00b7} page {} of {}",
+            filter.label(),
+            records.len(),
+            page + 1,
+            page_count
+        );
+        canvas.text_caption(
+            &charts::fit_text(&text, width(bounds), TYPE_CAPTION),
+            bounds,
+            brush_ref(&canvas.brushes.muted),
+        );
+    }
+    let all_rows = activity_visual_rows(&records);
+    let start = page.saturating_mul(ACTIVITY_HISTORY_PAGE_SIZE);
+    let page_rows: Vec<VisualRow> = all_rows
+        .iter()
+        .skip(start)
+        .take(ACTIVITY_HISTORY_PAGE_SIZE)
+        .cloned()
+        .collect();
+    if let Some(world) = layout.browser_body {
+        let body_bounds = screen_rect(context.viewport, world, context.scroll_offset);
+        if page_rows.is_empty() {
+            if let Some(message_world) = layout.browser_message {
+                let message = screen_rect(context.viewport, message_world, context.scroll_offset);
+                draw_message(canvas, message, "No runs match this filter.", true);
+            }
+        } else {
+            for (row, world) in page_rows.iter().zip(layout.browser_rows.iter()) {
+                let bounds = screen_rect(context.viewport, *world, context.scroll_offset);
+                if bounds.bottom > body_bounds.top && bounds.top < body_bounds.bottom {
+                    data_chart::draw_visual_row(canvas, bounds, row, DataChartMode::List);
+                }
+            }
+        }
+    }
+    if let Some(world) = layout.browser_prev {
+        let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+        paint_button_feedback(
+            canvas,
+            context,
+            bounds,
+            "Previous",
+            ButtonKind::Secondary,
+            Action::Command(PageCommand::ActivityPagePrevious),
+            Some(PREV_PAGE_FOCUS),
+            page > 0,
+        );
+    }
+    if let Some(world) = layout.browser_next {
+        let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+        paint_button_feedback(
+            canvas,
+            context,
+            bounds,
+            "Next",
+            ButtonKind::Secondary,
+            Action::Command(PageCommand::ActivityPageNext),
+            Some(NEXT_PAGE_FOCUS),
+            page + 1 < page_count,
+        );
+    }
+    if let Some(world) = layout.browser_page_label {
+        let bounds = screen_rect(context.viewport, world, context.scroll_offset);
+        let text = format!("Page {} of {}", page + 1, page_count);
+        let fitted = charts::fit_text(&text, width(bounds), TYPE_CAPTION);
+        let (fit_bounds, brush) = (
+            rect(bounds.left, bounds.top, bounds.right, bounds.bottom),
+            brush_ref(&canvas.brushes.muted),
+        );
+        let _ = canvas.text(
+            &fitted,
+            fit_bounds,
+            TYPE_SMALL,
+            windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_NORMAL,
+            crate::ui::widgets::TextAlign::Center,
+            true,
+            brush,
+        );
     }
 }
 
@@ -1091,10 +1467,15 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
             draw_history(canvas, context, &measured);
         },
     );
+    if let Some(card) = measured.browser_card {
+        with_card_entrance(canvas, context, 1, card, |canvas, context| {
+            draw_browser(canvas, context, &measured);
+        });
+    }
     with_card_entrance(
         canvas,
         context,
-        1,
+        2,
         measured.export_card,
         |canvas, context| {
             draw_export(canvas, context, &measured);
@@ -1103,7 +1484,7 @@ pub fn draw(canvas: &Canvas<'_>, context: &PageContext<'_>) -> PageOutput {
     with_card_entrance(
         canvas,
         context,
-        2,
+        3,
         measured.schedules_card,
         |canvas, context| {
             draw_schedules(canvas, context, &measured);
@@ -1208,6 +1589,7 @@ mod tests {
     #[test]
     fn activity_record_rows_cap_at_five_and_carry_chart_values() {
         let records: Vec<ActivityRecord> = (1u64..=8)
+            .rev()
             .map(|index| activity_record(index * 1_000, index))
             .collect();
         let (rows, hidden) = activity_record_rows(&records);
@@ -1225,6 +1607,69 @@ mod tests {
             more_summary(3, "cleanup runs"),
             "3 more cleanup runs not shown"
         );
+    }
+
+    #[test]
+    fn activity_filters_classify_records_and_page_counts_round_up() {
+        let mut ok = activity_record(1_000, 1);
+        ok.succeeded_count = 2;
+        ok.failed_count = 0;
+        let mut partial = activity_record(2_000, 2);
+        partial.succeeded_count = 1;
+        partial.failed_count = 1;
+        let mut failed = activity_record(3_000, 0);
+        failed.succeeded_count = 0;
+        failed.failed_count = 2;
+        let mut none = activity_record(4_000, 0);
+        none.succeeded_count = 0;
+        none.failed_count = 0;
+        let records = [ok, partial, failed, none];
+        let count = |filter: ActivityFilter| {
+            records
+                .iter()
+                .filter(|record| filter.matches(record))
+                .count()
+        };
+        assert_eq!(count(ActivityFilter::All), 4);
+        assert_eq!(count(ActivityFilter::Completed), 1);
+        assert_eq!(count(ActivityFilter::Partial), 1);
+        assert_eq!(count(ActivityFilter::Failed), 1);
+        assert_eq!(activity_page_count(0), 1);
+        assert_eq!(activity_page_count(25), 1);
+        assert_eq!(activity_page_count(26), 2);
+        let expanded = layout_for_browser(
+            720.0,
+            30,
+            30,
+            0,
+            false,
+            false,
+            DataChartMode::List,
+            DataChartMode::List,
+            true,
+            0,
+        );
+        let card = expanded.browser_card.expect("browser card");
+        assert!(expanded.history_card.bottom <= card.top);
+        assert!(card.bottom <= expanded.export_card.top);
+        assert_eq!(expanded.browser_rows.len(), 25);
+        assert!(expanded.browser_prev.is_some());
+        assert!(expanded.browser_next.is_some());
+        let second = layout_for_browser(
+            720.0,
+            30,
+            30,
+            0,
+            false,
+            false,
+            DataChartMode::List,
+            DataChartMode::List,
+            true,
+            1,
+        );
+        assert_eq!(second.browser_rows.len(), 5);
+        assert!(second.history_filter.is_some());
+        assert!(second.history_toggle.is_some());
     }
 
     #[test]
@@ -1325,8 +1770,8 @@ mod tests {
         for (activity_row, usage_row) in activity_rows.iter().zip(usage_rows.iter()) {
             assert_eq!(activity_row.value, usage_row.value);
         }
-        assert_eq!(activity_rows[0].value, "-7 MB");
-        assert_eq!(activity_rows[1].value, "+7 MB");
+        assert_eq!(activity_rows[0].value, "+7 MB");
+        assert_eq!(activity_rows[1].value, "-7 MB");
         let format = data_chart::ChartValueFormat::BinaryBytes;
         assert_eq!(format.format_value(7.0 * 1024.0 * 1024.0), "7 MB");
         assert_eq!(format.format_value(-2.0 * 1024.0 * 1024.0), "-2 MB");

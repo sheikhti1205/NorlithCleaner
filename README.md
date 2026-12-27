@@ -56,6 +56,8 @@ until a stable release exists here.
   button that switches to the live window or resumes a Live inspection; Combo opens a
   Customize Combo popup that assigns Bars, Line, Area, Dots or Dotted to each series (and
   an optional overlay for a single series), saved per page and keyed by metric id.
+- The Activity page keeps a five-run summary with All/Completed/Partly completed/Failed
+  filters and a paginated "Show all runs" cleanup history browser (25 per page).
 - The Network page chart plots Receive, Send and a combined Total series; a bucket missing
   either direction stays a gap rather than under-reporting the total.
 - Settings groups its controls into six sections with a compact jump bar: Appearance & display,

@@ -29,6 +29,43 @@ pub enum ActivitySource {
     },
 }
 
+/// Status filter choices for the Activity cleanup history browser.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ActivityFilter {
+    #[default]
+    All,
+    Completed,
+    Partial,
+    Failed,
+}
+
+impl ActivityFilter {
+    pub const ALL: [ActivityFilter; 4] = [
+        ActivityFilter::All,
+        ActivityFilter::Completed,
+        ActivityFilter::Partial,
+        ActivityFilter::Failed,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ActivityFilter::All => "All",
+            ActivityFilter::Completed => "Completed",
+            ActivityFilter::Partial => "Partly completed",
+            ActivityFilter::Failed => "Failed",
+        }
+    }
+
+    pub fn matches(self, record: &ActivityRecord) -> bool {
+        match self {
+            ActivityFilter::All => true,
+            ActivityFilter::Completed => record.failed_count == 0 && record.succeeded_count > 0,
+            ActivityFilter::Partial => record.succeeded_count > 0 && record.failed_count > 0,
+            ActivityFilter::Failed => record.succeeded_count == 0 && record.failed_count > 0,
+        }
+    }
+}
+
 impl ActivitySource {
     pub fn label(&self) -> String {
         match self {

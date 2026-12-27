@@ -919,7 +919,7 @@ fn metric_visual_rows(context: &PageContext<'_>) -> (Vec<VisualRow>, usize) {
 }
 
 pub(super) fn activity_visual_rows(records: &[ActivityRecord]) -> (Vec<VisualRow>, usize) {
-    let ordered: Vec<&ActivityRecord> = records.iter().rev().collect();
+    let ordered: Vec<&ActivityRecord> = records.iter().collect();
     let max_delta = ordered
         .iter()
         .map(|record| (record.available_change_bytes() as i128).unsigned_abs() as f64)
@@ -3015,6 +3015,7 @@ mod tests {
     #[test]
     fn cleanup_log_caps_at_five_newest_and_reports_hidden_count() {
         let records: Vec<ActivityRecord> = (1u64..=7)
+            .rev()
             .map(|index| activity_record(index * 1_000, index))
             .collect();
         let (rows, hidden) = activity_visual_rows(&records);

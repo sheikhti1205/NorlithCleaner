@@ -483,6 +483,11 @@ only, normalized lower-case) plus removable rows for saved custom names. Saved n
 apply to manual cleanup, scheduled cleanup and process actions, while critical-process and
 system denylist refusals remain independent.
 
+Activity keeps its five-row cleanup summary, adds an All/Completed/Partly completed/Failed
+filter and a Show all runs toggle that opens a paginated browser card (25 runs per page,
+Previous/Next controls) over the same newest-first report data. Rows and the matching
+Usage history cleanup log read records newest first, matching the stored order.
+
 The first launch shows a welcome popup and then asks how long reading history should be kept;
 finishing either choice sets `onboardingSeen`. A short "What's new" notice is shown once to an
 existing profile when `whatsNewSeen` does not match the current notice identifier

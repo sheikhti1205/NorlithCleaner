@@ -241,6 +241,14 @@ pub enum RailTimingField {
 /// Process names offered as quick protected-process choices in Settings.
 pub const PROTECTED_PROCESS_CANDIDATES: [&str; 3] = ["explorer.exe", "csrss.exe", "dwm.exe"];
 
+/// Page size of the expanded Activity cleanup history browser.
+pub const ACTIVITY_HISTORY_PAGE_SIZE: usize = 25;
+
+/// Number of pages for `record_count` filtered Activity runs.
+pub fn activity_page_count(record_count: usize) -> usize {
+    ((record_count + ACTIVITY_HISTORY_PAGE_SIZE - 1) / ACTIVITY_HISTORY_PAGE_SIZE).max(1)
+}
+
 /// Validates and normalizes one typed executable name for the protected list.
 /// Only a bare `.exe` file name is accepted; folders, separators and spaces
 /// are refused.
@@ -563,6 +571,11 @@ pub enum PageCommand {
     ImportLegacy,
     CopyDiagnostics,
     AcknowledgeAlerts,
+    SetActivityFilter(crate::activity_store::ActivityFilter),
+    CycleActivityFilter,
+    ToggleActivityExpanded,
+    ActivityPagePrevious,
+    ActivityPageNext,
     ToggleProcessProtection(u32),
     BeginProtectedNameEdit,
     CommitProtectedName,
@@ -613,6 +626,9 @@ pub struct UiSessionState {
     pub schedule_name_caret: usize,
     pub protected_name_editing: bool,
     pub protected_name_draft: String,
+    pub activity_filter: crate::activity_store::ActivityFilter,
+    pub activity_expanded: bool,
+    pub activity_page: usize,
     pub update_latency_open: bool,
     pub chart_menu: Option<ChartMenuState>,
     pub combo_customize: Option<ComboCustomizeDraft>,
@@ -650,6 +666,9 @@ impl Default for UiSessionState {
             schedule_name_caret: 0,
             protected_name_editing: false,
             protected_name_draft: String::new(),
+            activity_filter: crate::activity_store::ActivityFilter::All,
+            activity_expanded: false,
+            activity_page: 0,
             update_latency_open: false,
             chart_menu: None,
             combo_customize: None,
@@ -1716,6 +1735,49 @@ impl Shell {
 
     pub fn activity_records(&self) -> Vec<ActivityRecord> {
         self.activity.lock().unwrap().records().to_vec()
+    }
+
+    /// Active status filter for the Activity cleanup history browser.
+    pub fn activity_filter(&self) -> crate::activity_store::ActivityFilter {
+        self.ui.lock().unwrap().activity_filter
+    }
+
+    pub fn set_activity_filter(&self, filter: crate::activity_store::ActivityFilter) {
+        let mut ui = self.ui.lock().unwrap();
+        if ui.activity_filter != filter {
+            ui.activity_filter = filter;
+            ui.activity_page = 0;
+        }
+    }
+
+    pub fn activity_expanded(&self) -> bool {
+        self.ui.lock().unwrap().activity_expanded
+    }
+
+    pub fn toggle_activity_expanded(&self) {
+        let mut ui = self.ui.lock().unwrap();
+        ui.activity_expanded = !ui.activity_expanded;
+        ui.activity_page = 0;
+    }
+
+    /// Zero-based page index of the expanded Activity history list.
+    pub fn activity_page(&self) -> usize {
+        self.ui.lock().unwrap().activity_page
+    }
+
+    pub fn set_activity_page(&self, page: usize, page_count: usize) {
+        let mut ui = self.ui.lock().unwrap();
+        ui.activity_page = page.min(page_count.saturating_sub(1));
+    }
+
+    pub fn step_activity_page(&self, forward: bool, page_count: usize) {
+        let mut ui = self.ui.lock().unwrap();
+        let last = page_count.saturating_sub(1);
+        ui.activity_page = if forward {
+            ui.activity_page.saturating_add(1).min(last)
+        } else {
+            ui.activity_page.saturating_sub(1)
+        };
     }
 
     pub fn activity_load_warning(&self) -> Option<String> {
@@ -3007,6 +3069,36 @@ impl Shell {
                 if let Some(name) = PROTECTED_PROCESS_CANDIDATES.get(index) {
                     self.toggle_protected_process_name(name);
                 }
+            }
+            PageCommand::SetActivityFilter(filter) => self.set_activity_filter(filter),
+            PageCommand::CycleActivityFilter => {
+                let current = self.activity_filter();
+                let index = crate::activity_store::ActivityFilter::ALL
+                    .iter()
+                    .position(|filter| *filter == current)
+                    .unwrap_or(0);
+                let next = crate::activity_store::ActivityFilter::ALL
+                    [(index + 1) % crate::activity_store::ActivityFilter::ALL.len()];
+                self.set_activity_filter(next);
+            }
+            PageCommand::ToggleActivityExpanded => self.toggle_activity_expanded(),
+            PageCommand::ActivityPagePrevious => {
+                let records = self.activity_records();
+                let filtered = records
+                    .iter()
+                    .filter(|record| self.activity_filter().matches(record))
+                    .count();
+                let pages = activity_page_count(filtered);
+                self.step_activity_page(false, pages);
+            }
+            PageCommand::ActivityPageNext => {
+                let records = self.activity_records();
+                let filtered = records
+                    .iter()
+                    .filter(|record| self.activity_filter().matches(record))
+                    .count();
+                let pages = activity_page_count(filtered);
+                self.step_activity_page(true, pages);
             }
             PageCommand::ToggleProcessProtection(_) => {
                 self.set_status("Process protection is handled by the desktop host.");

@@ -2885,7 +2885,31 @@ pub const CLEANUP_FOCUS: [FocusEntry; 10] = [
     },
 ];
 
-pub const ACTIVITY_FOCUS: [FocusEntry; 7] = [
+pub const ACTIVITY_FOCUS: [FocusEntry; 11] = [
+    FocusEntry {
+        focus: FocusId::new("page-activity-filter"),
+        page: Page::Activity,
+        control: PageControl::Command(PageCommand::CycleActivityFilter),
+        label: "Cleanup run filter",
+    },
+    FocusEntry {
+        focus: FocusId::new("activity-toggle-expanded"),
+        page: Page::Activity,
+        control: PageControl::Command(PageCommand::ToggleActivityExpanded),
+        label: "Show or hide all cleanup runs",
+    },
+    FocusEntry {
+        focus: FocusId::new("activity-page-previous"),
+        page: Page::Activity,
+        control: PageControl::Command(PageCommand::ActivityPagePrevious),
+        label: "Previous cleanup run page",
+    },
+    FocusEntry {
+        focus: FocusId::new("activity-page-next"),
+        page: Page::Activity,
+        control: PageControl::Command(PageCommand::ActivityPageNext),
+        label: "Next cleanup run page",
+    },
     FocusEntry {
         focus: FocusId::new("page-activity-range"),
         page: Page::Activity,
@@ -8867,7 +8891,7 @@ mod tests {
             (Page::Usage, 22),
             (Page::Cleanup, 10),
             (Page::Schedule, 4),
-            (Page::Activity, 7),
+            (Page::Activity, 11),
             (Page::Settings, SETTINGS_FOCUS.len()),
             (Page::About, 0),
             (Page::DiscreteGpu, 0),
