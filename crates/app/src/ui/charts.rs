@@ -774,6 +774,17 @@ fn to_d2d(plot: chart::Rect) -> D2D_RECT_F {
     )
 }
 
+/// Pads a value domain for drawing, but keeps non-negative metrics on a zero
+/// floor instead of rounding a percentage or byte axis below zero.
+fn padded_value_domain(extent: chart::Domain, fraction: f64) -> chart::Domain {
+    let padded = extent.padded(fraction);
+    if extent.min >= 0.0 && padded.min < 0.0 {
+        chart::Domain::new(0.0, padded.max)
+    } else {
+        padded
+    }
+}
+
 /// Computes the shared time and value domains for line and area charts.
 pub fn line_domains(series: &[Series]) -> LineDomains {
     let mut x_min = f64::INFINITY;
@@ -813,7 +824,7 @@ pub fn line_domains(series: &[Series]) -> LineDomains {
     }
     let x = chart::Domain::new(x_min, x_max);
     let extent = chart::Domain::new(y_min, y_max);
-    let y = chart::nice_domain(extent.padded(0.08), 4);
+    let y = chart::nice_domain(padded_value_domain(extent, 0.08), 4);
     LineDomains { x, y }
 }
 
@@ -868,7 +879,7 @@ pub fn line_domains_windowed(series: &[Series], window: ChartWindow) -> LineDoma
         return LineDomains { x, y: full.y };
     }
     let extent = chart::Domain::new(y_min, y_max);
-    let y = chart::nice_domain(extent.padded(0.08), 4);
+    let y = chart::nice_domain(padded_value_domain(extent, 0.08), 4);
     LineDomains {
         x,
         y: if y.is_empty() { full.y } else { y },
@@ -1377,7 +1388,7 @@ pub fn combo_domains(series: &[Series]) -> LineDomains {
         return base;
     }
     let extent = chart::Domain::new(base.y.min.min(0.0), base.y.max.max(0.0));
-    let rounded = chart::nice_domain(extent.padded(0.06), 4);
+    let rounded = chart::nice_domain(padded_value_domain(extent, 0.06), 4);
     let y = if rounded.is_empty() { base.y } else { rounded };
     let categories = bar_categories(series);
     let x = if categories.len() >= 2 && base.x.span() > 0.0 {
@@ -1569,7 +1580,7 @@ pub fn combo_domains_windowed(series: &[Series], window: ChartWindow) -> LineDom
         return LineDomains { x, y: full.y };
     }
     let extent = chart::Domain::new(y_min.min(0.0), y_max.max(0.0));
-    let y = chart::nice_domain(extent.padded(0.06), 4);
+    let y = chart::nice_domain(padded_value_domain(extent, 0.06), 4);
     LineDomains {
         x,
         y: if y.is_empty() { full.y } else { y },
