@@ -67,8 +67,8 @@ until a stable release exists here.
 - Before a new program version opens local data, every existing profile file is copied
   and verified under `backups/`; a failed backup stops startup instead of overwriting.
 - About offers a read-only Check for updates against the official GitHub Releases feed plus
-  an Open release page fallback; drafts, prereleases, wrong archive names and downgrades
-  are refused. Download and install both require an explicit click; nothing updates in the
+  a View releases fallback; drafts, prereleases, wrong archive names and downgrades are
+  refused. Download and install both require an explicit click; nothing updates in the
   background.
 - Authenticated update manifests are verified with a pinned Ed25519 key (SPKI PEM), a
   detached 64-byte signature over the exact manifest bytes, stable x64 product/version/file
@@ -95,7 +95,16 @@ until a stable release exists here.
   signature and archive, then stages files) and Install and restart: a protected helper
   copy waits for this process to exit, performs the journaled swap, runs a trial-mode
   validation, commits on private readiness or restores the old pair and blocks the failed
-  version; an installation lock prevents scheduled launches racing an update.
+  version; an installation lock prevents scheduled launches, the recorder service and
+  normal launches from racing an update, and a lock left by an exited helper is cleared
+  on the next start. Install first drains a running cleanup (up to 30 seconds), stops
+  sampling and flushes metric and usage history before launching the helper, and aborts
+  without replacing anything if a flush fails. Because active-recorder coordination is
+  not yet proven, in-app Download and Install are off while the boot recorder service is
+  registered (in any state, including stopped) or its registration is unreadable or names
+  a different path; About then offers View releases and Recorder maintenance (opening
+  Settings > Data & maintenance) instead. A trial still validates a leftover machine log
+  read-only and never starts the service.
 - Overview leads with Memory available (used of total), then CPU, Disk activity, Network
   download (with Upload), GPU, NPU and Battery; each card still opens its detail page. Its
   top-process list shows the busiest memory users (with CPU secondary), and process

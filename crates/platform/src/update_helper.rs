@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use norlith_core::sha256::sha256_hex;
 use norlith_core::update::{verify_release_asset_against_manifest, ReleaseAsset, ReleaseVersion};
 use norlith_core::update_journal::{JournalPhase, UpdateJournal};
-use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{CloseHandle, GetLastError, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
 
 use crate::update::{
@@ -39,6 +39,60 @@ pub const HELPER_FILE_NAME: &str = ".NorlithCleaner-update-helper.exe";
 const PARENT_WAIT_TIMEOUT_MS: u32 = 120_000;
 const TRIAL_TIMEOUT_MS: u64 = 60_000;
 const INSTALLED_EXE_NAME: &str = "NorlithCleaner.exe";
+/// How long a lock file without a readable owner pid is treated as a helper
+/// still writing its pid, rather than a stale file left by a crashed helper.
+const LOCK_WRITE_GRACE: Duration = Duration::from_secs(5);
+const ERROR_INVALID_PARAMETER_CODE: u32 = 87;
+
+fn process_is_running(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) } {
+        Ok(handle) => {
+            if handle.is_invalid() {
+                return true;
+            }
+            let wait = unsafe { WaitForSingleObject(handle, 0) };
+            let _ = unsafe { CloseHandle(handle) };
+            wait != WAIT_OBJECT_0
+        }
+        Err(_) => unsafe { GetLastError().0 != ERROR_INVALID_PARAMETER_CODE },
+    }
+}
+
+fn lock_contents_live(contents: &str, age: Option<Duration>) -> bool {
+    match contents.trim().parse::<u32>() {
+        Ok(pid) if pid > 0 => process_is_running(pid),
+        _ => age.map_or(true, |age| age < LOCK_WRITE_GRACE),
+    }
+}
+
+fn lock_path_live(path: &Path) -> Result<Option<bool>, String> {
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "The update installation lock could not be inspected: {error}"
+            ))
+        }
+    };
+    let age = metadata
+        .modified()
+        .ok()
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok());
+    let contents = match fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "The update installation lock could not be read: {error}"
+            ))
+        }
+    };
+    Ok(Some(lock_contents_live(&contents, age)))
+}
 
 /// Path of the protected temporary helper copy beside the installed program.
 pub fn helper_path(install_dir: &Path) -> PathBuf {
@@ -50,12 +104,37 @@ pub fn install_lock_path(update_root: &Path) -> PathBuf {
     update_root.join("update.lock")
 }
 
-/// Whether an update transaction currently holds the installation lock.
+/// Whether a live update helper currently holds the installation lock. A lock
+/// whose owner pid has exited is treated as stale so a crash cannot block
+/// every later launch forever.
 pub fn update_in_progress(update_root: &Path) -> bool {
-    install_lock_path(update_root).exists()
+    match lock_path_live(&install_lock_path(update_root)) {
+        Ok(Some(live)) => live,
+        Ok(None) => false,
+        Err(_) => true,
+    }
 }
 
-fn create_install_lock(update_root: &Path) -> Result<(), String> {
+/// Removes a lock file whose owner pid has exited. Returns true when a stale
+/// lock was removed; a live lock is left untouched and returns false.
+pub fn clear_exited_install_lock(update_root: &Path) -> Result<bool, String> {
+    let path = install_lock_path(update_root);
+    match lock_path_live(&path)? {
+        Some(false) => match fs::remove_file(&path) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+            Err(error) => Err(format!(
+                "The stale update installation lock could not be removed: {error}"
+            )),
+        },
+        _ => Ok(false),
+    }
+}
+
+/// Acquires the shared installation lock before update preparation starts, so
+/// no other launch mode can begin while the app drains and flushes its stores.
+pub fn acquire_install_lock(update_root: &Path) -> Result<(), String> {
+    let _ = clear_exited_install_lock(update_root)?;
     let path = install_lock_path(update_root);
     match fs::OpenOptions::new()
         .write(true)
@@ -75,6 +154,24 @@ fn create_install_lock(update_root: &Path) -> Result<(), String> {
             "The update installation lock could not be created: {error}"
         )),
     }
+}
+
+/// Rewrites the installation lock so it names the process that now owns the
+/// transaction. The parent writes the helper pid before it exits and the helper
+/// claims it again at startup, so the lock never names an already exited owner
+/// while the swap is still running.
+fn claim_install_lock(update_root: &Path, pid: u32) -> Result<(), String> {
+    ensure_protected_path(update_root)?;
+    atomic_staged_write(
+        &install_lock_path(update_root),
+        format!("{pid}\n").as_bytes(),
+    )
+}
+
+/// Releases an install lock held by this process after a cancelled or failed
+/// launch. The helper removes its own lock after finishing the transaction.
+pub fn release_install_lock(update_root: &Path) {
+    remove_install_lock(update_root);
 }
 
 fn remove_install_lock(update_root: &Path) {
@@ -148,15 +245,18 @@ pub fn install_helper_copy(
 }
 
 /// Installs the protected helper copy and launches it to wait for this process
-/// to exit before swapping in the staged update.
+/// to exit before swapping in the staged update. The caller must already hold
+/// the shared installation lock via `acquire_install_lock`.
 pub fn launch_update_helper(
     update_root: &Path,
     install_dir: &Path,
     current_exe: &Path,
 ) -> Result<u32, String> {
+    if !update_in_progress(update_root) {
+        return Err("The update installation lock is not held.".to_string());
+    }
     let (_journal, helper) = install_helper_copy(update_root, install_dir, current_exe)?;
-    create_install_lock(update_root)?;
-    let child = match Command::new(&helper)
+    let mut child = match Command::new(&helper)
         .arg("--update-helper")
         .arg(std::process::id().to_string())
         .stdin(Stdio::null())
@@ -166,11 +266,18 @@ pub fn launch_update_helper(
     {
         Ok(child) => child,
         Err(error) => {
-            remove_install_lock(update_root);
             let _ = fs::remove_file(&helper);
             return Err(format!("The update helper could not be started: {error}"));
         }
     };
+    // The parent is still alive here, so until this rewrite the lock has a
+    // live owner; afterwards it names the live helper.
+    if let Err(error) = claim_install_lock(update_root, child.id()) {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = fs::remove_file(&helper);
+        return Err(error);
+    }
     Ok(child.id())
 }
 
@@ -230,6 +337,10 @@ pub fn run_update_helper(parent_pid: u32) -> Result<(), String> {
         .ok_or_else(|| "The update helper could not resolve the update folder.".to_string())?;
     ensure_protected_path(&update_root)?;
     ensure_protected_path(&install_dir)?;
+    // Take over the shared installation lock with this helper's own pid before
+    // waiting for the parent to exit, so launch modes keep treating the update
+    // as live for the whole transaction.
+    claim_install_lock(&update_root, std::process::id())?;
     let installed_exe = install_dir.join(INSTALLED_EXE_NAME);
     let result = (|| -> Result<bool, String> {
         wait_for_process_exit(parent_pid, PARENT_WAIT_TIMEOUT_MS)?;
@@ -366,6 +477,65 @@ mod tests {
     fn helper_role_refuses_to_run_from_a_non_helper_executable() {
         let error = run_update_helper(std::process::id()).unwrap_err();
         assert!(error.contains("protected temporary copy"));
+    }
+
+    #[test]
+    fn live_lock_blocks_but_an_exited_owner_lock_is_cleared() {
+        let root = std::env::temp_dir().join(format!(
+            "norlith-update-lock-{}-{}",
+            std::process::id(),
+            now_unix_ms()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let path = install_lock_path(&root);
+        fs::write(&path, format!("{}\n", std::process::id())).unwrap();
+        assert!(update_in_progress(&root));
+        assert!(!clear_exited_install_lock(&root).unwrap());
+        assert!(path.exists());
+
+        fs::write(&path, format!("{}\n", u32::MAX)).unwrap();
+        assert!(!update_in_progress(&root));
+        assert!(clear_exited_install_lock(&root).unwrap());
+        assert!(!path.exists());
+
+        fs::write(&path, "4294967295\n").unwrap();
+        acquire_install_lock(&root).expect("a stale lock must not block a new install");
+        assert!(update_in_progress(&root));
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lock_without_a_readable_owner_gets_a_short_write_grace() {
+        assert!(lock_contents_live("", Some(Duration::from_secs(1))));
+        assert!(!lock_contents_live("", Some(Duration::from_secs(6))));
+        assert!(lock_contents_live("not-a-pid", None));
+        assert!(!lock_contents_live(
+            "not-a-pid",
+            Some(Duration::from_secs(6))
+        ));
+        assert!(lock_contents_live("0", Some(Duration::from_secs(1))));
+        assert!(!lock_contents_live("0", Some(Duration::from_secs(6))));
+    }
+
+    #[test]
+    fn helper_claim_replaces_the_lock_owner_with_a_live_pid() {
+        let root = std::env::temp_dir().join(format!(
+            "norlith-update-claim-{}-{}",
+            std::process::id(),
+            now_unix_ms()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let path = install_lock_path(&root);
+        fs::write(&path, format!("{}\n", u32::MAX)).unwrap();
+        assert!(!update_in_progress(&root));
+        claim_install_lock(&root, std::process::id()).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{}\n", std::process::id())
+        );
+        assert!(update_in_progress(&root));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -839,6 +839,7 @@ pub struct Shell {
     usage_archive: Mutex<norlith_core::usage::UsageStore>,
     recorder: Mutex<RecorderView>,
     update_status: Mutex<UpdateStatus>,
+    update_install_blocker: Mutex<Option<String>>,
     process_order_snapshot: Mutex<Option<Vec<u32>>>,
     self_ref: Mutex<Weak<Shell>>,
 }
@@ -1044,6 +1045,7 @@ impl Shell {
             usage_archive: Mutex::new(norlith_core::usage::UsageStore::new(0)),
             recorder: Mutex::new(RecorderView::default()),
             update_status: Mutex::new(UpdateStatus::default()),
+            update_install_blocker: Mutex::new(None),
             process_order_snapshot: Mutex::new(None),
             self_ref: Mutex::new(Weak::new()),
         });
@@ -3629,6 +3631,16 @@ impl Shell {
         *self.update_status.lock().unwrap() = status;
     }
 
+    /// Why in-app update Download and Install must not be offered right now,
+    /// if the boot recorder is registered (in any state) or cannot be checked.
+    pub fn update_install_blocker(&self) -> Option<String> {
+        self.update_install_blocker.lock().unwrap().clone()
+    }
+
+    pub fn set_update_install_blocker(&self, blocker: Option<String>) {
+        *self.update_install_blocker.lock().unwrap() = blocker;
+    }
+
     /// Persists the explicit opt-in flag for the boot recorder.
     pub fn set_boot_recorder_enabled(&self, enabled: bool) -> Result<(), String> {
         if self.settings.current().boot_recorder_enabled == enabled {
@@ -4377,6 +4389,12 @@ impl Shell {
             self.set_status(reason);
             return;
         }
+        if matches!(self.update_status(), UpdateStatus::Installing(_)) {
+            self.set_status(
+                "An update is being installed. Cleanup cannot start while Norlith Cleaner restarts.",
+            );
+            return;
+        }
 
         if self.running.swap(true, Ordering::SeqCst) {
             return;
@@ -4433,7 +4451,10 @@ impl Shell {
     /// absent, or when the run cannot start. The report is recorded in Activity and
     /// on the schedule only after a real cleanup report exists.
     pub fn start_scheduled_cleanup(self: &Arc<Self>, due: DueSchedule) -> bool {
-        if self.diagnostic || self.cleanup_refusal.is_some() {
+        if self.diagnostic
+            || self.cleanup_refusal.is_some()
+            || matches!(self.update_status(), UpdateStatus::Installing(_))
+        {
             return false;
         }
         #[cfg(feature = "product")]
@@ -4956,6 +4977,16 @@ mod tests {
             schedules,
             ..norlith_core::settings::CleanerSettings::default_settings()
         })
+    }
+
+    #[test]
+    fn installing_update_refuses_to_start_cleanup() {
+        let (shell, _state) = draft_shell(Vec::new());
+        let version = norlith_core::update::ReleaseVersion::parse("9.9.9").unwrap();
+        shell.set_update_status(UpdateStatus::Installing(version));
+        shell.start_cleanup();
+        assert!(!shell.is_running());
+        assert!(shell.status_text().contains("An update is being installed"));
     }
 
     #[test]

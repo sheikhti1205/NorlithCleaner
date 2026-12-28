@@ -104,6 +104,41 @@ fn folder_from(arguments: &[String]) -> Option<PathBuf> {
     named_folder(arguments, "--self-check")
 }
 
+fn update_root_from_environment() -> Option<PathBuf> {
+    let program_data = std::env::var_os("PROGRAMDATA")?;
+    norlith_platform::update::update_root_from_programdata(&program_data.to_string_lossy())
+}
+
+/// Keeps the recorder service and diagnostic capture modes from starting while
+/// an update helper holds the installation lock, so no other process locks the
+/// program files being replaced.
+fn ensure_update_not_in_progress_for_service() -> Result<(), String> {
+    let Some(update_root) = update_root_from_environment() else {
+        return Ok(());
+    };
+    let _ = norlith_platform::update_helper::clear_exited_install_lock(&update_root)?;
+    if norlith_platform::update_helper::update_in_progress(&update_root) {
+        return Err(
+            "An update is being installed, so the recorder service did not start. It will start again on the next boot or manual start."
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+fn ensure_update_not_in_progress_for_launch() -> Result<(), String> {
+    let Some(update_root) = update_root_from_environment() else {
+        return Ok(());
+    };
+    let _ = norlith_platform::update_helper::clear_exited_install_lock(&update_root)?;
+    if norlith_platform::update_helper::update_in_progress(&update_root) {
+        return Err(
+            "An update is being installed. Try this launch again once it finishes.".to_string(),
+        );
+    }
+    Ok(())
+}
+
 /// Recovers any pending update journal transaction before profile backup or
 /// stores open. A manual-recovery outcome stops startup with instructions.
 fn ensure_update_recovery() -> Result<(), String> {
@@ -115,6 +150,7 @@ fn ensure_update_recovery() -> Result<(), String> {
     else {
         return Ok(());
     };
+    let _ = norlith_platform::update_helper::clear_exited_install_lock(&update_root)?;
     if norlith_platform::update_helper::update_in_progress(&update_root) {
         return Err(
             "An update is already being installed. Start Norlith Cleaner again once it finishes."
@@ -162,6 +198,22 @@ fn trial_validate_profile() -> Result<(), String> {
             }
         };
         norlith_core::profile_check::validate_profile_file(name, &bytes)?;
+    }
+    // A disabled recorder must still have a readable compatible machine log;
+    // validation is read-only and never starts the service.
+    if let Some(program_data) = std::env::var_os("PROGRAMDATA") {
+        if let Some(dir) = norlith_platform::machine_log::machine_log_dir_from_programdata(
+            &program_data.to_string_lossy(),
+        ) {
+            if dir
+                .join(norlith_platform::machine_log::MACHINE_LOG_FILE)
+                .is_file()
+            {
+                norlith_platform::machine_log::read_machine_samples(&dir).map_err(|error| {
+                    format!("The recorder machine log could not be validated: {error}")
+                })?;
+            }
+        }
     }
     // Constructing the shell loads settings, stores, legacy import and the
     // sign-in state; it does not run cleanup, schedules or ordinary writes.
@@ -712,6 +764,10 @@ fn run() -> u8 {
         return run_update_trial();
     }
     if norlith_platform::service_host::is_service_launch(&arguments) {
+        if let Err(error) = ensure_update_not_in_progress_for_service() {
+            eprintln!("Norlith Cleaner recorder: {error}");
+            return 1;
+        }
         return match norlith_platform::service_host::run_service_host() {
             Ok(()) => 0,
             Err(error) => {
@@ -731,9 +787,17 @@ fn run() -> u8 {
         return run_schedule_launch(&schedule_id);
     }
     if let Some(folder) = named_folder(&arguments, "--rail-render") {
+        if let Err(error) = ensure_update_not_in_progress_for_launch() {
+            eprintln!("Norlith Cleaner rail render: {error}");
+            return 1;
+        }
         return run_rail_render(&folder);
     }
     if let Some(folder) = named_folder(&arguments, "--music-probe") {
+        if let Err(error) = ensure_update_not_in_progress_for_launch() {
+            eprintln!("Norlith Cleaner music probe: {error}");
+            return 1;
+        }
         return run_music_probe(&folder);
     }
     let self_check = folder_from(&arguments);

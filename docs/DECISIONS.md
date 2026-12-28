@@ -520,7 +520,7 @@ malformed or downgrade/equal versions and releases without the exact
 `NorlithCleaner-<version>-win-x64.zip` asset with an HTTPS link are rejected with a stated
 reason. The response is bounded to 512 KiB and release notes to 4,000 characters. About has
 an Updates card with "Check for updates" (background worker, disabled while checking) and
-"Open release page" (manual fallback via the shell). Results show the installed version,
+"View releases" (manual fallback via the shell). Results show the installed version,
 the candidate version and archive, or the concrete failure; authenticated update manifest
 support now verifies detached Ed25519 signatures (`core::ed25519`, RFC 8032 vectors) over
 the exact manifest bytes with a pinned key decoded from Ed25519 SPKI PEM, and accepts only
@@ -573,7 +573,22 @@ starts the new normal program, or blocks the failed version, restores the old ve
 pair and removes the lock on failure; normal and scheduled startups honor the lock and
 clean stale helper copies. About's Updates card now offers Download update (worker thread
 fetches/verifies/stages) and Install and restart (launches the helper and exits) beside
-the Check for updates and Open release page fallback buttons.
+the Check for updates and View releases fallback buttons. Because the active-recorder
+coordination gate (service stop/flush, dual-path journaling, trial durable point, and
+restore of the prior running state) is not proven yet, in-app Download and Install stay off
+while the boot recorder service is registered in any state (including stopped), when its
+registration cannot be read, or when its binary path names another executable. About then
+shows a Recorder maintenance button that opens Settings > Data & maintenance beside View
+releases, and the install path re-checks the registration live before starting. With no
+recorder registration, Install first acquires the shared lock, refuses while cleanup is
+running, drains cleanup for up to 30 seconds, stops sampling timers and flushes metric and
+usage history, aborting (releasing the lock and restoring sampling) on any failure, sets the
+Installing state that blocks cleanup starts and scheduled cleanup while the install is
+closing, and only then launches the helper. An unregistered recorder's leftover machine log
+is validated read-only in the trial without starting the service. The shared `update.lock`
+is honored by normal, scheduled, service, rail-render and music-probe launches, the helper
+claims the lock with its own live pid before the parent exits, and a lock whose recorded
+pid has exited is cleared at startup or when a new install acquires it.
 
 Damaged or newer local data files are protected from silent replacement: when
 `history.json`, `usage.json` or `activity.txt` cannot be read/parsed or reports an

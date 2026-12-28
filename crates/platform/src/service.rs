@@ -64,6 +64,97 @@ impl ServiceState {
     }
 }
 
+/// Extracts the executable path from an `sc.exe qc` `BINARY_PATH_NAME` value.
+pub fn service_executable_from_binary_path(binary_path: &str) -> Option<String> {
+    let trimmed = binary_path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let end = rest.find('"')?;
+        let executable = rest[..end].trim();
+        return (!executable.is_empty()).then(|| executable.to_string());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(position) = lower.find(" --service") {
+        let executable = trimmed[..position].trim();
+        return (!executable.is_empty()).then(|| executable.to_string());
+    }
+    trimmed
+        .split_whitespace()
+        .next()
+        .map(str::to_string)
+        .filter(|value| !value.is_empty())
+}
+
+fn normalized_windows_path(path: &str) -> String {
+    path.trim()
+        .replace('/', "\\")
+        .trim_start_matches("\\\\?\\")
+        .to_ascii_lowercase()
+}
+
+fn same_windows_path(left: &str, right: &str) -> bool {
+    normalized_windows_path(left) == normalized_windows_path(right)
+}
+
+/// Explains why an in-app update must not be offered while the optional boot
+/// recorder is registered, or returns `None` when no recorder registration
+/// exists. Until the active-recorder coordination gate is proven, any
+/// registration (including a stopped one), an unreadable registration or a
+/// registration pointing at a different executable blocks in-app Download and
+/// Install; About offers View releases and explicit recorder maintenance instead.
+pub fn update_install_blocker_reason(
+    state: Option<ServiceState>,
+    registered_binary_path: Option<&str>,
+    current_executable: &str,
+) -> Option<String> {
+    let binary_path = registered_binary_path?;
+    let Some(registered_executable) = service_executable_from_binary_path(binary_path) else {
+        return Some(
+            "The boot recorder registration could not be read safely. In-app updates stay off until you correct or remove it in Settings > Data & maintenance, or use View releases for a manual update."
+                .to_string(),
+        );
+    };
+    if !same_windows_path(&registered_executable, current_executable) {
+        return Some(format!(
+            "The boot recorder is registered to a different program path ({registered_executable}). In-app updates stay off until you correct or remove that registration in Settings > Data & maintenance, or run the registered copy."
+        ));
+    }
+    match state {
+        Some(ServiceState::Running)
+        | Some(ServiceState::StartPending)
+        | Some(ServiceState::StopPending)
+        | Some(ServiceState::Paused) => Some(
+            "The boot recorder is active. In-app updates stay off while it is registered; stop and remove its registration in Settings > Data & maintenance, or use View releases for a manual update."
+                .to_string(),
+        ),
+        Some(ServiceState::Stopped) => Some(
+            "The boot recorder is registered but stopped. In-app updates stay off while it is registered; remove its registration in Settings > Data & maintenance (recorded data stays until you delete it), or use View releases for a manual update."
+                .to_string(),
+        ),
+        Some(ServiceState::Unknown) | None => Some(
+            "The boot recorder service state could not be confirmed. Open Settings > Data & maintenance to check or remove its registration before installing, or use View releases for a manual update."
+                .to_string(),
+        ),
+    }
+}
+
+/// Parses the `BINARY_PATH_NAME` value from `sc.exe qc` output.
+pub fn parse_service_binary_path(output: &str) -> Option<String> {
+    for line in output.lines() {
+        let trimmed = line.trim();
+        let upper = trimmed.to_ascii_uppercase();
+        if !upper.starts_with("BINARY_PATH_NAME") {
+            continue;
+        }
+        let (_, value) = trimmed.split_once(':')?;
+        let value = value.trim();
+        return (!value.is_empty()).then(|| value.to_string());
+    }
+    None
+}
+
 /// Command-line path passed to `sc.exe create binPath=`.
 pub fn service_binary_path(executable_path: &str) -> String {
     format!("\"{}\" {SERVICE_ARGUMENT}", executable_path.trim())
@@ -233,6 +324,50 @@ impl ServiceRegistration {
             ));
         }
         Ok(parse_service_state(&output.stdout))
+    }
+
+    /// Reads the registered `BINARY_PATH_NAME`, returning `Ok(None)` when the
+    /// service is not registered (sc.exe error 1060). Other failures stay errors.
+    pub fn query_binary_path_optional(&self) -> Result<Option<String>, String> {
+        self.query_binary_path_optional_with(|arguments| run_sc(arguments))
+    }
+
+    pub fn query_binary_path_optional_with<F>(&self, mut run: F) -> Result<Option<String>, String>
+    where
+        F: FnMut(&[String]) -> Result<ServiceCommandOutput, String>,
+    {
+        let arguments = vec!["qc".to_string(), self.service_name.clone()];
+        let output = run(&arguments)?;
+        if output.exit_code != 0 {
+            let combined = format!("{}\n{}", output.stdout, output.stderr);
+            if output.exit_code == 1060 || combined.contains("1060") {
+                return Ok(None);
+            }
+            return Err(format!(
+                "Could not read the recorder service registration: {}",
+                output.failure_detail()
+            ));
+        }
+        match parse_service_binary_path(&output.stdout) {
+            Some(path) => Ok(Some(path)),
+            None => Err("The recorder service registration has no binary path.".to_string()),
+        }
+    }
+
+    /// Inventories the recorder registration and state before offering an
+    /// in-app update. Returns the blocking explanation when the recorder is
+    /// active, unknown, or registered to a different executable path.
+    pub fn update_install_blocker(&self) -> Result<Option<String>, String> {
+        let binary_path = self.query_binary_path_optional()?;
+        if binary_path.is_none() {
+            return Ok(None);
+        }
+        let state = self.query_optional()?;
+        Ok(update_install_blocker_reason(
+            state,
+            binary_path.as_deref(),
+            &self.executable_path,
+        ))
     }
 }
 
@@ -424,5 +559,116 @@ mod tests {
             })
             .unwrap_err();
         assert!(denied.contains("Access is denied."));
+    }
+
+    #[test]
+    fn binary_path_parsing_reads_quoted_registration_and_refuses_missing() {
+        let qc = "SERVICE_NAME: NorlithCleanerRecorder\n        TYPE               : 10  WIN32_OWN_PROCESS\n        BINARY_PATH_NAME   : \"C:\\Program Files\\Norlith Cleaner\\NorlithCleaner.exe\" --service\n        LOAD_ORDER_GROUP   :\n";
+        assert_eq!(
+            parse_service_binary_path(qc).as_deref(),
+            Some("\"C:\\Program Files\\Norlith Cleaner\\NorlithCleaner.exe\" --service")
+        );
+        assert_eq!(
+            service_executable_from_binary_path(
+                "\"C:\\Program Files\\Norlith Cleaner\\NorlithCleaner.exe\" --service"
+            )
+            .as_deref(),
+            Some("C:\\Program Files\\Norlith Cleaner\\NorlithCleaner.exe")
+        );
+        assert_eq!(
+            service_executable_from_binary_path("C:\\Tools\\NorlithCleaner.exe --service")
+                .as_deref(),
+            Some("C:\\Tools\\NorlithCleaner.exe")
+        );
+        assert_eq!(service_executable_from_binary_path("  "), None);
+        assert_eq!(parse_service_binary_path("        TYPE : 10\n"), None);
+
+        let registration = ServiceRegistration::new(r"C:\Tools\NorlithCleaner.exe", None);
+        let missing = registration
+            .query_binary_path_optional_with(|_| {
+                Ok(ServiceCommandOutput {
+                    exit_code: 1060,
+                    stdout: "The specified service does not exist as an installed service."
+                        .to_string(),
+                    stderr: String::new(),
+                })
+            })
+            .unwrap();
+        assert_eq!(missing, None);
+        let found = registration
+            .query_binary_path_optional_with(|_| {
+                Ok(ServiceCommandOutput {
+                    exit_code: 0,
+                    stdout: qc.to_string(),
+                    stderr: String::new(),
+                })
+            })
+            .unwrap();
+        assert_eq!(
+            found.as_deref(),
+            Some("\"C:\\Program Files\\Norlith Cleaner\\NorlithCleaner.exe\" --service")
+        );
+        let denied = registration
+            .query_binary_path_optional_with(|_| {
+                Ok(ServiceCommandOutput {
+                    exit_code: 5,
+                    stdout: String::new(),
+                    stderr: "Access is denied.".to_string(),
+                })
+            })
+            .unwrap_err();
+        assert!(denied.contains("Access is denied."));
+    }
+
+    #[test]
+    fn update_install_blocker_requires_no_recorder_registration() {
+        let current = r"C:\Program Files\Norlith Cleaner\NorlithCleaner.exe";
+        let registered = "\"C:\\Program Files\\Norlith Cleaner\\NorlithCleaner.exe\" --service";
+        assert_eq!(
+            update_install_blocker_reason(None, None, current),
+            None,
+            "absent recorder must not block updates"
+        );
+        for state in [
+            ServiceState::Running,
+            ServiceState::StartPending,
+            ServiceState::StopPending,
+            ServiceState::Paused,
+            ServiceState::Stopped,
+            ServiceState::Unknown,
+        ] {
+            let reason = update_install_blocker_reason(Some(state), Some(registered), current)
+                .expect("any recorder registration blocks the in-app offer");
+            assert!(reason.contains("Settings > Data & maintenance"));
+            assert!(reason.contains("View releases"));
+        }
+        let stopped =
+            update_install_blocker_reason(Some(ServiceState::Stopped), Some(registered), current)
+                .unwrap();
+        assert!(stopped.contains("registered but stopped"));
+        assert!(stopped.contains("recorded data stays"));
+        let other = update_install_blocker_reason(
+            Some(ServiceState::Stopped),
+            Some("\"C:\\Other\\NorlithCleaner.exe\" --service"),
+            current,
+        )
+        .expect("a registration pointing elsewhere blocks the offer");
+        assert!(other.contains("different program path"));
+        let unreadable =
+            update_install_blocker_reason(Some(ServiceState::Stopped), Some("\"\""), current)
+                .expect("an unreadable registration blocks the offer");
+        assert!(unreadable.contains("could not be read safely"));
+        // Matching paths are checked case-insensitively and tolerate slashes.
+        let matched = update_install_blocker_reason(
+            Some(ServiceState::Running),
+            Some("\"c:/program files/norlith cleaner/NORLITHCLEANER.EXE\" --service"),
+            current,
+        )
+        .expect("same-path active recorder is still blocked by the coordination gate");
+        assert!(matched.contains("active"));
+        assert!(
+            !matched.contains("different program path"),
+            "matching path must not be reported as a path mismatch"
+        );
     }
 }

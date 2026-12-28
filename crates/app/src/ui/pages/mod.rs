@@ -3810,7 +3810,7 @@ pub fn settings_focus_entries_for(section: settings::SettingsSection) -> Vec<&'s
         .collect()
 }
 
-pub const ABOUT_FOCUS: [FocusEntry; 4] = [
+pub const ABOUT_FOCUS: [FocusEntry; 5] = [
     FocusEntry {
         focus: about::CHECK_UPDATES_FOCUS,
         page: Page::About,
@@ -3830,10 +3830,18 @@ pub const ABOUT_FOCUS: [FocusEntry; 4] = [
         label: "Install and restart",
     },
     FocusEntry {
+        focus: about::RECORDER_MAINTENANCE_FOCUS,
+        page: Page::About,
+        control: PageControl::Command(PageCommand::JumpSettingsSection(
+            settings::SettingsSection::Data,
+        )),
+        label: "Recorder maintenance",
+    },
+    FocusEntry {
         focus: about::OPEN_RELEASE_FOCUS,
         page: Page::About,
         control: PageControl::Command(PageCommand::OpenLatestReleasePage),
-        label: "Open release page",
+        label: "View releases",
     },
 ];
 

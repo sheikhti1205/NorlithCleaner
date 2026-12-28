@@ -29,23 +29,43 @@ pub const OPEN_RELEASE_FOCUS: FocusId = FocusId::new("about-open-release");
 pub const DOWNLOAD_UPDATE_FOCUS: FocusId = FocusId::new("about-download-update");
 /// Focus id of the install-and-restart button on About.
 pub const INSTALL_UPDATE_FOCUS: FocusId = FocusId::new("about-install-update");
+/// Focus id of the boot-recorder maintenance button shown when in-app updates
+/// are blocked by the optional recorder registration.
+pub const RECORDER_MAINTENANCE_FOCUS: FocusId = FocusId::new("about-recorder-maintenance");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum UpdateAction {
     Download { enabled: bool },
     Install { enabled: bool },
+    Maintenance,
 }
 
-fn update_action(status: &UpdateStatus) -> Option<UpdateAction> {
+fn update_action(status: &UpdateStatus, blocker: Option<&str>) -> Option<UpdateAction> {
     match status {
         UpdateStatus::Checked(norlith_core::update::UpdateCheck::NewerAvailable { .. }) => {
-            Some(UpdateAction::Download { enabled: true })
+            if blocker.is_some() {
+                Some(UpdateAction::Maintenance)
+            } else {
+                Some(UpdateAction::Download { enabled: true })
+            }
         }
         UpdateStatus::Downloading(_) => Some(UpdateAction::Download { enabled: false }),
-        UpdateStatus::ReadyToInstall(_) => Some(UpdateAction::Install { enabled: true }),
+        UpdateStatus::ReadyToInstall(_) => {
+            if blocker.is_some() {
+                Some(UpdateAction::Maintenance)
+            } else {
+                Some(UpdateAction::Install { enabled: true })
+            }
+        }
         UpdateStatus::Installing(_) => Some(UpdateAction::Install { enabled: false }),
         _ => None,
     }
+}
+
+/// Middle button on the Updates card: a download/install action when one
+/// applies, otherwise Recorder maintenance while the recorder gate is active.
+fn update_middle_action(status: &UpdateStatus, blocker: Option<&str>) -> Option<UpdateAction> {
+    update_action(status, blocker).or_else(|| blocker.map(|_| UpdateAction::Maintenance))
 }
 const UPDATE_BUTTON_HEIGHT: f32 = 36.0;
 
@@ -596,9 +616,12 @@ fn layout_card(entries: &[EntrySpec], left: f32, top: f32, right: f32) -> AboutC
     }
 }
 
-fn update_status_lines(status: &UpdateStatus) -> Vec<(String, AboutLineStyle)> {
+fn update_status_lines(
+    status: &UpdateStatus,
+    blocker: Option<&str>,
+) -> Vec<(String, AboutLineStyle)> {
     let current = env!("CARGO_PKG_VERSION");
-    match status {
+    let mut lines = match status {
         UpdateStatus::Idle => vec![
             (
                 "Check the official GitHub Releases page for a newer stable version. Checking only reads public release information; nothing is downloaded or installed automatically.".to_string(),
@@ -640,14 +663,24 @@ fn update_status_lines(status: &UpdateStatus) -> Vec<(String, AboutLineStyle)> {
                         format!("Release file: {} ({size}).", asset.name),
                         AboutLineStyle::Note,
                     ),
-                    (
-                        "Download update verifies the signed manifest, signature and archive before staging files under the protected update folder. Install and restart keeps the previous version in a protected backup and restores it if the trial fails."
-                            .to_string(),
-                        AboutLineStyle::Note,
-                    ),
                 ];
                 if notes.is_empty() {
                     lines.remove(1);
+                }
+                match blocker {
+                    Some(reason) => {
+                        lines.push((
+                            "In-app download and install are off until the boot recorder registration is cleared. View releases opens the official GitHub Releases page for a manual download."
+                                .to_string(),
+                            AboutLineStyle::Note,
+                        ));
+                        lines.push((reason.to_string(), AboutLineStyle::Note));
+                    }
+                    None => lines.push((
+                        "Download update verifies the signed manifest, signature and archive before staging files under the protected update folder. Install and restart keeps the previous version in a protected backup and restores it if the trial fails."
+                            .to_string(),
+                        AboutLineStyle::Note,
+                    )),
                 }
                 lines
             }
@@ -679,17 +712,35 @@ fn update_status_lines(status: &UpdateStatus) -> Vec<(String, AboutLineStyle)> {
                 AboutLineStyle::Note,
             ),
         ],
-        UpdateStatus::ReadyToInstall(version) => vec![
-            (
-                format!("Norlith Cleaner {version} is downloaded and verified and ready to install."),
-                AboutLineStyle::Paragraph,
-            ),
-            (
-                "Install and restart backs up your profile, swaps the program with a protected helper, runs a trial, and restores the previous version if the trial fails."
-                    .to_string(),
-                AboutLineStyle::Note,
-            ),
-        ],
+        UpdateStatus::ReadyToInstall(version) => match blocker {
+            Some(reason) => vec![
+                (
+                    format!(
+                        "Norlith Cleaner {version} is downloaded and verified, but in-app installation is off right now."
+                    ),
+                    AboutLineStyle::Paragraph,
+                ),
+                (reason.to_string(), AboutLineStyle::Note),
+                (
+                    "Open Settings > Data & maintenance to remove the boot recorder registration. View releases remains available for a manual download."
+                        .to_string(),
+                    AboutLineStyle::Note,
+                ),
+            ],
+            None => vec![
+                (
+                    format!(
+                        "Norlith Cleaner {version} is downloaded and verified and ready to install."
+                    ),
+                    AboutLineStyle::Paragraph,
+                ),
+                (
+                    "Install and restart backs up your profile, swaps the program with a protected helper, runs a trial, and restores the previous version if the trial fails."
+                        .to_string(),
+                    AboutLineStyle::Note,
+                ),
+            ],
+        },
         UpdateStatus::DownloadFailed(error) => vec![
             (
                 format!("The update couldn't be downloaded safely: {error}"),
@@ -734,10 +785,28 @@ fn update_status_lines(status: &UpdateStatus) -> Vec<(String, AboutLineStyle)> {
                 AboutLineStyle::Note,
             ),
         ],
+    };
+    let already_explained = matches!(
+        status,
+        UpdateStatus::Checked(norlith_core::update::UpdateCheck::NewerAvailable { .. })
+            | UpdateStatus::ReadyToInstall(_)
+            | UpdateStatus::Installing(_)
+    );
+    if let Some(reason) = blocker {
+        if !already_explained {
+            lines.push((reason.to_string(), AboutLineStyle::Note));
+        }
     }
+    lines
 }
 
-fn layout_update_card(status: &UpdateStatus, left: f32, top: f32, right: f32) -> AboutUpdateLayout {
+fn layout_update_card(
+    status: &UpdateStatus,
+    blocker: Option<&str>,
+    left: f32,
+    top: f32,
+    right: f32,
+) -> AboutUpdateLayout {
     let left = left.max(0.0);
     let right = right.max(left);
     let pad = CARD_PADDING.min((right - left) * 0.5);
@@ -746,7 +815,7 @@ fn layout_update_card(status: &UpdateStatus, left: f32, top: f32, right: f32) ->
     let title = rect(inner_left, top + pad, inner_right, top + pad + TITLE_HEIGHT);
     let mut y = title.bottom + TITLE_BODY_GAP;
     let mut lines = Vec::new();
-    for (text, style) in update_status_lines(status) {
+    for (text, style) in update_status_lines(status, blocker) {
         let (font_size, line_height) = match style {
             AboutLineStyle::Paragraph
             | AboutLineStyle::Bullet
@@ -768,7 +837,7 @@ fn layout_update_card(status: &UpdateStatus, left: f32, top: f32, right: f32) ->
         y += ENTRY_GAP;
     }
     let gap = SPACE_2;
-    let count = if update_action(status).is_some() {
+    let count = if update_middle_action(status, blocker).is_some() {
         3
     } else {
         2
@@ -814,12 +883,21 @@ fn layout_update_card(status: &UpdateStatus, left: f32, top: f32, right: f32) ->
 
 /// Lays out the About page for a content width and update-check state.
 pub fn layout_for_status(width: f32, status: &UpdateStatus) -> AboutLayout {
+    layout_for_status_with_blocker(width, status, None)
+}
+
+/// Lays out the About page including why in-app update offers are blocked.
+pub fn layout_for_status_with_blocker(
+    width: f32,
+    status: &UpdateStatus,
+    blocker: Option<&str>,
+) -> AboutLayout {
     let width = width.max(0.0);
     let header = page_header_layout(width);
     let mut y = header.bottom + SECTION_GAP;
     let lead = layout_card(LEAD_ENTRIES, 0.0, y, width);
     y = lead.card.bottom + CARD_GAP;
-    let update = layout_update_card(status, 0.0, y, width);
+    let update = layout_update_card(status, blocker, 0.0, y, width);
     y = update.card.bottom + CARD_GAP;
 
     let columns = if width >= TWO_COLUMN_MIN_WIDTH { 2 } else { 1 };
@@ -874,7 +952,12 @@ pub fn layout_for(width: f32) -> AboutLayout {
 
 /// Measures the About page from the active page context.
 pub fn layout(context: &PageContext<'_>) -> AboutLayout {
-    layout_for_status(context.content_width, &context.shell.update_status())
+    let blocker = context.shell.update_install_blocker();
+    layout_for_status_with_blocker(
+        context.content_width,
+        &context.shell.update_status(),
+        blocker.as_deref(),
+    )
 }
 
 /// Returns the measured content height of the About page.
@@ -896,7 +979,8 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
         Some(CHECK_UPDATES_FOCUS),
         !checking,
     );
-    let action = update_action(&status);
+    let blocker = context.shell.update_install_blocker();
+    let action = update_middle_action(&status, blocker.as_deref());
     if let Some(action) = action {
         let (command, focus, enabled) = match action {
             UpdateAction::Download { enabled } => {
@@ -906,6 +990,11 @@ pub fn hit_regions(context: &PageContext<'_>) -> Vec<HitRegion> {
                 PageCommand::InstallUpdateAndRestart,
                 INSTALL_UPDATE_FOCUS,
                 enabled,
+            ),
+            UpdateAction::Maintenance => (
+                PageCommand::JumpSettingsSection(super::settings::SettingsSection::Data),
+                RECORDER_MAINTENANCE_FOCUS,
+                true,
             ),
         };
         command_hit(
@@ -997,7 +1086,8 @@ fn draw_update_card(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Abo
     }
     let status = context.shell.update_status();
     let checking = matches!(status, UpdateStatus::Checking);
-    let action = update_action(&status);
+    let blocker = context.shell.update_install_blocker();
+    let action = update_middle_action(&status, blocker.as_deref());
     draw_command_button_icon(
         canvas,
         context,
@@ -1029,6 +1119,13 @@ fn draw_update_card(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Abo
                 INSTALL_UPDATE_FOCUS,
                 enabled,
             ),
+            UpdateAction::Maintenance => (
+                "Recorder maintenance",
+                Icon::Settings,
+                PageCommand::JumpSettingsSection(super::settings::SettingsSection::Data),
+                RECORDER_MAINTENANCE_FOCUS,
+                true,
+            ),
         };
         draw_command_button_icon(
             canvas,
@@ -1048,7 +1145,7 @@ fn draw_update_card(canvas: &Canvas<'_>, context: &PageContext<'_>, layout: &Abo
         context,
         layout.buttons[open_index],
         Icon::Info,
-        "Open release page",
+        "View releases",
         ButtonKind::Secondary,
         Action::Command(PageCommand::OpenLatestReleasePage),
         Some(OPEN_RELEASE_FOCUS),
@@ -1178,6 +1275,73 @@ mod tests {
                     other.card.left,
                     other.card.top
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn update_action_swaps_to_recorder_maintenance_when_blocked() {
+        let newer = norlith_core::update::ReleaseVersion::parse("0.2.0").unwrap();
+        let reason = "The boot recorder is active.";
+        assert_eq!(
+            update_action(&UpdateStatus::ReadyToInstall(newer), Some(reason)),
+            Some(UpdateAction::Maintenance)
+        );
+        assert_eq!(
+            update_action(&UpdateStatus::ReadyToInstall(newer), None),
+            Some(UpdateAction::Install { enabled: true })
+        );
+        assert_eq!(
+            update_action(&UpdateStatus::Idle, Some(reason)),
+            None,
+            "idle status has no install action"
+        );
+        assert_eq!(
+            update_middle_action(&UpdateStatus::Idle, Some(reason)),
+            Some(UpdateAction::Maintenance),
+            "blocked About still offers explicit recorder maintenance"
+        );
+        assert_eq!(update_middle_action(&UpdateStatus::Idle, None), None);
+        assert_eq!(
+            update_middle_action(&UpdateStatus::Downloading(newer), Some(reason)),
+            Some(UpdateAction::Download { enabled: false }),
+            "an in-flight download keeps its disabled action slot"
+        );
+    }
+
+    #[test]
+    fn blocked_update_card_offers_recorder_maintenance_and_view_releases() {
+        let newer = norlith_core::update::ReleaseVersion::parse("0.2.0").unwrap();
+        let reason = "The boot recorder is active. In-app updates stay off while it is registered; stop and remove its registration in Settings > Data & maintenance, or use View releases for a manual update.";
+        for (width, status) in [
+            (720.0_f32, UpdateStatus::Idle),
+            (400.0, UpdateStatus::ReadyToInstall(newer)),
+            (300.0, UpdateStatus::ReadyToInstall(newer)),
+        ] {
+            let layout = layout_for_status_with_blocker(width, &status, Some(reason));
+            assert_eq!(
+                layout.update.buttons.len(),
+                3,
+                "blocked card offers Check, Recorder maintenance and View releases"
+            );
+            assert!(layout
+                .update
+                .lines
+                .iter()
+                .any(|line| line.text.contains("boot recorder")));
+            assert!(layout.update.card.bottom <= layout.sections[0].card.top + 1e-3);
+            for button in &layout.update.buttons {
+                assert!(button.left >= layout.update.card.left - 1e-3);
+                assert!(button.right <= layout.update.card.right + 1e-3);
+                assert!(button.bottom <= layout.update.card.bottom + 1e-3);
+            }
+            for first in 0..layout.update.buttons.len() {
+                for second in first + 1..layout.update.buttons.len() {
+                    assert!(!rects_overlap(
+                        layout.update.buttons[first],
+                        layout.update.buttons[second]
+                    ));
+                }
             }
         }
     }

@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use norlith_core::metrics::{MetricUnit, Provenance, Range};
 use norlith_core::motion::Easing;
@@ -161,6 +161,7 @@ const RAIL_EDIT_TIMER_ID: usize = 5;
 /// One-shot delay before committing a single timeline-bar click, so a
 /// double-click reset can cancel it first.
 const CHART_DRILL_TIMER_ID: usize = 6;
+const UPDATE_CLEANUP_DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 /// Pointer movement beyond this DIP distance cancels a pending bar click.
 const CHART_DRILL_MOVE_TOLERANCE_DIP: f32 = 4.0;
 /// Telemetry cadence defaults to one second and follows the saved update
@@ -1866,6 +1867,9 @@ impl App {
     }
 
     fn refresh_telemetry_with_paint(&mut self, paint: bool) {
+        if matches!(self.shell.update_status(), UpdateStatus::Installing(_)) {
+            return;
+        }
         let bundle = self.telemetry_collector.collect(&mut self.sampler);
         if record_live_samples(&bundle, &mut self.history) {
             self.history_dirty = true;
@@ -2015,6 +2019,10 @@ impl App {
     }
 
     fn run_schedule_tick(&mut self, sign_in: bool) {
+        if self.exit_requested || matches!(self.shell.update_status(), UpdateStatus::Installing(_))
+        {
+            return;
+        }
         self.shell.refresh_memory();
         let now_ms = self.now_ms();
         let unix_ms = crate::activity_store::system_time_to_unix_ms(SystemTime::now());
@@ -2067,17 +2075,46 @@ impl App {
         }
     }
 
-    fn shutdown_history(&mut self) {
+    fn flush_profile_stores(&mut self) -> std::result::Result<(), String> {
         if let Some(handle) = self.history_flush_thread.take() {
             let _ = handle.join();
         }
         self.history_flush_in_flight.store(false, Ordering::SeqCst);
         if self.history.is_persistent() {
-            let _ = self.history.flush();
+            self.history
+                .flush()
+                .map_err(|error| format!("Metric history could not be saved: {error}"))?;
         }
         if self.usage.is_persistent() {
-            let _ = self.usage.flush();
+            self.usage
+                .flush()
+                .map_err(|error| format!("Usage history could not be saved: {error}"))?;
         }
+        self.history_dirty = false;
+        self.usage_dirty = false;
+        Ok(())
+    }
+
+    /// Stops live sampling timers so an update install can flush the stores
+    /// without new samples or usage writes arriving before the process exits.
+    fn stop_sampling(&mut self) {
+        self.cancel_value_tween();
+        let _ = unsafe { KillTimer(Some(self.window), TELEMETRY_TIMER_ID) };
+        self.telemetry_timer_on = false;
+    }
+
+    fn restart_telemetry_timer(&mut self) {
+        let interval = self
+            .shell
+            .current_settings()
+            .update_latency_ms
+            .max(norlith_core::settings::UPDATE_LATENCY_MIN_MS);
+        let armed = unsafe { SetTimer(Some(self.window), TELEMETRY_TIMER_ID, interval, None) };
+        self.telemetry_timer_on = armed != 0;
+    }
+
+    fn shutdown_history(&mut self) {
+        let _ = self.flush_profile_stores();
     }
 
     fn page_hit_region(&self, x: f32, y: f32) -> Option<pages::HitRegion> {
@@ -2154,8 +2191,13 @@ impl App {
     /// then to the shell for the remaining state changes.
     fn apply_page_command(&mut self, command: PageCommand) {
         match command {
-            PageCommand::JumpSettingsSection(section)
-            | PageCommand::SelectSettingsSection(section) => self.select_settings_section(section),
+            PageCommand::JumpSettingsSection(section) => {
+                if self.shell.current_page() != Page::Settings {
+                    self.navigate(Page::Settings);
+                }
+                self.select_settings_section(section);
+            }
+            PageCommand::SelectSettingsSection(section) => self.select_settings_section(section),
             PageCommand::ToggleBootRecorder => {
                 self.toggle_boot_recorder();
                 return;
@@ -3464,6 +3506,11 @@ impl App {
     }
 
     fn on_telemetry_timer(&mut self) {
+        if !self.telemetry_timer_on
+            || matches!(self.shell.update_status(), UpdateStatus::Installing(_))
+        {
+            return;
+        }
         self.drain_a11y_actions();
         let interacting = self.process_interaction_active();
         if interacting && self.shell.process_order_snapshot().is_none() {
@@ -4259,6 +4306,27 @@ impl App {
                 message: Some("The boot recorder is unavailable in this build.".to_string()),
             });
         }
+        self.refresh_update_install_gate();
+    }
+
+    /// Inventories the boot recorder registration before offering an in-app
+    /// update. Any recorder registration (including stopped or differently
+    /// registered) blocks in-app Download and Install until the active-recorder
+    /// coordination gate is proven; only an absent registration leaves the
+    /// install path open.
+    fn refresh_update_install_gate(&mut self) {
+        #[cfg(feature = "product")]
+        let blocker = match recorder_registration()
+            .and_then(|registration| registration.update_install_blocker())
+        {
+            Ok(blocker) => blocker,
+            Err(error) => Some(format!(
+                "The boot recorder could not be checked ({error}). Open Settings > Data & maintenance before installing."
+            )),
+        };
+        #[cfg(not(feature = "product"))]
+        let blocker: Option<String> = None;
+        self.shell.set_update_install_blocker(blocker);
     }
 
     fn set_recorder_message(&mut self, message: impl Into<String>) {
@@ -4454,6 +4522,13 @@ impl App {
         else {
             return;
         };
+        self.refresh_update_install_gate();
+        if let Some(reason) = self.shell.update_install_blocker() {
+            self.shell.set_status(reason);
+            self.sync_a11y();
+            invalidate(self.window);
+            return;
+        }
         self.shell
             .set_update_status(UpdateStatus::Downloading(version));
         self.sync_a11y();
@@ -4509,47 +4584,131 @@ impl App {
         });
     }
 
+    /// Waits for an in-flight cleanup to finish, stops live sampling, and
+    /// flushes the persistent profile stores before handing the swap to the
+    /// exit helper. Any failure aborts before the program files are touched.
+    fn prepare_update_install(&mut self) -> std::result::Result<(), String> {
+        #[cfg(feature = "product")]
+        {
+            let registration = recorder_registration()?;
+            if let Some(reason) = registration.update_install_blocker()? {
+                return Err(reason);
+            }
+        }
+        let started = Instant::now();
+        while self.shell.is_running() {
+            if started.elapsed() >= UPDATE_CLEANUP_DRAIN_TIMEOUT {
+                return Err(
+                    "A cleanup is still running after 30 seconds. Wait for it to finish, then install the update."
+                        .to_string(),
+                );
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        self.stop_sampling();
+        if let Err(error) = self.flush_profile_stores() {
+            self.restart_telemetry_timer();
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn set_update_install_failed(&mut self, error: String) {
+        self.shell
+            .set_update_status(UpdateStatus::InstallFailed(error));
+        self.sync_a11y();
+        invalidate(self.window);
+    }
+
     /// Launches the protected exit helper for a staged verified update and
     /// closes this window so the helper can replace the executable.
     fn start_update_install(&mut self) {
         let UpdateStatus::ReadyToInstall(version) = self.shell.update_status() else {
             return;
         };
-        self.shell
-            .set_update_status(UpdateStatus::Installing(version));
-        self.sync_a11y();
-        invalidate(self.window);
+        self.refresh_update_install_gate();
+        if let Some(reason) = self.shell.update_install_blocker() {
+            self.shell.set_status(reason);
+            self.sync_a11y();
+            invalidate(self.window);
+            return;
+        }
         #[cfg(feature = "product")]
-        let result = (|| -> std::result::Result<(), String> {
-            let program_data = std::env::var_os("PROGRAMDATA")
-                .ok_or_else(|| "The update install could not find ProgramData.".to_string())?;
-            let root = norlith_platform::update::update_root_from_programdata(
+        {
+            let Some(program_data) = std::env::var_os("PROGRAMDATA") else {
+                self.set_update_install_failed(
+                    "The update install could not find ProgramData.".to_string(),
+                );
+                return;
+            };
+            let Some(root) = norlith_platform::update::update_root_from_programdata(
                 &program_data.to_string_lossy(),
-            )
-            .ok_or_else(|| "The update install could not resolve the update folder.".to_string())?;
-            let current_exe = std::env::current_exe().map_err(|error| {
-                format!("The running program path could not be checked: {error}")
-            })?;
-            let install_dir = current_exe
-                .parent()
-                .ok_or_else(|| "The update install has no installation folder.".to_string())?;
-            norlith_platform::update_helper::launch_update_helper(&root, install_dir, &current_exe)
-                .map(|_| ())
-        })();
-        #[cfg(not(feature = "product"))]
-        let result: std::result::Result<(), String> =
-            Err("Update installs are unavailable in this build.".to_string());
-        match result {
-            Ok(()) => {
-                self.exit_requested = true;
-                let _ = unsafe { PostMessageW(Some(self.window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            ) else {
+                self.set_update_install_failed(
+                    "The update install could not resolve the update folder.".to_string(),
+                );
+                return;
+            };
+            let current_exe = match std::env::current_exe() {
+                Ok(path) => path,
+                Err(error) => {
+                    self.set_update_install_failed(format!(
+                        "The running program path could not be checked: {error}"
+                    ));
+                    return;
+                }
+            };
+            let Some(install_dir) = current_exe.parent().map(PathBuf::from) else {
+                self.set_update_install_failed(
+                    "The update install has no installation folder.".to_string(),
+                );
+                return;
+            };
+            if let Err(error) = norlith_platform::update_helper::acquire_install_lock(&root) {
+                self.set_update_install_failed(error);
+                return;
             }
-            Err(error) => {
-                self.shell
-                    .set_update_status(UpdateStatus::InstallFailed(error));
+            if let Err(error) = self.prepare_update_install() {
+                norlith_platform::update_helper::release_install_lock(&root);
+                self.shell.set_status(error);
                 self.sync_a11y();
                 invalidate(self.window);
+                return;
             }
+            self.shell
+                .set_update_status(UpdateStatus::Installing(version));
+            self.sync_a11y();
+            invalidate(self.window);
+            match norlith_platform::update_helper::launch_update_helper(
+                &root,
+                &install_dir,
+                &current_exe,
+            ) {
+                Ok(_) => {
+                    self.exit_requested = true;
+                    let _ =
+                        unsafe { PostMessageW(Some(self.window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+                }
+                Err(error) => {
+                    norlith_platform::update_helper::release_install_lock(&root);
+                    self.restart_telemetry_timer();
+                    self.set_update_install_failed(error);
+                }
+            }
+        }
+        #[cfg(not(feature = "product"))]
+        {
+            let _ = version;
+            if let Err(error) = self.prepare_update_install() {
+                self.shell.set_status(error);
+                self.sync_a11y();
+                invalidate(self.window);
+                return;
+            }
+            self.restart_telemetry_timer();
+            self.set_update_install_failed(
+                "Update installs are unavailable in this build.".to_string(),
+            );
         }
     }
 
@@ -4597,6 +4756,8 @@ impl App {
         self.shell.navigate(page);
         if page == Page::Settings {
             self.refresh_recorder_view(false);
+        } else if page == Page::About {
+            self.refresh_update_install_gate();
         }
         self.reveal_sidebar_page(page);
         if self.focus.overlay_depth() == 0 {
@@ -7682,6 +7843,7 @@ unsafe extern "system" fn window_proc(
         WM_APP_CLEAN_DONE | WM_APP_SETTINGS_CHANGED => {
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
+                    app.refresh_update_install_gate();
                     app.refresh_tooltip();
                     app.sync_ui_scale();
                     app.apply_retention_policy();
@@ -7689,13 +7851,15 @@ unsafe extern "system" fn window_proc(
                         app.shell.window_settings().app_text_scale_percent,
                     );
                     rail::apply_settings(hwnd, &app.shell, app.rail_identity);
-                    let interval = app
-                        .shell
-                        .current_settings()
-                        .update_latency_ms
-                        .max(norlith_core::settings::UPDATE_LATENCY_MIN_MS);
-                    unsafe {
-                        let _ = SetTimer(Some(hwnd), TELEMETRY_TIMER_ID, interval, None);
+                    if !matches!(app.shell.update_status(), UpdateStatus::Installing(_)) {
+                        let interval = app
+                            .shell
+                            .current_settings()
+                            .update_latency_ms
+                            .max(norlith_core::settings::UPDATE_LATENCY_MIN_MS);
+                        let armed =
+                            unsafe { SetTimer(Some(hwnd), TELEMETRY_TIMER_ID, interval, None) };
+                        app.telemetry_timer_on = armed != 0;
                     }
                 }
             });
@@ -7705,6 +7869,7 @@ unsafe extern "system" fn window_proc(
         WM_APP_UPDATE_RESULT => {
             APP.with(|state| {
                 if let Some(app) = state.borrow_mut().as_mut() {
+                    app.refresh_update_install_gate();
                     app.refresh_tooltip();
                     app.sync_a11y();
                 }
